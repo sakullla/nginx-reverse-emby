@@ -1,7 +1,9 @@
 // Capture scenario (NRE_CAPTURE_SCALE=large only): the 5000-node / 5000
 // listener fleet of ../scale.mjs on the server-paged lists, NodePicker (open,
 // search, scroll to the end, multi-select, select all matching) and
-// RelayListenerPicker inside a 3-hop custom relay path. Without the scale flag
+// RelayListenerPicker inside a 3-hop custom relay path. The overview comes
+// first, with the size and duration of its one services request in the log; its
+// request list and long tasks are in the step record. Without the scale flag
 // every step is a no-op, so default captures are unchanged.
 import { captureScale } from '../fixtures.mjs'
 
@@ -70,6 +72,35 @@ async function closePicker(page) {
 }
 
 export const steps = [
+  {
+    name: 'scale-overview',
+    order: 949,
+    async run({ page, L, capture, open }) {
+      if (!large) return
+      await open('/', L('概览', 'Overview'))
+      await page.getByTestId('traffic-flow-chart').waitFor({ timeout: 20000 })
+      const nodes = await page.getByTestId('traffic-flow-node').count()
+      const services = await page.getByTestId('traffic-flow-service').count()
+      if (nodes > 5 || services > 8) throw new Error(`the traffic flow must fold the fleet, got ${nodes} nodes and ${services} services`)
+      await capture('scale-overview')
+      if (await page.locator('script[src$="/@vite/client"]').count()) {
+        // The DEV mocks answer in the page, so measure the same request here,
+        // away from the overview to keep its request list clean.
+        await open('/settings', L('系统设置', 'Settings'))
+        const flow = await page.evaluate(async () => {
+          const { trafficFlowQueryOptions } = await import('/src/components/dashboard/fleetQueries.js')
+          const start = performance.now()
+          const result = await trafficFlowQueryOptions().queryFn()
+          const ms = Math.round(performance.now() - start)
+          const body = new Blob([JSON.stringify(result)])
+          const gzip = await new Response(body.stream().pipeThrough(new CompressionStream('gzip'))).blob()
+          return { items: result.items.length, total: result.total, bytes: body.size, gzipBytes: gzip.size, mockMs: ms }
+        })
+        console.log(`traffic flow request: ${JSON.stringify(flow)}`)
+        if (flow.items > 100) throw new Error(`the traffic flow asked for ${flow.items} services`)
+      }
+    }
+  },
   {
     name: 'scale-lists',
     order: 950,

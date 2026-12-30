@@ -54,9 +54,10 @@ const showCutoverBadge = computed(() => props.showCutover && Boolean(props.servi
 
 const cutoverErrorTitle = computed(() => String(props.service?.cutover?.last_error || '').trim() || undefined)
 
-const cutoverBadgeTone = computed(() => (cutoverErrorTitle.value ? 'danger' : 'primary'))
+const cutoverBadgeTone = computed(() => (cutoverErrorTitle.value ? 'danger' : 'info'))
 
 const cutoverBadgeLabel = computed(() => {
+  if (cutoverErrorTitle.value) return t('serviceCenter.guide.cutoverErrorTitle')
   return ['cutover', 'oldEntryOffline'].includes(guidance.value.key) && props.service.cutover.mode === 'parallel'
     ? t('serviceCenter.cutover.badgeParallel')
     : t('serviceCenter.cutover.badgeReplacing')

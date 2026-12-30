@@ -463,7 +463,7 @@ describe('PluginDetailPage', () => {
     expect(wrapper.find('main').exists()).toBe(false)
     expect(wrapper.find('.page-header').exists()).toBe(true)
     expect(wrapper.find('h1').text()).toBe('WAF')
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('尚未部署')
     expect(wrapper.get('.plugin-task__hint').text()).toContain('选择节点即可开始部署')
     expect(pagePrimaryButtons(wrapper).map((button) => button.text())).toEqual(['开始部署'])
     expect(wrapper.find('[data-test="plugin-task-uninstall"]').exists()).toBe(false)
@@ -556,7 +556,7 @@ describe('PluginDetailPage', () => {
     })
     expect(mocks.publishPlugin).not.toHaveBeenCalled()
     expect(mocks.enablePlugin).toHaveBeenCalledWith('official.waf')
-    expect(wrapper.text()).not.toContain('还没发布域名')
+    expect(wrapper.text()).not.toContain('待发布')
   })
 
   it('deploys a non-HTTP plugin to every selected node', async () => {
@@ -663,7 +663,7 @@ describe('PluginDetailPage', () => {
 
   it('prompts for a domain when an HTTP-backend plugin is deployed but unpublished', async () => {
     const wrapper = await mountPage(unpublishedHTTPDetail())
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toMatch(/还差发布|还没发布域名/)
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('待发布')
     expect(wrapper.get('.plugin-task__hint').text()).toContain('填写入口域名')
     expect(wrapper.text()).not.toContain('已可用')
     expect(pagePrimaryButtons(wrapper).some((button) => button.text() === '发布到域名')).toBe(true)
@@ -675,8 +675,8 @@ describe('PluginDetailPage', () => {
 
   it('does not treat a deployed non-HTTP plugin as waiting to publish a domain', async () => {
     const wrapper = await mountPage(makeDetail({ instances: [makeInstance({ bindings: [] })], published_entries: [] }))
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('已部署')
-    expect(wrapper.text()).not.toMatch(/还差发布|还没发布域名/)
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('已可用')
+    expect(wrapper.text()).not.toContain('待发布')
     expect(buttonByText(wrapper, '发布到域名')).toBeUndefined()
     expect(wrapper.find('[data-test="plugin-guide-domain"]').exists()).toBe(false)
   })
@@ -689,7 +689,7 @@ describe('PluginDetailPage', () => {
     undeployed.unmount()
 
     const againUndeployed = await mountPage(withHTTPBackend(undeployedDetail()))
-    expect(againUndeployed.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(againUndeployed.get('[data-test="plugin-task-status"]').text()).toBe('尚未部署')
     expect(againUndeployed.text()).not.toContain('已可用')
     expect(buttonByText(againUndeployed, '开始部署')).toBeTruthy()
 
@@ -699,7 +699,7 @@ describe('PluginDetailPage', () => {
     unpublished.unmount()
 
     const againUnpublished = await mountPage(unpublishedHTTPDetail())
-    expect(againUnpublished.get('[data-test="plugin-task-status"]').text()).toMatch(/还差发布|还没发布域名/)
+    expect(againUnpublished.get('[data-test="plugin-task-status"]').text()).toBe('待发布')
     expect(againUnpublished.text()).not.toContain('已可用')
     expect(mocks.publishPlugin).not.toHaveBeenCalled()
     expect(mocks.configurePlugin).not.toHaveBeenCalled()
@@ -766,7 +766,7 @@ describe('PluginDetailPage', () => {
     expect(mocks.publishPlugin).not.toHaveBeenCalled()
     expect(mocks.deletePluginInstance).not.toHaveBeenCalled()
     expectNoProviderOrRuleDetour(wrapper)
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toMatch(/还差发布|还没发布域名/)
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('待发布')
   })
 
   it('marks a published entry that is not yet reachable instead of calling it available', async () => {
@@ -1003,7 +1003,7 @@ describe('PluginDetailPage', () => {
 
   it('keeps an installed plugin with no visible instances and opens the deploy guide on demand', async () => {
     const wrapper = await mountPage(undeployedDetail({ instances: [], agent_statuses: [] }))
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('尚未部署')
     expect(deployModal(wrapper).exists()).toBe(false)
     expectMaintenanceOnlyInMaintenanceTab(wrapper)
     const modal = await openGuide(wrapper)
@@ -1042,7 +1042,7 @@ describe('PluginDetailPage', () => {
   it('does not let a resource writer submit publish or reopen the published entry form', async () => {
     mocks.actor = { permissions: ['resource.write'], visible_resource_groups: ['group-a'] }
     const unpublished = await mountPage(unpublishedHTTPDetail())
-    expect(unpublished.get('[data-test="plugin-task-status"]').text()).toMatch(/还差发布|还没发布域名/)
+    expect(unpublished.get('[data-test="plugin-task-status"]').text()).toBe('待发布')
     expect(unpublished.text()).toContain('需要管理员权限才能部署或发布')
     const publish = buttonByText(unpublished, '发布到域名')
     expect(publish.attributes('disabled')).toBeDefined()
@@ -1115,7 +1115,7 @@ describe('PluginDetailPage', () => {
   it('lets a readonly actor see the next task without submitting deploy or publish', async () => {
     mocks.actor = { permissions: ['resource.read'], visible_resource_groups: ['group-a'] }
     const undeployed = await mountPage(withHTTPBackend(undeployedDetail()))
-    expect(undeployed.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(undeployed.get('[data-test="plugin-task-status"]').text()).toBe('尚未部署')
     expect(undeployed.text()).toContain('需要管理员权限才能部署或发布')
     const start = buttonByText(undeployed, '开始部署')
     if (start) {
@@ -1126,7 +1126,7 @@ describe('PluginDetailPage', () => {
     expect(mocks.publishPlugin).not.toHaveBeenCalled()
 
     const unpublished = await mountPage(unpublishedHTTPDetail())
-    expect(unpublished.get('[data-test="plugin-task-status"]').text()).toMatch(/还差发布|还没发布域名/)
+    expect(unpublished.get('[data-test="plugin-task-status"]').text()).toBe('待发布')
     expect(unpublished.text()).toContain('需要管理员权限才能部署或发布')
     const publish = buttonByText(unpublished, '发布到域名')
     if (publish) {
@@ -1265,7 +1265,7 @@ describe('PluginDetailPage', () => {
     expect(wrapper.find('[data-test="plugin-task-guide"]').exists()).toBe(false)
     expect(wrapper.find('.declarative-field').exists()).toBe(false)
     expect(firstScreenText(wrapper)).toContain('选择节点即可开始部署')
-    expect(firstScreenText(wrapper)).toContain('还没部署')
+    expect(firstScreenText(wrapper)).toContain('尚未部署')
 
     const guide = await openGuide(wrapper)
     expect(guide.attributes('data-test')).toBe('plugin-deploy-modal')
@@ -1439,7 +1439,7 @@ describe('PluginDetailPage', () => {
 
   it('keeps maintenance and audit details in dedicated tabs after deployment', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('已部署')
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('已可用')
     expect(firstScreenButtons(wrapper).some((button) => button.text() === '编辑配置')).toBe(true)
     expect(wrapper.find('[data-test="plugin-task-center"] .declarative-field').exists()).toBe(false)
     expect((await actionMenuEntry(wrapper, 'plugin-instance-menu', 'delete')).textContent.trim()).toBe('删除实例')
@@ -1593,7 +1593,7 @@ describe('PluginDetailPage', () => {
     expect(buttonByText(wrapper, '开始部署')).toBeFalsy()
     expect(buttonByText(wrapper, '部署')).toBeFalsy()
     expect(buttonByText(wrapper, '部署到节点')).toBeFalsy()
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('尚未部署')
   })
 
   it('opens the in-page management href in the current window instead of the published frontend url', async () => {
@@ -2004,9 +2004,9 @@ describe('PluginDetailPage', () => {
       faces: dualFaces,
       target_eligibility: { canonical_local_target_id: 'local', agent_targets_allowed: true }
     })
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('尚未部署')
     expect(wrapper.find('[data-test="plugin-instances"]').exists()).toBe(false)
-    expect(firstScreenText(wrapper).match(/还没部署|尚未部署/g)).toHaveLength(1)
+    expect(firstScreenText(wrapper).match(/尚未部署/g)).toHaveLength(1)
     expect(firstScreenButtons(wrapper).map((button) => button.text()).filter((text) => text.includes('部署'))).toEqual(deployButtons)
   })
 
@@ -2014,9 +2014,12 @@ describe('PluginDetailPage', () => {
   it.each([
     ['every node failed', {}, ['failed'], '异常', 'square'],
     ['some nodes failed', {}, ['failed', 'active'], '已降级', 'triangle'],
-    ['every node works', {}, ['active', 'active'], '已部署', 'dot'],
+    ['every node works', {}, ['active', 'active'], '已可用', 'dot'],
     ['disabling is requested', { desired_lifecycle: 'disabled' }, ['failed'], '已停用', 'dash'],
-    ['a change is in progress', { pending_operation_id: 'op', pending_kind: 'configure' }, ['failed'], '已部署', 'dot']
+    ['a change is in progress', { pending_operation_id: 'op', pending_kind: 'configure' }, ['failed'], '处理中', 'ring'],
+    ['a change is being applied', { current_lifecycle: 'applying' }, ['active'], '处理中', 'ring'],
+    ['a rollback is running', { current_lifecycle: 'rolling_back' }, ['active'], '处理中', 'ring'],
+    ['an upgrade is running', { pending_operation_id: 'op', pending_kind: 'upgrade' }, ['failed'], '正在升级', 'ring']
   ])('names the plugin state in the header when %s', async (_, plugin, runtimeStates, status, shape) => {
     const base = makeDetail()
     const wrapper = await mountPage({
@@ -2031,7 +2034,7 @@ describe('PluginDetailPage', () => {
 
   it.each([
     ['repeats nothing when the header already says it', { current_lifecycle: 'degraded' }, 'degraded', '已降级', null],
-    ['names a face problem the header does not show', { current_lifecycle: 'active' }, 'degraded', '已部署', '管理面降级'],
+    ['names a face problem the header does not show', { current_lifecycle: 'active' }, 'degraded', '已可用', '管理面降级'],
     ['names a face problem hidden behind an upgrade', { current_lifecycle: 'degraded', pending_kind: 'upgrade', pending_operation_id: 'op-upgrade' }, 'degraded', '正在升级', '管理面降级']
   ])('compares the face state with the shown status: %s', async (_, plugin, currentState, status, faceState) => {
     const base = makeDetail()

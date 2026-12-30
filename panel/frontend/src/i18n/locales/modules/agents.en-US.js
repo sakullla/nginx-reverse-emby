@@ -37,7 +37,6 @@ export default {
     status: {
       synced: 'Synced',
       syncedHint: 'Online and synced',
-      online: 'Online',
       offline: 'Offline',
       failed: 'Sync failed',
       pending: 'Syncing',

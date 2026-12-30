@@ -188,14 +188,8 @@ export default {
         failedBadge: '{count} failed'
       },
       lifecycle: {
-        installed: 'Installed',
-        active: 'Active',
-        enabled: 'Enabled',
         degraded: 'Degraded',
         disabled: 'Disabled',
-        upgrading: 'Upgrading',
-        applying: 'Applying',
-        rolling_back: 'Rolling Back',
         enableSuccess: 'Plugin enabled',
         disableSuccess: 'Plugin disabled',
         rollbackSuccess: 'Plugin rolled back',
@@ -204,11 +198,7 @@ export default {
       },
       taskStates: {
         upgrading: 'Upgrading',
-        undeployed: 'Not Deployed',
-        unpublished: 'Unpublished',
-        'published-unavailable': 'Published (Unavailable)',
-        available: 'Ready',
-        deployed: 'Deployed'
+        'published-unavailable': 'Published (Unavailable)'
       },
       purposeDefaultHttp: 'Deploy this plugin to a node, then configure an entry domain to publish it.',
       purposeDefaultOther: 'Deploy this plugin to selected nodes to start using it there.',
@@ -262,7 +252,7 @@ export default {
         failed: 'Failed',
         crashed: 'Crashed',
         pending: 'Pending Apply',
-        undeployed: 'Not Deployed'
+        undeployed: 'Undeployed'
       },
       nodesPanelAria: 'Agent execution status',
       nodesPanelTitle: 'Node status',

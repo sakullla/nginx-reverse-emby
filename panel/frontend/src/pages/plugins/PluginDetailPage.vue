@@ -44,7 +44,7 @@ import DeleteConfirmDialog from '../../components/DeleteConfirmDialog.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import PageHeader from '../../components/base/PageHeader.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
-import { countPluginNodes, executionState, isExecutionIssue, pluginCondition, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus'
+import { countPluginNodes, executionState, isExecutionIssue, pluginChange, pluginCondition, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus'
 import PluginAgentStatusTable from '../../components/plugins/PluginAgentStatusTable.vue'
 import PluginDeployModal from '../../components/plugins/PluginDeployModal.vue'
 import PluginInstanceConfigModal from '../../components/plugins/PluginInstanceConfigModal.vue'
@@ -53,7 +53,6 @@ import PluginOperationTimeline from '../../components/operations/PluginOperation
 
 const WORKBENCH_TAB_IDS = ['overview', 'nodes', 'logs', 'audit', 'maintenance']
 const IN_PROGRESS_OPERATION_STATUSES = new Set(['pending', 'running', 'applying', 'in_progress', 'queued'])
-const KNOWN_LIFECYCLES = new Set(['installed', 'active', 'enabled', 'degraded', 'disabled', 'upgrading', 'applying', 'rolling_back'])
 const KNOWN_LOCAL_STATES = new Set(['active', 'ready', 'applying', 'degraded', 'disabled', 'failed', 'crashed', 'pending', 'undeployed'])
 
 const { t, locale } = useI18n()
@@ -110,29 +109,29 @@ const sourceLabel = computed(() => source.value.kind === 'official'
   : t('plugins.common.unofficialSource'))
 const currentLifecycle = computed(() => String(detail.value?.plugin?.current_lifecycle || '').trim().toLowerCase())
 const desiredLifecycle = computed(() => String(detail.value?.plugin?.desired_lifecycle || '').trim().toLowerCase())
-const lifecycleLabel = computed(() => {
-  if (KNOWN_LIFECYCLES.has(currentLifecycle.value)) {
-    return t(`plugins.detail.lifecycle.${currentLifecycle.value}`)
-  }
-  return detail.value?.plugin?.current_lifecycle || t('plugins.common.unknown')
-})
-// The header carries the one status of the plugin. A problem, a change in
-// progress or being disabled explains more than the deployment step, so it wins.
+// The header carries the one status of the plugin, under the name the plugin
+// list uses. A change in progress, a problem or being disabled explains more
+// than the deployment step, so it wins.
+const change = computed(() => pluginChange({
+  lifecycle: currentLifecycle.value,
+  desiredLifecycle: desiredLifecycle.value,
+  pendingKind: String(detail.value?.plugin?.pending_kind || '').trim(),
+  pendingOperationId: String(detail.value?.plugin?.pending_operation_id || '').trim()
+}))
+const isUpgrading = computed(() => change.value === 'upgrading')
 const condition = computed(() => {
-  if (isUpgrading.value || !hasInstances.value) return ''
+  if (!hasInstances.value) return ''
   const nodes = countPluginNodes(detail.value?.agent_statuses)
   return pluginCondition({
     lifecycle: currentLifecycle.value,
     desiredLifecycle: desiredLifecycle.value,
     nodes: nodes.total,
-    abnormalNodes: nodes.abnormal,
-    pending: hasPendingOperation.value
+    abnormalNodes: nodes.abnormal
   })
 })
 const headerStatus = computed(() => {
-  if (!isUpgrading.value && ['applying', 'rolling_back'].includes(currentLifecycle.value)) {
-    return { state: currentLifecycle.value, label: lifecycleLabel.value, tone: 'info' }
-  }
+  if (change.value === 'upgrading') return { state: 'upgrading', label: t('plugins.detail.taskStates.upgrading'), tone: 'info' }
+  if (change.value) return { state: 'pending', label: t('plugins.list.pending'), tone: 'info' }
   if (condition.value === 'abnormal') return { state: 'abnormal', label: t('plugins.list.statuses.abnormal'), tone: 'danger' }
   if (condition.value) {
     return { state: condition.value, label: t(`plugins.detail.lifecycle.${condition.value}`), tone: condition.value === 'degraded' ? 'warning' : 'neutral' }
@@ -495,21 +494,18 @@ const publishedEntries = computed(() => {
   }
   return entries.filter((entry) => visibleAgents.has(entry.agent_id))
 })
-const isUpgrading = computed(() => {
-  const plugin = detail.value?.plugin
-  if (!plugin) return false
-  if (String(plugin.current_lifecycle || '').trim() === 'upgrading') return true
-  return String(plugin.pending_kind || '').trim() === 'upgrade' && Boolean(String(plugin.pending_operation_id || '').trim())
-})
 const taskState = computed(() => {
   if (isUpgrading.value) return 'upgrading'
   if (!(detail.value?.instances || []).length) return 'undeployed'
-  if (!hasHTTPBackend.value) return 'deployed'
+  if (!hasHTTPBackend.value) return 'available'
   if (!publishedEntries.value.length) return 'unpublished'
   if (!publishedEntries.value.some((entry) => entry.enabled && entry.accessible)) return 'published-unavailable'
   return 'available'
 })
-const taskStateLabel = computed(() => t(`plugins.detail.taskStates.${taskState.value}`))
+// The list only says "abnormal" here; the detail page has room for the cause.
+const taskStateLabel = computed(() => (taskState.value === 'published-unavailable'
+  ? t('plugins.detail.taskStates.published-unavailable')
+  : t(`plugins.list.statuses.${taskState.value}`)))
 const manageHref = computed(() => {
   const pluginID = String(detail.value?.plugin?.plugin_id || '').trim()
   const routeID = String(detail.value?.package?.manifest?.ui_route_id || '').trim()
@@ -951,8 +947,7 @@ function localManagementStateLabel(instance) {
 }
 
 function taskStateTone(state) {
-  if (state === 'available' || state === 'deployed') return 'success'
-  if (state === 'upgrading') return 'info'
+  if (state === 'available') return 'success'
   if (state === 'unpublished' || state === 'undeployed') return 'warning'
   if (state === 'published-unavailable') return 'danger'
   return 'neutral'

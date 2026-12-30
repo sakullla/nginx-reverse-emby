@@ -638,6 +638,11 @@ defineExpose({ open: openPanel, close, isOpen: open })
     font-size: 1.125rem;
   }
 
+  .filter-toolbar--compact .filter-toolbar__trigger:focus-visible,
+  .filter-toolbar--compact :deep(.list-more__trigger:focus-visible) {
+    box-shadow: var(--shadow-focus);
+  }
+
   .filter-toolbar--compact .filter-toolbar__trigger--active {
     background: var(--color-primary-50);
   }

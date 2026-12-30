@@ -289,7 +289,7 @@ export default {
       loadErrorTitle: '加载服务列表失败'
     },
     needsUpgrade: {
-      cardNotice: '入口节点需升级，配置变更暂未下发。',
+      cardNotice: '入口节点需升级',
       bannerTitle: '节点需要升级，新配置暂未下发',
       bannerBody: '节点 {nodes} 当前为旧版本 Agent，将继续运行最近一次生效的配置。升级完成后会自动同步最新配置。',
       viewGuide: '升级指引'
@@ -297,8 +297,8 @@ export default {
     cutover: {
       badgeParallel: '并行切换中',
       badgeReplacing: '入口切换中',
-      cardParallelNotice: '新旧入口并行运行，验证新入口正常后可完成或取消切换。',
-      cardReplaceNotice: '新入口生效后将自动停用旧入口。',
+      cardParallelNotice: '新旧入口并行运行中',
+      cardReplaceNotice: '新入口生效后自动停用旧入口',
       parallelTitle: '并行入口切换进行中',
       replaceTitle: '入口切换进行中',
       fromNode: '旧入口节点',
@@ -311,7 +311,7 @@ export default {
       cancelBtn: '取消切换'
     },
     deleting: {
-      cardNotice: '正在删除，等待节点完成移除。',
+      cardNotice: '正在删除，等待节点完成移除',
       bannerTitle: '正在删除服务',
       bannerBody: '已向关联节点下发移除指令。若节点离线，服务将保持「删除中」直至节点上线完成清理。以下共享资源将保留：'
     },

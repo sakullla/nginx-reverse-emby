@@ -19,7 +19,7 @@ import SkeletonList from '../../components/base/SkeletonList.vue'
 import StatusPill from '../../components/base/StatusPill.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
-import { executionState, isExecutionIssue, pluginCondition, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus.js'
+import { executionState, isExecutionIssue, pluginChange, pluginCondition, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus.js'
 import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { CATALOG_PAGE_SIZE as PAGE_SIZE, useCatalogFilters } from '../../components/plugins/useCatalogFilters.js'
 import PluginMark from '../../components/plugins/PluginMark.vue'
@@ -255,9 +255,17 @@ function normalizeDetailItem(detail) {
   }
 }
 
+function changeOf(item) {
+  return pluginChange({
+    lifecycle: item.current_lifecycle,
+    desiredLifecycle: item.desired_lifecycle,
+    pendingKind: item.pending_kind,
+    pendingOperationId: item.pending_operation_id
+  })
+}
+
 function isUpgrading(item) {
-  if (item.current_lifecycle === 'upgrading') return true
-  return item.pending_kind === 'upgrade' && Boolean(item.pending_operation_id)
+  return changeOf(item) === 'upgrading'
 }
 
 function conditionOf(item) {
@@ -271,8 +279,8 @@ function conditionOf(item) {
 
 function pluginTaskStatus(item) {
   if (item.detail_load_error) return 'abnormal'
-  if (isUpgrading(item)) return 'upgrading'
-  if (item.pending_operation_id) return 'pending'
+  const change = changeOf(item)
+  if (change) return change
   if (item.instance_count <= 0) return 'undeployed'
   const condition = conditionOf(item)
   if (condition === 'disabled') return 'disabled'

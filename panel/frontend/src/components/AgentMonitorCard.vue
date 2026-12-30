@@ -158,7 +158,7 @@
           >
             <span class="visually-hidden">{{ t('agents.table.colTraffic') }}</span>
             <span class="agent-monitor-card__traffic-used">{{ trafficInfo.usedLabel }}</span>
-            <span v-if="trafficInfo.blocked" class="agent-monitor-card__traffic-blocked" data-testid="monitor-card-traffic-blocked">{{ t('agents.table.quotaBlocked') }}</span>
+            <span v-if="trafficInfo.blocked" class="agent-monitor-card__traffic-blocked" data-testid="monitor-card-traffic-blocked"><StatusMark tone="danger" />{{ t('agents.table.quotaBlocked') }}</span>
             <span v-else-if="trafficInfo.quotaLabel" class="agent-monitor-card__traffic-quota">/ {{ trafficInfo.quotaLabel }}</span>
             <span v-else class="agent-monitor-card__traffic-quota">{{ t('agents.table.unlimitedShort') }}</span>
             <span v-if="actionsEnabled" class="i-ph-caret-right" aria-hidden="true"></span>
@@ -190,6 +190,7 @@ import AgentRowActions from './agent/AgentRowActions.vue'
 import AgentNetworkTrend from './agent/AgentNetworkTrend.vue'
 import CopyField from './base/CopyField.vue'
 import AgentStatusBadge from './AgentStatusBadge.vue'
+import StatusMark from './base/StatusMark.vue'
 import { canDeleteAgent, getAgentStatus, getAgentEndpointDisplay, syncFailureReason, timeAgoLong } from '../utils/agentHelpers.js'
 import { nodeStatusTone } from '../utils/statusSemantics.js'
 import { barTone, bytesPair, cpuUsage, rate } from '../utils/agentMetrics.js'
@@ -621,6 +622,11 @@ button.agent-monitor-card__upgrade .i-ph-caret-right { margin-left: auto; flex-s
 }
 
 .agent-monitor-card__traffic-blocked {
+  --status-mark-size: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1875rem;
+  white-space: nowrap;
   padding: 0 0.375rem;
   border-radius: var(--radius-full);
   border: 1px solid var(--color-danger-border);

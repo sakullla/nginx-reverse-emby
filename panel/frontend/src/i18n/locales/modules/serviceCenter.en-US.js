@@ -26,9 +26,9 @@ export default {
       upgradeTitle: 'Node upgrade required',
       upgradeBody: 'These nodes still use an earlier configuration. They sync after the upgrade.',
       offlineTitle: 'Node offline',
-      offlineReason: 'Node {node} is offline or removed',
+      offlineReason: '{node} is offline or removed',
       offlineBody: 'Node {node} is offline or removed. Check its connection status.',
-      oldEntryOfflineTitle: 'Old entry offline; current access unaffected',
+      oldEntryOfflineTitle: 'Old entry offline, no impact',
       oldEntryOfflineBody: 'The old entry node {node} is offline. The current route uses the new entry. Complete the cutover once you have verified it.',
       oldEntryOfflineAutoBody: 'The old entry node {node} is offline. The current route uses the new entry. The old entry retires when that node reconnects.',
       backendHealthTitle: 'Backend health check failed',
@@ -45,9 +45,9 @@ export default {
       automaticTitle: 'Switching entry automatically',
       automaticBody: 'The old entry will retire automatically once the new entry applies.',
       switchingBody: 'Synchronizing old and new entry states.',
-      applyErrorTitle: 'Configuration apply failed',
+      applyErrorTitle: 'Config apply failed',
       applyErrorBody: 'Node {node} could not apply the configuration. Check ports and settings, then retry.',
-      certErrorTitle: 'HTTPS certificate error',
+      certErrorTitle: 'Certificate error',
       certErrorBody: 'Verify DNS records and certificate status, then retry issuance.',
       waitingTitle: 'Saved, waiting for node sync',
       waitingBody: 'Waiting for {node} to apply the configuration. No need to publish again.',
@@ -168,9 +168,9 @@ export default {
       expiresAt: 'Expires {date}',
       expiresInDays: 'Expires in {days}d',
       expired: 'Expired',
-      expiredNotice: 'HTTPS certificate expired',
-      expiresTodayNotice: 'HTTPS certificate expires today',
-      expiringNotice: 'HTTPS certificate expires in {count} day | HTTPS certificate expires in {count} days',
+      expiredNotice: 'Certificate expired',
+      expiresTodayNotice: 'Certificate expires today',
+      expiringNotice: 'Certificate expires in {count} day | Certificate expires in {count} days',
       preparing: 'Issuing cert',
       failed: 'Cert error',
       notReady: 'Cert pending'
@@ -289,7 +289,7 @@ export default {
       loadErrorTitle: 'Failed to load services'
     },
     needsUpgrade: {
-      cardNotice: 'Entry node needs upgrade; changes are held.',
+      cardNotice: 'Entry node needs upgrade',
       bannerTitle: 'Node upgrade required; changes held',
       bannerBody: 'Node(s) {nodes} run an older Agent version and keep serving their last applied config. New changes sync automatically after upgrade.',
       viewGuide: 'Upgrade Guide'
@@ -297,8 +297,8 @@ export default {
     cutover: {
       badgeParallel: 'Parallel cutover',
       badgeReplacing: 'Switching entry',
-      cardParallelNotice: 'Old and new entries are both active. Complete or cancel cutover when ready.',
-      cardReplaceNotice: 'The old entry retires automatically once the new entry applies.',
+      cardParallelNotice: 'Old and new entries active',
+      cardReplaceNotice: 'Old entry retires automatically',
       parallelTitle: 'Parallel entry cutover in progress',
       replaceTitle: 'Entry cutover in progress',
       fromNode: 'Previous entry node',
@@ -311,7 +311,7 @@ export default {
       cancelBtn: 'Cancel Cutover'
     },
     deleting: {
-      cardNotice: 'Deletion pending until nodes complete removal.',
+      cardNotice: 'Waiting for nodes to finish removal',
       bannerTitle: 'Deleting service',
       bannerBody: 'Removal has been queued for affected nodes. Offline nodes keep the service in “Deleting” until synced. The following shared resources remain intact:'
     },

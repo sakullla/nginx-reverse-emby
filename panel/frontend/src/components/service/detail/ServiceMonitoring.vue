@@ -236,7 +236,7 @@ defineExpose({ focusReport })
 
 .monitoring :deep(.status-mark) { --status-mark-size: 0.625rem; margin-inline-end: var(--space-1); }
 
-.monitoring__state [data-tone] {
+.monitoring__state > [data-tone] {
   background: var(--tone-bg, var(--color-bg-subtle));
   padding: 2px var(--space-1-5);
   border-radius: var(--radius-sm);

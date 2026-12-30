@@ -37,7 +37,6 @@ export default {
     status: {
       synced: '已同步',
       syncedHint: '在线且已同步',
-      online: '在线',
       offline: '离线',
       failed: '同步失败',
       pending: '同步中',

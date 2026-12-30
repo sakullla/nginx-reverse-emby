@@ -188,14 +188,8 @@ export default {
         failedBadge: '{count} 失败'
       },
       lifecycle: {
-        installed: '已安装',
-        active: '生效中',
-        enabled: '已启用',
         degraded: '已降级',
         disabled: '已停用',
-        upgrading: '升级中',
-        applying: '应用中',
-        rolling_back: '回滚中',
         enableSuccess: '插件已启用',
         disableSuccess: '插件已停用',
         rollbackSuccess: '插件已回滚',
@@ -204,11 +198,7 @@ export default {
       },
       taskStates: {
         upgrading: '正在升级',
-        undeployed: '还没部署',
-        unpublished: '还没发布域名',
-        'published-unavailable': '已发布但还不能访问',
-        available: '已可用',
-        deployed: '已部署'
+        'published-unavailable': '已发布但还不能访问'
       },
       purposeDefaultHttp: '把插件部署到所选节点，再填写一条入口域名即可发布。',
       purposeDefaultOther: '把插件部署到所选节点后即可在这些节点上使用。',

@@ -186,14 +186,14 @@ describe('dev mock relay listener and certificate filters', () => {
   it('certificate list filters expiring certificates and #id server-side', async () => {
     const all = await mocks.fetchCertificatesPage({ page: 1, pageSize: 100 })
     const expiring = await mocks.fetchCertificatesPage({ expiringWithinDays: 30, sort: 'not_after', page: 1, pageSize: 1 })
-    const exact = await mocks.fetchCertificatesPage({ q: '#id=3', agentId: 'edge-1', page: 1, pageSize: 20 })
+    const exact = await mocks.fetchCertificatesPage({ q: '#id=6', agentId: 'edge-1', page: 1, pageSize: 20 })
 
     const limit = Date.now() + 30 * 24 * 3600 * 1000
     const expected = all.items.filter((cert) => Date.parse(cert.not_after) <= limit)
     expect(expiring.total).toBe(expected.length)
     expect(expiring.items).toHaveLength(1)
     expect(Date.parse(expiring.items[0].not_after)).toBe(Math.min(...expected.map((cert) => Date.parse(cert.not_after))))
-    expect(exact.items.map((cert) => cert.id)).toEqual([3])
+    expect(exact.items.map((cert) => cert.id)).toEqual([6])
     expect(exact.total).toBe(1)
   })
 
@@ -210,7 +210,7 @@ describe('dev mock relay listener and certificate filters', () => {
     expect(certs.facets.tags).toEqual(countTags(certs.items))
     expect(relayTagged.total).toBe(certs.items.filter((cert) => cert.tags.includes('relay')).length)
     expect(relayTagged.facets.tags).toEqual(certs.facets.tags)
-    expect(edgeCerts.items.map((cert) => cert.id).sort()).toEqual([1, 3])
+    expect(edgeCerts.items.map((cert) => cert.id).sort()).toEqual([4, 6])
     const edgeAll = await mocks.fetchCertificatesPage({ agentId: 'edge-1', page: 1, pageSize: 100 })
     expect(edgeCerts.facets.tags).toEqual(countTags(edgeAll.items))
     expect(edgeAll.facets).toBeUndefined()
@@ -221,9 +221,9 @@ describe('dev mock relay listener and certificate filters', () => {
     expect(listeners.facets.tags).toEqual(countTags(listeners.items))
     expect(tagged.total).toBe(listeners.facets.tags[someTag])
     expect(tagged.facets.tags).toEqual(listeners.facets.tags)
-    const byCert = await mocks.fetchRelayListenersPage({ certificateId: 2, page: 1, pageSize: 100 })
+    const byCert = await mocks.fetchRelayListenersPage({ certificateId: 5, page: 1, pageSize: 100 })
     expect(byCert.items.length).toBeGreaterThan(0)
-    expect(byCert.items.every((listener) => listener.certificate_id === 2)).toBe(true)
+    expect(byCert.items.every((listener) => listener.certificate_id === 5)).toBe(true)
   })
 
   it('expiring_within_days keeps expired certificates and treats 0 as a filter, like the backend', async () => {

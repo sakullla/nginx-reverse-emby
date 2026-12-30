@@ -1,7 +1,7 @@
 // First-screen metrics recorded into report.json by capture-ui.mjs.
 //
-// serviceFirstScreen: opens /services with the default fixtures and the
-// default (list) view, then counts the service rows that are completely inside
+// serviceFirstScreen: opens /services with healthy services only (DEV mock flag
+// allHealthy) and the default (list) view, then counts the service rows that are completely inside
 // the viewport and records where the first row starts and ends. Targets (ADR-5,
 // raised for R6): at least 14 complete rows at 1360x1000, and at 390px the first service row is
 // completely visible - not just its top edge - within the viewport and within
@@ -21,14 +21,25 @@ const ROW_SELECTOR = '[data-testid="services-data-table"] [data-testid^="service
 export async function measureServiceFirstScreen(page) {
   const { baseURL, DEV_MOCK_FLAGS_KEY } = await import('./config.mjs')
   await page.goto(`${baseURL}/services`, { waitUntil: 'domcontentloaded' })
-  // Default fixtures and the default list view, regardless of earlier steps.
-  const reset = await page.evaluate(({ flagsKey }) => {
-    const changed = localStorage.getItem(flagsKey) != null || localStorage.getItem('nre_services_view_mode') != null
-    localStorage.removeItem(flagsKey)
+  // The targets apply to rows without problems, in the default list view.
+  const previousFlags = await page.evaluate(({ flagsKey }) => {
+    const flags = localStorage.getItem(flagsKey)
+    localStorage.setItem(flagsKey, JSON.stringify({ allHealthy: true }))
     localStorage.removeItem('nre_services_view_mode')
-    return changed
+    return flags
   }, { flagsKey: DEV_MOCK_FLAGS_KEY })
-  if (reset) await page.reload({ waitUntil: 'domcontentloaded' })
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    return await readServiceFirstScreen(page)
+  } finally {
+    await page.evaluate(({ flagsKey, flags }) => {
+      if (flags == null) localStorage.removeItem(flagsKey)
+      else localStorage.setItem(flagsKey, flags)
+    }, { flagsKey: DEV_MOCK_FLAGS_KEY, flags: previousFlags })
+  }
+}
+
+async function readServiceFirstScreen(page) {
   await page.locator(ROW_SELECTOR).first().waitFor({ timeout: 20000 })
   await page.waitForTimeout(300)
   await page.evaluate(() => document.fonts.ready)

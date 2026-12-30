@@ -529,7 +529,7 @@ describe('PluginDetailPage task-center production API projection', () => {
   it('keeps 开始部署 as the first-screen primary action before anything is deployed', async () => {
     const wrapper = await mountDetail(productionDetail())
     expect(wrapper.find('.plugin-task__purpose').text()).toContain('把媒体站发布到一个节点')
-    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('尚未部署')
     expect(pagePrimaryButtons(wrapper).map((button) => button.text())).toEqual(['开始部署'])
     expect(mainPathConfigFields(wrapper)).toHaveLength(0)
     expect(wrapper.find('[data-test="plugin-deploy-modal"]').exists()).toBe(false)
@@ -554,7 +554,7 @@ describe('PluginDetailPage task-center production API projection', () => {
       plugin: { plugin_id: 'rpc.plugin', current_lifecycle: 'active', active_source_kind: 'official' },
       instances: [deployedInstance()]
     }))
-    expect(unpublished.text()).toContain('还没发布域名')
+    expect(unpublished.text()).toContain('待发布')
     expect(pagePrimaryButtons(unpublished).some((button) => button.text() === '发布到域名')).toBe(true)
     unpublished.unmount()
 
@@ -566,8 +566,8 @@ describe('PluginDetailPage task-center production API projection', () => {
       },
       instances: [deployedInstance()]
     }))
-    expect(noHttp.text()).toContain('已部署')
-    expect(noHttp.text()).not.toContain('还没发布域名')
+    expect(noHttp.text()).toContain('已可用')
+    expect(noHttp.text()).not.toContain('待发布')
     expect(buttonByText(noHttp, '发布到域名')).toBeUndefined()
   })
 
@@ -633,7 +633,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     await openTaskGuide(undeployed, '开始部署')
     undeployed.unmount()
     const reopened = await mountDetail(productionDetail())
-    expect(reopened.text()).toContain('还没部署')
+    expect(reopened.text()).toContain('尚未部署')
     expect(reopened.text()).not.toContain('已可用')
     reopened.unmount()
 
@@ -641,7 +641,7 @@ describe('PluginDetailPage task-center production API projection', () => {
       plugin: { plugin_id: 'rpc.plugin', current_lifecycle: 'active', active_source_kind: 'official' },
       instances: [deployedInstance()]
     }))
-    expect(unpublished.text()).toContain('还没发布域名')
+    expect(unpublished.text()).toContain('待发布')
     expect(unpublished.text()).not.toContain('已可用')
     unpublished.unmount()
 
@@ -845,7 +845,7 @@ describe('PluginDetailPage task-center production API projection', () => {
       plugin: { plugin_id: 'rpc.plugin', current_lifecycle: 'active', active_source_kind: 'official' },
       instances: [deployedInstance()]
     }))
-    expect(readonlyPage.text()).toContain('还没发布域名')
+    expect(readonlyPage.text()).toContain('待发布')
     expect(mainPathConfigFields(readonlyPage)).toHaveLength(0)
     const publish = buttonByText(readonlyPage, '发布到域名')
     if (publish) {
@@ -908,7 +908,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     })
 
     const undeployed = await mountDetail(localOnly())
-    expect(undeployed.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
+    expect(undeployed.get('[data-test="plugin-task-status"]').text()).toBe('尚未部署')
     expect(undeployed.find('[data-test="plugin-instances"]').exists()).toBe(false)
     expect(undeployed.find('[data-test="plugin-tab-nodes"]').exists()).toBe(false)
     expect(buttonByText(undeployed, '开始部署')).toBeFalsy()

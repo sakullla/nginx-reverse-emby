@@ -611,7 +611,8 @@ const factsLabel = computed(() => {
     align-items: center;
   }
   .svc-row__title-line { grid-column: 2; }
-  .svc-row__name { font-size: var(--text-sm); }
+  /* Tags shown on hover never squeeze the name. */
+  .svc-row__name { flex-shrink: 0; max-width: 100%; font-size: var(--text-sm); }
 }
 
 @container svc-list (width >= 60rem) {
@@ -623,6 +624,18 @@ const factsLabel = computed(() => {
 
 @container svc-list (width > 38rem) {
   .svc-row:not(:hover, :focus-within) :deep(.resource-tags:not(.resource-tags--expanded)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    pointer-events: none;
+  }
+}
+
+/* Next to the docked panel there is no room for tags: only keyboard focus shows them. */
+@container svc-list (38rem < width < 49rem) {
+  .svc-row :deep(.resource-tags:not(.resource-tags--expanded, :focus-within)) {
     position: absolute;
     width: 1px;
     height: 1px;

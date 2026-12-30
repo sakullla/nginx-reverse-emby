@@ -68,15 +68,26 @@ export function countPluginNodes(statuses = []) {
 }
 
 /**
+ * The unfinished change of a plugin: 'upgrading', 'pending' or ''. A plugin
+ * that is only being switched off already counts as disabled.
+ */
+export function pluginChange({ lifecycle, desiredLifecycle, pendingKind, pendingOperationId }) {
+  if (lifecycle === 'upgrading' || (pendingOperationId && pendingKind === 'upgrade')) return 'upgrading'
+  if (pendingOperationId) return 'pending'
+  return desiredLifecycle !== 'disabled' && ['applying', 'rolling_back'].includes(lifecycle) ? 'pending' : ''
+}
+
+/**
  * The state that overrides the deployment step in both the plugin list and the
  * detail page: 'abnormal' = no node works, 'degraded' = it still works on some
- * nodes, 'disabled', or '' when there is nothing to report.
+ * nodes, 'disabled', or '' when there is nothing to report. A change in
+ * progress comes first, see pluginChange.
  */
-export function pluginCondition({ lifecycle, desiredLifecycle, nodes = 0, abnormalNodes = 0, pending = false }) {
+export function pluginCondition({ lifecycle, desiredLifecycle, nodes = 0, abnormalNodes = 0 }) {
   if (lifecycle === 'failed' || lifecycle === 'crashed') return 'abnormal'
   if (lifecycle === 'degraded') return 'degraded'
   if (lifecycle === 'disabled' || desiredLifecycle === 'disabled') return 'disabled'
-  if (pending || abnormalNodes <= 0) return ''
+  if (abnormalNodes <= 0) return ''
   return abnormalNodes < nodes ? 'degraded' : 'abnormal'
 }
 

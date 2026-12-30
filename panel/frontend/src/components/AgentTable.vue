@@ -150,7 +150,7 @@
           <template v-if="row.traffic">
             <span class="agent-table__traffic-head">
               <span class="agent-table__traffic-used">{{ row.traffic.usedLabel }}</span>
-              <span v-if="row.traffic.blocked" class="agent-table__traffic-blocked">{{ t('agents.table.quotaBlocked') }}</span>
+              <span v-if="row.traffic.blocked" class="agent-table__traffic-blocked"><StatusMark tone="danger" />{{ t('agents.table.quotaBlocked') }}</span>
               <span v-else-if="row.traffic.quotaLabel" class="agent-table__traffic-quota">/ {{ row.traffic.quotaLabel }}</span>
               <span v-else class="agent-table__traffic-quota">{{ t('agents.table.unlimitedShort') }}</span>
             </span>
@@ -192,6 +192,7 @@ import AgentPlatformMark from './agent/AgentPlatformMark.vue'
 import ListSortButton from './common/ListSortButton.vue'
 import AgentRowActions from './agent/AgentRowActions.vue'
 import ResourceList from './base/ResourceList.vue'
+import StatusMark from './base/StatusMark.vue'
 import StatusPill from './base/StatusPill.vue'
 import { canDeleteAgent as canDelete, getAgentEndpointDisplay, getAgentStatus, syncFailureReason, timeAgoLong } from '../utils/agentHelpers.js'
 import { barTone, bytesPair, clamp, cpuUsage } from '../utils/agentMetrics.js'
@@ -555,6 +556,11 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   white-space: nowrap;
 }
 .agent-table__traffic-blocked {
+  --status-mark-size: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1875rem;
+  white-space: nowrap;
   padding: 0 0.4375rem;
   border-radius: var(--radius-full);
   border: 1px solid var(--color-danger-border);

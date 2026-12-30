@@ -82,7 +82,9 @@ describe('dev mock areas', () => {
     expect(listeners.items.some((listener) => listener.agent_name === local.name)).toBe(true)
     const attention = await mocks.fetchDashboardAttention()
     expect(attention.ok).toBe(true)
+    // The overview and the certificate page count the same certificates.
     expect(attention.certs_total).toBeGreaterThan(0)
+    expect(attention.certs_total).toBe((await mocks.fetchCertificatesPage({ page: 1, pageSize: 1 })).total)
 
     const aggregate = await mocks.fetchTrafficAggregate('local', 'day')
     expect(aggregate.top_rules.length).toBeGreaterThan(0)
