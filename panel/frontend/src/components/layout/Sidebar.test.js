@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, reactive, ref } from 'vue'
 import { QueryClient } from '@tanstack/vue-query'
 import Sidebar from './Sidebar.vue'
+import { accents } from '../../context/ThemeContext'
+import { AA, contrast, parseThemeTokens } from '../../styles/themeTokens.mjs'
 
 const pluginRoutes = ref([])
 const route = reactive({ name: 'dashboard', path: '/' })
@@ -129,16 +132,20 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     expect(sidebar.get('[data-testid="nav-item-badge-services"]').classes()).not.toContain('sidebar__nav-badge--danger')
     expect(sidebar.get('[data-testid="nav-item-badge-nodes"]').text()).toBe('8/10')
     expect(sidebar.get('[data-testid="nav-item-badge-certificates"]').text()).toBe('3')
-    expect(sidebar.get('[data-testid="nav-item-badge-certificates"]').classes()).toContain('sidebar__nav-badge--danger')
+    // Certificates close to expiry still work (warning, triangle); firing alerts are errors (square).
+    expect(sidebar.get('[data-testid="nav-item-badge-certificates"]').classes()).toContain('sidebar__nav-badge--warning')
+    expect(sidebar.get('[data-testid="nav-item-badge-certificates"] .status-mark').attributes('data-shape')).toBe('triangle')
+    expect(sidebar.find('[data-testid="nav-item-badge-services"] .status-mark').exists()).toBe(false)
     expect(sidebar.get('[data-testid="nav-item-badge-notifications"]').text()).toBe('3')
     expect(sidebar.get('[data-testid="nav-item-badge-notifications"]').classes()).toContain('sidebar__nav-badge--danger')
+    expect(sidebar.get('[data-testid="nav-item-badge-notifications"] .status-mark').attributes('data-shape')).toBe('square')
 
     // Collapsing switches to icon rail with compact alert dots on anomaly entries.
     await sidebar.get('.sidebar__collapse-btn').trigger('click')
     await nextTick()
     expect(sidebar.find('[data-testid="sidebar-version"]').exists()).toBe(false)
-    expect(sidebar.find('[data-testid="nav-icon-alert-certificates"]').exists()).toBe(true)
-    expect(sidebar.find('[data-testid="nav-icon-alert-notifications"]').exists()).toBe(true)
+    expect(sidebar.get('[data-testid="nav-icon-alert-certificates"] .status-mark').attributes('data-shape')).toBe('triangle')
+    expect(sidebar.get('[data-testid="nav-icon-alert-notifications"] .status-mark').attributes('data-shape')).toBe('square')
     expect(sidebar.find('[data-testid="nav-icon-alert-services"]').exists()).toBe(false)
 
     // Clearing anomalies removes danger badges reactively.
@@ -433,5 +440,53 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
     await nextTick()
     expect(document.body.querySelector('#sidebar-popup-pluginApps')).toBeNull()
+  })
+})
+
+describe('Shell colours follow the theme', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n?/g, '\n')
+  const styles = (path) => read(path).split(/<style[^>]*>/).slice(1).join('\n')
+  const rule = (css, selector) => {
+    const start = css.indexOf(`${selector} {`)
+    expect(start, selector).toBeGreaterThanOrEqual(0)
+    return css.slice(start, css.indexOf('}', start))
+  }
+
+  it.each([
+    './Sidebar.vue', './SidebarFlyout.vue', './BottomNav.vue', './TopBar.vue', './AppShell.vue',
+    './AuthShell.vue', './AuthRouteMap.vue', './AuthField.vue', '../../pages/LoginPage.vue', '../../pages/SetupWizardPage.vue'
+  ])('%s has no fixed colours', (path) => {
+    expect(styles(path).match(/#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\(\s*\d[^)]*\)|:\s*(?:white|black)\b/gi) || []).toEqual([])
+  })
+
+  it('marks the current item with a light fill and strong text in every navigation surface', () => {
+    const items = [
+      [styles('./Sidebar.vue'), '.sidebar__nav-icon--active:hover', 'sidebar-active-bg', 'sidebar-active-text'],
+      [styles('./SidebarFlyout.vue'), '.sidebar-flyout__item--active:hover', 'nav-selected', 'nav-selected-text'],
+      [styles('./BottomNav.vue'), '.nav-item.active .nav-item__icon', 'nav-selected', 'nav-selected-text'],
+      [styles('./BottomNav.vue'), '.more-sheet__item--active:hover', 'nav-selected', 'nav-selected-text']
+    ]
+    for (const [css, selector, bg, text] of items) {
+      const body = rule(css, selector)
+      expect(body).toContain(`background: var(--color-${bg});`)
+      expect(body).toContain(`color: var(--color-${text});`)
+      expect(body).not.toMatch(/button-bg|shadow-btn/)
+    }
+  })
+
+  it('keeps rail alert marks and the sign-in panel legible in all themes', () => {
+    const themes = parseThemeTokens(read('../../styles/themes.css'))
+    for (const scheme of ['light', 'dark']) {
+      for (const { id } of accents) {
+        const map = themes.tokens(scheme, id)
+        for (const bg of ['--color-bg-sidebar', '--color-sidebar-hover', '--color-sidebar-active-bg']) {
+          for (const mark of ['--color-warning-text', '--color-danger-text']) {
+            expect(contrast(map, mark, bg), `${scheme}/${id} ${mark} on ${bg}`).toBeGreaterThanOrEqual(3)
+          }
+          expect(contrast(map, '--color-sidebar-muted', bg), `${scheme}/${id} muted on ${bg}`).toBeGreaterThanOrEqual(AA)
+        }
+        expect(contrast(map, '--color-primary', '--color-bg-sidebar'), `${scheme}/${id} route lines`).toBeGreaterThanOrEqual(3)
+      }
+    }
   })
 })

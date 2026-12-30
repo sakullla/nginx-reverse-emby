@@ -79,6 +79,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 <style scoped>
 .auth-shell {
   --auth-radius: var(--radius-3xl);
+  --auth-grid: color-mix(in srgb, var(--color-sidebar-strong) 6%, transparent);
   --auth-pad: clamp(2rem, 3.25vw, 3.5rem);
   display: grid;
   place-items: center;
@@ -122,11 +123,10 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   min-width: 0;
   padding: var(--auth-pad);
   border-radius: var(--auth-radius) 0 0 var(--auth-radius);
-  background:
-    radial-gradient(ellipse at 40% 100%, color-mix(in srgb, var(--color-button-bg) 36%, transparent), transparent 68%),
-    linear-gradient(145deg, #182745, #10192b 85%);
-  box-shadow: inset 0 0 0 1px rgb(219 229 255 / 0.08);
-  color: #ffffff;
+  /* Same surface as the sidebar, so it follows the theme and the mode. */
+  background: var(--color-bg-sidebar);
+  box-shadow: inset -1px 0 0 var(--color-sidebar-border);
+  color: var(--color-sidebar-strong);
   box-sizing: border-box;
   container-type: inline-size;
 }
@@ -138,8 +138,8 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   inset: 0;
   border-radius: inherit;
   background-image:
-    linear-gradient(rgb(215 228 255 / 0.06) 1px, transparent 1px),
-    linear-gradient(to right, rgb(215 228 255 / 0.06) 1px, transparent 1px);
+    linear-gradient(var(--auth-grid) 1px, transparent 1px),
+    linear-gradient(to right, var(--auth-grid) 1px, transparent 1px);
   background-size: 2rem 2rem;
   mask-image: linear-gradient(145deg, transparent 16%, black 92%);
   pointer-events: none;
@@ -167,15 +167,14 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   height: 2.5rem;
   flex-shrink: 0;
   border-radius: var(--radius-lg);
-  background: var(--color-button-bg);
-  color: var(--color-button-ink);
-  box-shadow: var(--shadow-btn-primary);
+  background: var(--color-brand-bg);
+  color: var(--color-brand-ink);
 }
 
 .auth-intro__role {
   padding-left: var(--space-3);
-  border-left: 1px solid rgb(220 231 255 / 0.24);
-  color: #c4d1eb;
+  border-left: 1px solid var(--color-sidebar-border);
+  color: var(--color-sidebar-text);
   font-size: var(--text-sm);
 }
 
@@ -202,12 +201,10 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  color: #b8c8e7;
+  color: var(--color-sidebar-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
-
-.auth-intro__sep { color: #8296bf; }
 
 .auth-sheet {
   display: flex;

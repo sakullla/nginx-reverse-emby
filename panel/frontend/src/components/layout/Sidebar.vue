@@ -50,10 +50,10 @@
             <span
               v-if="navBadge(item.key)"
               class="sidebar__nav-badge"
-              :class="{ 'sidebar__nav-badge--danger': navBadge(item.key).tone === 'danger' }"
+              :class="`sidebar__nav-badge--${navBadge(item.key).tone}`"
               :data-testid="`nav-item-badge-${item.key}`"
               aria-hidden="true"
-            >{{ navBadge(item.key).text }}</span>
+            ><StatusMark v-if="navBadge(item.key).tone !== 'neutral'" :tone="navBadge(item.key).tone" />{{ navBadge(item.key).text }}</span>
           </RouterLink>
         </div>
 
@@ -143,10 +143,10 @@
                     <span
                       v-if="navBadge(item.key)"
                       class="sidebar__nav-badge"
-                      :class="{ 'sidebar__nav-badge--danger': navBadge(item.key).tone === 'danger' }"
+                      :class="`sidebar__nav-badge--${navBadge(item.key).tone}`"
                       :data-testid="`nav-item-badge-${item.key}`"
                       aria-hidden="true"
-                    >{{ navBadge(item.key).text }}</span>
+                    ><StatusMark v-if="navBadge(item.key).tone !== 'neutral'" :tone="navBadge(item.key).tone" />{{ navBadge(item.key).text }}</span>
                   </RouterLink>
                 </template>
               </div>
@@ -190,11 +190,12 @@
           >
             <NavIcon :name="item.icon" :filled="isActive(item)" />
             <span
-              v-if="navBadge(item.key)?.tone === 'danger'"
+              v-if="navBadge(item.key) && navBadge(item.key).tone !== 'neutral'"
               class="sidebar__nav-icon-alert"
+              :class="`sidebar__nav-icon-alert--${navBadge(item.key).tone}`"
               :data-testid="`nav-icon-alert-${item.key}`"
               aria-hidden="true"
-            ></span>
+            ><StatusMark :tone="navBadge(item.key).tone" /></span>
           </RouterLink>
         </div>
 
@@ -289,10 +290,12 @@ import { useMediaQuery } from '@vueuse/core'
 import { RouterLink, useRoute } from 'vue-router'
 import { useAccessControl } from '../../context/useAccessControl'
 import BrandMark from '../base/BrandMark.vue'
+import StatusMark from '../base/StatusMark.vue'
 import NavIcon from './NavIcon.vue'
 import SidebarFlyout from './SidebarFlyout.vue'
 import { usePluginUIRoutes } from '../../hooks/usePluginUIRoutes'
 import { connectedAgentCount } from '../../utils/agentHelpers'
+import { statusTone } from '../../utils/statusSemantics'
 import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 import {
@@ -410,7 +413,8 @@ const navBadges = computed(() => {
 
   const expiringCerts = Number(attention?.expiring_certs?.count) || 0
   if (expiringCerts > 0) {
-    badges.certificates = { text: String(expiringCerts), tone: 'danger' }
+    // Still valid, so this needs planning rather than fixing.
+    badges.certificates = { text: String(expiringCerts), tone: statusTone('expiring') }
   }
 
   const alertRules = queryClient.getQueryData(['alert-rules'])
@@ -707,7 +711,7 @@ watch([() => route.path, collapsed], async () => {
   width: 100%;
   margin: 0;
   border-color: var(--color-sidebar-border);
-  background: var(--color-sidebar-hover);
+  background: transparent;
   box-shadow: none;
   color: var(--color-sidebar-text);
 }
@@ -758,14 +762,16 @@ watch([() => route.path, collapsed], async () => {
 
 .sidebar__account :deep(.topbar__avatar) { color: var(--color-sidebar-text); }
 .sidebar__account :deep(.topbar__initial) {
-  background: color-mix(in srgb, var(--color-button-bg) 30%, var(--color-sidebar-hover));
-  color: var(--color-sidebar-strong);
+  background: var(--color-sidebar-active-bg);
+  box-shadow: inset 0 0 0 1px var(--color-sidebar-border);
+  color: var(--color-sidebar-active-text);
 }
 
 .sidebar__account :deep(.topbar__avatar:hover),
 .sidebar__account :deep(.topbar__avatar--open),
 .sidebar__account :deep(.topbar__icon-btn:hover) { background: var(--color-sidebar-hover); }
 .sidebar__account :deep(.topbar__icon-btn) { color: var(--color-sidebar-muted); }
+.sidebar__account :deep(.topbar__icon-btn:hover) { color: var(--color-sidebar-strong); }
 
 .sidebar__brand-link {
   display: flex;
@@ -783,10 +789,9 @@ watch([() => route.path, collapsed], async () => {
   justify-content: center;
   width: 2.125rem;
   height: 2.125rem;
-  border-radius: 0.65rem;
-  background: var(--color-button-bg);
+  border-radius: var(--radius-lg);
+  background: var(--color-brand-bg);
   color: var(--color-brand-ink);
-  box-shadow: var(--shadow-btn-primary);
   flex-shrink: 0;
   transition: transform var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
 }
@@ -945,7 +950,7 @@ watch([() => route.path, collapsed], async () => {
   min-height: var(--nav-item-height);
   padding: 0 var(--nav-offset);
   border: 0;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-sidebar-text);
   font: inherit;
@@ -978,8 +983,8 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-item--active:hover,
 .sidebar__nav-icon--active:hover {
   background: var(--color-sidebar-active-bg);
-  box-shadow: var(--shadow-btn-primary);
-  color: var(--color-sidebar-active-text, var(--color-sidebar-strong));
+  box-shadow: var(--shadow-sidebar-active);
+  color: var(--color-sidebar-active-text);
   font-weight: var(--font-semibold);
 }
 
@@ -993,22 +998,38 @@ watch([() => route.path, collapsed], async () => {
   line-height: 1.4;
 }
 
-.sidebar__nav-item--active .sidebar__nav-badge:not(.sidebar__nav-badge--danger) {
+.sidebar__nav-item--active .sidebar__nav-badge--neutral {
   color: var(--color-sidebar-active-text);
 }
 
-.sidebar__nav-badge--danger {
+.sidebar__nav-badge--danger,
+.sidebar__nav-badge--warning {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.25rem;
-  padding: 0.0625rem 0.375rem;
+  gap: 0.25rem;
+  padding: 0.0625rem 0.4375rem;
+  /* Keeps the edge visible in forced-colors mode. */
   border: 1px solid transparent;
   border-radius: var(--radius-full);
-  background: var(--color-sidebar-alert-bg);
-  color: var(--color-sidebar-alert-text);
   font-weight: var(--font-semibold);
   box-sizing: border-box;
+}
+
+.sidebar__nav-badge--danger {
+  background: var(--color-sidebar-alert-bg);
+  color: var(--color-sidebar-alert-text);
+}
+
+.sidebar__nav-badge--warning {
+  background: var(--color-warning-solid);
+  color: var(--color-warning-on-solid);
+}
+
+/* The mark takes the text colour: the status fill is already behind it. */
+.sidebar__nav-badge .status-mark {
+  --status-mark-size: 0.5rem;
+  color: inherit;
 }
 
 .sidebar__nav-item:hover :deep(.nav-icon-glyph),
@@ -1072,15 +1093,21 @@ watch([() => route.path, collapsed], async () => {
   background: var(--color-sidebar-muted);
 }
 
+/* Text-strength status colours: the lighter mark colours drop below 3:1 on a
+   hovered rail item. */
 .sidebar__nav-icon-alert {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: var(--color-danger-solid);
-  box-shadow: 0 0 0 1.5px var(--color-bg-sidebar);
+  top: 5px;
+  right: 5px;
+  display: flex;
+}
+
+.sidebar__nav-icon-alert--danger { color: var(--color-danger-text); }
+.sidebar__nav-icon-alert--warning { color: var(--color-warning-text); }
+
+.sidebar__nav-icon-alert .status-mark {
+  --status-mark-size: 0.5625rem;
+  color: inherit;
 }
 
 .sidebar__footer {
@@ -1147,12 +1174,12 @@ watch([() => route.path, collapsed], async () => {
   transform: translateY(-50%);
   padding: var(--space-1) var(--space-2-5);
   border-radius: var(--radius-control);
-  background: var(--color-text-primary);
-  color: var(--color-bg-surface);
+  background: var(--color-bg-surface-raised);
+  color: var(--color-text-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   white-space: nowrap;
   pointer-events: none;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-popover);
 }
 </style>

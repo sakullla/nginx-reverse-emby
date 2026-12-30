@@ -166,7 +166,7 @@
                   :data-testid="`gs-quick-action-${action.id}`"
                   @click="runQuickAction(action)"
                 >
-                  <span class="gs-quick-action__icon" :class="`gs-quick-action__icon--${action.tone || 'primary'}`" aria-hidden="true">
+                  <span class="gs-quick-action__icon" aria-hidden="true">
                     <span :class="action.icon"></span>
                   </span>
                   <span class="gs-quick-action__text">
@@ -196,7 +196,7 @@
                   @click="navigateToQuickNav(nav)"
                   @mousemove="activeIndex = idx"
                 >
-                  <span class="gs-item-tray" :class="`gs-item-tray--${navTone(nav.id)}`" aria-hidden="true">
+                  <span class="gs-item-tray" aria-hidden="true">
                     <NavIcon :name="navIcons[nav.id] || nav.id" />
                   </span>
                   <div class="result-item__info">
@@ -219,7 +219,7 @@
                   @click="navigateToPluginApp(app)"
                   @mousemove="activeIndex = quickNavItems.length + appIdx"
                 >
-                  <span class="gs-item-tray gs-item-tray--purple" aria-hidden="true">
+                  <span class="gs-item-tray" aria-hidden="true">
                     <NavIcon name="plugins" />
                   </span>
                   <div class="result-item__info">
@@ -303,13 +303,12 @@
                 <span
                   v-else-if="group.type === 'quick-nav'"
                   class="gs-item-tray"
-                  :class="`gs-item-tray--${navTone(entry.item.id)}`"
                   aria-hidden="true"
                 >
                   <NavIcon :name="navIcons[entry.item.id] || entry.item.id" />
                 </span>
                 <template v-else>
-                  <span class="gs-item-tray" :class="`gs-item-tray--${resourceTone(entry.item)}`" aria-hidden="true">
+                  <span class="gs-item-tray" aria-hidden="true">
                     <NavIcon :name="resourceIcon(entry.item)" />
                   </span>
                 </template>
@@ -324,10 +323,10 @@
                     </div>
                     <span
                       v-if="entry.status"
-                      class="result-item__status-dot"
-                      :class="'result-item__status-dot--' + entry.status.tone"
-                      data-testid="gs-status-dot"
-                    >{{ entry.status.label }}</span>
+                      class="result-item__status"
+                      :class="`result-item__status--${entry.status.tone}`"
+                      data-testid="gs-status"
+                    ><StatusMark :tone="entry.status.tone" />{{ entry.status.label }}</span>
                     <span
                       v-if="entry.node"
                       class="result-item__node"
@@ -423,6 +422,7 @@ import { restoreDialogOpener, trapTab } from '../composables/useDialogFocus'
 import { useOverlayViewport } from '../composables/useOverlayViewport'
 import { getAgentEndpointLabel, splitDdnsDomains } from '../utils/agentHelpers.js'
 import { copyText } from '../utils/clipboard.js'
+import { isKnownStatus, nodeStatusId, statusTone } from '../utils/statusSemantics'
 import { formatServiceProtocol } from '../api/serviceModel'
 import { serviceBackendLabels, serviceListAccess } from './service/list/servicePresenter'
 import { safeChangeText } from './service/editor/serviceDiff'
@@ -433,11 +433,15 @@ import { formatRuleConditionSummary } from './alerts/alertModel'
 import { useI18n } from '../i18n'
 import { DEFAULT_ACCENT, accents, useOptionalTheme } from '../context/ThemeContext'
 import { normalizePluginAppItems } from './layout/navigation'
+import { presentCertificate } from './certs/certificatePresentation'
 import NavIcon from './layout/NavIcon.vue'
+import StatusMark from './base/StatusMark.vue'
 
 const CACHE_TTL_MS = 30_000
 // Each resource type asks its own global endpoint with q for this many rows.
 const SEARCH_LIMIT = 5
+// "Theme" matches the light/dark toggle and every palette; show them all.
+const COMMAND_LIMIT = accents.length + 1
 const RECENT_STORAGE_KEY = 'nre_global_search_recent'
 const RECENT_MAX_ITEMS = 4
 const RAW_UUID_RE = /^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -557,7 +561,6 @@ const quickActions = computed(() => [
   {
     id: 'publish',
     icon: 'i-ph-plus-circle',
-    tone: 'primary',
     accent: true,
     label: t('globalSearch.quickActions.publish'),
     desc: t('globalSearch.quickActions.publishDesc'),
@@ -566,7 +569,6 @@ const quickActions = computed(() => [
   {
     id: 'alertRule',
     icon: 'i-ph-bell-ringing',
-    tone: 'warning',
     accent: false,
     label: t('globalSearch.quickActions.alertRule'),
     desc: t('globalSearch.quickActions.alertRuleDesc'),
@@ -575,7 +577,6 @@ const quickActions = computed(() => [
   {
     id: 'node',
     icon: 'i-ph-hard-drives',
-    tone: 'info',
     accent: false,
     label: t('globalSearch.quickActions.enrollNode'),
     desc: t('globalSearch.quickActions.enrollNodeDesc'),
@@ -584,7 +585,6 @@ const quickActions = computed(() => [
   {
     id: 'toggleTheme',
     icon: isDarkTheme.value ? 'i-ph-sun' : 'i-ph-moon',
-    tone: 'purple',
     accent: false,
     label: t('globalSearch.quickActions.toggleTheme'),
     desc: t(isDarkTheme.value ? 'globalSearch.quickActions.toggleThemeToLight' : 'globalSearch.quickActions.toggleThemeToDark'),
@@ -593,7 +593,6 @@ const quickActions = computed(() => [
   {
     id: 'toggleLocale',
     icon: 'i-ph-translate',
-    tone: 'teal',
     accent: false,
     label: t('globalSearch.quickActions.toggleLocale'),
     desc: t(locale.value === 'en-US' ? 'globalSearch.quickActions.toggleLocaleToZh' : 'globalSearch.quickActions.toggleLocaleToEn'),
@@ -602,57 +601,12 @@ const quickActions = computed(() => [
   {
     id: 'guide',
     icon: 'i-ph-book-bookmark',
-    tone: 'success',
     accent: false,
     label: t('globalSearch.quickActions.guide'),
     desc: t('globalSearch.quickActions.guideDesc'),
     action: 'help'
   }
 ])
-
-const NAV_TONES = {
-  overview: 'primary',
-  services: 'primary',
-  publish: 'primary',
-  'service-create': 'primary',
-  web: 'success',
-  media: 'purple',
-  port: 'indigo',
-  game: 'indigo',
-  proxy: 'purple',
-  agents: 'info',
-  node: 'info',
-  certs: 'success',
-  cert: 'success',
-  pki: 'teal',
-  'relay-listeners': 'indigo',
-  'egress-profiles': 'teal',
-  notifications: 'warning',
-  alertRule: 'warning',
-  attention: 'danger',
-  logs: 'info',
-  plugins: 'purple',
-  marketplace: 'purple',
-  'plugin-repositories': 'purple',
-  settings: 'neutral',
-  toggleTheme: 'purple',
-  toggleLocale: 'teal',
-  guide: 'success'
-}
-
-function navTone(id) {
-  return NAV_TONES[id] || 'primary'
-}
-
-function resourceTone(item) {
-  if (item._type === 'service') return item.kind === 'port' ? 'indigo' : 'success'
-  if (item._type === 'agent') return 'info'
-  if (item._type === 'cert') return 'success'
-  if (item._type === 'relay') return 'indigo'
-  if (item._type === 'alert-rule') return 'warning'
-  if (item._type === 'plugin' || item._type === 'plugin-app') return 'purple'
-  return 'primary'
-}
 
 function resourceIcon(item) {
   if (item._type === 'service') return item.kind === 'port' ? 'relay' : 'egress'
@@ -664,11 +618,14 @@ function resourceIcon(item) {
   return 'services'
 }
 
+// Both languages of the current name, then the names used before the palettes
+// were redrawn, so either finds the theme in either interface language.
 const THEME_PRESET_KEYWORDS = {
-  blue: 'theme preset accent blue cobalt 现代蔚蓝 蔚蓝 蓝色 视觉主题 主题预设',
-  violet: 'theme preset accent violet aurora purple 极光紫靛 极光 紫色 视觉主题 主题预设',
-  green: 'theme preset accent green emerald 翡翠森系 翡翠 绿色 森系 视觉主题 主题预设',
-  orange: 'theme preset accent orange amber warm 琥珀暖光 琥珀 橙色 暖光 视觉主题 主题预设'
+  blue: 'theme preset accent 靛蓝 indigo blue cobalt pulse 现代蔚蓝 蔚蓝 蓝色 视觉主题 主题预设',
+  green: 'theme preset accent 青瓷 celadon teal green emerald studio 翡翠森系 翡翠 绿色 森系 视觉主题 主题预设',
+  violet: 'theme preset accent 梅子 plum violet aurora purple 极光紫靛 极光 紫色 视觉主题 主题预设',
+  orange: 'theme preset accent 陶土 clay terracotta orange amber flame warm 琥珀暖光 琥珀 橙色 暖光 视觉主题 主题预设',
+  graphite: 'theme preset accent 石墨 graphite grey gray black white mono 黑白 灰色 视觉主题 主题预设'
 }
 
 const navIcons = {
@@ -772,7 +729,7 @@ function navigationMatches(q, commandsOnly = false) {
       }
       return false
     })
-    .slice(0, commandsOnly ? commands.length : SEARCH_LIMIT)
+    .slice(0, commandsOnly ? commands.length : COMMAND_LIMIT)
     .map((nav) => ({ ...nav, _type: 'quick-nav' }))
 }
 
@@ -885,7 +842,7 @@ const indexedResults = computed(() => {
     items: group.items.map(item => ({
       item,
       flatIndex: cursor++,
-      status: itemStatusDot(item),
+      status: itemStatus(item),
       node: serviceNodeLabel(item),
       primary: itemPrimaryText(item),
       secondary: itemSecondaryText(item),
@@ -1098,32 +1055,25 @@ function formatAgentSecondary(item) {
   return { display: `${primary} +${domains.length - 1}`, full }
 }
 
-function itemStatusDot(item) {
-  if (item._type === 'service') {
-    const status = String(item.status || '').trim().toLowerCase()
+// Tones and labels follow the lists: a node that failed to sync is a warning,
+// an offline one an error, an undelivered change needs planning.
+function namedStatus(id) {
+  return { tone: statusTone(id), label: isKnownStatus(id) ? t(`ui.status.${id}`) : id }
+}
+
+function itemStatus(item) {
+  const status = String(item.status || '').trim().toLowerCase()
+  if (item._type === 'service') return status ? namedStatus(status) : null
+  if (item._type === 'agent') return status ? namedStatus(nodeStatusId(status)) : null
+  if (item._type === 'cert') {
     if (!status) return null
-    if (status === 'active') return { tone: 'ok', label: t('globalSearch.serviceStatus.active') }
-    if (status === 'degraded' || status === 'pending' || status === 'deleting') {
-      return { tone: 'warn', label: t(`globalSearch.serviceStatus.${status}`) }
-    }
-    if (status === 'failed' || status === 'blocked') {
-      return { tone: 'danger', label: t(`globalSearch.serviceStatus.${status}`) }
-    }
-    if (status === 'disabled') {
-      return { tone: 'muted', label: t('globalSearch.serviceStatus.disabled') }
-    }
-    return null
-  }
-  if (item._type === 'agent') {
-    const status = String(item.status || '').trim().toLowerCase()
-    if (!status) return null
-    if (status === 'online') return { tone: 'ok', label: t('globalSearch.agentStatus.online') }
-    return { tone: 'muted', label: t('globalSearch.agentStatus.offline') }
+    const presented = presentCertificate({ enabled: true, ...item }, t)
+    return { tone: statusTone(presented.status), label: presented.label }
   }
   if (item._type === 'alert-rule') {
-    if (item.enabled === false) return { tone: 'muted', label: t('globalSearch.alertRuleStatus.disabled') }
-    if (Number(item.firing_count) > 0) return { tone: 'danger', label: t('globalSearch.alertRuleStatus.firing') }
-    return { tone: 'ok', label: t('globalSearch.alertRuleStatus.active') }
+    if (item.enabled === false) return { tone: statusTone('disabled'), label: t('globalSearch.alertRuleStatus.disabled') }
+    if (Number(item.firing_count) > 0) return { tone: statusTone('danger'), label: t('globalSearch.alertRuleStatus.firing') }
+    return { tone: statusTone('active'), label: t('globalSearch.alertRuleStatus.active') }
   }
   return null
 }
@@ -1176,7 +1126,7 @@ function itemSecondaryText(item) {
     return parts.join(' · ') || item.description || ''
   }
   if (item._type === 'cert') {
-    return [getCertStatus(item), resolveAgentLabel(item.agent_name, item.agent_id)].filter(Boolean).join(' · ')
+    return resolveAgentLabel(item.agent_name, item.agent_id)
   }
   if (item._type === 'relay') {
     const endpoint = `${item.host || item.public_host || item.bind_hosts?.[0] || ''}:${item.port || item.public_port || item.listen_port || ''}`
@@ -1545,12 +1495,6 @@ function typeLabel(item) {
   if (item._type === 'relay') return t('globalSearch.types.relay')
   if (item._type === 'plugin' || item._type === 'plugin-app') return t('globalSearch.types.plugin')
   return t('globalSearch.types.agent')
-}
-
-function getCertStatus(cert) {
-  if (cert.status === 'active') return t('globalSearch.certStatus.active')
-  if (cert.status === 'pending') return t('globalSearch.certStatus.pending')
-  return t('globalSearch.certStatus.inactive')
 }
 
 function isEditableTarget(el) {
@@ -1926,17 +1870,10 @@ onUnmounted(() => {
   font-size: 1.0625rem;
 }
 
-.gs-quick-action__icon--primary {
+.gs-quick-action--accent .gs-quick-action__icon {
   border-color: transparent;
   background: var(--color-button-bg);
   color: var(--color-button-ink);
-  box-shadow: var(--shadow-xs);
-}
-
-.gs-quick-action__icon--warning {
-  border-color: var(--color-warning-border);
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
 }
 
 .gs-item-tray {
@@ -1959,43 +1896,6 @@ onUnmounted(() => {
 .gs-item-tray :deep(.nav-icon-glyph) {
   width: 1rem;
   height: 1rem;
-}
-
-.gs-quick-action__icon--info,
-.gs-item-tray--info {
-  background: var(--color-info-subtle);
-  border-color: transparent;
-  color: var(--color-info-text);
-}
-
-.gs-quick-action__icon--success,
-.gs-quick-action__icon--teal,
-.gs-item-tray--success,
-.gs-item-tray--teal {
-  background: var(--color-success-soft);
-  border-color: transparent;
-  color: var(--color-success-text);
-}
-
-.gs-quick-action__icon--purple,
-.gs-item-tray--purple,
-.gs-item-tray--indigo,
-.gs-item-tray--primary {
-  background: var(--color-primary-subtle);
-  border-color: transparent;
-  color: var(--color-primary);
-}
-
-.gs-item-tray--warning {
-  border-color: var(--color-warning-border);
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
-}
-
-.gs-item-tray--danger {
-  border-color: var(--color-danger-border);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-text);
 }
 
 .gs-item-tray--theme {
@@ -2040,27 +1940,20 @@ onUnmounted(() => {
   font-weight: var(--font-semibold);
 }
 
-.result-item__status-dot {
+.result-item__status {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  gap: var(--space-1);
+  gap: 0.3125rem;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
 }
 
-.result-item__status-dot::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.result-item__status-dot--muted { color: var(--color-text-tertiary); }
-.result-item__status-dot--ok { color: var(--color-success-text); }
-.result-item__status-dot--warn { color: var(--color-warning-text); }
-.result-item__status-dot--danger { color: var(--color-danger-text); }
+.result-item__status .status-mark { --status-mark-size: 0.5625rem; }
+.result-item__status--info { color: var(--color-info-text); }
+.result-item__status--warning { color: var(--color-warning-text); }
+.result-item__status--danger { color: var(--color-danger-text); }
 
 .result-item {
   display: flex;
@@ -2161,7 +2054,8 @@ onUnmounted(() => {
 
 .result-item__action svg { width: 1rem; height: 1rem; }
 .result-item__actions .result-item__action--copied { color: var(--color-success); }
-.gs-mark { color: var(--color-primary); background: transparent; font-weight: var(--font-semibold); }
+/* The tint keeps matches visible in Graphite, where primary is close to the text colour. */
+.gs-mark { border-radius: 2px; color: var(--color-primary); background: var(--color-primary-100); font-weight: var(--font-semibold); }
 .result-item__ext { flex-shrink: 0; color: var(--color-text-tertiary); }
 
 .global-search-footer {

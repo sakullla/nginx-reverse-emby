@@ -65,7 +65,10 @@
             </div>
           </div>
           <div class="topbar__menu-group" role="group" :aria-label="t('themes.accentGroup')">
-            <div class="topbar__menu-heading" aria-hidden="true">{{ t('themes.accentGroup') }}</div>
+            <div class="topbar__menu-heading" aria-hidden="true">
+              {{ t('themes.accentGroup') }}
+              <span class="topbar__menu-current" data-testid="account-menu-accent-name">{{ t(`themes.accents.${currentAccent}`) }}</span>
+            </div>
             <div class="topbar__swatches">
               <button
                 v-for="accent in accents"
@@ -387,6 +390,11 @@ async function handleLogout() {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
+}
+
+.topbar__menu-current {
+  float: right;
+  color: var(--color-text-primary);
 }
 
 .topbar__segment {

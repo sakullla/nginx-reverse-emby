@@ -183,8 +183,8 @@ onUnmounted(() => {
 }
 
 .sidebar-theme-toggle:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: 2px solid var(--color-sidebar-focus);
+  outline-offset: -2px;
 }
 
 .content {

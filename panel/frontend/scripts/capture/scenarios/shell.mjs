@@ -1,12 +1,24 @@
 // Capture scenario: application shell (avatar menu with appearance and
 // language, global help drawer, expanded secondary menus with plugin apps,
-// collapsed icon rail flyout, mobile "More" drawer) and the design system
-// preview page.
+// collapsed icon rail flyout, mobile "More" drawer), the theme commands of the
+// search palette and the design system preview page.
+const THEME_IDS = ['blue', 'green', 'violet', 'orange', 'graphite']
+
+// The navigation follows the chosen mode, not the system: light surfaces in
+// light mode, dark ones in dark mode.
+async function assertNavigationScheme(page, selector, mode) {
+  const channels = await page.locator(selector).first().evaluate((el) => (
+    getComputedStyle(el).backgroundColor.match(/[\d.]+/g).slice(0, 3).map(Number)
+  ))
+  const matches = mode === 'light' ? Math.min(...channels) > 200 : Math.max(...channels) < 80
+  if (!matches) throw new Error(`${selector} is rgb(${channels.join(', ')}) in ${mode} mode`)
+}
+
 export const steps = [
   {
     name: 'shell',
     order: 110,
-    async run({ page, desktop, L, capture, open, closeDialog }) {
+    async run({ page, theme, desktop, L, capture, open, closeDialog }) {
       const samplePluginRoutes = [
         { id: 'cloudflare-dns', label: L('多 DNS 凭证', 'Multi-DNS Credentials'), href: '/panel-api/plugins/cloudflare-dns/' },
         { id: 'docker-apps', label: L('Docker 应用', 'Docker Apps'), href: '/panel-api/plugins/docker-apps/' },
@@ -31,11 +43,20 @@ export const steps = [
         const menu = page.locator('[data-testid="topbar-account-menu"]')
         await menu.waitFor({ timeout: 5000 })
         await menu.locator('[data-theme-option="light"]').waitFor()
-        await menu.locator('[data-accent-option="blue"]').waitFor()
+        for (const id of THEME_IDS) await menu.locator(`[data-accent-option="${id}"]`).waitFor()
         await menu.locator('[data-testid="lang-option-en-US"]').waitFor()
         await capture('account-menu')
         await page.keyboard.press('Escape')
         await menu.waitFor({ state: 'hidden', timeout: 3000 })
+
+        // The search palette lists every theme.
+        await page.locator('[data-testid="topbar-search"]').click()
+        const palette = page.locator('.global-search-panel')
+        await palette.locator('input[name="global-search"]').fill('> theme')
+        for (const id of THEME_IDS) await palette.locator(`[data-theme-preset="${id}"]`).waitFor({ timeout: 3000 })
+        await capture('search-themes')
+        await page.keyboard.press('Escape')
+        await palette.waitFor({ state: 'hidden', timeout: 3000 })
 
         // Global help is available from the top bar on every page.
         await page.locator('[data-testid="help-entry-btn"]').click()
@@ -61,6 +82,8 @@ export const steps = [
           // Expanded domain-grouped sidebar with 5 plugin apps in their own section.
           await page.locator('#sidebar-group-infrastructure.nav-section__collapse--open').waitFor()
           await page.locator('#sidebar-group-pluginApps.nav-section__collapse--open').waitFor()
+          await assertNavigationScheme(page, '.sidebar', theme.mode)
+          await assertNavigationScheme(page, '.sidebar__nav-item--active', theme.mode)
           await capture('sidebar-advanced')
 
           // Keep a visible expand/collapse cue at rest, with extra emphasis on
@@ -95,6 +118,8 @@ export const steps = [
           await page.locator('.sidebar--collapsed').waitFor()
           await page.locator('button[data-nav-group="pluginApps"]').click()
           await page.locator('#sidebar-popup-pluginApps').waitFor()
+          await assertNavigationScheme(page, '.sidebar__nav-icon--active', theme.mode)
+          await assertNavigationScheme(page, '#sidebar-popup-pluginApps', theme.mode)
           await capture('sidebar-collapsed')
           await page.keyboard.press('Escape')
           await page.locator('#sidebar-popup-pluginApps').waitFor({ state: 'hidden', timeout: 3000 })
@@ -105,6 +130,9 @@ export const steps = [
           await page.locator('[data-testid="bottom-nav-more"]').click()
           const drawer = page.locator('[data-testid="more-drawer"]')
           await drawer.waitFor({ timeout: 5000 })
+          await assertNavigationScheme(page, '[data-testid="bottom-nav"]', theme.mode)
+          await assertNavigationScheme(page, '[data-testid="more-drawer"]', theme.mode)
+          await assertNavigationScheme(page, '.more-sheet__item--active', theme.mode)
           await capture('mobile-more')
           await page.keyboard.press('Escape')
           await drawer.waitFor({ state: 'hidden', timeout: 3000 })

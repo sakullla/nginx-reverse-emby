@@ -345,8 +345,7 @@ onUnmounted(() => {
 .sidebar-flyout__item--active,
 .sidebar-flyout__item--active:hover {
   background: var(--color-nav-selected);
-  box-shadow: var(--shadow-sidebar-active);
-  color: var(--color-primary);
+  color: var(--color-nav-selected-text);
   font-weight: var(--font-semibold);
 }
 
@@ -358,12 +357,12 @@ onUnmounted(() => {
   bottom: 0.375rem;
   width: 2.5px;
   border-radius: 0 var(--radius-full) var(--radius-full) 0;
-  background: var(--color-primary);
+  background: var(--color-nav-indicator);
 }
 
 .sidebar-flyout__item--active .sidebar-flyout__item-icon,
 .sidebar-flyout__item--active:hover .sidebar-flyout__item-icon {
-  color: var(--color-primary);
+  color: var(--color-nav-selected-text);
 }
 
 .flyout-enter-active,

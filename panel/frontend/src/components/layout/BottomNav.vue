@@ -317,13 +317,13 @@ onMounted(() => {
 }
 
 .nav-item.active {
-  color: var(--color-primary);
+  color: var(--color-nav-selected-text);
   font-weight: var(--font-semibold);
 }
 
 .nav-item.active .nav-item__icon {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--color-nav-selected);
+  color: var(--color-nav-selected-text);
 }
 
 @media (min-width: 641px) {
@@ -539,14 +539,14 @@ onMounted(() => {
 
 .more-sheet__item--active,
 .more-sheet__item--active:hover {
-  border-color: var(--color-primary-200);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  border-color: var(--color-border-strong);
+  background: var(--color-nav-selected);
+  color: var(--color-nav-selected-text);
   font-weight: var(--font-semibold);
 }
 
 .more-sheet__item--active :deep(.nav-icon-glyph) {
-  color: var(--color-primary);
+  color: var(--color-nav-selected-text);
 }
 
 .more-sheet__item--active::after {

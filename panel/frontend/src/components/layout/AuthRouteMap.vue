@@ -42,7 +42,7 @@ const routes = [
 
 <style scoped>
 .route-board {
-  --path-ink: color-mix(in srgb, var(--color-button-bg) 35%, white);
+  --path-ink: var(--color-primary);
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   align-items: center;
@@ -62,7 +62,7 @@ const routes = [
   gap: 0.375rem;
 }
 
-.route-board__hosts { color: #dde6ff; }
+.route-board__hosts { color: var(--color-sidebar-text); }
 
 .route-board__routes {
   position: relative;
@@ -112,9 +112,9 @@ const routes = [
   aspect-ratio: 1;
   padding: 0.125rem;
   border-radius: 32%;
-  background: white;
-  box-shadow: 0 0 0 6px rgb(255 255 255 / 0.10), 0 0 40px 4px var(--color-button-bg);
-  color: var(--color-button-bg);
+  background: var(--color-brand-bg);
+  box-shadow: 0 0 0 6px var(--color-bg-sidebar);
+  color: var(--color-brand-ink);
 }
 
 .route-board__hub .brand-mark { height: 84%; }
@@ -125,17 +125,17 @@ const routes = [
   gap: var(--space-1);
   height: 2.375rem;
   padding: 0 var(--space-2-5);
-  border: 1px solid rgb(210 226 255 / 0.2);
+  border: 1px solid var(--color-sidebar-border);
   border-radius: var(--radius-control);
-  background: rgb(197 211 252 / 0.085);
-  box-shadow: 0 2px 6px rgb(0 0 0 / 0.08);
+  background: var(--color-sidebar-active-bg);
+  color: var(--color-sidebar-active-text);
   font-family: var(--font-sans);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
 }
 
 .route-board__port {
-  color: #b7c6e4;
+  color: var(--color-sidebar-muted);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
 }
@@ -144,11 +144,8 @@ const routes = [
   width: 1.125rem;
   height: 1.125rem;
   margin-inline-end: var(--space-0-5);
-  color: #a8c7ff;
+  color: var(--color-sidebar-muted);
 }
-
-.route-board__target:nth-child(2) .route-board__icon { color: #72e3cb; }
-.route-board__target:nth-child(3) .route-board__icon { color: #d3b4ff; }
 
 @container (max-width: 375px) {
   .route-board__target { padding-inline: var(--space-2); }

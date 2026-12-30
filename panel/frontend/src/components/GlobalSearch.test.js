@@ -68,6 +68,12 @@ function serverSearch(rows, fields) {
   }
 }
 
+// Shape and text of the status shown in a result.
+function statusOf(item) {
+  const status = item.get('[data-testid="gs-status"]')
+  return [status.get('.status-mark').attributes('data-shape'), status.text()]
+}
+
 function mountSearch(props = { open: true }, { teleport = false } = {}) {
   activeWrapper = mount(GlobalSearch, {
     props,
@@ -663,27 +669,56 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     const items = wrapper.findAll('.result-item')
     expect(items).toHaveLength(5)
 
-    // Service 1: human node pill "dmit-us", no duplicated domain in subtitle, green status dot
+    // Service 1: human node pill "dmit-us", no duplicated domain in subtitle, normal status
     expect(items[0].get('[data-testid="gs-node-pill"]').text()).toBe('dmit-us')
     expect(items[0].get('.result-item__backend').text()).toBe('HTTPS → http://127.0.0.1:8317')
-    expect(items[0].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--ok')
+    expect(statusOf(items[0])).toEqual(['dot', '运行中'])
 
     // Service 2: entry -> service node pill "dmit-us → local", warn status dot
     expect(items[1].get('[data-testid="gs-node-pill"]').text()).toBe('dmit-us → local')
-    expect(items[1].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--warn')
+    expect(statusOf(items[1])).toEqual(['triangle', '部分生效'])
 
     // Service 3: unknown UUID suppressed cleanly, danger status dot
     expect(items[2].find('[data-testid="gs-node-pill"]').exists()).toBe(false)
-    expect(items[2].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--danger')
+    expect(statusOf(items[2])).toEqual(['square', '失败'])
 
     // Agent 1: 2 ddns domains formatted with comma-space + online dot
     expect(items[3].get('.result-item__backend').text()).toBe('*.dmit.953699.xyz, cpa.953699.xyz')
-    expect(items[3].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--ok')
+    expect(statusOf(items[3])).toEqual(['dot', '在线'])
 
     // Agent 2: 3+ ddns domains formatted as matched primary +N with full comma-space tooltip + offline dot
     expect(items[4].get('.result-item__backend').text()).toBe('cpa.multi.example.com +2')
     expect(items[4].get('.result-item__backend').attributes('title')).toBe('a.example.com, b.example.com, cpa.multi.example.com')
-    expect(items[4].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--muted')
+    expect(statusOf(items[4])).toEqual(['square', '离线'])
+  })
+
+  it('uses the shared status meaning and neutral type icons for every resource', async () => {
+    const day = 86400000
+    mocks.services = ['pending', 'blocked', 'deleting', 'disabled'].map((status, index) => ({
+      id: 500 + index, kind: 'web', name: `edge-${status}`, status, entry: { frontend_url: `https://${status}.example.com` }
+    }))
+    mocks.agents = [
+      { id: 'n1', name: 'edge-failed', status: 'failed' },
+      { id: 'n2', name: 'edge-syncing', status: 'pending' }
+    ]
+    mocks.certs = [
+      { id: 1, domain: 'edge-ok.example.com', status: 'active', not_after: new Date(Date.now() + 80 * day).toISOString() },
+      { id: 2, domain: 'edge-error.example.com', status: 'error' },
+      { id: 3, domain: 'edge-off.example.com', status: 'active', enabled: false }
+    ]
+    const wrapper = mountSearch()
+    await wrapper.get('input[name="global-search"]').setValue('edge')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    const items = wrapper.findAll('.result-item')
+    expect(items.slice(0, 6).map(statusOf)).toEqual([
+      ['ring', '待生效'], ['triangle', '需升级'], ['ring', '删除中'], ['dash', '已停用'],
+      // The node keeps serving its previous configuration, so this is not an outage.
+      ['triangle', '同步失败'], ['ring', '同步中']
+    ])
+    expect(items.slice(6, 9).map((item) => statusOf(item)[0])).toEqual(['dot', 'square', 'dash'])
+    for (const tray of wrapper.findAll('.gs-item-tray')) expect(tray.classes()).toEqual(['gs-item-tray'])
   })
 
   it('highlights matched tokens safely using <mark> without v-html injection', async () => {
@@ -979,7 +1014,7 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     expect(ruleItems).toHaveLength(1)
     expect(ruleItems[0].text()).toContain('Emby 节点 CPU 告警')
     expect(ruleItems[0].text()).toContain('85%')
-    expect(ruleItems[0].get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--danger')
+    expect(statusOf(ruleItems[0])).toEqual(['square', '告警中'])
 
     // Clicking group header goes to /notifications?view=rules
     await wrapper.get('button.result-group__header').trigger('click')
@@ -1007,13 +1042,13 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     await flushPromises()
     expect(wrapper.text()).toContain('Alert Rules')
     expect(wrapper.text()).toContain('Cert Expiry Warning')
-    expect(wrapper.get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--ok')
+    expect(statusOf(wrapper)).toEqual(['dot', 'Enabled'])
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
     await wrapper.get('input[name="global-search"]').setValue('paused')
     await vi.advanceTimersByTimeAsync(250)
     await flushPromises()
-    expect(wrapper.get('[data-testid="gs-status-dot"]').classes()).toContain('result-item__status-dot--muted')
+    expect(statusOf(wrapper)).toEqual(['dash', 'Disabled'])
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 
@@ -1066,7 +1101,7 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     localStorage.removeItem('theme')
   })
 
-  it('switches among all 4 visual theme presets from > command mode and renders colorful category icon trays without Chinese leaks in en-US', async () => {
+  it('finds all five themes by their current and former names from > command mode without Chinese leaks in en-US', async () => {
     const openState = ref(true)
     activeWrapper = mount(defineComponent({
       setup: () => () => h(ThemeProvider, null, {
@@ -1081,16 +1116,30 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     })
     await flushPromises()
 
-    // Quick actions & quick nav carry colorful icon trays
+    // Quick actions & quick nav carry icon trays
     expect(activeWrapper.findAll('.gs-quick-action__icon')).toHaveLength(6)
     expect(activeWrapper.findAll('.result-item--quick-nav .gs-item-tray')).toHaveLength(14)
 
     const input = () => activeWrapper.get('input[name="global-search"]')
     for (const [query, accentId] of [
+      ['> 青瓷', 'green'],
+      ['> 梅子', 'violet'],
+      ['> 陶土', 'orange'],
+      ['> 石墨', 'graphite'],
+      ['> 靛蓝', 'blue'],
+      ['> Celadon', 'green'],
+      ['> Plum', 'violet'],
+      ['> Clay', 'orange'],
+      ['> Graphite', 'graphite'],
+      ['> Indigo', 'blue'],
       ['> 极光紫靛', 'violet'],
       ['> 翡翠森系', 'green'],
       ['> 琥珀暖光', 'orange'],
-      ['> 现代蔚蓝', 'blue']
+      ['> 现代蔚蓝', 'blue'],
+      ['> Aurora Violet', 'violet'],
+      ['> Emerald Studio', 'green'],
+      ['> Amber Flame', 'orange'],
+      ['> Cobalt Pulse', 'blue']
     ]) {
       openState.value = true
       await flushPromises()
@@ -1104,13 +1153,20 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
       expect(localStorage.getItem('theme_accent')).toBe(accentId)
     }
 
-    // Verify English command mode renders all 4 presets cleanly with zero Chinese leaks
+    // A plain search for "主题" also reaches every theme, next to the light/dark toggle.
+    openState.value = true
+    await flushPromises()
+    await input().setValue('主题')
+    await flushPromises()
+    expect(activeWrapper.findAll('[data-theme-preset]')).toHaveLength(5)
+
+    // Verify English command mode renders all presets cleanly with zero Chinese leaks
     setLocale('en-US', { persist: false })
     openState.value = true
     await flushPromises()
     await input().setValue('> theme')
     await flushPromises()
-    for (const accentId of ['blue', 'violet', 'green', 'orange']) {
+    for (const accentId of ['blue', 'green', 'violet', 'orange', 'graphite']) {
       expect(activeWrapper.find(`[data-theme-preset="${accentId}"]`).exists()).toBe(true)
     }
     expect(collectLeakedChinese(activeWrapper.element)).toEqual([])
