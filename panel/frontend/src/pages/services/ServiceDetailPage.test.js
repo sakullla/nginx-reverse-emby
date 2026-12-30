@@ -933,6 +933,27 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.text()).toContain('waf:default')
   })
 
+  it('retains known relay data and retries only the failed part of the resources lookup', async () => {
+    route.query = { tab: 'diagnostics' }
+    mocks.fetchServicesPage.mockRejectedValueOnce(new Error('timeout'))
+    mocks.fetchRelayListenerOptions.mockResolvedValueOnce({
+      items: [{ id: 1, name: 'Relay IPv6', host: '2001:db8::123', port: 8443 }], total: 1
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(mocks.fetchRelayListenerOptions).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('[2001:db8::123]:8443')
+    expect(wrapper.get('[data-testid="resources-relay-notice"]').text()).toContain('未能加载')
+    await wrapper.get('[data-testid="resources-relay-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="resources-relay-notice"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="resources-relay-refs-2"]').text()).toContain('Peer SSH Relay')
+    expect(mocks.fetchRelayListenerOptions).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchServicesPage).toHaveBeenCalledTimes(2)
+  })
+
   it('omits certificate section for plain HTTP services and lists shared retained resources in delete modal', async () => {
     mocks.fetchService.mockResolvedValueOnce({
       ...baseWebService,
@@ -1067,6 +1088,43 @@ describe('ServiceDetailPage', () => {
     await openTab(wrapper, 3)
     expect(route.query.run).toBeUndefined()
     expect(mocks.diagnoseService).toHaveBeenCalledTimes(1)
+  })
+
+  it('filters failed samples locally without leaking URL details and resets the filter for the next probe', async () => {
+    const bad = 'https://example:sample@backend.test/ping?secret=hidden'
+    const result = {
+      summary: { sent: 2, succeeded: 1, failed: 1 },
+      backends: [{ backend: bad, summary: { sent: 2, succeeded: 1, failed: 1 } }],
+      samples: [
+        { attempt: 1, backend: 'http://ok.test', success: true, status_code: 200, latency_ms: 12 },
+        { attempt: 2, backend: bad, success: false, status_code: 503, error: 'Unavailable ' + bad }
+      ]
+    }
+    const response = { task: { state: 'completed', result } }
+    route.query = { tab: 'diagnostics', run: '1' }
+    mocks.diagnoseService.mockResolvedValueOnce(response).mockResolvedValueOnce(response)
+    const wrapper = mountPage()
+    await flushPromises()
+    const expand = () => wrapper.get('[data-testid="diagnostic-toggle-samples"]').trigger('click')
+    const list = () => wrapper.get('[data-testid="diagnostic-sample-list"]')
+    await expand()
+    expect(list().findAll('li')).toHaveLength(2)
+    expect(wrapper.get('[data-testid="diagnostic-conclusion"]').text()).toContain('backend.test/ping')
+    expect(wrapper.text()).not.toContain('secret=hidden')
+    expect(wrapper.text()).not.toContain('example:sample')
+    await wrapper.get('[data-testid="diagnostic-sample-filter"] [data-value="failed"]').trigger('click')
+    expect(list().findAll('li')).toHaveLength(1)
+    expect(list().text()).toContain('HTTP 503')
+    await openTab(wrapper, 0)
+    await openTab(wrapper, 3)
+    expect(list().findAll('li')).toHaveLength(1)
+    expect(mocks.diagnoseService).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAgentTask).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
+    await flushPromises()
+    await expand()
+    expect(list().findAll('li')).toHaveLength(2)
+    expect(mocks.diagnoseService).toHaveBeenCalledTimes(2)
   })
 
   it('keeps the last diagnostic through tab switches but clears it after a revision changes', async () => {
@@ -1245,7 +1303,8 @@ describe('ServiceDetailPage', () => {
     expect(mocks.fetchTrafficSummary).toHaveBeenCalledTimes(1)
     expect(mocks.fetchTrafficTrend).toHaveBeenCalledTimes(2)
     expect(traffic.find('[data-testid="service-traffic-error"]').exists()).toBe(false)
-    expect(traffic.get('[data-testid="service-traffic-directions"]').text()).toBe('接收 RX 4.00 KiB · 发送 TX 6.00 KiB')
+    expect(traffic.get('[data-testid="service-traffic-rx"]').text()).toBe('4.00 KiB')
+    expect(traffic.get('[data-testid="service-traffic-tx"]').text()).toBe('6.00 KiB')
     await traffic.get('[data-testid="service-traffic-table"]').trigger('click')
     expect(traffic.get('[data-testid="service-traffic-range-total"]').text()).toContain('4.00 KiB')
     expect(traffic.get('[data-testid="service-traffic-scope-note"]').text()).toContain('Edge HK')
@@ -1256,6 +1315,30 @@ describe('ServiceDetailPage', () => {
       granularity: 'hour', scope_type: 'service', scope_id: '1'
     }))
     expect(traffic.get('table').text()).toContain('2026-12-15 00:00')
+  })
+
+  it('keeps measured zeros distinct from missing counters in the service summary and trend table', async () => {
+    route.query = { tab: 'activity' }
+    mocks.fetchTrafficSummary.mockResolvedValueOnce({
+      used_bytes: 10000,
+      policy: { direction: 'rx' },
+      services: [{ scope_type: 'service', scope_id: '1', rx_bytes: 32 }]
+    })
+    mocks.fetchTrafficTrend.mockResolvedValueOnce([
+      { bucket_start: '2026-12-14T00:00:00Z', rx_bytes: 0 },
+      { bucket_start: '2026-12-15T00:00:00Z', tx_bytes: 8192 }
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    const traffic = wrapper.get('[data-testid="service-traffic-tab"]')
+    expect(traffic.get('[data-testid="service-traffic-accounted"]').text()).toBe('32 B')
+    expect(traffic.get('[data-testid="service-traffic-tx"]').text()).toBe('—')
+    expect(traffic.get('[data-testid="service-traffic-share"]').text()).toBe('<1%')
+    await traffic.get('[data-testid="service-traffic-table"]').trigger('click')
+    const rows = traffic.findAll('tbody tr')
+    expect(rows[0].findAll('td').map(cell => cell.text())).toEqual(['—', '—', '8.00 KiB'])
+    expect(rows[1].findAll('td').map(cell => cell.text())).toEqual(['0 B', '0 B', '—'])
+    expect(traffic.get('[data-testid="service-traffic-range-total"]').text()).toContain('合计 —')
   })
 
   it('reveals additional targets and opens the affected health report without losing another report', async () => {

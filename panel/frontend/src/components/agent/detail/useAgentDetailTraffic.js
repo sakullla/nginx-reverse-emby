@@ -13,7 +13,9 @@ import {
 import { useUpdateAgent } from '../../../hooks/useAgents'
 import { messageStore } from '../../../stores/messages'
 import {
+  agentTrafficBytes,
   formatQuota,
+  normalizeNullableBytes,
   normalizeTrafficPolicy,
   normalizeTrafficTrendPoints,
 } from '../../../utils/trafficStats.js'
@@ -52,13 +54,12 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
   const trendLoading = computed(() => trendQuery.isLoading.value)
   const policyLoading = computed(() => policyQuery.isLoading.value)
   const summary = computed(() => summaryQuery.data.value ?? {})
-  const summaryFailed = computed(() => summaryQuery.isError.value || (!summaryLoading.value
-    && !['used_bytes', 'accounted_bytes', 'host_total', 'rx_bytes', 'tx_bytes'].some(key => summary.value[key] != null)))
+  const summaryFailed = computed(() => summaryQuery.isError.value || (!summaryLoading.value && agentTrafficBytes(summary.value) == null))
   const trendFailed = computed(() => trendQuery.isError.value)
   const policyFailed = computed(() => policyQuery.isError.value || (!policyLoading.value && !policyQuery.data.value))
   const savedPolicy = ref(normalizeTrafficPolicyForm())
   const policyForm = ref({ ...savedPolicy.value })
-  const policyError = ref('')
+  const policyError = ref(null)
   const saving = ref(false)
   const dirty = computed(() => Object.keys(savedPolicy.value).some(key =>
     String(policyForm.value[key] ?? '') !== String(savedPolicy.value[key] ?? '')))
@@ -67,7 +68,7 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
 
   function resetPolicy() {
     policyForm.value = { ...savedPolicy.value }
-    policyError.value = ''
+    policyError.value = null
   }
 
   // Polls can refresh individual settings. Only update fields the user has
@@ -100,29 +101,27 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
     return { tone: 'success', label: t('agents.detail.traffic.healthNormal') }
   })
 
-  const hasQuota = computed(() => {
-    const quota = summary.value.monthly_quota_bytes
-    return !(quota == null || quota === '')
-  })
+  const quotaBytes = computed(() => normalizeNullableBytes(summary.value.monthly_quota_bytes ?? summary.value.quota_bytes))
+  const unlimited = computed(() => summary.value.monthly_quota_bytes === null || summary.value.quota_bytes === null)
 
   const quotaHint = computed(() => {
     if (summaryFailed.value) return '—'
     if (summaryLoading.value) return t('agents.detail.traffic.loadingEllipsis')
-    if (!hasQuota.value) return t('agents.detail.traffic.noQuota')
+    if (quotaBytes.value == null) return unlimited.value ? t('agents.detail.traffic.noQuota') : '—'
     return t('agents.detail.traffic.quotaDisplay', {
-      quota: formatQuota(summary.value.monthly_quota_bytes, t('agents.detail.traffic.unlimited')),
+      quota: formatQuota(quotaBytes.value, t('agents.detail.traffic.unlimited')),
     })
   })
 
   const managementHint = computed(() => {
-    if (!summaryLoading.value && summary.value.blocked) return t('agents.detail.traffic.quotaExceededBlocked')
+    if (!summaryLoading.value && !summaryFailed.value && summary.value.blocked) return t('agents.detail.traffic.quotaExceededBlocked')
     return quotaHint.value
   })
 
   const managementTone = computed(() => {
-    if (summaryLoading.value) return 'muted'
+    if (summaryLoading.value || summaryFailed.value) return 'muted'
     if (summary.value.blocked) return 'alert'
-    return hasQuota.value ? 'default' : 'muted'
+    return quotaBytes.value != null ? 'default' : 'muted'
   })
 
   function serviceRowLabel(id) {
@@ -132,7 +131,8 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
 
   const breakdownTabs = computed(() => {
     const tabs = []
-    const serviceRows = normalizeTrafficBreakdownRows(summary.value.services)
+    const direction = summary.value.policy?.direction || savedPolicy.value.direction
+    const serviceRows = normalizeTrafficBreakdownRows(summary.value.services, direction)
     if (serviceRows.length) {
       tabs.push({
         id: 'services',
@@ -146,11 +146,11 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
       ['relay', 'tabRelay', summary.value.relay_listeners],
       ['host', 'tabHost', [
         ...(summary.value.host_total ? [summary.value.host_total] : []),
-        ...(summary.value.host_interfaces || []),
+        ...(Array.isArray(summary.value.host_interfaces) ? summary.value.host_interfaces : []),
       ]],
     ]
     for (const [id, labelKey, rows] of groups) {
-      const normalized = normalizeTrafficBreakdownRows(rows)
+      const normalized = normalizeTrafficBreakdownRows(rows, direction)
       if (normalized.length) tabs.push({ id, label: t(`agents.detail.traffic.${labelKey}`), rows: normalized })
     }
     return tabs
@@ -182,19 +182,19 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
   const cleaning = computed(() => Boolean(cleanupMutation.isPending?.value))
 
   function validatePolicyForm(form) {
-    if (!isIntegerInRange(form.cycle_start_day, 1, 28)) return t('agents.detail.traffic.validationCycleDay')
+    if (!isIntegerInRange(form.cycle_start_day, 1, 28)) return { field: 'cycle_start_day', key: 'validationCycleDay' }
     if (quotaInputToBytes(form.monthly_quota_value, form.monthly_quota_unit) === undefined) {
-      return t('agents.detail.traffic.validationMonthlyQuota')
+      return { field: 'monthly_quota_value', key: 'validationMonthlyQuota' }
     }
-    if (!isPositiveInteger(form.hourly_retention_days)) return t('agents.detail.traffic.validationHourlyRetention')
-    if (!isPositiveInteger(form.daily_retention_months)) return t('agents.detail.traffic.validationDailyRetention')
-    if (!isBlankOrPositiveInteger(form.monthly_retention_months)) return t('agents.detail.traffic.validationMonthlyRetention')
+    if (!isPositiveInteger(form.hourly_retention_days)) return { field: 'hourly_retention_days', key: 'validationHourlyRetention' }
+    if (!isPositiveInteger(form.daily_retention_months)) return { field: 'daily_retention_months', key: 'validationDailyRetention' }
+    if (!isBlankOrPositiveInteger(form.monthly_retention_months)) return { field: 'monthly_retention_months', key: 'validationMonthlyRetention' }
     const interval = String(form.traffic_stats_interval || '').trim()
     if (interval && !agent.value?.is_local && interval !== savedPolicy.value.traffic_stats_interval &&
         (!/^\+?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+$/.test(interval) || !/[1-9]/.test(interval))) {
-      return t('agents.detail.traffic.invalidInterval')
+      return { field: 'traffic_stats_interval', key: 'invalidInterval' }
     }
-    return ''
+    return null
   }
 
   async function savePolicy() {
@@ -238,7 +238,7 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
     } catch {
       if (target.id !== agentId.value) return
       const key = settingsSaved ? 'intervalPartialError' : saveSettings ? 'policySaveError' : 'intervalSaveError'
-      policyError.value = t(`agents.detail.traffic.${key}`)
+      policyError.value = { field: settingsSaved || !saveSettings ? 'traffic_stats_interval' : '', key }
     } finally {
       saving.value = false
     }

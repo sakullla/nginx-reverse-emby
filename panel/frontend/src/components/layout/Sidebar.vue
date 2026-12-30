@@ -7,9 +7,24 @@
       </RouterLink>
       <span
         v-if="!collapsed && panelVersion"
+        :title="panelVersion"
         class="sidebar__version"
         data-testid="sidebar-version"
       >{{ panelVersion }}</span>
+      <button
+        class="sidebar__collapse-btn"
+        type="button"
+        :aria-label="collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')"
+        :aria-pressed="collapsed ? 'true' : 'false'"
+        :title="collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')"
+        @click="toggleCollapse"
+        @mouseenter="collapsed && showTooltip($event, t('nav.expandSidebar'))"
+        @mouseleave="hideTooltip"
+        @focus="collapsed && showTooltip($event, t('nav.expandSidebar'))"
+        @blur="hideTooltip"
+      >
+        <span class="i-ph-sidebar-simple sidebar__collapse-icon" aria-hidden="true"></span>
+      </button>
     </div>
 
     <div v-if="$slots.search" class="sidebar__search">
@@ -30,7 +45,7 @@
             :aria-label="ariaLabel(item)"
             :aria-current="isActive(item) ? 'page' : undefined"
           >
-            <NavIcon :name="item.icon" />
+            <NavIcon :name="item.icon" :filled="isActive(item)" />
             <span class="sidebar__nav-label">{{ item.label }}</span>
             <span
               v-if="navBadge(item.key)"
@@ -123,7 +138,7 @@
                     :aria-current="isActive(item) ? 'page' : undefined"
                     :tabindex="isGroupOpen(section.key) ? undefined : -1"
                   >
-                    <NavIcon :name="item.icon" />
+                    <NavIcon :name="item.icon" :filled="isActive(item)" />
                     <span class="sidebar__nav-label">{{ item.label }}</span>
                     <span
                       v-if="navBadge(item.key)"
@@ -166,14 +181,14 @@
             :to="item.to"
             class="sidebar__nav-icon"
             :class="{ 'sidebar__nav-icon--active': isActive(item) }"
-            :aria-label="item.label"
+            :aria-label="ariaLabel(item) || item.label"
             :aria-current="isActive(item) ? 'page' : undefined"
             @mouseenter="showTooltip($event, item.label)"
             @mouseleave="hideTooltip"
             @focus="showTooltip($event, item.label)"
             @blur="hideTooltip"
           >
-            <NavIcon :name="item.icon" />
+            <NavIcon :name="item.icon" :filled="isActive(item)" />
             <span
               v-if="navBadge(item.key)?.tone === 'danger'"
               class="sidebar__nav-icon-alert"
@@ -243,7 +258,7 @@
           :class="{ 'sidebar__nav-item--active': isActive(item) }"
           :aria-current="isActive(item) ? 'page' : undefined"
         >
-          <NavIcon :name="item.icon" />
+          <NavIcon :name="item.icon" :filled="isActive(item)" />
           <span class="sidebar__nav-label">{{ item.label }}</span>
         </RouterLink>
         <RouterLink
@@ -258,23 +273,9 @@
           @focus="showTooltip($event, item.label)"
           @blur="hideTooltip"
         >
-          <NavIcon :name="item.icon" />
+          <NavIcon :name="item.icon" :filled="isActive(item)" />
         </RouterLink>
       </template>
-      <button
-        class="sidebar__collapse-btn"
-        type="button"
-        :aria-label="collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')"
-        :aria-pressed="collapsed ? 'true' : 'false'"
-        :title="collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')"
-        @click="toggleCollapse"
-        @mouseenter="collapsed && showTooltip($event, t('nav.expandSidebar'))"
-        @mouseleave="hideTooltip"
-        @focus="collapsed && showTooltip($event, t('nav.expandSidebar'))"
-        @blur="hideTooltip"
-      >
-        <span class="i-ph-sidebar-simple sidebar__collapse-icon" aria-hidden="true"></span>
-      </button>
     </div>
     <div v-if="$slots.account" class="sidebar__account">
       <slot name="account" :collapsed="collapsed" />
@@ -291,6 +292,7 @@ import BrandMark from '../base/BrandMark.vue'
 import NavIcon from './NavIcon.vue'
 import SidebarFlyout from './SidebarFlyout.vue'
 import { usePluginUIRoutes } from '../../hooks/usePluginUIRoutes'
+import { connectedAgentCount } from '../../utils/agentHelpers'
 import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 import {
@@ -389,7 +391,7 @@ const navBadges = computed(() => {
 
   const nodeCounts = readUnfilteredAgentCounts(queryClient)
   if (nodeCounts) {
-    const online = Math.max(0, Number(nodeCounts.online) || 0)
+    const online = Math.max(0, connectedAgentCount(nodeCounts) ?? 0)
     const all = Math.max(0, Number(nodeCounts.all) || 0)
     if (all > 0) badges.nodes = { text: `${online}/${all}`, tone: 'neutral' }
   } else {
@@ -655,8 +657,8 @@ watch([() => route.path, collapsed], async () => {
 
 <style scoped>
 .sidebar {
-  --nav-item-height: 2.25rem;
-  --nav-offset: 0.625rem;
+  --nav-item-height: 2.625rem;
+  --nav-offset: 0.75rem;
   position: relative;
   z-index: var(--z-sticky);
   display: flex;
@@ -677,19 +679,17 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
   flex-shrink: 0;
-  height: var(--header-height);
-  padding-inline: calc(var(--space-3) + var(--space-1-5));
+  min-height: 4.5rem;
+  padding-inline: var(--space-5) var(--space-3);
 }
 
 .sidebar__version {
-  flex-shrink: 0;
-  padding: 0.0625rem 0.375rem;
-  border: 1px solid var(--color-sidebar-border);
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-surface);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--color-sidebar-muted);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
@@ -700,23 +700,42 @@ watch([() => route.path, collapsed], async () => {
 
 .sidebar__search {
   flex-shrink: 0;
-  padding: 0 var(--space-3) var(--space-2-5);
+  padding: 0 var(--space-3-5) var(--space-3);
 }
 
 .sidebar__search :deep(.topbar__search) {
   width: 100%;
   margin: 0;
-  border-color: var(--color-border-default);
-  background: var(--color-bg-surface);
+  border-color: var(--color-sidebar-border);
+  background: var(--color-sidebar-hover);
   box-shadow: none;
+  color: var(--color-sidebar-text);
+}
+
+.sidebar__search :deep(.topbar__search-kbd) {
+  border-color: var(--color-sidebar-border);
+  background: var(--color-bg-sidebar);
+  color: var(--color-sidebar-text);
 }
 
 .sidebar__search :deep(.topbar__search:hover) {
-  border-color: var(--color-border-strong);
-  background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-xs);
+  border-color: var(--color-sidebar-muted);
+  background: var(--color-sidebar-hover);
+  color: var(--color-sidebar-strong);
 }
-.sidebar__search :deep(.topbar__search:focus-visible) { box-shadow: var(--shadow-focus); }
+
+.sidebar__search :deep(.topbar__search:hover .topbar__search-icon) {
+  color: var(--color-sidebar-strong);
+}
+
+.sidebar__search :deep(.topbar__search:focus-visible),
+.sidebar__account :deep(.topbar__avatar:focus-visible),
+.sidebar__account :deep(.topbar__icon-btn:focus-visible) {
+  outline: 2px solid var(--color-sidebar-focus);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
 .sidebar--collapsed .sidebar__search {
   display: flex;
   justify-content: center;
@@ -737,6 +756,12 @@ watch([() => route.path, collapsed], async () => {
   padding-inline: 0;
 }
 
+.sidebar__account :deep(.topbar__avatar) { color: var(--color-sidebar-text); }
+.sidebar__account :deep(.topbar__initial) {
+  background: color-mix(in srgb, var(--color-button-bg) 30%, var(--color-sidebar-hover));
+  color: var(--color-sidebar-strong);
+}
+
 .sidebar__account :deep(.topbar__avatar:hover),
 .sidebar__account :deep(.topbar__avatar--open),
 .sidebar__account :deep(.topbar__icon-btn:hover) { background: var(--color-sidebar-hover); }
@@ -746,7 +771,7 @@ watch([() => route.path, collapsed], async () => {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  min-width: 0;
+  flex-shrink: 0;
   border-radius: var(--radius-control);
   color: var(--color-sidebar-strong);
   text-decoration: none;
@@ -756,12 +781,12 @@ watch([() => route.path, collapsed], async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 1.875rem;
-  height: 1.875rem;
-  border-radius: var(--radius-md);
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: 0.65rem;
   background: var(--color-button-bg);
   color: var(--color-brand-ink);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-btn-primary);
   flex-shrink: 0;
   transition: transform var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
 }
@@ -775,9 +800,9 @@ watch([() => route.path, collapsed], async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 1.0625rem;
-  font-weight: 680;
-  letter-spacing: -0.025em;
+  font-size: 1.3125rem;
+  font-weight: 750;
+  letter-spacing: -0.045em;
   line-height: 1.2;
 }
 
@@ -796,7 +821,7 @@ watch([() => route.path, collapsed], async () => {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--color-sidebar-border) transparent;
-  padding: var(--space-2) var(--space-3) var(--space-4);
+  padding: var(--space-1) var(--space-3-5) var(--space-4);
   scroll-padding-block: var(--space-3);
 }
 
@@ -806,7 +831,7 @@ watch([() => route.path, collapsed], async () => {
 }
 
 .nav-section {
-  margin-top: var(--space-3-5);
+  margin-top: var(--space-4);
 }
 
 .nav-section__header,
@@ -825,7 +850,7 @@ watch([() => route.path, collapsed], async () => {
   font: inherit;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  letter-spacing: 0.015em;
+  letter-spacing: 0.025em;
   text-align: left;
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-default);
@@ -866,7 +891,7 @@ watch([() => route.path, collapsed], async () => {
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--color-primary);
+  background: var(--color-sidebar-focus);
 }
 
 .nav-section__chevron {
@@ -877,11 +902,9 @@ watch([() => route.path, collapsed], async () => {
   transition: transform var(--duration-normal) var(--ease-default), opacity var(--duration-fast) var(--ease-default);
 }
 
-/* An open group shows its caret only while the heading is hovered or
-   focused. A folded group keeps it, so hidden entries stay discoverable. */
 .nav-section__chevron--open {
   transform: none;
-  opacity: 0;
+  opacity: 0.7;
 }
 
 .nav-section__header:hover .nav-section__chevron--open,
@@ -922,7 +945,7 @@ watch([() => route.path, collapsed], async () => {
   min-height: var(--nav-item-height);
   padding: 0 var(--nav-offset);
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: 0.625rem;
   background: transparent;
   color: var(--color-sidebar-text);
   font: inherit;
@@ -938,8 +961,8 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-item :deep(.nav-icon-glyph),
 .sidebar__nav-icon :deep(.nav-icon-glyph),
 .sidebar__collapse-icon {
-  width: 1.125rem;
-  height: 1.125rem;
+  width: 1.25rem;
+  height: 1.25rem;
   color: var(--color-sidebar-muted);
 }
 
@@ -955,35 +978,23 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-item--active:hover,
 .sidebar__nav-icon--active:hover {
   background: var(--color-sidebar-active-bg);
-  box-shadow: var(--shadow-sidebar-active);
+  box-shadow: var(--shadow-btn-primary);
   color: var(--color-sidebar-active-text, var(--color-sidebar-strong));
   font-weight: var(--font-semibold);
-}
-
-.sidebar__nav-item--active::before,
-.sidebar__nav-icon--active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0.375rem;
-  bottom: 0.375rem;
-  width: 2.5px;
-  border-radius: 0 var(--radius-full) var(--radius-full) 0;
-  background: var(--color-primary);
 }
 
 .sidebar__nav-badge {
   flex-shrink: 0;
   color: var(--color-sidebar-muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
-  line-height: 1.3;
+  line-height: 1.4;
 }
 
 .sidebar__nav-item--active .sidebar__nav-badge:not(.sidebar__nav-badge--danger) {
-  color: var(--color-sidebar-text);
+  color: var(--color-sidebar-active-text);
 }
 
 .sidebar__nav-badge--danger {
@@ -992,10 +1003,10 @@ watch([() => route.path, collapsed], async () => {
   justify-content: center;
   min-width: 1.25rem;
   padding: 0.0625rem 0.375rem;
-  border: 1px solid var(--color-danger-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-text);
+  background: var(--color-sidebar-alert-bg);
+  color: var(--color-sidebar-alert-text);
   font-weight: var(--font-semibold);
   box-sizing: border-box;
 }
@@ -1010,7 +1021,7 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-icon--active :deep(.nav-icon-glyph),
 .sidebar__nav-item--active:hover :deep(.nav-icon-glyph),
 .sidebar__nav-icon--active:hover :deep(.nav-icon-glyph) {
-  color: var(--color-primary);
+  color: var(--color-sidebar-active-text);
 }
 
 .sidebar :is(a, button):focus-visible {
@@ -1077,8 +1088,7 @@ watch([() => route.path, collapsed], async () => {
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--color-sidebar-border);
+  padding: var(--space-2) var(--space-3-5);
   border-bottom: 1px solid var(--color-sidebar-border);
 }
 
@@ -1092,6 +1102,21 @@ watch([() => route.path, collapsed], async () => {
   padding-inline: 0;
 }
 
+.sidebar__collapse-btn {
+  margin-left: auto;
+  min-height: 2rem;
+  width: 2rem;
+}
+
+.sidebar--collapsed .sidebar__header {
+  flex-direction: column;
+  padding-block: var(--space-4) var(--space-2);
+}
+
+.sidebar--collapsed .sidebar__collapse-btn {
+  margin-left: 0;
+}
+
 .sidebar--collapsed .sidebar__collapse-icon {
   transform: scaleX(-1);
 }
@@ -1102,7 +1127,7 @@ watch([() => route.path, collapsed], async () => {
   }
 
   .sidebar__header {
-    height: var(--header-height);
+    min-height: 3.875rem;
   }
 
   .nav-section {

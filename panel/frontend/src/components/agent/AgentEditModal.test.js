@@ -146,12 +146,12 @@ describe('AgentEditModal', () => {
     const wrapper = mountModal(remote())
     const tagInput = wrapper.get('[data-testid="agents-edit-tag-input"]')
     await tagInput.setValue('hk')
-    await tagInput.trigger('keydown.enter')
+    await tagInput.trigger('keydown', { key: 'Enter' })
     await tagInput.setValue('hk')
-    await tagInput.trigger('keydown.enter')
-    expect(wrapper.findAll('.agent-edit__tag')).toHaveLength(2)
+    await tagInput.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.findAll('[data-testid="tag-chip"]')).toHaveLength(2)
 
-    await wrapper.get('.agent-edit__tag-remove').trigger('click')
+    await wrapper.get('[data-testid="tag-remove"]').trigger('click')
     await wrapper.get('[data-testid="agents-edit-name"]').setValue('Edge One')
     await wrapper.get('[data-testid="agents-edit-outbound"]').setValue('http://proxy.example:8080')
     await tagInput.setValue('sg')
@@ -225,6 +225,31 @@ describe('AgentEditModal', () => {
     await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
     await flushPromises()
     expect(mutateAsync).toHaveBeenCalledWith({ agentId: 'edge-1', payload: { name: 'Renamed' } })
+  })
+
+  it('submits only user edits when a background refresh changes the saved proxy and tags', async () => {
+    const wrapper = mountModal(remote())
+    const input = wrapper.get('[data-testid="agents-edit-name"]')
+    await input.setValue('Office')
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(mutateAsync).not.toHaveBeenCalled()
+    await wrapper.setProps({ agent: { ...remote(), tags: ['added'], outbound_proxy_url: 'http://example.test:8080' } })
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    expect(mutateAsync).toHaveBeenCalledWith({ agentId: 'edge-1', payload: { name: 'Office' } })
+  })
+
+  it('conceals a proxy with credentials again when switching records', async () => {
+    const wrapper = mountModal(remote())
+    const input = () => wrapper.get('[data-testid="agents-edit-outbound"]')
+    expect(input().attributes('type')).toBe('password')
+    await wrapper.get('[data-testid="agents-edit-show-proxy"]').trigger('click')
+    expect(input().attributes('type')).toBe('text')
+    await wrapper.setProps({ agent: { ...remote(), id: 'edge-2' } })
+    expect(input().attributes('type')).toBe('password')
+    await input().setValue('socks://user:xxxxx@host.test:1080')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    expect(mutateAsync).not.toHaveBeenCalled()
+    expect(input().attributes('aria-invalid')).toBe('true')
   })
 
   it('validates inline and keeps the draft open when the update fails', async () => {

@@ -5,7 +5,7 @@
     :subtitle="drawerSubtitle"
     size="md"
     mobile-full
-    :close-on-click-modal="false"
+    :before-close="beforeClose"
     :prevent-close="saving"
     data-testid="telegram-bot-drawer"
     @update:model-value="handleOpenUpdate"
@@ -76,8 +76,8 @@
             }}
           </p>
           <template v-else>
-            <p>{{ verifyResult.error }}</p>
-            <p v-if="verifyResult.hint" class="tg-drawer-hint-line">{{ verifyResult.hint }}</p>
+            <p>{{ telegramDiagnostic(verifyResult.error) }}</p>
+            <p v-if="verifyResult.hint" class="tg-drawer-hint-line">{{ telegramDiagnostic(verifyResult.hint) }}</p>
           </template>
         </BaseCallout>
         <div :class="{ 'tg-drawer-grid': startedDisabled }">
@@ -250,7 +250,7 @@
 
     <template #footer>
       <div class="tg-drawer-footer">
-        <BaseButton variant="ghost" :disabled="saving" @click="handleOpenUpdate(false)">
+        <BaseButton variant="ghost" :disabled="saving" data-testid="telegram-bot-cancel" @click="cancelForm">
           {{ t('common.cancel') }}
         </BaseButton>
         <BaseButton
@@ -265,10 +265,21 @@
       </div>
     </template>
   </BaseDrawer>
+  <ConfirmDialog
+    v-model="guard.confirmOpen.value"
+    :title="t('infra.common.unsavedTitle')"
+    :message="t('infra.common.unsavedMessage')"
+    :confirm-text="t('infra.common.unsavedConfirm')"
+    :cancel-text="t('infra.common.unsavedCancel')"
+    data-test="telegram-unsaved-confirm"
+    @confirm="guard.confirmLeave"
+    @cancel="guard.cancelLeave"
+  />
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
 import { verifyTelegramBotDraft } from '../../api/telegram'
 import {
   BaseButton,
@@ -278,6 +289,7 @@ import {
   BaseInput,
   BaseSwitch,
   BaseSegmented,
+  ConfirmDialog,
   CopyField
 } from '../base'
 import { useI18n } from '../../i18n'
@@ -287,7 +299,8 @@ import {
   buildWebhookEndpointPreview,
   createBotFormState,
   isValidHttpsUrl,
-  isValidWebhookSecret
+  isValidWebhookSecret,
+  telegramDiagnostic
 } from './telegramModel'
 
 const props = defineProps({
@@ -318,6 +331,8 @@ const verifying = ref(false)
 const verifyResult = ref(null)
 
 const form = reactive(createBotFormState(null))
+const { isDirty, markClean } = useDirtySnapshot(form)
+const guard = useUnsavedGuard({ isDirty })
 const isProxyMarkedClear = computed(() => form.clear_secrets.includes('proxy_url'))
 
 watch(
@@ -339,7 +354,7 @@ watch(form, () => {
   if (props.serverError) emit('clear-error')
 }, { flush: 'sync' })
 
-const formError = computed(() => localError.value || props.serverError)
+const formError = computed(() => localError.value || telegramDiagnostic(props.serverError))
 
 const drawerTitle = computed(() => {
   if (props.editingBot) return t('telegramCenter.drawer.editTitle')
@@ -350,7 +365,7 @@ const drawerTitle = computed(() => {
 const drawerSubtitle = computed(() => {
   if (props.editingBot) return t('telegramCenter.drawer.editSubtitle')
   if (props.cloningFrom) return t('telegramCenter.drawer.cloneSubtitle')
-  return ''
+  return t('telegramCenter.bots.statusHint')
 })
 
 const webhookUrlError = computed(() => {
@@ -373,7 +388,7 @@ const secretError = computed(() => form.mode === 'webhook' && !isValidWebhookSec
   : '')
 
 const proxySummary = computed(() => props.editingBot?.proxy_summary && !isProxyMarkedClear.value
-  ? t('telegramCenter.drawer.proxyCurrentSummary', { summary: props.editingBot.proxy_summary })
+  ? t('telegramCenter.drawer.proxyCurrentSummary', { summary: telegramDiagnostic(props.editingBot.proxy_summary) })
   : '')
 
 function resetFromProps() {
@@ -392,10 +407,12 @@ watch(
   ([open]) => {
     verificationRevision++
     verificationRequest++
+    guard.reset()
     suggestedName = ''
     verifying.value = false
     if (open) {
       resetFromProps()
+      markClean()
       startedDisabled.value = !form.enabled
       if (advanced.value) advanced.value.open = false
     } else {
@@ -440,6 +457,22 @@ function updateProxyInput(value) {
   if (String(value || '').trim() && isProxyMarkedClear.value) {
     form.clear_secrets = form.clear_secrets.filter((f) => f !== 'proxy_url')
   }
+}
+
+function beforeClose() {
+  if (props.saving) return false
+  // A pending verification can auto-save the bot. Stop that chain even if
+  // the user later decides to keep editing in the confirmation dialog.
+  if (verifying.value) {
+    verificationRevision++
+    verificationRequest++
+    verifying.value = false
+  }
+  return guard.requestLeave()
+}
+
+async function cancelForm() {
+  if (await beforeClose()) handleOpenUpdate(false)
 }
 
 function handleOpenUpdate(open) {

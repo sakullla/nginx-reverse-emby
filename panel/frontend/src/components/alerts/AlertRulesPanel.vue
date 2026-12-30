@@ -75,17 +75,33 @@
     </div>
 
     <template v-else>
-      <div class="rules-toolbar">
-        <input
-          :value="searchQuery"
-          type="search"
-          class="rules-search"
-          :placeholder="t('settings.alerts.rules.searchPlaceholder')"
-          :aria-label="t('settings.alerts.rules.searchAria')"
-          data-testid="alert-rules-search"
-          @input="$emit('update:searchQuery', $event.target.value)"
-        />
-        <div class="rules-toolbar__filters">
+      <BaseCallout
+        v-if="unserved?.size && channels.length"
+        tone="warning"
+        compact
+        data-testid="rules-unserved"
+      >
+        {{ t('settings.alerts.unroutedCount', { count: unserved.size }) }}
+        <template #actions>
+          <BaseButton size="sm" variant="secondary" @click="toggleUnserved">
+            {{ t(statusFilter === 'unserved' ? 'settings.alerts.allRules' : 'settings.alerts.checkRules') }}
+          </BaseButton>
+        </template>
+      </BaseCallout>
+      <FilterToolbar
+        class="rules-toolbar"
+        compact
+        :search="searchQuery"
+        :search-placeholder="t('settings.alerts.rules.searchPlaceholder')"
+        :search-label="t('settings.alerts.rules.searchAria')"
+        :chips="ruleChips"
+        :filter-title="t('settings.alerts.conditionsFilter')"
+        data-testid="alert-rules-search"
+        @update:search="$emit('update:searchQuery', $event)"
+        @remove-chip="clearChip"
+        @clear-all="$emit('reset-filters')"
+      >
+        <template #after-segments>
           <BaseSegmented
             class="rules-status-filter"
             :options="statusFilterOptions"
@@ -95,17 +111,27 @@
             data-testid="alert-rules-status-filter"
             @update:model-value="$emit('update:statusFilter', $event)"
           />
+        </template>
+        <template #filters>
+          <span class="rules-filter-label">{{ t('settings.alerts.rules.filterSeverityAria') }}</span>
           <BaseSelect
             class="rules-severity-filter"
             :model-value="severityFilter"
             :options="severityFilterOptions"
             :aria-label="t('settings.alerts.rules.filterSeverityAria')"
-            size="sm"
+            :teleport="false"
             data-testid="alert-rules-severity-filter"
             @update:model-value="$emit('update:severityFilter', $event)"
           />
-        </div>
-      </div>
+          <BaseSwitch
+            v-if="unserved?.size || statusFilter === 'unserved'"
+            :model-value="statusFilter === 'unserved'"
+            :label="t('settings.alerts.onlyUnrouted')"
+            data-testid="rules-unserved-filter"
+            @update:model-value="$emit('update:statusFilter', $event ? 'unserved' : '')"
+          />
+        </template>
+      </FilterToolbar>
 
       <div v-if="!filteredRules.length" class="rules-no-matches" data-testid="alert-rules-no-matches">
         <span>{{ t('settings.alerts.rules.noMatches') }}</span>
@@ -182,13 +208,22 @@
             </div>
 
             <div class="rule-routing">
+              <span v-if="unserved?.has(rule.id)" class="rule-unserved">
+                <span class="i-ph-warning" aria-hidden="true"></span>
+                {{ t('settings.alerts.noEnabledChannel') }}
+              </span>
               <div class="rule-channels" data-testid="rule-channels-list">
-                <span
+                <button
                   v-for="ch in resolveRuleChannels(rule)"
+                  type="button"
+                  :disabled="!ch.channel"
+                  :aria-label="ch.channel ? t('settings.alerts.channelDetails', { name: ch.name }) : undefined"
+                  data-testid="rule-channel-link"
+                  @click="$emit('edit-channel', ch.channel)"
                   :key="ch.id"
                   class="rule-channel-chip"
-                  :class="{ 'rule-channel-chip--warn': ch.missing || !ch.enabled }"
-                  :data-channel-tone="ch.missing || !ch.enabled ? undefined : ch.tone"
+                  :class="{ 'rule-channel-chip--warn': ch.missing || ch.enabled === false }"
+                  :data-channel-tone="ch.missing || ch.enabled === false ? undefined : ch.tone"
                   :title="ch.tooltip"
                 >
                   <AlertChannelIcon v-if="ch.type" :type="ch.type" :preset="ch.preset" />
@@ -196,12 +231,19 @@
                   <span v-if="ch.missing" class="rule-channel-chip__note">
                     ({{ t('settings.alerts.rules.channelMissing') }})
                   </span>
-                  <span v-else-if="!ch.enabled" class="rule-channel-chip__note">
+                  <span v-else-if="ch.enabled === false" class="rule-channel-chip__note">
                     ({{ t('settings.alerts.rules.channelDisabled') }})
                   </span>
-                </span>
+                </button>
               </div>
-              <span class="rule-last-fired">
+              <button
+                type="button"
+                class="rule-last-fired"
+                :title="t('settings.alerts.rules.viewDeliveriesBtn')"
+                data-testid="rule-history"
+                @click="$emit('view-deliveries', rule)"
+              >
+                <span class="i-ph-clock-counter-clockwise" aria-hidden="true"></span>
                 <template v-if="rule.last_triggered_at">
                   <time :datetime="rule.last_triggered_at" :title="formatDateTime(rule.last_triggered_at, locale)">
                     {{ t('settings.alerts.rules.lastTriggered', { time: formatDeliveryTime(rule.last_triggered_at, locale) }) }}
@@ -210,7 +252,7 @@
                 <template v-else>
                   {{ t('settings.alerts.rules.neverTriggered') }}
                 </template>
-              </span>
+              </button>
             </div>
 
             <div class="rule-actions">
@@ -262,6 +304,8 @@ import {
   SkeletonList,
   StatusPill
 } from '../base'
+import { channelChipTone } from './alertRouting.js'
+import FilterToolbar from '../base/FilterToolbar.vue'
 import AlertChannelIcon from './AlertChannelIcon.vue'
 import {
   ALERT_RULE_TEMPLATES,
@@ -279,6 +323,8 @@ const props = defineProps({
   rules: { type: Array, default: () => [] },
   channels: { type: Array, default: () => [] },
   channelsReady: { type: Boolean, default: false },
+  channelFilter: { type: Object, default: null },
+  unserved: { type: Set, default: null },
   loading: { type: Boolean, default: false },
   error: { type: String, default: '' },
   searchQuery: { type: String, default: '' },
@@ -302,6 +348,8 @@ const emit = defineEmits([
   'toggle',
   'test',
   'view-deliveries',
+  'edit-channel',
+  'clear-channel',
   'reset-filters',
   'update:searchQuery',
   'update:statusFilter',
@@ -314,10 +362,10 @@ const templates = ALERT_RULE_TEMPLATES
 const channelMap = computed(() => new Map((props.channels || []).map((ch) => [ch.id, ch])))
 
 const statusFilterOptions = computed(() => [
-  { value: '', label: t('settings.alerts.rules.filterStatusAll') },
-  { value: 'enabled', label: t('settings.alerts.rules.filterStatusEnabled') },
-  { value: 'firing', label: t('settings.alerts.rules.filterStatusFiring') },
-  { value: 'disabled', label: t('settings.alerts.rules.filterStatusDisabled') }
+  { value: '', label: t('common.all'), count: props.rules.length },
+  { value: 'enabled', label: t('settings.alerts.rules.filterStatusEnabled'), count: props.rules.filter(rule => rule.enabled).length },
+  { value: 'firing', label: t('settings.alerts.rules.filterStatusFiring'), count: props.rules.filter(rule => rule.enabled && rule.firing_count > 0).length },
+  { value: 'disabled', label: t('settings.alerts.rules.filterStatusDisabled'), count: props.rules.filter(rule => !rule.enabled).length }
 ])
 
 const severityFilterOptions = computed(() => [
@@ -327,12 +375,40 @@ const severityFilterOptions = computed(() => [
   { value: 'info', label: t('settings.alerts.severity.info') }
 ])
 
+const ruleChips = computed(() => {
+  const result = []
+  if (props.severityFilter) {
+    result.push({ key: 'severity', label: t('settings.alerts.severity.' + props.severityFilter) })
+  }
+  if (props.channelFilter) {
+    const channel = channelMap.value.get(props.channelFilter.id) || props.channelFilter
+    result.push({ key: 'channel', label: t('settings.alerts.channelRuleFilter', { name: channel.name }) })
+  }
+  if (props.statusFilter === 'unserved') {
+    result.push({ key: 'unserved', label: t('settings.alerts.noEnabledChannel') })
+  }
+  return result
+})
+
+function clearChip(key) {
+  if (key === 'channel') emit('clear-channel')
+  else if (key === 'unserved') emit('update:statusFilter', '')
+  else if (key === 'severity') emit('update:severityFilter', '')
+}
+
+function toggleUnserved() {
+  emit('reset-filters')
+  if (props.statusFilter !== 'unserved') emit('update:statusFilter', 'unserved')
+}
+
 const filteredRules = computed(() => {
   const term = props.searchQuery.trim().toLowerCase()
   return (props.rules || []).filter((rule) => {
     if (props.statusFilter === 'enabled' && !rule.enabled) return false
     if (props.statusFilter === 'disabled' && rule.enabled) return false
     if (props.statusFilter === 'firing' && !(rule.enabled && rule.firing_count > 0)) return false
+    if (props.channelFilter && !rule.channel_ids?.includes(props.channelFilter.id)) return false
+    if (props.statusFilter === 'unserved' && !props.unserved?.has(rule.id)) return false
     if (props.severityFilter && rule.severity !== props.severityFilter) return false
     if (!term) return true
     const chNames = (rule.channel_ids || []).map((id) => channelMap.value.get(id)?.name || id)
@@ -348,7 +424,7 @@ const filteredRules = computed(() => {
   })
 })
 
-function triggerIcon(triggerType) {
+function triggerIcon(triggerType = '') {
   if (triggerType === 'node.cpu_high') return 'i-ph-cpu'
   if (triggerType === 'node.memory_high') return 'i-ph-memory'
   if (triggerType === 'node.disk_high') return 'i-ph-hard-drives'
@@ -373,30 +449,17 @@ function ruleStateLabel(rule) {
   return t('settings.alerts.rules.statusMonitoring')
 }
 
-function channelChipTone(type, preset) {
-  if (type === 'telegram') return 'sky'
-  if (type === 'smtp') return 'indigo'
-  if (type === 'bark') return 'amber'
-  if (type === 'webhook') {
-    if (preset === 'feishu') return 'cyan'
-    if (preset === 'dingtalk') return 'sky'
-    if (preset === 'wecom' || preset === 'ntfy') return 'emerald'
-    if (preset === 'discord') return 'violet'
-    if (preset === 'slack') return 'fuchsia'
-    return 'relay'
-  }
-  return 'neutral'
-}
-
 function resolveRuleChannels(rule) {
   return (rule.channel_ids || []).map((id) => {
     const ch = channelMap.value.get(id)
     if (!ch) {
-      return { id, name: id, type: '', preset: '', tone: 'neutral', enabled: false, missing: true, tooltip: t('settings.alerts.rules.channelMissing') }
+      return { id, name: id, type: '', preset: '', tone: 'neutral', enabled: null, missing: props.channelsReady,
+        tooltip: t(props.channelsReady ? 'settings.alerts.rules.channelMissing' : 'settings.alerts.channelUnknown') }
     }
     const rawPreset = ch.type === 'webhook' ? String(ch.config?.preset || '').trim().toLowerCase() : ''
     const preset = rawPreset && rawPreset !== 'generic' ? rawPreset : ''
     return {
+      channel: ch,
       id: ch.id,
       name: ch.name,
       type: ch.type,
@@ -542,44 +605,9 @@ function handleMenuSelect(item, rule) {
   font-size: 0.9375rem;
 }
 
-.rules-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2-5);
-  justify-content: space-between;
-}
-
-.rules-search {
-  flex: 1 1 14rem;
-  max-width: 22rem;
-  min-width: 0;
-  min-height: var(--control-height-sm);
-  padding: 0 var(--space-3);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-control);
-  font: inherit;
-  font-size: var(--text-sm);
-}
-
-.rules-search:focus-visible {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.rules-toolbar__filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.rules-severity-filter {
-  min-width: 7.5rem;
-}
+.rules-toolbar :deep(.filter-toolbar__search) { max-width: 26rem; }
+.rules-toolbar :deep(.filter-toolbar__tools) { margin-inline-start: auto; }
+.rules-filter-label { font-size: var(--text-xs); font-weight: var(--font-medium); color: var(--color-text-secondary); }
 
 .rules-no-matches {
   display: flex;
@@ -815,7 +843,24 @@ function handleMenuSelect(item, rule) {
   min-width: 0;
 }
 
+.rule-unserved {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--color-warning-text);
+  font-size: var(--text-xs);
+}
+.rule-channel-chip, .rule-last-fired {
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.rule-channel-chip:disabled { cursor: default; }
+.rule-channel-chip:not(:disabled):hover, .rule-last-fired:hover { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
+.rule-channel-chip:focus-visible, .rule-last-fired:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+
 .rule-channel-chip {
+  min-height: 1.625rem;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -836,6 +881,7 @@ function handleMenuSelect(item, rule) {
 }
 
 .rule-channel-chip__name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -848,11 +894,20 @@ function handleMenuSelect(item, rule) {
 }
 
 .rule-channel-chip__note {
+  overflow-wrap: anywhere;
   font-size: 0.6875rem;
   opacity: 0.85;
 }
 
 .rule-last-fired {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: none;
+  text-align: left;
+  justify-self: start;
+  min-height: 1.5rem;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   font-variant-numeric: tabular-nums;
@@ -874,28 +929,35 @@ function handleMenuSelect(item, rule) {
   .rules-templates-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .rules-search {
-    max-width: none;
-    flex-basis: 100%;
-  }
-  .rules-toolbar__filters {
-    width: 100%;
-    justify-content: space-between;
-  }
+  .rules-toolbar :deep(.filter-toolbar__search) { max-width: none; flex-basis: 50%; }
+  .rules-status-filter { order: 3; width: 100%; }
+  .rules-status-filter :deep(.base-segmented__item) { flex: 1 1 auto; padding-inline: var(--space-1); }
+}
+
+@media (max-width: 390px) {
+  .rules-status-filter :deep(.base-segmented__count) { display: none; }
 }
 
 @container rules (max-width: 46rem) {
   .alert-rule-card {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "main actions"
+      "name actions"
+      "badges badges"
+      "details details"
       "routing routing";
-    align-items: start;
-    gap: var(--space-2-5) var(--space-3);
+    align-items: center;
+    gap: var(--space-1-5) var(--space-2);
   }
-  .rule-meta-line {
-    padding-inline-start: 0;
-  }
+  .rule-main, .rule-title-row { display: contents; }
+  .rule-name-btn { grid-area: name; }
+  .rule-badges { grid-area: badges; }
+  .rule-meta-line { grid-area: details; padding-inline-start: 0; }
+  .rule-actions { gap: var(--space-1); }
+  .rule-channel-chip { max-width: 100%; }
+  .rule-routing { margin-top: var(--space-1); }
+  .rule-last-fired { min-height: 1.875rem; }
+  .rule-channel-chip { min-height: 1.875rem; }
   .rule-test-btn {
     display: none;
   }

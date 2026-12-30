@@ -68,6 +68,9 @@ export default {
         body: '仓库是插件市场的来源。添加 Git 仓库并刷新后，其中的插件会出现在市场里。添加仓库不会安装插件，安装前请核对来源和所需权限。'
       }
     },
+    glossaryPlaceholder: '搜索概念、示例和功能说明',
+    glossaryCount: '找到 {count} 条说明',
+    glossaryEmpty: '没有匹配的说明。试试“证书”“中继”或“备份”。',
     glossaryTitle: '核心概念一目了然',
     glossaryDesc: '不用背专业术语，每条用一句话讲清它在 NRE 里的作用。',
     glossaryJumpHint: '不确定“反向代理”“DNS-01”或“中继链”是什么意思？',

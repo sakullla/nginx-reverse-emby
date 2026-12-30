@@ -11,11 +11,24 @@
       :refreshing="refreshing"
       @refresh="refreshDetail"
       @edit="editingAgent = agent"
-      @ddns="openDdns"
+      @ddns="ddnsModalVisible = true"
       @delete="startDelete(agent)"
     />
 
     <OperationStatusList :agent-id="agentId" />
+
+    <BaseCallout
+      v-if="isAgentsError"
+      tone="warning"
+      compact
+      inline-actions
+      :title="t('agents.detail.overview.detailsStale')"
+      data-testid="detail-stale"
+    >
+      <template #actions>
+        <BaseButton size="sm" variant="secondary" :loading="isAgentsFetching" @click="retryAgents">{{ t('common.retry') }}</BaseButton>
+      </template>
+    </BaseCallout>
 
     <BaseCallout
       v-if="agentNeedsUpgrade"
@@ -34,7 +47,7 @@
     </BaseCallout>
 
     <BaseCallout
-      v-if="agent.last_apply_status === 'failed' && agentApplyFailed(agent) && activeTab !== 'system'"
+      v-if="syncStatusTone === 'danger' && activeTab !== 'system'"
       tone="danger"
       compact
       inline-actions
@@ -73,6 +86,9 @@
         :show-offline-panel="showOfflinePanel"
         :offline-title="offlineTitle"
         :traffic="traffic"
+        :resource-states="resources"
+        @retry-resource="retryResource"
+        @open-management="openTrafficManagement"
         :web-count="webServicesCount"
         :port-count="portServicesCount"
         :certificate-count="certificates.length"
@@ -84,12 +100,15 @@
       <AgentDetailRelatedTab
         v-else-if="activeTab === 'related'"
         :agent-id="String(agentId)"
+        :resource-states="resources"
+        @retry-resource="retryResource"
         :services="agentServices"
         :certificates="certificates"
         :listeners="relayListeners"
         @navigate="(to) => router.push(to)"
       />
       <AgentDetailTrafficTab
+        ref="trafficPanel"
         v-else-if="activeTab === 'traffic'"
         :key="agentId"
         :agent-id="String(agentId)"
@@ -109,6 +128,7 @@
         :ddns-badge="ddnsBadge"
         :sync-tone="syncStatusTone"
         :sync-label="syncStatusLabel"
+        @ddns="ddnsModalVisible = true"
       />
     </div>
 
@@ -127,24 +147,12 @@
 
     <AgentEditModal :agent="editingAgent" testid-prefix="detail-edit" @close="editingAgent = null" />
 
-    <BaseModal
-      v-model="ddnsModalVisible"
-      :title="t('agents.ddns.configModalTitle')"
-      :subtitle="t('agents.ddns.configModalSubtitle')"
-      size="md"
-      :show-footer="false"
-    >
-      <div data-testid="detail-ddns-modal-body">
-        <AgentDdnsForm
-          v-model="ddnsForm"
-          :saving="updateAgent.isPending.value"
-          :status="agent.ddns_status || null"
-          :active-domain="agent.ddns_domain || ''"
-          @save="saveDdns"
-          @cancel="ddnsModalVisible = false"
-        />
-      </div>
-    </BaseModal>
+    <AgentDdnsModal
+      v-if="ddnsModalVisible"
+      :key="agent.id"
+      :agent="agent"
+      @close="ddnsModalVisible = false"
+    />
 
     <DeleteConfirmDialog
       :show="!!deletingAgent"
@@ -190,7 +198,6 @@ import { useQuery } from '@tanstack/vue-query'
 import { useI18n } from '../i18n'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseCallout from '../components/base/BaseCallout.vue'
-import BaseModal from '../components/base/BaseModal.vue'
 import BaseTabs from '../components/base/BaseTabs.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
@@ -198,7 +205,7 @@ import SkeletonList from '../components/base/SkeletonList.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import { usePageDraftGuard } from '../composables/usePageDraftGuard.js'
-import AgentDdnsForm from '../components/agent/AgentDdnsForm.vue'
+import AgentDdnsModal from '../components/agent/AgentDdnsModal.vue'
 import AgentEditModal from '../components/agent/AgentEditModal.vue'
 import AgentUpgradeGuideModal from '../components/agent/AgentUpgradeGuideModal.vue'
 import AgentDetailHeader from '../components/agent/detail/AgentDetailHeader.vue'
@@ -206,19 +213,15 @@ import AgentDetailOverviewTab from '../components/agent/detail/AgentDetailOvervi
 import AgentDetailRelatedTab from '../components/agent/detail/AgentDetailRelatedTab.vue'
 import AgentDetailSystemTab from '../components/agent/detail/AgentDetailSystemTab.vue'
 import AgentDetailTrafficTab from '../components/agent/detail/AgentDetailTrafficTab.vue'
-import { metricsAreEmpty, metricsFromAgentStats, normalizeDdnsForm } from '../components/agent/detail/agentDetailFormat.js'
+import { metricsAreEmpty, metricsFromAgentStats } from '../components/agent/detail/agentDetailFormat.js'
 import { useAgentDetailTraffic } from '../components/agent/detail/useAgentDetailTraffic.js'
 import { isAgentNeedsUpgrade, localizedDdnsStatusBadge, runningPackageLabel } from '../components/agent/agentUpgrade.js'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
-import { useUpdateAgent } from '../hooks/useAgents'
 import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
 import { useAgentDetail } from '../components/agent/useAgentDetail'
-import { useAllServices } from '../hooks/useServices'
-import { useCertificates } from '../hooks/useCertificates'
-import { useRelayListeners } from '../hooks/useRelayListeners'
+import { useAgentResources } from '../components/agent/detail/useAgentResources'
 import { fetchAgentStats, fetchSystemInfo } from '../api'
-import { messageStore } from '../stores/messages'
-import { agentApplyFailed, getAgentStatus, timeAgoLong } from '../utils/agentHelpers.js'
+import { agentSyncState, getAgentStatus, timeAgoLong } from '../utils/agentHelpers.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -256,15 +259,16 @@ const runningPackageStatus = computed(() => {
 
 const ddnsBadge = computed(() => localizedDdnsStatusBadge(agent.value?.ddns_status?.status, t))
 
+const syncState = computed(() => agentSyncState(agent.value))
 const syncStatusTone = computed(() => {
-  const status = agent.value?.last_apply_status
+  const status = syncState.value
   if (status === 'success') return 'success'
-  if (status === 'failed') return 'danger'
+  if (status === 'failed' || status === 'error') return 'danger'
   if (status === 'pending') return 'warning'
   return 'primary'
 })
 const syncStatusLabel = computed(() => {
-  const status = String(agent.value?.last_apply_status || '').trim()
+  const status = syncState.value
   if (!status) return '—'
   const key = `agents.detail.sync.statusLabel.${status}`
   const translated = t(key)
@@ -288,23 +292,14 @@ const displayIPv4 = computed(() => agentAddress(4))
 const displayIPv6 = computed(() => agentAddress(6))
 
 // ---- Related resources ----
-// via_agent_id: every service whose path uses this node (entry, service side,
-// relay hop, retiring entry or pending deletion). agent_id would match the
-// entry node only and drop the other roles.
-const { data: agentServicesData } = useAllServices({
-  viaAgentId: agentId,
-  enabled: computed(() => Boolean(agentId.value)),
-})
-const agentServices = computed(() => (Array.isArray(agentServicesData.value) ? agentServicesData.value : []))
+const { resources, retryResource, refreshResources } = useAgentResources(agentId)
+const agentServices = computed(() => resources.value.services.items)
 const webServicesCount = computed(() => agentServices.value.filter((service) => service.kind === 'web').length)
 const portServicesCount = computed(() => agentServices.value.filter((service) => service.kind === 'port').length)
 const servicesById = computed(() => new Map(agentServices.value.map((service) => [String(service.id), service])))
 
-const { data: certificatesData } = useCertificates(agentId)
-const certificates = computed(() => certificatesData.value ?? [])
-
-const { data: relayListenersData } = useRelayListeners(agentId)
-const relayListeners = computed(() => relayListenersData.value ?? [])
+const certificates = computed(() => resources.value.certificates.items)
+const relayListeners = computed(() => resources.value.listeners.items)
 
 // ---- Host metrics ----
 const {
@@ -398,18 +393,26 @@ function setTab(value) {
   if ((route.query?.tab || undefined) !== query.tab) router.replace?.({ query })
 }
 
+const trafficPanel = ref(null)
+
+async function openTrafficManagement() {
+  setTab('traffic')
+  await nextTick()
+  trafficPanel.value?.openManagement()
+}
+
 async function openRelatedSection(anchorId) {
   setTab('related')
   if (!anchorId || typeof document === 'undefined') return
   await nextTick()
   const target = document.getElementById(anchorId)
   if (!target) return
-  target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  target.scrollIntoView?.({ behavior: reduced ? 'instant' : 'smooth', block: 'start' })
   target.focus?.({ preventScroll: true })
 }
 
 // ---- Actions ----
-const updateAgent = useUpdateAgent({ silent: true })
 const { deletingAgent, deleting, deleteError, startDelete, cancelDelete, confirmDelete } = useAgentDeletion(id => {
   if (id === agent.value?.id) router.push('/agents')
 })
@@ -422,6 +425,7 @@ async function refreshDetail() {
   refreshing.value = true
   try {
     const requests = [refetchAgents?.(), refetchAgentStats()]
+    if (['overview', 'related'].includes(activeTab.value)) requests.push(...refreshResources())
     if (traffic.enabled) {
       requests.push(traffic.retrySummary())
       if (activeTab.value === 'traffic') requests.push(traffic.retryTrend(), traffic.retryPolicy())
@@ -433,39 +437,12 @@ async function refreshDetail() {
 }
 
 const ddnsModalVisible = ref(false)
-const ddnsForm = ref(normalizeDdnsForm(undefined))
 
 watch(agentId, () => {
   editingAgent.value = null
   ddnsModalVisible.value = false
   upgradeGuideOpen.value = false
 })
-
-watch(agent, (value) => {
-  if (!ddnsModalVisible.value) ddnsForm.value = normalizeDdnsForm(value?.ddns_config)
-}, { immediate: true })
-
-function openDdns() {
-  ddnsForm.value = normalizeDdnsForm(agent.value?.ddns_config)
-  ddnsModalVisible.value = true
-}
-
-async function saveDdns() {
-  if (!agent.value) return
-  const form = normalizeDdnsForm(ddnsForm.value)
-  const anyEnabled = !!(form.ipv4?.enabled || form.ipv6?.enabled)
-  if (form.enabled && anyEnabled && !String(form.domain || '').trim()) {
-    messageStore.warning(t('agents.ddns.domainRequired'))
-    return
-  }
-  try {
-    await updateAgent.mutateAsync({ agentId: agent.value.id, payload: { ddns_config: form } })
-    messageStore.success(t('agents.ddns.saveSuccess'))
-    ddnsModalVisible.value = false
-  } catch (error) {
-    messageStore.error(error)
-  }
-}
 
 </script>
 

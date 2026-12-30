@@ -6,12 +6,13 @@ import { pickDefaultResourceGroupID, resourceGroupDisplayName } from '../../cont
 import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
 import { useOptionalSystemInfo } from '../../hooks/useSystemInfo'
 import { useI18n } from '../../i18n'
-import BaseBadge from '../base/BaseBadge.vue'
+import PluginBindingServices from './PluginBindingServices.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
+import PluginEntryField from './PluginEntryField.vue'
 import FieldError from '../base/FieldError.vue'
 import FieldHint from '../base/FieldHint.vue'
 import NodePicker from '../pickers/NodePicker.vue'
@@ -21,13 +22,13 @@ import {
   bindServiceOptionsToDocument,
   documentHasEmptyServiceSelect,
   documentNeedsServiceOptions,
-  fetchVisibleServices,
+  fetchVisibleServicePage,
+  bindingServicesForTargets,
   filterAndNormalizeBindings,
   packageRuntime,
   packageSupportedBindingKinds,
   packageSupportsAgentRPCBindings,
   runtimeDeclaresHostScope,
-  serviceEntrySummary,
   serviceToBinding,
   PLUGIN_SERVICE_PICKER_KEY,
   documentServiceKind,
@@ -59,6 +60,7 @@ const props = defineProps({
   intent: { type: String, default: '' },
   canSubmit: { type: Boolean, default: true },
   services: { type: Array, default: null },
+  serviceSeed: { type: Object, default: null },
   httpRules: { type: Array, default: null }
 })
 const emit = defineEmits(['update:modelValue', 'deployed'])
@@ -66,6 +68,9 @@ const emit = defineEmits(['update:modelValue', 'deployed'])
 const busy = ref(false)
 const servicesLoading = ref(false)
 const loadedServices = ref([])
+const loadedSeed = ref(null)
+let servicesRequest = 0
+const servicesInfo = computed(() => props.serviceSeed || loadedSeed.value)
 const activeFace = ref('')
 const deployment = reactive({ resourceGroupID: '', targets: [], host: '', https: true, boundServiceIds: [] })
 const boundServicesTouched = ref(false)
@@ -80,9 +85,6 @@ const declarativeUIRef = ref(null)
 const nodeProbe = ref({ total: null, items: [] })
 const lockedAgentRow = ref(null)
 const resourceGroupSelectId = `deployment-resource-group-${useId()}`
-const hostInputId = `deployment-host-${useId()}`
-const hostErrorId = `deployment-host-error-${useId()}`
-const hostHintId = `deployment-host-hint-${useId()}`
 const targetsHintId = `deployment-targets-hint-${useId()}`
 
 const resourceGroupOptions = computed(() => {
@@ -233,11 +235,10 @@ const rawServicesSource = computed(() => {
 // Services picked through PluginServicePicker beyond the seeded page join
 // the bound document's options, so the picked value passes option checks.
 const pickedServices = ref([])
-provide(PLUGIN_SERVICE_PICKER_KEY, {
-  remember(service) {
-    if (service && typeof service === 'object') pickedServices.value = mergeServiceRows(pickedServices.value, [service])
-  }
-})
+function rememberService(service) {
+  if (service && typeof service === 'object') pickedServices.value = mergeServiceRows(pickedServices.value, [service])
+}
+provide(PLUGIN_SERVICE_PICKER_KEY, { remember: rememberService })
 const documentServicesSource = computed(() => mergeServiceRows(rawServicesSource.value, pickedServices.value))
 const submitDocument = computed(() => bindServiceOptionsToDocument({
   ...(props.document || {}),
@@ -249,21 +250,11 @@ const submitDocument = computed(() => bindServiceOptionsToDocument({
 }))
 const bindableServices = computed(() => {
   if (!supportsPolicyServiceBindings.value) return []
-  const targetSet = new Set(selectedTargets.value)
-  if (targetSet.size === 0) return []
-  const kinds = supportedBindingKinds.value
-  return (Array.isArray(rawServicesSource.value) ? rawServicesSource.value : []).filter((service) => {
-    const id = Number(service?.id ?? service?.service_id)
-    if (!Number.isInteger(id) || id <= 0) return false
-    const kind = String(service?.kind || 'web').trim().toLowerCase()
-    if (kinds.size && !kinds.has(kind)) return false
-    const agentID = String(service?.entry_agent_id || service?.agent_id || '').trim()
-    return Boolean(agentID) && targetSet.has(agentID)
-  })
+  return bindingServicesForTargets(documentServicesSource.value, selectedTargets.value, supportedBindingKinds.value)
 })
 const showBoundServicesPicker = computed(() => (
   supportsPolicyServiceBindings.value
-  && (servicesLoading.value || bindableServices.value.length > 0)
+  && (servicesLoading.value || bindableServices.value.length > 0 || servicesInfo.value?.more || servicesInfo.value?.failed || props.instance?.bindings?.length)
 ))
 
 // What keeps the form from being submitted, and the field it belongs to.
@@ -411,9 +402,7 @@ async function loadNodeFacts() {
   }
 }
 
-watch(() => deployment.host, (value) => {
-  if (/^https:\/\//i.test(value)) deployment.https = true
-  else if (/^http:\/\//i.test(value)) deployment.https = false
+watch(() => [deployment.host, deployment.https], () => {
   if (submitError.value) submitError.value = ''
 })
 
@@ -422,16 +411,22 @@ watch(() => [deployment.resourceGroupID, deployment.targets, activeFace.value, d
 }, { deep: true })
 
 async function loadVisibleServices() {
+  const request = ++servicesRequest
+  loadedSeed.value = null
+  servicesLoading.value = false
   loadedServices.value = []
   pickedServices.value = []
   if ((!needsServiceOptions.value && !packageEligibleForServiceBindings.value) || Array.isArray(props.services) || Array.isArray(props.httpRules)) return
   servicesLoading.value = true
   try {
-    loadedServices.value = await fetchVisibleServices({ kind: needsServiceOptions.value ? documentServiceKind(props.document) : '' })
+    const page = await fetchVisibleServicePage({ kind: needsServiceOptions.value ? documentServiceKind(props.document) : '' })
+    if (request !== servicesRequest) return
+    loadedServices.value = page.items
+    loadedSeed.value = { more: page.more }
   } catch {
-    loadedServices.value = []
+    if (request === servicesRequest) loadedSeed.value = { failed: true }
   } finally {
-    servicesLoading.value = false
+    if (request === servicesRequest) servicesLoading.value = false
   }
 }
 
@@ -799,58 +794,29 @@ async function deploy(payload) {
       <fieldset v-if="showBoundServicesPicker" class="plugin-deployment__services" data-test="deployment-bound-services">
         <legend>{{ t('plugins.deploy.boundServicesLegend') }}</legend>
         <p v-if="servicesLoading" class="plugin-deployment__empty">{{ t('plugins.deploy.boundServicesLoading') }}</p>
-        <div v-else-if="bindableServices.length" class="plugin-service-picker">
-          <label
-            v-for="service in bindableServices"
-            :key="service.id"
-            class="plugin-service-picker__item"
-            :class="{ 'plugin-service-picker__item--selected': deployment.boundServiceIds.includes(Number(service.id)) }"
-          >
-            <input
-              v-model="deployment.boundServiceIds"
-              type="checkbox"
-              :value="Number(service.id)"
-              data-test="deployment-service"
-              :disabled="!canSubmit || busy"
-              @change="boundServicesTouched = true"
-            >
-            <div class="plugin-service-picker__copy">
-              <strong>{{ service.name || t('plugins.common.servicePrefix', { id: service.id }) }}</strong>
-              <small v-if="serviceEntrySummary(service)">{{ serviceEntrySummary(service) }}</small>
-            </div>
-            <BaseBadge tone="neutral" size="sm">
-              {{ service.kind === 'port' ? t('plugins.deploy.boundServicesKindPort') : t('plugins.deploy.boundServicesKindWeb') }}
-            </BaseBadge>
-          </label>
-        </div>
-        <p v-else class="plugin-deployment__empty">{{ t('plugins.deploy.boundServicesEmpty') }}</p>
+        <PluginBindingServices
+          v-else
+          v-model="deployment.boundServiceIds"
+          :services="bindableServices"
+          :seed="servicesInfo"
+          :targets="selectedTargets"
+          :kinds="supportedBindingKinds"
+          :bindings="instance?.bindings"
+          :disabled="!canSubmit || busy"
+          item-test="deployment-service"
+          @pick="rememberService"
+          @update:model-value="boundServicesTouched = true"
+        />
       </fieldset>
-      <div v-if="hasHTTPBackend" class="plugin-deployment__entry">
-        <div class="plugin-deployment__entry-fields">
-          <label :for="hostInputId">
-            <span class="plugin-deployment__label">{{ t('plugins.deploy.entryLegend') }}</span>
-            <input
-              :id="hostInputId"
-              v-model="deployment.host"
-              type="text"
-              data-test="deployment-domain"
-              autocomplete="off"
-              spellcheck="false"
-              :placeholder="t('plugins.deploy.hostPlaceholder')"
-              :aria-invalid="hostError ? 'true' : undefined"
-              :aria-describedby="hostError ? `${hostHintId} ${hostErrorId}` : hostHintId"
-              :disabled="!canSubmit || busy"
-              @blur="hostTouched = true"
-            >
-          </label>
-          <label class="plugin-deployment__https">
-            <input v-model="deployment.https" type="checkbox" data-test="deployment-https" :disabled="!canSubmit || busy">
-            <span>{{ t('plugins.deploy.useHttps') }}</span>
-          </label>
-        </div>
-        <FieldError v-if="hostError" :id="hostErrorId" data-test="deployment-host-error">{{ hostError }}</FieldError>
-        <FieldHint :id="hostHintId" :text="t('plugins.deploy.entryHint')" :show="Boolean(hostError)" />
-      </div>
+      <PluginEntryField
+        v-if="hasHTTPBackend"
+        v-model="deployment.host"
+        v-model:https="deployment.https"
+        :error="hostError"
+        :disabled="!canSubmit || busy"
+        test-prefix="deployment"
+        @blur="hostTouched = true"
+      />
       <FieldError v-if="submitError" block data-test="plugin-deploy-submit-error">{{ submitError }}</FieldError>
       <div
         v-if="showConfig"
@@ -920,36 +886,14 @@ async function deploy(payload) {
 .plugin-face-switch button { min-height: 2.25rem; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-weight: var(--font-medium); cursor: pointer; }
 .plugin-face-switch__button--active { background: var(--color-segment-active-bg, var(--color-bg-surface)) !important; color: var(--color-text-primary) !important; border-color: var(--color-segment-active-border, var(--color-border-default)) !important; font-weight: var(--font-semibold); box-shadow: none; }
 .plugin-deployment__metadata { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-.plugin-deployment__field, .plugin-deployment__entry-fields label { display: grid; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
+.plugin-deployment__field { display: grid; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-deployment__field :deep(.base-select) { width: 100%; }
-.plugin-deployment__entry-fields input[type="text"] { min-width: 0; padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-control); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font: inherit; }
-.plugin-deployment__entry-fields input[type="text"]:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle)); }
-.plugin-deployment__entry-fields input[aria-invalid="true"] { border-color: var(--color-danger); }
 .plugin-deployment__declarative :deep(.declarative-actions) { display: none; }
 .plugin-modal-footer { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); }
 .plugin-modal-footer__reason { margin-right: auto; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.4; }
 .plugin-modal-footer__actions { display: flex; align-items: center; gap: var(--space-2); }
-.plugin-deployment__agents, .plugin-deployment__entry, .plugin-deployment__services { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.plugin-deployment__agents, .plugin-deployment__services { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
 .plugin-deployment__label, .plugin-deployment__agents legend, .plugin-deployment__services legend { margin-bottom: var(--space-1); color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
-.plugin-service-picker {
-  display: grid;
-  max-height: 11.5rem;
-  overflow: auto;
-}
-.plugin-service-picker__item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  padding: var(--space-2);
-  border-radius: var(--radius-control);
-  cursor: pointer;
-}
-.plugin-service-picker__item:hover { background: var(--color-bg-hover); }
-.plugin-service-picker__item--selected { background: color-mix(in srgb, var(--color-primary) 8%, transparent); }
-.plugin-service-picker__item input { flex-shrink: 0; accent-color: var(--color-primary); }
-.plugin-service-picker__copy { display: grid; gap: 0.1rem; min-width: 0; flex: 1; }
-.plugin-service-picker__copy strong { color: var(--color-text-primary); font-size: var(--text-sm); font-weight: var(--font-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugin-service-picker__copy small { color: var(--color-text-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-deployment__note { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .plugin-deployment__agent { min-width: 0; }
 .plugin-deployment__locked-agent { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-sm); }
@@ -960,12 +904,8 @@ async function deploy(payload) {
 .plugin-deployment__agent-dot--pending { background: var(--color-warning); }
 .plugin-deployment__locked-agent strong { min-width: 0; overflow-wrap: anywhere; font-weight: var(--font-medium); }
 .plugin-deployment__empty { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
-.plugin-deployment__entry-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4); align-items: end; }
-.plugin-deployment__https { display: flex !important; align-items: center; gap: var(--space-2); min-height: 2.6rem; }
-.plugin-deployment__https input { accent-color: var(--color-primary); }
 
 @media (max-width: 640px) {
-  .plugin-deployment__entry-fields { grid-template-columns: 1fr; }
   .plugin-modal-footer__actions { width: 100%; }
   .plugin-modal-footer__actions :deep(.btn) { flex: 1; justify-content: center; }
 }

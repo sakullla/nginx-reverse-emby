@@ -19,7 +19,7 @@
     <span v-if="showLabel">{{ buttonTitle }}</span>
   </button>
   <BaseModal
-    v-if="manual && state === 'error'"
+    v-if="allowManualCopy && manual && state === 'error'"
     :model-value="true"
     :title="t('ui.copy.errorTitle')"
     :subtitle="errorMessage || t('ui.copy.manual')"
@@ -56,6 +56,8 @@ const props = defineProps({
   showLabel: { type: Boolean, default: false },
   successMessage: { type: String, default: '' },
   errorMessage: { type: String, default: '' },
+  // A masked value must stay concealed when clipboard access fails.
+  allowManualCopy: { type: Boolean, default: true },
   size: {
     type: String,
     default: 'xs',
@@ -85,7 +87,7 @@ async function handleCopy() {
   const message = props.errorMessage || (isChinese.value && result.error) || t('ui.copy.failed')
   emit('error', message)
   // A delayed permission response must not steal focus from a new task.
-  manual.value = button.value?.isConnected && [document.body, button.value].includes(document.activeElement)
+  manual.value = props.allowManualCopy && button.value?.isConnected && [document.body, button.value].includes(document.activeElement)
   if (!manual.value) {
     messageStore.error(message, t('ui.copy.errorTitle'))
     return

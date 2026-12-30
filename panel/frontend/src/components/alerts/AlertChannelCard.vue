@@ -5,26 +5,41 @@
       class="channel-main"
       :disabled="toggling"
       :title="mainTooltip"
-      :aria-label="t('settings.alerts.editNamed', { name: channel.name })"
       data-testid="alert-edit-btn"
       @click="$emit('edit', channel)"
     >
+      <span class="visually-hidden">{{ t('common.edit') }}</span>
       <span class="alert-channel-card__icon" :data-channel-tone="channelTone"><AlertChannelIcon :type="channel.type" :preset="preset" /></span>
       <span class="channel-title-group">
         <strong class="channel-name">{{ channel.name }}</strong>
         <span class="channel-type-badge" :data-channel-tone="channelTone">{{ channelTypeBadge }}</span>
+        <span v-if="target" class="channel-target" data-testid="alert-channel-target">{{ target }}</span>
       </span>
     </button>
+
+    <div class="channel-usage">
+      <button
+        v-if="ruleCount"
+        class="channel-rules"
+        type="button"
+        :aria-label="[t('settings.alerts.ruleCount', { count: ruleCount }), t('settings.alerts.channelRulesAria', { name: channel.name })].join(' · ')"
+        data-testid="alert-channel-rules"
+        @click="$emit('rules', channel)"
+      >
+        <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
+        {{ t('settings.alerts.ruleCount', { count: ruleCount }) }}
+      </button>
+      <span class="channel-events" :title="eventNames || eventSummary">{{ eventSummary }}</span>
+    </div>
 
     <button
       type="button"
       class="channel-health"
       data-testid="alert-channel-health"
       :title="healthAction"
-      :aria-label="[channel.name, healthText, healthAction].join(' · ')"
       @click="failedDelivery ? $emit('inspect', failedDelivery) : $emit('history', channel)"
     >
-      <span v-if="testing">{{ t('settings.alerts.draftTestingBtn') }}</span>
+      <span v-if="testing" class="channel-health__hint">{{ t('settings.alerts.draftTestingBtn') }}</span>
       <template v-else-if="lastDelivery">
         <span :data-tone="deliveryStatusTone(lastDelivery.status)">{{ healthText }}</span>
         <time :datetime="lastDelivery.created_at" :title="formatDateTime(lastDelivery.created_at, locale)">
@@ -32,7 +47,8 @@
         </time>
         <span v-if="failedDelivery" class="channel-reason">{{ t('settings.alerts.viewReason') }}</span>
       </template>
-      <span v-else>{{ healthText }}</span>
+      <span v-else class="channel-health__hint">{{ healthText }}</span>
+      <span class="visually-hidden">{{ failedDelivery ? channel.name + ' · ' + healthAction : healthAction }}</span>
     </button>
 
     <BaseSwitch
@@ -58,6 +74,7 @@
 <script setup>
 import { computed } from 'vue'
 import { BaseMenu, BaseSwitch } from '../base'
+import { channelChipTone } from './alertRouting.js'
 import AlertChannelIcon from './AlertChannelIcon.vue'
 import {
   channelTargetSummary,
@@ -76,12 +93,13 @@ const props = defineProps({
   channel: { type: Object, required: true },
   managedBots: { type: Array, default: () => [] },
   failedDelivery: { type: Object, default: null },
+  ruleCount: { type: Number, default: null },
   toggling: Boolean,
   testing: Boolean,
   busy: Boolean
 })
 
-const emit = defineEmits(['toggle', 'test', 'edit', 'clone', 'delete', 'history', 'inspect'])
+const emit = defineEmits(['toggle', 'test', 'edit', 'clone', 'delete', 'history', 'inspect', 'rules'])
 const { locale, t } = useI18n()
 const preset = computed(() => {
   const value = props.channel.type === 'webhook' ? props.channel.config?.preset : ''
@@ -92,28 +110,14 @@ const channelTypeBadge = computed(() => (
     ? webhookPresetLabel(preset.value, t)
     : channelTypeLabel(props.channel.type, t)
 ))
-const channelTone = computed(() => {
-  const type = props.channel.type
-  if (type === 'telegram') return 'sky'
-  if (type === 'smtp') return 'indigo'
-  if (type === 'bark') return 'amber'
-  if (type === 'webhook') {
-    if (preset.value === 'feishu') return 'cyan'
-    if (preset.value === 'dingtalk') return 'sky'
-    if (preset.value === 'wecom' || preset.value === 'ntfy') return 'emerald'
-    if (preset.value === 'discord') return 'violet'
-    if (preset.value === 'slack') return 'fuchsia'
-    return 'relay'
-  }
-  return 'neutral'
-})
+const channelTone = computed(() => channelChipTone(props.channel.type, preset.value))
+const target = computed(() => channelTargetSummary(props.channel, t, props.managedBots))
 const destination = computed(() => {
   const { type } = props.channel
   const title = preset.value
     ? webhookPresetLabel(preset.value, t)
     : channelTypeLabel(type, t)
-  const target = channelTargetSummary(props.channel, t, props.managedBots)
-  return [title, target].filter(Boolean).join(' · ')
+  return [title, target.value].filter(Boolean).join(' · ')
 })
 const eventNames = computed(() => (props.channel.events || []).map(id => eventLabel(id, t)).join(' · '))
 const eventSummary = computed(() => {
@@ -149,8 +153,8 @@ function handleAction(item) {
 <style scoped>
 .alert-channel-card {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(9.5rem, 36%) auto auto;
-  grid-template-areas: "main health toggle menu";
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 20%) minmax(10rem, 26%) auto auto;
+  grid-template-areas: "main usage health toggle menu";
   align-items: center;
   gap: var(--space-3);
   min-height: 3.5rem;
@@ -189,6 +193,46 @@ function handleAction(item) {
 }
 
 .channel-main { grid-area: main; }
+.channel-target, .channel-events {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.channel-target {
+  flex-basis: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.channel-usage {
+  grid-area: usage;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.channel-rules {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 1.625rem;
+  padding: 0;
+  border: 0;
+  justify-self: start;
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--color-primary);
+  background: none;
+  cursor: pointer;
+}
+.channel-rules:hover { text-decoration: underline; text-underline-offset: 3px; }
+.channel-rules:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
 .channel-off :is(.alert-channel-card__icon, .channel-name, .channel-type-badge) {
   color: var(--color-text-muted);
   background: var(--color-bg-subtle);
@@ -229,7 +273,7 @@ function handleAction(item) {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1-5) var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
 }
 
@@ -262,7 +306,7 @@ function handleAction(item) {
 
 .channel-main:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .channel-health time,
-.channel-health > span:only-child {
+.channel-health__hint {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
@@ -329,27 +373,48 @@ function handleAction(item) {
 .channel-health [data-tone="warning"]::before {
   background: var(--color-warning-solid);
 }
-.channel-health .channel-reason { color: var(--color-primary); }
+.channel-health .channel-reason { font-size: var(--text-xs); color: var(--color-primary); }
 .channel-health:hover .channel-reason { text-decoration: underline; text-underline-offset: 3px; }
 .channel-menu { grid-area: menu; justify-self: end; }
 .channel-switch { grid-area: toggle; margin-inline: var(--space-1-5); }
 
+@container channels (max-width: 50rem) {
+  .alert-channel-card {
+    grid-template-columns: minmax(0, 1fr) minmax(9rem, 32%) auto auto;
+    grid-template-areas: "main health toggle menu" "usage health toggle menu";
+    gap: var(--space-1) var(--space-2);
+  }
+  .channel-usage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    padding-inline-start: calc(2.125rem + var(--space-3));
+  }
+}
 @container channels (max-width: 38rem) {
   .alert-channel-card {
     grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "main toggle menu" "health toggle menu";
-    gap: 0 var(--space-1);
+    grid-template-areas: "main toggle menu" "usage usage usage" "health health health";
+    align-items: start;
+    gap: var(--space-1) var(--space-1);
     padding: var(--space-3) var(--space-3-5);
   }
-
   .channel-main { gap: var(--space-2); align-items: start; }
+  .channel-rules { min-height: 1.875rem; }
   .alert-channel-card__icon { width: 1.875rem; height: 1.875rem; border-radius: var(--radius-md); font-size: 1rem; margin-top: 2px; }
-  .channel-switch { margin-inline: var(--space-1); }
+  .channel-switch { margin-inline: var(--space-1); margin-top: var(--space-1-5); }
+  .channel-usage { padding-inline-start: calc(1.875rem + var(--space-2)); }
   .channel-health {
     gap: var(--space-1) var(--space-2);
     min-height: 1.75rem;
     font-size: var(--text-xs);
     margin-inline-start: calc(1.875rem + var(--space-2));
   }
+  .channel-reason { margin-inline-start: auto; }
+}
+@container channels (max-width: 20rem) {
+  .channel-usage { padding-inline-start: 0; }
+  .channel-health { margin-inline-start: 0; }
 }
 </style>

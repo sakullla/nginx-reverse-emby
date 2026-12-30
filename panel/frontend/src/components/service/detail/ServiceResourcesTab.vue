@@ -15,7 +15,7 @@
         <!-- Nodes -->
         <section class="svc-resources__group" data-testid="resources-nodes-section">
           <div class="svc-resources__head">
-            <h4 class="svc-resources__title">{{ t('serviceCenter.resources.nodesTitle') }}</h4>
+            <h4 class="svc-resources__title"><span class="i-ph-hard-drives" aria-hidden="true"></span>{{ t('serviceCenter.resources.nodesTitle') }}</h4>
             <RouterLink class="svc-resources__manage-link" to="/agents">
               {{ t('serviceCenter.resources.openNodesPage') }}
             </RouterLink>
@@ -39,7 +39,7 @@
         <!-- Certificate (only for HTTPS web services) -->
         <section v-if="certInfo.applicable" class="svc-resources__group" data-testid="resources-cert-section">
           <div class="svc-resources__head">
-            <h4 class="svc-resources__title">{{ t('serviceCenter.resources.certificateTitle') }}</h4>
+            <h4 class="svc-resources__title"><span class="i-ph-certificate" aria-hidden="true"></span>{{ t('serviceCenter.resources.certificateTitle') }}</h4>
             <RouterLink class="svc-resources__manage-link" :to="serviceCertificateRoute(service, props.timeContext)">
               {{ t('serviceCenter.resources.openCertsPage') }}
             </RouterLink>
@@ -48,7 +48,7 @@
             <div class="svc-resources__row-main">
               <code class="svc-resources__mono">{{ certDomain || '—' }}</code>
               <span v-if="certInfo.detail && certInfo.state === 'error'" class="svc-resources__error">
-                {{ certInfo.detail }}
+                {{ safeChangeText(certInfo.detail) }}
               </span>
             </div>
             <span class="svc-resources__status" :data-tone="certInfo.tone">{{ certInfo.label }}</span>
@@ -58,10 +58,21 @@
         <!-- Relay Listeners -->
         <section class="svc-resources__group" data-testid="resources-relay-section">
           <div class="svc-resources__head">
-            <h4 class="svc-resources__title">{{ t('serviceCenter.resources.relayTitle') }}</h4>
+            <h4 class="svc-resources__title"><span class="i-ph-git-branch" aria-hidden="true"></span>{{ t('serviceCenter.resources.relayTitle') }}</h4>
             <RouterLink class="svc-resources__manage-link" to="/relay-listeners">
               {{ t('serviceCenter.resources.openRelayPage') }}
             </RouterLink>
+          </div>
+          <div v-if="lookupNotice" class="svc-resources__notice" role="status" data-testid="resources-relay-notice">
+            {{ lookupNotice }}
+            <BaseButton
+              v-if="relayFacts.failed.value"
+              variant="secondary"
+              size="sm"
+              :loading="relayFacts.loading.value"
+              data-testid="resources-relay-retry"
+              @click="relayFacts.retryFailed"
+            >{{ t('common.retry') }}</BaseButton>
           </div>
           <div v-if="listenerItems.length" class="svc-resources__list">
             <div
@@ -71,8 +82,18 @@
               :data-testid="`resources-relay-${item.id}`"
             >
               <div class="svc-resources__row-main">
-                <strong class="svc-resources__label">{{ item.name }}</strong>
-                <span class="svc-resources__sub">{{ item.endpoint }} · {{ item.agentName }}</span>
+                <RouterLink class="svc-resources__link" :to="resourceRoute('/relay-listeners', item.id)">
+                  {{ item.name }}
+                </RouterLink>
+                <div class="svc-resources__endpoint">
+                  <code v-if="item.endpoint" class="svc-resources__mono">{{ item.endpoint }}</code>
+                  <CopyButton
+                    v-if="item.endpoint"
+                    :value="item.endpoint"
+                    :label="t('serviceCenter.resources.copyEndpoint')"
+                  />
+                  <span class="svc-resources__sub">{{ item.agentName }}</span>
+                </div>
                 <div
                   v-if="item.otherServices.length"
                   class="svc-resources__refs"
@@ -99,20 +120,22 @@
               </div>
             </div>
           </div>
-          <p v-else class="svc-resources__empty">{{ t('serviceCenter.resources.noRelayListeners') }}</p>
+          <p v-else class="svc-resources__empty">{{ t(service.path?.mode === 'direct' ? 'serviceCenter.resources.noRelayListeners' : 'serviceCenter.resources.noLinkedListeners') }}</p>
         </section>
 
         <!-- Egress Profile & Policy -->
         <div class="svc-resources__pair">
           <section class="svc-resources__subblock" data-testid="resources-egress-section">
             <div class="svc-resources__head">
-              <h4 class="svc-resources__title">{{ t('serviceCenter.resources.egressTitle') }}</h4>
+              <h4 class="svc-resources__title"><span class="i-ph-arrow-square-out" aria-hidden="true"></span>{{ t('serviceCenter.resources.egressTitle') }}</h4>
               <RouterLink class="svc-resources__manage-link" to="/egress-profiles">
                 {{ t('serviceCenter.resources.openEgressPage') }}
               </RouterLink>
             </div>
             <div v-if="egressProfile" class="svc-resources__row">
-              <strong class="svc-resources__label">{{ egressProfile.name }}</strong>
+              <RouterLink class="svc-resources__link" :to="resourceRoute('/egress-profiles', egressProfile.id)">
+                {{ egressProfile.name }}
+              </RouterLink>
               <span v-if="egressProfile.name !== '#' + egressProfile.id" class="svc-resources__sub">#{{ egressProfile.id }}</span>
             </div>
             <p v-else class="svc-resources__empty">{{ t('serviceCenter.resources.egressDirect') }}</p>
@@ -120,7 +143,7 @@
 
           <section class="svc-resources__subblock" data-testid="resources-policy-section">
             <div class="svc-resources__head">
-              <h4 class="svc-resources__title">{{ t('serviceCenter.resources.policyTitle') }}</h4>
+              <h4 class="svc-resources__title"><span class="i-ph-shield-check" aria-hidden="true"></span>{{ t('serviceCenter.resources.policyTitle') }}</h4>
               <RouterLink class="svc-resources__manage-link" to="/plugins">
                 {{ t('serviceCenter.resources.openPluginsPage') }}
               </RouterLink>
@@ -139,7 +162,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { StatusPill, WorkbenchSection } from '../../base'
+import { BaseButton, StatusPill, WorkbenchSection } from '../../base'
+import CopyButton from '../../common/CopyButton.vue'
+import { listenerEndpoint } from '../../relay/endpointState.mjs'
+import { safeChangeText } from '../../../utils/safeChangeText.js'
 import { useI18n } from '../../../i18n'
 import {
   serviceAgentRoute,
@@ -162,6 +188,10 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
+
+function resourceRoute(path, id) {
+  return { path, query: { ...props.timeContext, service_id: String(props.service.id), search: '#id=' + id } }
+}
 
 const nodeItems = computed(() => {
   const fromNodes = Array.isArray(props.service?.nodes) ? props.service.nodes : []
@@ -245,6 +275,14 @@ const relayFacts = useServiceRelayFacts(computed(() => props.service), {
 const knownListeners = computed(() => (props.relayListeners.length ? props.relayListeners : relayFacts.relayListeners.value))
 const knownServices = computed(() => (props.allServices.length ? props.allServices : relayFacts.referencingServices.value))
 
+const lookupNotice = computed(() => {
+  if (props.relayListeners.length || !relayFacts.listenerIds.value.length) return ''
+  if (relayFacts.loading.value) return t('common.loading')
+  if (relayFacts.failed.value) return t('serviceCenter.resources.relayFailed')
+  if (!relayFacts.sharingComplete.value) return t('serviceCenter.resources.partialSharing')
+  return ''
+})
+
 const listenerItems = computed(() => {
   const ids = serviceRelayListenerIds(props.service)
   const managedId = Number(props.service?.routing?.managed_listener_id) || 0
@@ -260,7 +298,7 @@ const listenerItems = computed(() => {
     return {
       id,
       name: found?.name || t('serviceCenter.resources.listenerFallback', { id }),
-      endpoint: found ? `${found.public_host || found.listen_host || '0.0.0.0'}:${found.listen_port || ''}` : `#${id}`,
+      endpoint: found ? listenerEndpoint(found) : '',
       agentName: found?.agent_name || (found?.agent_id ? findAgentName(found.agent_id, props.agents) : '—'),
       managed,
       shared: otherServices.length > 0,
@@ -292,7 +330,9 @@ function roleLabel(role) {
 
 <style scoped>
 .svc-resources {
+  container: resources / inline-size;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .svc-resources__body {
@@ -336,13 +376,21 @@ function roleLabel(role) {
 }
 
 .svc-resources__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
   margin: 0;
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-secondary);
 }
 
+.svc-resources__title > span { color: var(--color-primary); font-size: var(--text-sm); }
 .svc-resources__manage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 1.875rem;
   font-size: var(--text-xs);
   color: var(--color-primary);
   text-decoration: none;
@@ -450,7 +498,44 @@ function roleLabel(role) {
   color: var(--color-danger-text);
 }
 
-@media (max-width: 760px) {
+.svc-resources__endpoint,
+.svc-resources__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.svc-resources__notice {
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+}
+
+@container resources (width >= 48rem) {
+  .svc-resources__body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4) var(--space-5);
+  }
+  .svc-resources__body > .svc-resources__group,
+  .svc-resources__pair {
+    align-content: start;
+    align-items: start;
+  }
+  .svc-resources__body > .svc-resources__group:nth-child(2) {
+    border-top: 0;
+    padding-top: 0;
+  }
+  .svc-resources__body:has(> .svc-resources__group:nth-child(3)) .svc-resources__pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .svc-resources__pair:nth-child(3) { grid-column: 1 / -1; }
+}
+
+@container resources (width < 40rem) {
   .svc-resources__pair {
     grid-template-columns: minmax(0, 1fr);
   }

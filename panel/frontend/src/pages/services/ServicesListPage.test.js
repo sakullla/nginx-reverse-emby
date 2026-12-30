@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -478,9 +476,11 @@ describe('ServicesListPage', () => {
 
     const row = wrapper.get('[data-testid="service-row-1"]')
     expect(row.text()).toContain('Emby Cinema')
-    expect(row.text()).toContain('https://emby.example.com')
+    const entryLink = row.get('[data-testid="service-row-open"]')
+    expect(entryLink.text()).toBe('emby.example.com')
+    expect(entryLink.attributes('aria-label')).toContain('https://emby.example.com')
     expect(row.find('[data-testid="service-row-copy"]').exists()).toBe(true)
-    expect(row.get('[data-testid="service-row-open"]').attributes('href')).toBe('https://emby.example.com')
+    expect(entryLink.attributes('href')).toBe('https://emby.example.com')
     expect(row.get('[data-testid="service-row-backend"]').text()).toContain('http://127.0.0.1:8096')
     // Entry node name comes from the service node payload; path badge shows the hop count.
     expect(row.get('[data-testid="service-row-route"]').text()).toContain('Local Master')
@@ -511,9 +511,44 @@ describe('ServicesListPage', () => {
     expect(row.text()).toContain('+2')
     expect(row.find('[data-testid="service-row-attention"]').exists()).toBe(false)
     const portRow = wrapper.get('[data-testid="service-row-2"]')
-    expect(portRow.text()).toContain('TCP hk.example.com:25565')
+    expect(portRow.get('[data-testid="service-protocol-badge"]').text()).toBe('TCP')
+    expect(portRow.get('[data-testid="service-row-entry"]').text()).toContain('hk.example.com:25565')
     expect(portRow.text()).not.toContain('0.0.0.0')
     expect(portRow.text()).not.toContain('TCP TCP')
+  })
+
+  it('drops stale batch previews, reloads changed services and requires an explicit review of the new versions', async () => {
+    const items = sampleServices.slice(0, 2).map(service => ({ ...service, version: 'v' + service.id }))
+    mocks.fetchServicesPage.mockResolvedValue({ items, total: 2, page: 1, page_size: 50 })
+    mocks.previewService.mockImplementation(async (_, { version }) => {
+      if (version === 'v1') throw Object.assign(new Error(), { status: 409, code: 'service_version_conflict' })
+      return { valid: true, plan_token: 'plan-' + version }
+    })
+    const wrapper = mountPage()
+    await settle()
+    await chooseMore(wrapper, 'bulk')
+    await wrapper.get('[data-testid="services-select-all-checkbox"]').setValue(true)
+    const disable = () => wrapper.get('[data-bulk-action="disable"]').trigger('click')
+    await disable()
+    await settle()
+    expect(document.body.querySelector('[data-testid="apply-service-action"]')).toBeNull()
+    mocks.fetchServicesPage.mockResolvedValue({
+      items: [{ ...items[0], name: 'Current title', version: 'v3' }, items[1]], total: 2, page: 1, page_size: 50
+    })
+    document.body.querySelector('[data-testid="retry-service-review"]').click()
+    await settle()
+    expect(mocks.batchServices).not.toHaveBeenCalled()
+    expect(mocks.previewService).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-testid="service-row-1"]').text()).toContain('Current title')
+    await disable()
+    await settle()
+    expect(mocks.previewService).toHaveBeenCalledTimes(4)
+    expect(mocks.batchServices).not.toHaveBeenCalled()
+    document.body.querySelector('[data-testid="apply-service-action"]').click()
+    await settle()
+    expect(mocks.batchServices).toHaveBeenCalledWith('disable', [1, 2], expect.objectContaining({
+      versions: { 1: 'v3', 2: 'v2' }, planTokens: { 1: 'plan-v3', 2: 'plan-v2' }
+    }))
   })
 
   it('binds each selected service to its own preview through batch confirmation', async () => {
@@ -798,13 +833,24 @@ describe('ServicesListPage', () => {
     expect(wrapper.find('[data-testid="services-filter-agent"]').exists()).toBe(true)
   })
 
-  it('shows only the title and the publish button in the page header', async () => {
+  it('starts and exits bulk selection from the header without opening the workbench', async () => {
     const wrapper = mountPage()
     await settle()
     const header = wrapper.get('.page-header')
     expect(header.find('.page-header__description').exists()).toBe(false)
     expect(header.find('[data-testid="info-tip-trigger"]').exists()).toBe(false)
-    expect(header.findAll('button').map((button) => button.text())).toEqual(['发布服务'])
+    expect(header.get('[data-testid="services-create"]').text()).toBe('发布服务')
+    const select = header.get('[data-testid="services-select"]')
+    expect(select.attributes('aria-pressed')).toBe('false')
+    await select.trigger('click')
+    expect(select.attributes('aria-pressed')).toBe('true')
+    await wrapper.get('[data-testid="resource-row-select"]').setValue(true)
+    expect(wrapper.get('[data-bulk-action="enable"]').attributes('disabled')).toBeUndefined()
+    await select.trigger('click')
+    expect(select.attributes('aria-pressed')).toBe('false')
+    expect(wrapper.find('[data-testid="resource-row-select"]').exists()).toBe(false)
+    expect(wrapper.find('[data-bulk-action="enable"]').exists()).toBe(false)
+    expect(document.querySelector('[data-testid="service-workbench-drawer"]')).toBeNull()
   })
 
   it('saves, applies and deletes saved views in localStorage nre_services_saved_views', async () => {
@@ -961,7 +1007,7 @@ describe('ServicesListPage', () => {
 
     await chooseMore(wrapper, 'view-cards')
     await nextTick()
-    // Cards name the backend only; the route is in its tooltip.
+    // A single node would repeat across all cards. Keep its name in the tooltip.
     expect(wrapper.get('[data-testid="service-card-11"] [data-testid="service-card-backend"]').attributes('title')).not.toContain('Local Master')
     expect(wrapper.get('[data-testid="service-card-12"] [data-testid="service-card-backend"]').attributes('title')).toContain('Local Master · Relay ×1')
     expect(wrapper.get('[data-testid="service-card-12"]').text()).not.toContain('Local Master')
@@ -1212,6 +1258,68 @@ describe('ServicesListPage', () => {
     expect(wrapper.find('[data-bulk-action="cancel"]').exists()).toBe(false)
   })
 
+  it('extends and removes ranges in display order across rows and cards without affecting other selections', async () => {
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="services-select"]').trigger('click')
+    const rows = () => wrapper.findAll('[data-testid="resource-row-select"]')
+    const cards = () => wrapper.findAll('[data-testid="service-card-checkbox"]')
+    const checked = boxes => boxes.map(box => box.element.checked)
+    await rows()[0].setValue(true)
+    await rows()[2].setValue(true)
+    await wrapper.findAll('[data-testid="service-row-status"]')[4].trigger('click', { shiftKey: true })
+    expect(checked(rows())).toEqual([true, false, true, true, true])
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    expect(checked(cards())).toEqual([true, false, true, true, true])
+    await cards()[2].trigger('click', { shiftKey: true })
+    expect(checked(cards())).toEqual([true, false, false, false, false])
+
+    await wrapper.get('[data-testid="service-card-1"] [data-testid="service-card-copy"]').trigger('click')
+    await wrapper.get('[data-testid="service-card-2"] [data-testid="service-card-backend"]').trigger('click')
+    expect(checked(cards())).toEqual([true, true, false, false, false])
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="services-view-list"]').trigger('click')
+    await rows()[4].trigger('click', { shiftKey: true })
+    expect(checked(rows())).toEqual([true, true, true, true, true])
+    expect(wrapper.get('[data-testid="services-select-all-checkbox"]').element.checked).toBe(true)
+    await rows()[3].trigger('keydown', { key: 'Escape' })
+    await settle()
+    expect(rows()).toHaveLength(0)
+    expect(wrapper.get('[data-testid="services-select"]').attributes('aria-pressed')).toBe('false')
+    expect(mocks.batchServices).not.toHaveBeenCalled()
+  })
+
+  it('forgets the range start when the query changes even if the same ids are returned', async () => {
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="services-select"]').trigger('click')
+    const boxes = () => wrapper.findAll('[data-testid="resource-row-select"]')
+    await boxes()[0].setValue(true)
+    await wrapper.get('[data-testid="services-sort-col-name"]').trigger('click')
+    await settle()
+    await boxes()[4].trigger('click', { shiftKey: true })
+    expect(boxes().map(box => box.element.checked)).toEqual([false, false, false, false, true])
+
+    await wrapper.get('[data-testid="service-row-tag"]').trigger('click')
+    await settle()
+    await boxes()[1].trigger('click', { shiftKey: true })
+    expect(boxes().map(box => box.element.checked)).toEqual([false, true, false, false, false])
+    expect(mocks.batchServices).not.toHaveBeenCalled()
+  })
+
+  it('opens a card from its surface and keeps nested interactions independent', async () => {
+    localStorage.setItem('nre_services_view_mode', 'cards')
+    const wrapper = mountPage()
+    await settle()
+    const card = wrapper.get('[data-testid="service-card-1"]')
+    await card.get('[data-testid="service-card-copy"]').trigger('click')
+    await card.get('[data-testid="service-card-backend"]').trigger('click', { ctrlKey: true })
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+    await card.get('[data-testid="service-card-backend"]').trigger('click')
+    expect(mocks.routerPush).toHaveBeenCalledTimes(1)
+    expect(mocks.routerPush).toHaveBeenCalledWith({ name: 'service-detail', params: { id: '1' } })
+  })
+
   it('selects cards in bulk mode in the card view too', async () => {
     localStorage.setItem('nre_services_view_mode', 'cards')
     const wrapper = mountPage()
@@ -1236,6 +1344,10 @@ describe('ServicesListPage', () => {
     await nextTick()
     expect(document.body.querySelector('[data-testid="list-more-sort--traffic"]')).toBeNull()
     expect(document.body.querySelector('[data-testid="list-more-sort-traffic"]')).toBeNull()
+    expect(mocks.fetchTrafficSummary).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    expect(wrapper.find('[data-testid="service-card-traffic"]').exists()).toBe(false)
     expect(mocks.fetchTrafficSummary).not.toHaveBeenCalled()
   })
 
@@ -1559,6 +1671,64 @@ describe('ServicesListPage', () => {
     }
   })
 
+  it('filters entry and path nodes separately in both views and combines them with card tags', async () => {
+    const service = {
+      ...sampleServices[1],
+      service_agent_id: 'local',
+      nodes: [...sampleServices[1].nodes, ...sampleServices[0].nodes]
+    }
+    mocks.fetchServicesPage.mockResolvedValue({ items: [service], total: 1, page: 1, page_size: 50 })
+    const wrapper = mountPage()
+    await settle()
+    const via = wrapper.get('[data-testid="service-row-via-filter"]')
+    expect(via.text()).toBe('Local Master')
+    await via.trigger('click')
+    await settle()
+    expect(listRequests().at(-1).viaAgentId).toBe('local')
+    expect(listRequests().at(-1).agentId).toBeUndefined()
+
+    await wrapper.get('[data-testid="services-summary-reset"]').trigger('click')
+    await settle()
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    const entry = wrapper.get('[data-testid="service-card-node-filter"]')
+    expect(entry.text()).toBe('Edge HK')
+    await entry.trigger('click')
+    await settle()
+    expect(listRequests().at(-1).agentId).toBe('edge-1')
+    expect(listRequests().at(-1).viaAgentId).toBeUndefined()
+    await wrapper.get('[data-testid="service-card-via-filter"]').trigger('click')
+    await settle()
+    await wrapper.get('[data-testid="service-card-tag"]').trigger('click')
+    await settle()
+    expect(route.query).toMatchObject({ agent_id: 'edge-1', via_agent_id: 'local', tag: 'game' })
+    expect(listRequests().at(-1)).toMatchObject({ agentId: 'edge-1', viaAgentId: 'local', tag: 'game' })
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+    expect(mocks.fetchTrafficSummary).not.toHaveBeenCalled()
+  })
+
+  it('keeps missing traffic separate from zero and links measured traffic to activity in either view', async () => {
+    const traffic = sampleServices[0].traffic
+    const items = sampleServices.slice(0, 3).map((item, index) => ({
+      ...item, traffic: { ...traffic, used_bytes: [1024 ** 5, 0, null][index] }
+    }))
+    mocks.fetchServicesPage.mockResolvedValue({ items, total: 3, page: 1, page_size: 50 })
+    const wrapper = mountPage()
+    await settle()
+    const usage = wrapper.findAll('[data-testid="service-row-traffic"]')
+    expect(usage[0].get('button').attributes('aria-label')).toContain('1.00 PiB')
+    expect(usage[1].get('button').text()).toBe('0 B')
+    expect(usage[1].get('button').attributes('title')).toContain('1.00 PiB')
+    expect(usage[2].text()).toContain('无数据')
+    expect(usage[2].find('button').exists()).toBe(false)
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    const cardUsage = wrapper.findAll('[data-testid="service-card-traffic"]')
+    expect(cardUsage[2].find('button').exists()).toBe(false)
+    await cardUsage[1].get('button').trigger('click')
+    expect(mocks.routerPush).toHaveBeenCalledTimes(1)
+    expect(mocks.routerPush).toHaveBeenCalledWith({ name: 'service-detail', params: { id: '2' }, query: { tab: 'activity' } })
+    expect(mocks.fetchTrafficSummary).not.toHaveBeenCalled()
+  })
+
   it('shows a live matched result summary when searching or filtering and allows one-click reset and node click filtering', async () => {
     const wrapper = mountPage()
     await settle()
@@ -1862,6 +2032,67 @@ describe('ServicesListPage', () => {
     expect(collectLeakedChinese(emptyWrapper.element)).toEqual([])
   })
 
+  it('steps through the current page and ignores a late inspect response for the previous service', async () => {
+    let finish
+    mocks.fetchService.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    const inspector = document.querySelector('[data-testid="service-quick-inspect-drawer"]')
+    const previous = inspector.querySelector('[data-testid="quick-inspect-previous"]')
+    const next = inspector.querySelector('[data-testid="quick-inspect-next"]')
+    expect(previous.getAttribute('aria-disabled')).toBe('true')
+    previous.click()
+    await settle()
+    expect(mocks.fetchService).toHaveBeenCalledTimes(1)
+    next.click()
+    await settle()
+    expect(mocks.fetchService).toHaveBeenLastCalledWith('2')
+    expect(inspector.textContent).toContain('Minecraft Server')
+    expect(inspector.textContent).not.toContain('3.00 KiB')
+    finish({ ...sampleServices[0], name: 'Stale snapshot' })
+    await settle()
+    expect(inspector.textContent).not.toContain('Stale snapshot')
+    expect(inspector.textContent).not.toContain('3.00 KiB')
+    expect(wrapper.get('[data-testid="service-row-2"]').classes()).toContain('svc-row--inspected')
+
+    const move = key => next.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    move('ArrowLeft')
+    await settle()
+    expect(inspector.textContent).toContain('3.00 KiB')
+    for (let index = 0; index < sampleServices.length; index++) {
+      move('ArrowRight')
+      await settle()
+    }
+    expect(next.getAttribute('aria-disabled')).toBe('true')
+    expect(mocks.fetchService).toHaveBeenLastCalledWith('5')
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+    expect(mocks.fetchServicesPage).toHaveBeenCalledTimes(1)
+    inspector.querySelector('[data-testid="quick-inspect-logs"]').click()
+    await settle()
+    expect(mocks.routerPush).toHaveBeenCalledWith({ path: '/logs', query: { service_id: '5' } })
+    expect(mocks.patchService).not.toHaveBeenCalled()
+  })
+
+  it('shows the matching list snapshot on failure and can reload it without switching services', async () => {
+    mocks.fetchService.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }))
+      .mockResolvedValueOnce({ ...sampleServices[0], name: 'Reloaded name' })
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    const inspector = document.querySelector('[data-testid="service-quick-inspect-drawer"]')
+    expect(inspector.textContent).toContain('Emby Cinema')
+    expect(inspector.querySelector('[data-testid="quick-inspect-error"]')).not.toBeNull()
+    inspector.querySelector('[data-testid="quick-inspect-reload"]').click()
+    await settle()
+    expect(inspector.textContent).toContain('Reloaded name')
+    expect(inspector.querySelector('[data-testid="quick-inspect-error"]')).toBeNull()
+    expect(mocks.fetchService.mock.calls.map(call => call[0])).toEqual(['1', '1'])
+    expect(mocks.patchService).not.toHaveBeenCalled()
+  })
+
   it('supports desktop docked contextual inspector with seamless row-to-row switching, live summary, logs link and Escape close', async () => {
     const origMatchMedia = window.matchMedia
     window.matchMedia = vi.fn().mockImplementation((query) => ({
@@ -1912,59 +2143,6 @@ describe('ServicesListPage', () => {
       expect(wrapper.find('.quick-inspect-dock').exists()).toBe(false)
     } finally {
       window.matchMedia = origMatchMedia
-    }
-  })
-
-  it('enforces precision v8 list/card styling invariants: non-wrapping traffic numbers and no pastel card top stripes', () => {
-    const rowCss = readFileSync(
-      resolve(import.meta.dirname, '../../components/service/list/ServiceListRow.vue'),
-      'utf8'
-    ).match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] || ''
-    const rowTrafficBtn = rowCss.match(/\.svc-row__traffic-btn\s*\{([^}]*)\}/)?.[1] || ''
-    expect(rowTrafficBtn).toMatch(/white-space:\s*nowrap/)
-
-    const cardCss = readFileSync(
-      resolve(import.meta.dirname, '../../components/service/list/ServiceCard.vue'),
-      'utf8'
-    ).match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] || ''
-    expect(cardCss).not.toContain('.svc-card::before')
-    const cardValue = cardCss.match(/\.svc-card__value\s*\{([^}]*)\}/)?.[1] || ''
-    expect(cardValue).toMatch(/white-space:\s*nowrap/)
-  })
-
-  it('preserves 4-column no-traffic grid tracks in medium svc-list container width and keeps all svc-list consumers aligned on the 38rem breakpoint', async () => {
-    mocks.fetchSystemInfo.mockResolvedValue({ traffic_stats_enabled: false })
-    const wrapper = mountPage()
-    await settle()
-
-    expect(wrapper.find('.services-list-page__list-wrap--no-traffic').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="services-list-columns"]').element.children).toHaveLength(4)
-    expect(wrapper.find('[data-testid="services-sort-col-traffic"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="service-row-traffic"]').exists()).toBe(false)
-
-    const listPageCss = readFileSync(
-      resolve(import.meta.dirname, 'ServicesListPage.vue'),
-      'utf8'
-    ).match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, '') || ''
-
-    const mediumContainer = listPageCss.match(/@container\s+svc-list\s*\(38rem\s*<\s*width\s*<\s*60rem\)\s*\{([\s\S]*?)\n\}/)
-    expect(mediumContainer).not.toBeNull()
-    const noTrafficOverride = mediumContainer[1].match(/\.services-list-page__list-wrap--no-traffic\s+\.services-list-page__list\s*\{([^}]*)\}/)
-    expect(noTrafficOverride).not.toBeNull()
-    expect(noTrafficOverride[1]).toMatch(/--svc-cols:\s*var\(--svc-main-cols\)\s+var\(--svc-actions-col\)/)
-
-    // Every direct @container svc-list consumer must use 38rem (zero stale 42rem queries)
-    const consumerPaths = [
-      resolve(import.meta.dirname, 'ServicesListPage.vue'),
-      resolve(import.meta.dirname, '../../components/service/list/ServiceListRow.vue'),
-      resolve(import.meta.dirname, '../../components/service/list/ServiceEntryAddress.vue'),
-      resolve(import.meta.dirname, '../../components/service/list/ServiceNotices.vue'),
-      resolve(import.meta.dirname, '../../components/common/ResourceTags.vue')
-    ]
-    for (const filePath of consumerPaths) {
-      const content = readFileSync(filePath, 'utf8')
-      expect(content, `${filePath} must not contain stale 42rem svc-list query`).not.toMatch(/@container\s+svc-list\s*\([^)]*42rem/)
-      expect(content, `${filePath} must use 38rem svc-list query`).toMatch(/@container\s+svc-list\s*\([^)]*38rem/)
     }
   })
 })

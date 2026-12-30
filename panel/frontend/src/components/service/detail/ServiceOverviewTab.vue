@@ -30,6 +30,7 @@
           v-if="failureVisible && service.listen_error?.command"
           :value="service.listen_error.command"
           :label="t('serviceCenter.diagnostics.actions.copyCommand')"
+          wrap
           mono
         />
         <details v-if="failureVisible && troubleshootingGuide">
@@ -49,14 +50,17 @@
         {{ certNotice.reason }}
       </p>
 
-      <div class="svc-overview__actions">
+      <div class="svc-overview__actions svc-overview__next">
         <BaseButton
           v-if="['waiting', 'saved', 'deleting'].includes(guidance.key)"
           variant="secondary"
           size="sm"
           data-testid="health-sync-progress"
           @click="$emit('show-check', 'sync')"
-        >{{ t('serviceCenter.healthStrip.syncProgress') }}</BaseButton>
+        >
+          <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
+          {{ t('serviceCenter.healthStrip.syncProgress') }}
+        </BaseButton>
         <BaseButton
           v-else-if="certIsPrimary"
           variant="secondary"
@@ -66,6 +70,7 @@
         >{{ t('serviceCenter.actions.fixCertificate') }}</BaseButton>
         <span v-else-if="['backendHealth', 'backendUnknown'].includes(guidance.key)" class="svc-overview__group" data-testid="health-attention-backend-health">
           <BaseButton v-if="service.options?.health_check" variant="secondary" size="sm" @click="$emit('monitoring')">
+            <span class="i-ph-pulse" aria-hidden="true"></span>
             {{ t('serviceCenter.healthStrip.seeReport') }}
           </BaseButton>
           <BaseButton v-else variant="secondary" size="sm" @click="$emit('open-tab', 'diagnostics')">
@@ -79,7 +84,10 @@
           <BaseButton variant="secondary" size="sm" @click="$emit('edit', { field: 'backends' })">{{ t('serviceCenter.guide.editTarget') }}</BaseButton>
         </span>
         <span v-else-if="guidance.key === 'unverified'" class="svc-overview__group" data-testid="health-attention-verify">
-          <BaseButton variant="secondary" size="sm" @click="$emit('show-check', 'client')">{{ t('serviceCenter.guide.verify') }}</BaseButton>
+          <BaseButton variant="secondary" size="sm" @click="$emit('show-check', 'client')">
+            <span class="i-ph-shield-check" aria-hidden="true"></span>
+            {{ t('serviceCenter.guide.verify') }}
+          </BaseButton>
         </span>
 
         <span
@@ -94,7 +102,10 @@
             size="sm"
             :to="node.agent_id ? serviceAgentRoute(service, node.agent_id) : '/agents'"
             :data-testid="needsUpgrade ? 'overview-upgrade-link' : 'overview-node-link'"
-          >{{ nodeActionLabel(node) }}</BaseButton>
+          >
+            <span class="i-ph-hard-drives" aria-hidden="true"></span>
+            {{ nodeActionLabel(node) }}
+          </BaseButton>
         </span>
 
         <span v-if="cutoverVisible" class="svc-overview__group" data-testid="overview-cutover-banner">
@@ -166,7 +177,10 @@
           size="sm"
           data-testid="overview-open-diagnostics"
           @click="$emit('check')"
-        >{{ t('serviceCenter.actions.runDiagnostics') }}</BaseButton>
+        >
+          <span class="i-ph-stethoscope" aria-hidden="true"></span>
+          {{ t('serviceCenter.actions.runDiagnostics') }}
+        </BaseButton>
         <BaseButton
           v-if="issues.length > 1"
           variant="ghost"
@@ -187,9 +201,11 @@
     >
       <template #actions>
         <BaseButton variant="ghost" size="sm" :to="{ path: '/logs', query: linkQuery }" data-testid="overview-logs-link">
+          <span class="i-ph-list-bullets" aria-hidden="true"></span>
           {{ t('serviceCenter.links.viewAccessLogs') }}
         </BaseButton>
         <BaseButton variant="ghost" size="sm" :to="{ path: '/notifications', query: linkQuery }" data-testid="overview-alerts-link">
+          <span class="i-ph-bell" aria-hidden="true"></span>
           {{ t('serviceCenter.links.viewAlerts') }}
         </BaseButton>
         <BaseButton
@@ -199,6 +215,7 @@
           data-testid="overview-diagnostics-shortcut"
           @click="$emit('check')"
         >
+          <span class="i-ph-stethoscope" aria-hidden="true"></span>
           {{ t('serviceCenter.actions.runDiagnostics') }}
         </BaseButton>
       </template>
@@ -315,6 +332,7 @@
         <CopyField
           :value="verifyCommand"
           :label="t('serviceCenter.overview.verifyCommandLabel')"
+          wrap
           mono
           data-testid="overview-verify-command"
         />
@@ -674,6 +692,28 @@ function resourceKindLabel(kind) {
 }
 
 .svc-overview__actions { margin-top: var(--space-2); }
+.svc-overview__actions :deep(.btn) {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.svc-overview__next > .btn--secondary:first-child,
+.svc-overview__next > .svc-overview__group:first-child > .btn--secondary:first-child {
+  border-color: var(--color-primary-200);
+  color: var(--color-primary);
+  background-color: var(--color-primary-subtle);
+  font-weight: var(--font-semibold);
+  box-shadow: none;
+}
+
+.svc-overview__next .btn--secondary:hover:not(:disabled) {
+  border-color: var(--color-primary-300);
+  background-color: var(--color-primary-100);
+}
+
 /* Only the groups of the action row flow with the other buttons. */
 .svc-overview__actions > .svc-overview__group { display: contents; }
 .svc-overview__actions:not(:has(> button, > a, > .svc-overview__group > *)) { display: none; }
@@ -724,5 +764,13 @@ function resourceKindLabel(kind) {
   .svc-overview summary { padding-block: var(--space-1-5); }
   .svc-overview__runtime :deep(.section-block__header) { gap: 0; }
   .svc-overview__runtime :deep(.section-block__actions) { margin-inline: calc(-1 * var(--space-2-5)); }
+  .svc-overview__runtime :deep(.section-block__actions .btn) { padding-inline: var(--space-2); }
+  .svc-overview__runtime :deep(.section-block__actions .btn [aria-hidden]) { display: none; }
+  .svc-overview__facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .svc-overview__facts > div + div { border-top: 1px solid var(--color-border-subtle); padding-top: var(--space-2); }
+}
+
+@media (max-width: 430px) {
+  .svc-overview__next :deep(.btn) { flex: 1 1 auto; }
 }
 </style>

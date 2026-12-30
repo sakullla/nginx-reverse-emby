@@ -245,7 +245,7 @@ describe('ThemeContext', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Design tokens (styles/themes.css): Design System v8 — calibrated neutral
+// Design tokens (styles/themes.css): neutral
 // architectural surfaces (zero pastel washes or aurora glows) + 4 refined
 // accent presets × light/dark modes (8 combinations), WCAG AA >= 4.5:1
 // contrast for text, sidebar, status, protocol, primary links & solid CTA
@@ -276,9 +276,9 @@ const OPAQUE_BACKGROUNDS = [
 
 describe('design tokens (themes.css)', () => {
   it.each(SCHEMES)('%s presets share calibrated neutral surfaces, disable aurora glows, use solid accents and keep 4 distinct 7-colour chart palettes', (scheme) => {
-    const expectedCanvas = scheme === 'light' ? '#f3f4f6' : '#090b0f'
-    const expectedSidebar = scheme === 'light' ? '#f8f9fb' : '#0d1016'
-    const expectedSurface = scheme === 'light' ? '#ffffff' : '#12161f'
+    const expectedCanvas = scheme === 'light' ? '#f5f7fc' : '#0c101a'
+    const expectedSidebar = scheme === 'light' ? '#121b2e' : '#101521'
+    const expectedSurface = scheme === 'light' ? '#ffffff' : '#161c2b'
 
     const primaries = new Set()
     const buttonBgs = new Set()
@@ -387,10 +387,14 @@ describe('design tokens (themes.css)', () => {
 
   it.each(SCHEME_PRESETS)('%s/%s sidebar labels and active item meet WCAG AA', (scheme, preset) => {
     const map = tokens(scheme, preset)
-    for (const bg of ['--color-bg-sidebar', '--color-sidebar-hover', '--color-sidebar-active-bg']) {
+    for (const bg of ['--color-bg-sidebar', '--color-sidebar-hover']) {
       for (const fg of ['--color-sidebar-text', '--color-sidebar-muted', '--color-sidebar-strong']) {
         expect(contrast(map, fg, bg), `${scheme}/${preset} ${fg} on ${bg}`).toBeGreaterThanOrEqual(AA)
       }
+    }
+    expect(contrast(map, '--color-sidebar-alert-text', '--color-sidebar-alert-bg')).toBeGreaterThanOrEqual(AA)
+    for (const bg of ['--color-bg-sidebar', '--color-sidebar-active-bg']) {
+      expect(contrast(map, '--color-sidebar-focus', bg), 'keyboard focus').toBeGreaterThanOrEqual(3)
     }
     expect(
       contrast(map, '--color-sidebar-active-text', '--color-sidebar-active-bg'),

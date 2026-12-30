@@ -1,4 +1,5 @@
 import { locale } from '../i18n'
+import { formatPanelDateTime } from './panelDateTime.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const HOUR_MS = 60 * 60 * 1000
@@ -17,25 +18,13 @@ function pluralDays(days, isEn) {
  */
 export function certExpiryInfo(notAfter, nowMs = Date.now()) {
   if (!notAfter) return null
-  const ts = notAfter instanceof Date ? notAfter.getTime() : Date.parse(notAfter)
+  const ts = typeof notAfter === 'number' || notAfter instanceof Date ? new Date(notAfter).getTime() : Date.parse(notAfter)
   if (Number.isNaN(ts)) return null
 
   const activeLocale = locale.value || 'zh-CN'
   const isEn = activeLocale === 'en-US'
 
-  let dateLabel = ''
-  try {
-    dateLabel = new Date(ts).toLocaleString(activeLocale, {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    dateLabel = String(notAfter)
-  }
-
+  const dateLabel = formatPanelDateTime(ts).slice(0, 16)
   const diffMs = ts - nowMs
   if (diffMs <= 0) {
     const daysAgo = Math.floor(-diffMs / DAY_MS)

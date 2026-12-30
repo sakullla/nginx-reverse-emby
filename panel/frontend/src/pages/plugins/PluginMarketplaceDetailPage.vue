@@ -1,6 +1,9 @@
 <script setup>
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import PluginMark from '../../components/plugins/PluginMark.vue'
+import BaseBadge from '../../components/base/BaseBadge.vue'
+import CopyField from '../../components/base/CopyField.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
 import BaseCallout from '../../components/base/BaseCallout.vue'
 import PluginMarketplaceConfirmModal from '../../components/plugins/PluginMarketplaceConfirmModal.vue'
@@ -43,6 +46,7 @@ const {
   showCatalogItem,
   startCardAction,
   installedStatus,
+  statusTone,
   hasUpgradeVersionDiff,
   versionComparisonLabel,
   cardActionLabel,
@@ -133,8 +137,9 @@ watch(
         </template>
         <template #meta>
           <div class="marketplace-meta">
-            <span>{{ installedStatus(selected) }}</span>
+            <BaseBadge :tone="statusTone(selected)" dot>{{ installedStatus(selected) }}</BaseBadge>
             <span
+              class="marketplace-meta__version"
               :class="{ 'is-warning': detailHasVersionDiff }"
               :data-test="detailHasVersionDiff ? 'marketplace-detail-version-diff' : undefined"
             >{{ detailVersionLabel || selected.plugin.version }}</span>
@@ -180,8 +185,8 @@ watch(
           :error="confirmVisible ? '' : actionError"
           @inspect="inspectPermissions"
         />
-        <aside class="marketplace-facts">
-          <h2 class="visually-hidden">{{ t('plugins.marketplace.detail.factsTitle') }}</h2>
+        <aside class="marketplace-facts" :aria-label="t('plugins.marketplace.detail.factsTitle')">
+          <h2><PluginMark :item="selected" />{{ t('plugins.marketplace.detail.factsTitle') }}</h2>
           <dl>
             <div>
               <dt>{{ t('plugins.marketplace.detail.factSource') }}</dt>
@@ -197,7 +202,9 @@ watch(
             </div>
             <div>
               <dt>{{ t('plugins.marketplace.detail.factPluginId') }}</dt>
-              <dd class="marketplace-facts__code">{{ selected.plugin.id }}</dd>
+              <dd class="marketplace-facts__code">
+                <CopyField wrap inline :value="selected.plugin.id" :label="t('plugins.marketplace.detail.factPluginId')" />
+              </dd>
             </div>
             <div v-if="detailDigestShort">
               <dt>{{ t('plugins.marketplace.detail.factDigest') }}</dt>
@@ -206,7 +213,7 @@ watch(
                   type="button"
                   class="marketplace-facts__copy"
                   :title="detailDigest"
-                  :aria-label="digestState === 'copied' ? t('plugins.marketplace.detail.digestCopied') : t('plugins.marketplace.detail.copyDigest')"
+                  :aria-label="[detailDigestShort, digestState === 'copied' ? t('plugins.marketplace.detail.digestCopied') : t('plugins.marketplace.detail.copyDigest')].join(' · ')"
                   data-test="marketplace-detail-copy-digest"
                   @click="copyDigest"
                 >
@@ -240,6 +247,24 @@ watch(
   margin-bottom: 0;
 }
 
+@media (min-height: 42rem) {
+  .plugin-marketplace-detail-page :deep(.page-header) {
+    position: sticky;
+    z-index: var(--z-sticky);
+    top: calc(-1 * var(--content-inset-top, 0px));
+    padding-block: var(--space-3);
+    margin-block: calc(-1 * var(--space-3)) calc(-1 * var(--space-1));
+    background: var(--color-bg-canvas);
+  }
+  .plugin-marketplace-detail-page :deep(.page-header__title) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .marketplace-detail-grid :deep(:is(summary, button)) { scroll-margin-top: 8.5rem; }
+}
+
 .plugin-marketplace-detail-empty-actions {
   display: flex;
   justify-content: center;
@@ -258,21 +283,38 @@ watch(
   overflow-wrap: anywhere;
 }
 
-.is-warning { color: var(--color-warning); }
+.marketplace-meta__version { font: var(--text-sm)/1.4 var(--font-mono); }
+.is-warning { color: var(--color-warning-text); }
 .marketplace-refresh { min-width: var(--control-height-md); padding-inline: var(--space-2); font-size: 1.125rem; }
 
 .marketplace-detail-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(17rem, 31%);
   align-items: start;
-  gap: clamp(1.5rem, 5cqi, 4rem);
+  gap: var(--space-4);
 }
 
 .marketplace-facts {
   min-width: 0;
+  padding: var(--space-4);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+
+.marketplace-facts h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-text-primary);
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-base);
+}
+.marketplace-facts h2 .plugin-mark { width: 2.375rem; height: 2.375rem; }
+.marketplace-facts__code :deep(.copy-field) { vertical-align: middle; margin-block: -0.375rem; }
 
 .marketplace-facts dl {
   display: grid;
@@ -282,7 +324,7 @@ watch(
 
 .marketplace-facts dl > div {
   display: grid;
-  grid-template-columns: 4.8rem minmax(0, 1fr);
+  grid-template-columns: min(32%, 5.125rem) minmax(0, 1fr);
   gap: var(--space-2);
   align-items: baseline;
 }
@@ -311,6 +353,6 @@ watch(
 
 @container package-page (max-width: 780px) {
   .marketplace-detail-grid { grid-template-columns: minmax(0, 1fr); }
-  .marketplace-facts dl > div { grid-template-columns: 5rem minmax(0, 1fr); }
+  .marketplace-facts dl > div { grid-template-columns: min(30%, 5rem) minmax(0, 1fr); }
 }
 </style>

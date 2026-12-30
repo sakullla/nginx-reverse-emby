@@ -3,16 +3,23 @@
     class="cmd-snippet"
     :class="{
       'cmd-snippet--compact': compact,
+      'cmd-snippet--sensitive': sensitive,
       'cmd-snippet--wrap': wrap,
     }"
     data-testid="command-snippet"
   >
-    <div v-if="label" class="cmd-snippet__header">
+    <div v-if="label && !sensitive" class="cmd-snippet__header">
       <span class="cmd-snippet__label">{{ label }}</span>
     </div>
     <div class="cmd-snippet__row">
-      <span v-if="prompt" class="cmd-snippet__prompt" aria-hidden="true">{{ prompt }}</span>
-      <code class="cmd-snippet__code" :title="command">{{ command }}</code>
+      <div v-if="sensitive" class="cmd-snippet__target">
+        <span class="i-ph-terminal-window" aria-hidden="true"></span>
+        <span>{{ label }}</span>
+      </div>
+      <template v-else>
+        <span v-if="prompt" class="cmd-snippet__prompt" aria-hidden="true">{{ prompt }}</span>
+        <code class="cmd-snippet__code" :title="command">{{ command }}</code>
+      </template>
       <button
         type="button"
         class="cmd-snippet__copy"
@@ -26,17 +33,44 @@
       >
         <span :class="state === 'copied' ? 'i-ph-check-bold' : 'i-ph-copy'" aria-hidden="true"></span>
         <span v-if="!compact" class="cmd-snippet__copy-text">
-          {{ state === 'copied' ? t('ui.copy.copied') : t('ui.copy.copy') }}
+          {{ state === 'copied' ? t('ui.copy.copied') : sensitive ? t('ui.copy.copyCommand') : t('ui.copy.copy') }}
         </span>
       </button>
     </div>
-    <span class="visually-hidden" aria-live="polite">{{ announcement }}</span>
+    <template v-if="sensitive">
+      <div class="cmd-snippet__privacy">
+        <span>{{ privacyHint || t('ui.copy.commandPrivacy') }}</span>
+        <button
+          type="button"
+          class="cmd-snippet__toggle"
+          :aria-expanded="revealed"
+          :aria-controls="revealed ? codeId : undefined"
+          data-testid="command-snippet-toggle"
+          @click="toggleReveal"
+        >
+          <span :class="revealed ? 'i-ph-eye-slash' : 'i-ph-eye'" aria-hidden="true"></span>
+          {{ t(revealed ? 'ui.copy.hideCommand' : 'ui.copy.showCommand') }}
+        </button>
+      </div>
+      <div v-if="revealed" :id="codeId" class="cmd-snippet__expanded">
+        <span v-if="prompt" class="cmd-snippet__prompt" aria-hidden="true">{{ prompt }}</span>
+        <code
+          ref="code"
+          class="cmd-snippet__code"
+          tabindex="0"
+          @focus="selectCommand"
+          @keydown.ctrl.a.prevent="selectCommand"
+          @keydown.meta.a.prevent="selectCommand"
+        >{{ command }}</code>
+      </div>
+    </template>
+    <span :class="sensitive && state === 'error' ? 'cmd-snippet__error' : 'visually-hidden'" aria-live="polite">{{ announcement }}</span>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
-import { copyText, isCopyableText } from '../../utils/clipboard.js'
+import { computed, nextTick, ref, useId, watch } from 'vue'
+import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
@@ -44,42 +78,59 @@ const props = defineProps({
   label: { type: String, default: '' },
   prompt: { type: String, default: '$' },
   compact: { type: Boolean, default: false },
+  sensitive: Boolean,
+  privacyHint: { type: String, default: '' },
+  beforeCopy: { type: Function, default: null },
   wrap: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['copied', 'error'])
 const { t } = useI18n()
 
-const state = ref('idle')
-let resetTimer = null
-
+const codeId = 'command-' + useId()
+const code = ref(null)
+const revealed = ref(false)
 const text = computed(() => String(props.command || ''))
-const copyable = computed(() => isCopyableText(text.value))
+const { state, copyable, copy } = useCopyFeedback(text)
+watch(text, () => { revealed.value = false }, { flush: 'sync' })
+
 const buttonLabel = computed(() => {
   if (state.value === 'copied') return t('ui.copy.copied')
+  if (props.sensitive) return t('ui.copy.copyCommand')
   return props.label ? t('ui.copy.copyNamed', { name: props.label }) : t('ui.copy.copy')
 })
 const announcement = computed(() => {
   if (state.value === 'copied') return t('ui.copy.copied')
-  if (state.value === 'error') return t('ui.copy.failed')
+  if (state.value === 'error') return t(props.sensitive && !revealed.value ? 'ui.copy.revealToCopy' : 'ui.copy.failed')
   return ''
 })
 
-async function handleCopy() {
-  if (!copyable.value) return
-  const result = await copyText(text.value)
-  clearTimeout(resetTimer)
-  if (result?.ok) {
-    state.value = 'copied'
-    emit('copied', text.value)
-  } else {
-    state.value = 'error'
-    emit('error', result?.error)
-  }
-  resetTimer = setTimeout(() => { state.value = 'idle' }, 1800)
+function selectCommand() {
+  if (code.value) window.getSelection()?.selectAllChildren(code.value)
 }
 
-onBeforeUnmount(() => clearTimeout(resetTimer))
+async function toggleReveal() {
+  if (!revealed.value && props.beforeCopy?.() === false) return
+  revealed.value = !revealed.value
+  if (!revealed.value || state.value !== 'error') return
+  await nextTick()
+  code.value?.focus()
+}
+
+async function handleCopy() {
+  if (props.beforeCopy?.() === false) return
+  const result = await copy()
+  if (!result) return
+  if (result.ok) {
+    // Enrollment commands stay out of attributes, event payloads and logs.
+    if (props.sensitive) emit('copied')
+    else emit('copied', result.value)
+  } else {
+    if (props.sensitive) emit('error')
+    else emit('error', result.error)
+    if (revealed.value) code.value?.focus()
+  }
+}
 </script>
 
 <style scoped>
@@ -207,5 +258,95 @@ onBeforeUnmount(() => clearTimeout(resetTimer))
 .cmd-snippet__copy:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.cmd-snippet--sensitive {
+  container: snippet / inline-size;
+  background: #111c34;
+  border-color: #23324e;
+  color: #ecf2ff;
+}
+.cmd-snippet--sensitive .cmd-snippet__row {
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  flex-wrap: wrap;
+}
+.cmd-snippet__target {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font: var(--font-medium) var(--text-sm) var(--font-mono);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cmd-snippet__target > [aria-hidden] { color: #9cc1ff; font-size: 1.25rem; flex-shrink: 0; }
+.cmd-snippet--sensitive .cmd-snippet__copy {
+  min-height: 2.375rem;
+  padding: var(--space-1-5) var(--space-3);
+  gap: var(--space-1-5);
+  background: #f2f6ff;
+  color: #122454;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  border: 0;
+  border-radius: var(--radius-control);
+}
+.cmd-snippet--sensitive .cmd-snippet__copy:hover:not(:disabled) { color: #122454; background: #d6e5ff; }
+.cmd-snippet--sensitive .cmd-snippet__copy--copied,
+.cmd-snippet--sensitive .cmd-snippet__copy--copied:hover:not(:disabled) { background: #baf4df; color: #074b32; }
+.cmd-snippet__privacy, .cmd-snippet__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 0 var(--space-4) var(--space-2);
+  font-size: var(--text-xs);
+  color: #c5d0e5;
+}
+.cmd-snippet__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-left: auto;
+  min-height: 2rem;
+  color: #c9ddff;
+  font: inherit;
+  font-weight: var(--font-medium);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.cmd-snippet__toggle:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.cmd-snippet--sensitive :is(button, code):focus-visible { outline: 2px solid #98caff; outline-offset: 2px; }
+.cmd-snippet__error { color: #ffcf98; }
+.cmd-snippet__expanded {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: 1px solid #2c3c58;
+  background: #0d162a;
+}
+.cmd-snippet__expanded .cmd-snippet__prompt { color: #92e9cf; }
+.cmd-snippet__expanded .cmd-snippet__code {
+  color: #e1eaff;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: pre-wrap;
+}
+@container snippet (width < 24rem) {
+  .cmd-snippet--sensitive .cmd-snippet__row { padding: var(--space-3); }
+  .cmd-snippet__privacy, .cmd-snippet__error, .cmd-snippet__expanded { padding-inline: var(--space-3); }
+  .cmd-snippet--sensitive .cmd-snippet__copy { flex-grow: 1; }
+  .cmd-snippet__toggle { min-height: 2.25rem; }
+}
+@container snippet (width < 19rem) {
+  .cmd-snippet--sensitive .cmd-snippet__copy { flex-basis: 100%; }
 }
 </style>

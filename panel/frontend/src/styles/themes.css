@@ -1,46 +1,9 @@
-/* =============================================
-   Design System v8 — Precision Network Instrumentation.
+/* Two neutral palettes with four interchangeable accents. The first paint
+   in index.html uses the same canvas. ThemeContext migrates legacy choices.
 
-   UniFi / Cloudflare / Tailscale inspired architectural surface hierarchy:
-   calibrated neutral grounds across light and dark modes (zero pastel washes
-   or aurora glows), paired with four refined accent presets:
-     - blue   (Cobalt / 现代蔚蓝 — default)
-     - violet (Indigo Violet / 极光紫靛)
-     - green  (Emerald Teal / 翡翠森系)
-     - orange (Amber / 琥珀暖光)
-
-   Switching an accent preset updates ONLY intentional focus points:
-   brand mark, solid primary CTA buttons, sidebar active indicator bar,
-   keyboard focus ring, selection highlights, and the primary chart series
-   (with a dedicated 7-colour chart palette per preset). Canvas, sidebar,
-   and card surfaces stay neutrally calibrated so operational data stands out.
-
-   Two schemes (light / dark) are written to <html data-theme>; the preset id
-   is written to <html data-accent>. ThemeContext maps retired ids (indigo,
-   ocean, sakura, business, neko-dark …) onto these.
-
-   Key token separation:
-     --color-primary            text, link, active icon & focus-ring accent
-     --color-button-bg          solid primary button background (AA vs #ffffff)
-     --color-button-hover-bg    solid primary button hover background
-     --color-button-ink         always #ffffff for crisp contrast in light & dark
-     --gradient-atmosphere      none (no aurora wash in v8)
-     --gradient-brand           compat alias -> solid --color-button-bg
-     --gradient-btn-primary     compat alias -> solid --color-button-bg
-
-   Status colours come in five tones each:
-     --color-<status>-text      foreground (text/icon) on canvas, surface, soft
-     --color-<status>-soft      tinted background (attention badges/pills/callouts)
-     --color-<status>-border    hairline around a soft tone
-     --color-<status>-solid     filled indicator / solid button background
-     --color-<status>-on-solid  text colour on the solid background
-   All text, sidebar, status, primary link, button and protocol tones meet
-   WCAG AA (>= 4.5:1) across all 4 presets x 2 schemes (8 combinations),
-   asserted by src/context/ThemeContext.test.mjs via src/styles/themeTokens.mjs.
-
-   --font-mono names the CJK system fonts before the generic family: without
-   them Windows renders Chinese inside addresses and badges as bitmap SimSun.
-   ============================================= */
+   Use primary for links and focus, button-bg with button-ink for actions,
+   and status text/soft/border/solid pairs for health and error feedback.
+   CJK fallbacks in the mono stack keep mixed names legible on Windows. */
 [data-theme] {
   /* Spacing (4px base) */
   --space-0: 0;
@@ -62,30 +25,30 @@
   --space-16: 4rem;
   --space-20: 5rem;
 
-  /* Page rhythm: crisp architectural spacing between layered cards */
+  /* Page rhythm */
   --page-gap: var(--space-5);
   --page-gap-lg: var(--space-7);
 
   /* Control heights */
   --control-height-dense: 1.75rem;
   --control-height-sm: 2rem;
-  --control-height-md: 2.25rem;
-  --control-height-lg: 2.625rem;
-  --control-height-icon: 2.25rem;
+  --control-height-md: 2.375rem;
+  --control-height-lg: 2.75rem;
+  --control-height-icon: var(--control-height-md);
   --control-height-icon-sm: 1.875rem;
 
   --icon-size-btn: 1rem;
   --icon-size-btn-sm: 0.875rem;
 
-  /* Precision radii: tighter geometric corners for instrumentation feel */
+  /* Nested corners: controls, popovers, panels, dialogs. */
   --radius-none: 0;
   --radius-xs: 0.25rem;    /* 4px  micro-tags, inner marks */
-  --radius-sm: 0.375rem;   /* 6px  small inner elements, menu items */
-  --radius-md: 0.5rem;     /* 8px  controls */
-  --radius-lg: 0.625rem;   /* 10px large controls, inner panels, popovers */
-  --radius-xl: 0.75rem;    /* 12px cards / containers */
-  --radius-2xl: 1rem;      /* 16px dialogs, auth frames */
-  --radius-3xl: 1.25rem;   /* 20px illustration plates */
+  --radius-sm: 0.4375rem;  /* 7px */
+  --radius-md: 0.5625rem;  /* 9px */
+  --radius-lg: 0.75rem;    /* 12px */
+  --radius-xl: 0.9375rem;  /* 15px */
+  --radius-2xl: 1.125rem;  /* 18px */
+  --radius-3xl: 1.5rem;    /* 24px */
   --radius-full: 9999px;
   --radius-pill: var(--radius-full);
   --radius-dense: 0.375rem;
@@ -100,8 +63,8 @@
 
   /* Type — Inter plus the system CJK stack; monospace for addresses/ports/numbers.
      Scale: 12 / 13 / 14 / 16 / 18 / 22 / 28. Body is 14, headings weigh 600. */
-  --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', sans-serif;
-  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', monospace;
+  --font-sans: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Noto Sans SC', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Noto Sans SC', 'Noto Sans CJK SC', monospace;
 
   --text-2xs: 0.75rem;     /* 12 — kept for older call sites */
   --text-xs: 0.75rem;      /* 12 */
@@ -114,9 +77,10 @@
   --text-3xl: 1.75rem;     /* 28 hero */
 
   --font-normal: 400;
-  --font-medium: 500;
-  --font-semibold: 600;
+  --font-medium: 510;
+  --font-semibold: 620;
   --font-bold: 700;
+  --font-display: 680;
 
   --leading-tight: 1.25;
   --leading-normal: 1.5;
@@ -142,10 +106,10 @@
   --z-toast: 800;
 
   /* Layout */
-  --sidebar-width: 236px;
-  --sidebar-width-collapsed: 60px;
+  --sidebar-width: 232px;
+  --sidebar-width-collapsed: 68px;
   --header-height: 56px;
-  --content-gutter: clamp(1.25rem, 2.2vw, 2rem);
+  --content-gutter: clamp(1.25rem, 2.05vw, 2.25rem);
   --page-max-width: 1440px;
   --bottom-nav-height: 64px;
 
@@ -154,7 +118,7 @@
   --focus-outline-width: 2px;
 
   /* Shadows — crisp restrained instrumentation elevation (no colored bloom) */
-  --shadow-color: 15 23 42;
+  --shadow-color: 26 42 78;
   --shadow-alpha-xs: 0.04;
   --shadow-alpha-sm: 0.06;
   --shadow-alpha-sm-2: 0.03;
@@ -185,28 +149,27 @@
 
   /* Layered surface card elevation (light default; overridden in dark scheme). */
   --shadow-surface:
-    0 1px 2px rgb(15 23 42 / 0.04),
-    0 1px 1px rgb(15 23 42 / 0.02);
+    0 1px 2px rgb(var(--shadow-color) / 0.035),
+    0 4px 12px -6px rgb(var(--shadow-color) / 0.06);
   --shadow-surface-hover:
-    0 4px 12px -4px rgb(15 23 42 / 0.09),
-    0 1px 3px rgb(15 23 42 / 0.05);
+    0 5px 18px -5px rgb(var(--shadow-color) / 0.12),
+    0 1px 3px rgb(var(--shadow-color) / 0.04);
   /* Selectable tile elevation: crisp border + subtle depth. */
   --shadow-tile: 0 0 0 1px var(--color-border-default), var(--shadow-surface);
   --shadow-tile-hover: 0 0 0 1px var(--color-border-strong), var(--shadow-surface-hover);
   --shadow-card: var(--shadow-tile);
   --shadow-sidebar-active:
-    0 1px 2px rgb(15 23 42 / 0.06),
-    0 0 0 1px var(--color-border-default);
+    inset 0 0 0 1px var(--color-primary-50);
   --shadow-popover:
     0 0 0 1px var(--color-border-default),
     0 14px 32px -8px rgb(var(--shadow-color) / var(--shadow-alpha-lg)),
     0 4px 10px -4px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
   --shadow-btn-primary:
     inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 1px 2px rgb(var(--shadow-color) / 0.14);
+    0 2px 4px -1px color-mix(in srgb, var(--color-button-bg) 24%, transparent);
   --shadow-btn-primary-hover:
     inset 0 1px 0 rgb(255 255 255 / 0.2),
-    0 2px 5px rgb(var(--shadow-color) / 0.18);
+    0 4px 10px -3px color-mix(in srgb, var(--color-button-bg) 32%, transparent);
 
   /* Focus — accent ring, always visible against surfaces */
   --color-focus-ring: var(--color-primary);
@@ -241,14 +204,16 @@
   --color-brand-ink: var(--color-button-ink);
   --color-badge-bg: var(--color-bg-subtle);
   --color-badge-ink: var(--color-text-secondary);
-  /* Sidebar selection: elevated card surface plus a 2.5px accent bar */
-  --color-nav-selected: var(--color-sidebar-active-bg);
+  /* Sidebar and command palette */
+  --color-nav-selected: var(--color-primary-subtle);
+  --color-sidebar-alert-bg: #9b2f4d;
+  --color-sidebar-alert-text: #ffffff;
   --color-nav-indicator: var(--color-primary);
   --chrome-blur: 12px;
   --sakura-decoration-display: none;
   --sakura-decoration-opacity: 0;
 
-  /* No aurora wash or multi-hue gradients in Design System v8 */
+  /* Compatibility with older components */
   --gradient-atmosphere: none;
   --gradient-brand: var(--color-button-bg);
   --color-brand-bg: var(--color-button-bg);
@@ -291,31 +256,31 @@
   --color-info-soft: var(--color-info-subtle);
   --color-info-text: var(--color-info);
 
-  /* Restrained neutral protocol micro-tag palette (ends badge soup) */
-  --color-proto-https-text: var(--color-text-secondary);
-  --color-proto-https-bg: var(--color-bg-subtle);
-  --color-proto-https-border: var(--color-border-default);
+  /* Protocol metadata */
+  --color-proto-https-text: var(--color-primary);
+  --color-proto-https-bg: var(--color-primary-subtle);
+  --color-proto-https-border: var(--color-primary-200);
   --color-proto-http-text: var(--color-text-secondary);
   --color-proto-http-bg: var(--color-bg-subtle);
   --color-proto-http-border: var(--color-border-default);
-  --color-proto-tcp-text: var(--color-text-secondary);
-  --color-proto-tcp-bg: var(--color-bg-subtle);
-  --color-proto-tcp-border: var(--color-border-default);
-  --color-proto-udp-text: var(--color-text-secondary);
-  --color-proto-udp-bg: var(--color-bg-subtle);
-  --color-proto-udp-border: var(--color-border-default);
-  --color-proto-sni-text: var(--color-text-secondary);
-  --color-proto-sni-bg: var(--color-bg-subtle);
-  --color-proto-sni-border: var(--color-border-default);
+  --color-proto-tcp-text: var(--color-info);
+  --color-proto-tcp-bg: var(--color-info-subtle);
+  --color-proto-tcp-border: var(--color-info-border);
+  --color-proto-udp-text: var(--color-success);
+  --color-proto-udp-bg: var(--color-success-soft);
+  --color-proto-udp-border: var(--color-success-border);
+  --color-proto-sni-text: var(--color-info);
+  --color-proto-sni-bg: var(--color-info-subtle);
+  --color-proto-sni-border: var(--color-info-border);
   --color-proto-quic-text: var(--color-text-secondary);
   --color-proto-quic-bg: var(--color-bg-subtle);
   --color-proto-quic-border: var(--color-border-default);
-  --color-proto-proxy-text: var(--color-text-secondary);
-  --color-proto-proxy-bg: var(--color-bg-subtle);
-  --color-proto-proxy-border: var(--color-border-default);
-  --color-proto-relay-text: var(--color-text-secondary);
-  --color-proto-relay-bg: var(--color-bg-subtle);
-  --color-proto-relay-border: var(--color-border-default);
+  --color-proto-proxy-text: var(--color-primary);
+  --color-proto-proxy-bg: var(--color-primary-subtle);
+  --color-proto-proxy-border: var(--color-primary-200);
+  --color-proto-relay-text: var(--color-info);
+  --color-proto-relay-bg: var(--color-info-subtle);
+  --color-proto-relay-border: var(--color-info-border);
 
   /* Edge of inputs, selects and secondary buttons */
   --color-border-control: var(--color-border-strong);
@@ -332,38 +297,38 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --color-text-primary: #0f172a;
-  --color-text-secondary: #334155;
-  --color-text-tertiary: #475569;
-  --color-text-muted: #586578;
+  --color-text-primary: #141d34;
+  --color-text-secondary: #414f69;
+  --color-text-tertiary: #526079;
+  --color-text-muted: #606f88;
   --color-text-inverse: #ffffff;
 
-  --color-bg-canvas: #f3f4f6;
-  --color-bg-sidebar: #f8f9fb;
+  --color-bg-canvas: #f5f7fc;
+  --color-bg-sidebar: #121b2e;
   --color-bg-surface: #ffffff;
   --color-bg-surface-raised: #ffffff;
-  --color-bg-sunken: #eceff3;
-  --color-bg-subtle: #f8f9fb;
-  --color-bg-hover: #f1f3f6;
-  --color-bg-active: #e6ebf2;
+  --color-bg-sunken: #edf0f7;
+  --color-bg-subtle: #f8f9fd;
+  --color-bg-hover: #f2f5fc;
+  --color-bg-active: #e8edf6;
   --color-glass-bg: rgba(255, 255, 255, 0.88);
   --color-glass-border: rgba(15, 23, 42, 0.09);
   --color-segment-bg: var(--color-bg-sunken);
   --color-segment-active-bg: var(--color-bg-surface);
   --color-segment-active-border: var(--color-border-default);
 
-  --color-sidebar-text: #334155;
-  --color-sidebar-muted: #586578;
-  --color-sidebar-strong: #0f172a;
-  --color-sidebar-hover: #eef1f5;
-  --color-sidebar-active-bg: #ffffff;
-  --color-sidebar-active-text: var(--color-primary);
-  --color-sidebar-border: rgba(15, 23, 42, 0.08);
-  --color-sidebar-focus: var(--color-focus-ring);
+  --color-sidebar-text: #d5dff1;
+  --color-sidebar-muted: #9dacc8;
+  --color-sidebar-strong: #ffffff;
+  --color-sidebar-hover: #1e2c47;
+  --color-sidebar-active-bg: var(--color-button-bg);
+  --color-sidebar-active-text: var(--color-button-ink);
+  --color-sidebar-border: rgba(171, 195, 238, 0.14);
+  --color-sidebar-focus: #c6daff;
 
-  --color-border-default: rgba(15, 23, 42, 0.09);
-  --color-border-subtle: rgba(15, 23, 42, 0.06);
-  --color-border-strong: rgba(15, 23, 42, 0.2);
+  --color-border-default: rgba(36, 55, 91, 0.105);
+  --color-border-subtle: rgba(36, 55, 91, 0.075);
+  --color-border-strong: rgba(36, 55, 91, 0.23);
 
   /* High-contrast operational semantic colours (all AA >= 4.5:1) */
   --color-success: #04684b;
@@ -372,6 +337,12 @@
   --color-success-border: rgba(5, 150, 105, 0.26);
   --color-success-glow: transparent;
   --color-success-solid: #047857;
+  --color-health-good: #11ae8a;
+
+  --color-art-media: #4565eb;
+  --color-art-web: #0a9486;
+  --color-art-port: #8352d7;
+  --color-art-game: #cc6c20;
   --color-success-on-solid: #ffffff;
 
   --color-danger: #b51239;
@@ -388,7 +359,7 @@
   --color-warning-border: rgba(217, 119, 6, 0.3);
   --color-warning-glow: transparent;
   --color-warning-solid: #f59e0b;
-  --color-warning-on-solid: #0f172a;
+  --color-warning-on-solid: #141d34;
 
   --color-info: #075985;
   --color-info-50: rgba(14, 165, 233, 0.07);
@@ -409,8 +380,8 @@
   --color-meter-disk: var(--color-primary);
 
   /* Charts — Cobalt 7-colour palette */
-  --color-chart-1: #2563eb;
-  --color-chart-2: #0891b2;
+  --color-chart-1: #395be4;
+  --color-chart-2: #0a9f95;
   --color-chart-3: #4f46e5;
   --color-chart-4: #059669;
   --color-chart-5: #e11d48;
@@ -418,18 +389,18 @@
   --color-chart-7: #7c3aed;
 
   /* Default accent: blue — Modern Cobalt */
-  --color-primary: #1d4ed8;
-  --color-primary-hover: #1e40af;
-  --color-primary-active: #1e3a8a;
-  --color-primary-subtle: rgba(37, 99, 235, 0.09);
-  --color-primary-50: rgba(37, 99, 235, 0.05);
-  --color-primary-100: rgba(37, 99, 235, 0.11);
-  --color-primary-200: rgba(37, 99, 235, 0.22);
-  --color-primary-300: rgba(37, 99, 235, 0.4);
-  --color-border-focus: rgba(37, 99, 235, 0.55);
+  --color-primary: #294bca;
+  --color-primary-hover: #1f39b6;
+  --color-primary-active: #182d96;
+  --color-primary-subtle: rgba(57, 91, 228, 0.09);
+  --color-primary-50: rgba(57, 91, 228, 0.05);
+  --color-primary-100: rgba(57, 91, 228, 0.11);
+  --color-primary-200: rgba(57, 91, 228, 0.22);
+  --color-primary-300: rgba(57, 91, 228, 0.4);
+  --color-border-focus: rgba(57, 91, 228, 0.55);
 
-  --color-button-bg: #2563eb;
-  --color-button-hover-bg: #1d4ed8;
+  --color-button-bg: #395be4;
+  --color-button-hover-bg: #294bca;
 
   --color-overlay: rgb(15 23 42 / 0.42);
 }
@@ -441,33 +412,33 @@
   color-scheme: dark;
 
   --color-text-primary: #f1f5f9;
-  --color-text-secondary: #b8c4d4;
-  --color-text-tertiary: #9aa7ba;
-  --color-text-muted: #8492a6;
-  --color-text-inverse: #090b0f;
+  --color-text-secondary: #c4cde0;
+  --color-text-tertiary: #a7b4cc;
+  --color-text-muted: #98a5be;
+  --color-text-inverse: #0c101a;
 
-  --color-bg-canvas: #090b0f;
-  --color-bg-sidebar: #0d1016;
-  --color-bg-surface: #12161f;
-  --color-bg-surface-raised: #171c27;
-  --color-bg-sunken: #07090d;
-  --color-bg-subtle: #151a24;
-  --color-bg-hover: #1b212e;
-  --color-bg-active: #232a3a;
-  --color-glass-bg: rgba(18, 22, 31, 0.88);
+  --color-bg-canvas: #0c101a;
+  --color-bg-sidebar: #101521;
+  --color-bg-surface: #161c2b;
+  --color-bg-surface-raised: #1c2334;
+  --color-bg-sunken: #0f1421;
+  --color-bg-subtle: #1a2132;
+  --color-bg-hover: #1e263a;
+  --color-bg-active: #252f45;
+  --color-glass-bg: rgba(22, 28, 43, 0.9);
   --color-glass-border: rgba(255, 255, 255, 0.09);
   --color-segment-bg: var(--color-bg-sunken);
   --color-segment-active-bg: var(--color-bg-surface-raised);
   --color-segment-active-border: var(--color-border-default);
 
   --color-sidebar-text: #cbd5e1;
-  --color-sidebar-muted: #8b99ad;
+  --color-sidebar-muted: #9eacc4;
   --color-sidebar-strong: #f8fafc;
-  --color-sidebar-hover: #151a24;
-  --color-sidebar-active-bg: #181e2a;
-  --color-sidebar-active-text: var(--color-primary);
+  --color-sidebar-hover: #1a2132;
+  --color-sidebar-active-bg: var(--color-button-bg);
+  --color-sidebar-active-text: var(--color-button-ink);
   --color-sidebar-border: rgba(255, 255, 255, 0.08);
-  --color-sidebar-focus: var(--color-focus-ring);
+  --color-sidebar-focus: #c6daff;
 
   --color-border-default: rgba(255, 255, 255, 0.09);
   --color-border-subtle: rgba(255, 255, 255, 0.055);
@@ -480,6 +451,12 @@
   --color-success-border: rgba(52, 211, 153, 0.32);
   --color-success-glow: transparent;
   --color-success-solid: #10b981;
+  --color-health-good: #2bc7a2;
+
+  --color-art-media: #8daaff;
+  --color-art-web: #46caba;
+  --color-art-port: #bc9bff;
+  --color-art-game: #ffac67;
   --color-success-on-solid: #042117;
 
   --color-danger: #fda4af;
@@ -517,7 +494,7 @@
   --color-meter-disk: var(--color-primary);
 
   /* Charts — Cobalt dark 7-colour palette */
-  --color-chart-1: #60a5fa;
+  --color-chart-1: #8bacff;
   --color-chart-2: #22d3ee;
   --color-chart-3: #818cf8;
   --color-chart-4: #34d399;
@@ -540,10 +517,7 @@
   --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --shadow-surface: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 1px 3px rgba(0, 0, 0, 0.3);
   --shadow-surface-hover: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px -6px rgba(0, 0, 0, 0.48);
-  --shadow-sidebar-active:
-    inset 0 1px 0 rgba(255, 255, 255, 0.055),
-    0 1px 3px rgba(0, 0, 0, 0.34),
-    0 0 0 1px var(--color-border-default);
+  --shadow-sidebar-active: inset 0 0 0 1px var(--color-primary-50);
   --shadow-popover:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 0 0 1px var(--color-border-default),
@@ -562,18 +536,18 @@
     0 2px 6px rgb(0 0 0 / 0.42);
 
   /* Default accent: blue — Modern Cobalt (dark) */
-  --color-primary: #60a5fa;
-  --color-primary-hover: #93c5fd;
-  --color-primary-active: #3b82f6;
-  --color-primary-subtle: rgba(96, 165, 250, 0.13);
-  --color-primary-50: rgba(96, 165, 250, 0.07);
-  --color-primary-100: rgba(96, 165, 250, 0.15);
-  --color-primary-200: rgba(96, 165, 250, 0.26);
-  --color-primary-300: rgba(96, 165, 250, 0.46);
-  --color-border-focus: rgba(96, 165, 250, 0.6);
+  --color-primary: #8bacff;
+  --color-primary-hover: #acc6ff;
+  --color-primary-active: #7199ff;
+  --color-primary-subtle: rgba(139, 172, 255, 0.13);
+  --color-primary-50: rgba(139, 172, 255, 0.07);
+  --color-primary-100: rgba(139, 172, 255, 0.15);
+  --color-primary-200: rgba(139, 172, 255, 0.26);
+  --color-primary-300: rgba(139, 172, 255, 0.46);
+  --color-border-focus: rgba(139, 172, 255, 0.6);
 
-  --color-button-bg: #2563eb;
-  --color-button-hover-bg: #1d4ed8;
+  --color-button-bg: #395be4;
+  --color-button-hover-bg: #294bca;
 
   --color-overlay: rgb(4 6 12 / 0.74);
 
@@ -592,21 +566,21 @@
 /* 1. blue — Modern Cobalt / 现代蔚蓝 (default) */
 [data-theme="light"][data-accent="blue"],
 :where([data-accent="blue"]) [data-theme="light"] {
-  --color-primary: #1d4ed8;
-  --color-primary-hover: #1e40af;
-  --color-primary-active: #1e3a8a;
-  --color-primary-subtle: rgba(37, 99, 235, 0.09);
-  --color-primary-50: rgba(37, 99, 235, 0.05);
-  --color-primary-100: rgba(37, 99, 235, 0.11);
-  --color-primary-200: rgba(37, 99, 235, 0.22);
-  --color-primary-300: rgba(37, 99, 235, 0.4);
-  --color-border-focus: rgba(37, 99, 235, 0.55);
+  --color-primary: #294bca;
+  --color-primary-hover: #1f39b6;
+  --color-primary-active: #182d96;
+  --color-primary-subtle: rgba(57, 91, 228, 0.09);
+  --color-primary-50: rgba(57, 91, 228, 0.05);
+  --color-primary-100: rgba(57, 91, 228, 0.11);
+  --color-primary-200: rgba(57, 91, 228, 0.22);
+  --color-primary-300: rgba(57, 91, 228, 0.4);
+  --color-border-focus: rgba(57, 91, 228, 0.55);
 
-  --color-button-bg: #2563eb;
-  --color-button-hover-bg: #1d4ed8;
+  --color-button-bg: #395be4;
+  --color-button-hover-bg: #294bca;
 
-  --color-chart-1: #2563eb;
-  --color-chart-2: #0891b2;
+  --color-chart-1: #395be4;
+  --color-chart-2: #0a9f95;
   --color-chart-3: #4f46e5;
   --color-chart-4: #059669;
   --color-chart-5: #e11d48;
@@ -616,20 +590,20 @@
 
 [data-theme="dark"][data-accent="blue"],
 :where([data-accent="blue"]) [data-theme="dark"] {
-  --color-primary: #60a5fa;
-  --color-primary-hover: #93c5fd;
-  --color-primary-active: #3b82f6;
-  --color-primary-subtle: rgba(96, 165, 250, 0.13);
-  --color-primary-50: rgba(96, 165, 250, 0.07);
-  --color-primary-100: rgba(96, 165, 250, 0.15);
-  --color-primary-200: rgba(96, 165, 250, 0.26);
-  --color-primary-300: rgba(96, 165, 250, 0.46);
-  --color-border-focus: rgba(96, 165, 250, 0.6);
+  --color-primary: #8bacff;
+  --color-primary-hover: #acc6ff;
+  --color-primary-active: #7199ff;
+  --color-primary-subtle: rgba(139, 172, 255, 0.13);
+  --color-primary-50: rgba(139, 172, 255, 0.07);
+  --color-primary-100: rgba(139, 172, 255, 0.15);
+  --color-primary-200: rgba(139, 172, 255, 0.26);
+  --color-primary-300: rgba(139, 172, 255, 0.46);
+  --color-border-focus: rgba(139, 172, 255, 0.6);
 
-  --color-button-bg: #2563eb;
-  --color-button-hover-bg: #1d4ed8;
+  --color-button-bg: #395be4;
+  --color-button-hover-bg: #294bca;
 
-  --color-chart-1: #60a5fa;
+  --color-chart-1: #8bacff;
   --color-chart-2: #22d3ee;
   --color-chart-3: #818cf8;
   --color-chart-4: #34d399;
@@ -656,7 +630,7 @@
 
   --color-chart-1: #7c3aed;
   --color-chart-2: #db2777;
-  --color-chart-3: #2563eb;
+  --color-chart-3: #395be4;
   --color-chart-4: #0891b2;
   --color-chart-5: #e11d48;
   --color-chart-6: #d97706;
@@ -665,22 +639,22 @@
 
 [data-theme="dark"][data-accent="violet"],
 :where([data-accent="violet"]) [data-theme="dark"] {
-  --color-primary: #a78bfa;
+  --color-primary: #b197ff;
   --color-primary-hover: #c4b5fd;
   --color-primary-active: #8b5cf6;
-  --color-primary-subtle: rgba(167, 139, 250, 0.14);
-  --color-primary-50: rgba(167, 139, 250, 0.075);
-  --color-primary-100: rgba(167, 139, 250, 0.16);
-  --color-primary-200: rgba(167, 139, 250, 0.26);
-  --color-primary-300: rgba(167, 139, 250, 0.46);
-  --color-border-focus: rgba(167, 139, 250, 0.6);
+  --color-primary-subtle: rgba(177, 151, 255, 0.14);
+  --color-primary-50: rgba(177, 151, 255, 0.075);
+  --color-primary-100: rgba(177, 151, 255, 0.16);
+  --color-primary-200: rgba(177, 151, 255, 0.26);
+  --color-primary-300: rgba(177, 151, 255, 0.46);
+  --color-border-focus: rgba(177, 151, 255, 0.6);
 
   --color-button-bg: #7c3aed;
   --color-button-hover-bg: #6d28d9;
 
   --color-chart-1: #a78bfa;
   --color-chart-2: #f472b6;
-  --color-chart-3: #60a5fa;
+  --color-chart-3: #8bacff;
   --color-chart-4: #22d3ee;
   --color-chart-5: #fb7185;
   --color-chart-6: #fbbf24;
@@ -705,7 +679,7 @@
 
   --color-chart-1: #0f766e;
   --color-chart-2: #0284c7;
-  --color-chart-3: #2563eb;
+  --color-chart-3: #395be4;
   --color-chart-4: #d97706;
   --color-chart-5: #e11d48;
   --color-chart-6: #7c3aed;
@@ -729,7 +703,7 @@
 
   --color-chart-1: #2dd4bf;
   --color-chart-2: #38bdf8;
-  --color-chart-3: #60a5fa;
+  --color-chart-3: #8bacff;
   --color-chart-4: #fbbf24;
   --color-chart-5: #fb7185;
   --color-chart-6: #a78bfa;
@@ -758,7 +732,7 @@
   --color-chart-4: #0f766e;
   --color-chart-5: #be123c;
   --color-chart-6: #7c3aed;
-  --color-chart-7: #2563eb;
+  --color-chart-7: #395be4;
 }
 
 [data-theme="dark"][data-accent="orange"],
@@ -782,7 +756,7 @@
   --color-chart-4: #2dd4bf;
   --color-chart-5: #f43f5e;
   --color-chart-6: #a78bfa;
-  --color-chart-7: #60a5fa;
+  --color-chart-7: #8bacff;
 }
 
 /* =============================================

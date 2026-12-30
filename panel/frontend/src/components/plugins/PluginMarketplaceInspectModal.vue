@@ -1,5 +1,7 @@
 <script setup>
 import { computed } from 'vue'
+import PluginMark from './PluginMark.vue'
+import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import PluginPermissionReview from './PluginPermissionReview.vue'
@@ -20,6 +22,7 @@ const props = defineProps({
   packageSize: { type: String, default: '' },
   detailHref: { type: String, default: '' },
   status: { type: String, default: '' },
+  tone: { type: String, default: 'neutral' },
   error: { type: String, default: '' },
   sourceLabel: { type: String, default: '' },
   purpose: { type: String, default: '' },
@@ -73,15 +76,19 @@ function onInspectPermissions(event) {
     @update:model-value="onVisible"
   >
     <div v-if="item && detail" class="marketplace-inspect">
-      <div class="marketplace-inspect__meta">
-        <span>{{ status }}</span>
-        <span :class="{ 'is-warning': hasVersionDiff }" data-test="marketplace-inspect-version">{{ displayedVersion }}</span>
-        <span v-if="resolvedPackageSize" data-test="marketplace-inspect-size">{{ resolvedPackageSize }}</span>
-        <span v-if="category" data-test="marketplace-inspect-category">{{ category }}</span>
-        <span :class="{ 'is-warning': source.kind !== 'official' }">
-          <span v-if="resolvedSourceName" data-test="marketplace-inspect-source-name">{{ resolvedSourceName }}</span>
-          <template v-if="!resolvedSourceName || source.kind !== 'official'">{{ resolvedSourceName ? ' · ' : '' }}{{ sourceLabel }}</template>
-        </span>
+      <div class="marketplace-inspect__identity">
+        <PluginMark :item="item" />
+        <div class="marketplace-inspect__meta">
+          <BaseBadge v-if="status" :tone="tone" dot>{{ status }}</BaseBadge>
+          <span class="marketplace-inspect__version" :class="{ 'is-warning': hasVersionDiff }" data-test="marketplace-inspect-version">{{ displayedVersion }}</span>
+          <span v-if="resolvedPackageSize" data-test="marketplace-inspect-size">{{ resolvedPackageSize }}</span>
+          <span v-if="category" data-test="marketplace-inspect-category">{{ category }}</span>
+          <span class="marketplace-inspect__source" :class="{ 'is-warning': source.kind !== 'official' }">
+            <span class="i-ph-git-branch" aria-hidden="true"></span>
+            <span v-if="resolvedSourceName" data-test="marketplace-inspect-source-name">{{ resolvedSourceName }}</span>
+            <template v-if="!resolvedSourceName || source.kind !== 'official'">{{ resolvedSourceName ? ' · ' : '' }}{{ sourceLabel }}</template>
+          </span>
+        </div>
       </div>
       <PluginPermissionReview
         in-modal
@@ -107,6 +114,7 @@ function onInspectPermissions(event) {
           @click.stop="onVisible(false)"
         >
           {{ t('plugins.marketplace.inspect.standalonePage') }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
         </RouterLink>
         <BaseButton
           variant="primary"
@@ -145,7 +153,17 @@ function onInspectPermissions(event) {
   overflow-wrap: anywhere;
 }
 
-.is-warning { color: var(--color-warning); }
+.marketplace-inspect__identity {
+  display: grid;
+  grid-template-columns: 2.875rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+}
+.marketplace-inspect__identity .plugin-mark { height: 2.875rem; }
+.marketplace-inspect__source { flex-basis: 100%; }
+.marketplace-inspect__source > span:first-child { margin-inline-end: var(--space-1); vertical-align: -0.1em; }
+.marketplace-inspect__version { color: var(--color-text-primary); font-family: var(--font-mono); font-size: var(--text-xs); }
+.is-warning { color: var(--color-warning-text); }
 
 .marketplace-inspect__footer {
   width: 100%;

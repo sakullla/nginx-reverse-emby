@@ -1,5 +1,8 @@
 <template>
   <li class="tg-bot" data-testid="telegram-bot-card" :data-bot-id="bot.id">
+    <span class="tg-bot__glyph" aria-hidden="true" :data-tone="stateTone">
+      <span :class="bot.mode === 'webhook' ? 'i-ph-webhooks-logo' : 'i-ph-broadcast'"></span>
+    </span>
     <div class="tg-bot__identity">
       <button
         type="button"
@@ -27,6 +30,7 @@
         >@{{ bot.bot_username }}</a>
         <bdi v-else-if="bot.bot_username">@{{ bot.bot_username }}</bdi>
         <span v-else>{{ t('telegramCenter.card.unverified') }}</span>
+        <span class="tg-bot__mode">{{ t(bot.mode === 'webhook' ? 'telegramCenter.modes.webhook' : 'telegramCenter.bots.polling') }}</span>
         <span v-if="testing || syncing" role="status">
           {{ t(testing ? 'telegramCenter.card.actionTesting' : 'telegramCenter.card.actionSyncing') }}
         </span>
@@ -44,8 +48,8 @@
     />
 
     <div v-if="bot.enabled && (bot.runtime?.last_error || bot.runtime?.diagnostic_hint)" class="tg-bot__error" data-testid="telegram-bot-error-callout">
-      <span v-if="bot.runtime.last_error">{{ bot.runtime.last_error }}</span>
-      <span v-if="bot.runtime.diagnostic_hint">{{ bot.runtime.diagnostic_hint }}</span>
+      <span v-if="bot.runtime.last_error">{{ telegramDiagnostic(bot.runtime.last_error) }}</span>
+      <span v-if="bot.runtime.diagnostic_hint">{{ telegramDiagnostic(bot.runtime.diagnostic_hint) }}</span>
     </div>
 
     <div class="tg-bot__actions">
@@ -71,20 +75,32 @@
     </div>
 
     <div v-if="showDetails" :id="detailId" class="tg-bot__details" data-testid="telegram-bot-connection">
-      <span>{{ t(bot.mode === 'webhook' ? 'telegramCenter.modes.webhook' : 'telegramCenter.modes.polling') }}</span>
+      <span v-if="bot.bot_display_name && bot.bot_display_name !== bot.name">
+        {{ t('telegramCenter.bots.displayName') }} · <bdi>{{ bot.bot_display_name }}</bdi>
+      </span>
       <span v-if="bot.has_bot_token">{{ t('telegramCenter.card.vaultProtected') }}</span>
       <span v-if="hasCustomApiBase">{{ t('telegramCenter.card.customApiBase') }}</span>
       <span v-if="bot.has_proxy_url || bot.proxy_summary">{{ t('telegramCenter.card.proxyConfigured') }}</span>
       <span v-if="bot.pending_pairings && bot.binding_count">{{ t('telegramCenter.card.bindingsCount', { count: bot.binding_count }) }}</span>
       <span v-if="bot.alert_channel_count">{{ t('telegramCenter.card.alertChannelsCount', { count: bot.alert_channel_count }) }}</span>
       <span v-if="bot.runtime?.last_activity_at">
-        {{ t('telegramCenter.card.lastActivity', { time: formatTelegramDateTime(bot.runtime.last_activity_at, locale) }) }}
+        {{ t('telegramCenter.card.lastActivity', { time: formatTelegramDateTime(bot.runtime.last_activity_at) }) }} · {{ panelTimeZone }}
       </span>
       <span v-else>{{ t('telegramCenter.card.noActivityYet') }}</span>
       <span v-if="bot.mode === 'webhook' && bot.runtime?.webhook_url" class="tg-bot__url">
-        {{ t('telegramCenter.card.webhookUrlLabel') }} <code>{{ bot.runtime.webhook_url }}</code>
+        {{ t('telegramCenter.card.webhookUrlLabel') }} <code>{{ telegramDiagnostic(bot.runtime.webhook_url) }}</code>
       </span>
-      <span v-if="!bot.enabled && bot.runtime?.last_error" class="tg-bot__url">{{ bot.runtime.last_error }}</span>
+      <span v-if="!bot.enabled && bot.runtime?.last_error" class="tg-bot__url">{{ telegramDiagnostic(bot.runtime.last_error) }}</span>
+      <div class="tg-bot__shortcuts">
+        <BaseButton size="sm" variant="ghost" :disabled="busy" data-testid="telegram-quick-test" @click="$emit('test', bot)">
+          <span class="i-ph-pulse" aria-hidden="true"></span>
+          {{ t('telegramCenter.card.actionTest') }}
+        </BaseButton>
+        <BaseButton size="sm" variant="ghost" data-testid="telegram-quick-audit" @click="$emit('audit', bot)">
+          <span class="i-ph-clock-counter-clockwise" aria-hidden="true"></span>
+          {{ t('telegramCenter.card.actionAudit') }}
+        </BaseButton>
+      </div>
     </div>
   </li>
 </template>
@@ -93,7 +109,8 @@
 import { computed, ref, useId } from 'vue'
 import { BaseActionMenu, BaseButton, BaseSwitch } from '../base'
 import { useI18n } from '../../i18n'
-import { DEFAULT_TELEGRAM_API_BASE, botChatUrl, formatTelegramDateTime, runtimeStateLabel, runtimeStateTone } from './telegramModel'
+import { panelTimeZone } from '../../utils/panelDateTime'
+import { DEFAULT_TELEGRAM_API_BASE, botChatUrl, formatTelegramDateTime, runtimeStateLabel, runtimeStateTone, telegramDiagnostic } from './telegramModel'
 
 const props = defineProps({
   bot: { type: Object, required: true },
@@ -104,7 +121,7 @@ const props = defineProps({
 
 defineEmits(['toggle', 'test', 'sync', 'bindings', 'audit', 'edit', 'clone', 'delete'])
 
-const { locale, t } = useI18n()
+const { t } = useI18n()
 const detailId = useId()
 const showDetails = ref(false)
 const busy = computed(() => props.toggling || props.testing || props.syncing)
@@ -135,13 +152,28 @@ const menuItems = computed(() => [
 <style scoped>
 .tg-bot {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: 'identity toggle actions';
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'glyph identity toggle actions';
   align-items: center;
   gap: var(--space-2) var(--space-4);
   padding-block: var(--space-3);
   overflow-wrap: anywhere;
 }
+
+.tg-bot__glyph {
+  grid-area: glyph;
+  display: grid;
+  place-items: center;
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: var(--radius-lg);
+  font-size: 1.25rem;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
+}
+.tg-bot__glyph[data-tone="success"] { color: var(--color-primary); background: var(--color-primary-subtle); }
+.tg-bot__glyph[data-tone="warning"] { color: var(--color-warning-text); background: var(--color-warning-soft); }
+.tg-bot__glyph[data-tone="danger"] { color: var(--color-danger-text); background: var(--color-danger-soft); }
 
 .tg-bot__identity { grid-area: identity; }
 .tg-bot__switch { grid-area: toggle; }
@@ -168,8 +200,12 @@ const menuItems = computed(() => [
   color: var(--color-text-secondary);
 }
 
-.tg-bot__name:hover, .tg-bot__chat:hover,
-.tg-bot__bindings--pending { color: var(--color-primary); }
+.tg-bot__name:hover, .tg-bot__chat:hover { color: var(--color-primary); }
+.tg-bot__bindings.tg-bot__bindings--pending {
+  color: var(--color-warning-text);
+  background: var(--color-warning-soft);
+}
+.tg-bot__bindings--pending:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .tg-bot__chat { color: inherit; text-decoration: none; min-width: 0; }
 .tg-bot__chat:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 .tg-bot__summary,
@@ -207,13 +243,26 @@ const menuItems = computed(() => [
 }
 
 .tg-bot__details {
-  gap: var(--space-1) var(--space-4);
-  max-width: 100%;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  background: var(--color-bg-subtle);
 }
+.tg-bot__shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: var(--space-1);
+}
+.tg-bot__shortcuts > .btn { color: var(--color-primary); }
 .tg-bot__details,
 .tg-bot__error { grid-column: 1 / -1; }
 .tg-bot__error {
   display: grid;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-soft);
   color: var(--color-danger-text);
   font-size: var(--text-sm);
 }
@@ -224,11 +273,12 @@ const menuItems = computed(() => [
   .tg-bot {
     grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas: 'name toggle menu' 'summary bindings bindings';
-    gap: 0 var(--space-1);
+    gap: var(--space-1);
   }
+  .tg-bot__glyph { display: none; }
   .tg-bot__identity, .tg-bot__actions { display: contents; }
   .tg-bot__name { grid-area: name; }
-  .tg-bot__summary { grid-area: summary; gap: 0 var(--space-2); margin: 0; }
+  .tg-bot__summary { grid-area: summary; gap: var(--space-0-5) var(--space-2); margin: 0; }
   .tg-bot__bindings { grid-area: bindings; justify-self: end; padding-inline: var(--space-1); }
   .tg-bot__switch { margin-inline-end: var(--space-1); }
   .tg-bot__actions > :last-child { grid-area: menu; justify-self: end; }

@@ -27,6 +27,7 @@
     <div
       v-else-if="isCompact"
       class="agent-metric-tile__meter"
+      :class="{ 'agent-metric-tile__meter--details': details }"
       data-testid="agent-metric-tile-compact-bar"
       :data-tone="effectiveTone"
       :data-metric="safeMetricKind || undefined"
@@ -48,7 +49,11 @@
       >
         {{ compactPercentLabel }}
       </span>
-      <span v-if="hasDisplayValue" class="visually-hidden" data-testid="agent-metric-tile-value">
+      <span
+        v-if="hasDisplayValue"
+        :class="details && !formattedDisplayValue.endsWith('%') ? 'agent-metric-tile__amount' : 'visually-hidden'"
+        data-testid="agent-metric-tile-value"
+      >
         {{ formattedDisplayValue }}
       </span>
     </div>
@@ -86,6 +91,7 @@ const props = defineProps({
     validator: (v) => ['', 'cpu', 'memory', 'disk'].includes(v),
   },
   variant: { type: String, default: 'default' },
+  details: Boolean,
   displayMode: {
     type: String,
     default: 'bar',
@@ -183,7 +189,6 @@ const compactPercentLabel = computed(() => {
   line-height: 1;
 }
 
-/* Beszel-style compact single-line horizontal telemetry meter */
 .agent-metric-tile__meter {
   display: grid;
   grid-template-columns: 2.375rem minmax(0, 1fr) 2.5rem;
@@ -191,6 +196,26 @@ const compactPercentLabel = computed(() => {
   gap: var(--space-2-5);
   min-width: 0;
   line-height: 1.2;
+}
+
+.agent-metric-tile__meter--details {
+  grid-template-columns: 2.125rem minmax(0, 1fr) 2.25rem minmax(6rem, 38%);
+  gap: var(--space-2);
+  min-height: 1.125rem;
+}
+
+.agent-metric-tile__amount {
+  text-align: right;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.agent-metric-tile__meter--details .agent-metric-tile__meter-label {
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
 }
 
 .agent-metric-tile__meter-label {
@@ -262,7 +287,6 @@ const compactPercentLabel = computed(() => {
   font-weight: var(--font-medium);
 }
 
-/* Clean monospace network throughput readout (zero colored pill noise) */
 .agent-metric-tile__network {
   display: inline-flex;
   flex-direction: column;
@@ -287,12 +311,15 @@ const compactPercentLabel = computed(() => {
 
 .agent-metric-tile__network-arrow {
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   color: var(--color-text-muted);
   line-height: 1;
   flex-shrink: 0;
 }
+
+.agent-metric-tile__network-row[data-dir="down"] .agent-metric-tile__network-arrow { color: var(--color-chart-2); }
+.agent-metric-tile__network-row[data-dir="up"] .agent-metric-tile__network-arrow { color: var(--color-chart-3); }
 
 .agent-metric-tile__network-value {
   font-family: var(--font-mono);

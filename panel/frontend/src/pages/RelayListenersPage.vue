@@ -1,5 +1,10 @@
 <template>
-  <div class="relay-page" :class="{ 'relay-page--bulk-active': bulkBarVisible }">
+  <div
+    class="relay-page infra-list-page"
+    :class="{ 'infra-list-page--bulk-active': bulkBarVisible }"
+    :style="bulkBarVisible ? { '--bulk-height': bulkHeight + 'px' } : undefined"
+  >
+    <ServiceReturnLink />
     <NetworkCenterChrome
       domain="relays"
       :title="t('infra.relay.title')"
@@ -19,6 +24,7 @@
 
     <InfraListToolbar
       v-if="hasNodes"
+      :inert="bulkBusy"
       :search="searchQuery"
       :search-placeholder="t('infra.relay.searchPlaceholder')"
       :fields="filterFields"
@@ -36,6 +42,23 @@
       @filters-open="filterOptionsWanted = true"
     />
 
+    <div v-if="hasNodes" ref="resultsStart" class="infra-list-page__tools" tabindex="-1">
+      <InfraListShortcuts
+        v-model:sort="sort"
+        prefix="relay"
+        :sort-options="sortOptions"
+        :options="shortcuts"
+        :values="filterValues"
+        :total="waiting ? null : listTotal"
+        :busy="bulkBusy"
+        :exact-lookup="idSearch && !typing"
+        :stale="isListError && !!listeners.length"
+        :retrying="isListFetching"
+        @filter="onFilterUpdate"
+        @retry="retryList"
+      />
+    </div>
+
     <EmptyState
       v-if="!hasNodes"
       illustration="nodes"
@@ -47,7 +70,7 @@
       </template>
     </EmptyState>
 
-    <SkeletonList v-else-if="isLoading" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
+    <SkeletonList v-else-if="waiting" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
 
     <ErrorState
       v-else-if="showListError"
@@ -78,7 +101,7 @@
       data-testid="relay-empty"
     >
       <template v-if="canCreate" #action>
-        <div class="relay-page__empty-actions">
+        <div class="infra-list-page__empty-actions">
           <BaseButton variant="primary" to="/services" data-testid="relay-empty-services">
             <span class="i-ph-stack" aria-hidden="true"></span>
             {{ t('infra.relay.goToServicesCta') }}
@@ -91,7 +114,7 @@
       </template>
     </EmptyState>
 
-    <div v-if="listeners.length && view === 'card'" class="relay-grid">
+    <div v-if="hasNodes && !waiting && listeners.length && view === 'card'" class="relay-grid infra-list-grid" :inert="bulkBusy">
       <RelayCard
         v-for="listener in listeners"
         :key="listenerKey(listener)"
@@ -112,7 +135,8 @@
     </div>
 
     <RelayTable
-      v-if="listeners.length && view === 'list'"
+      v-else-if="hasNodes && !waiting && listeners.length && view === 'list'"
+      :inert="bulkBusy"
       :listeners="listeners"
       :pending-toggles="pendingToggles"
       :agent="listAgent"
@@ -130,15 +154,17 @@
     />
 
     <ListPagination
-      v-if="hasNodes && listTotal > 0"
+      v-if="hasNodes && !waiting && listTotal > pageSize"
       :page="page"
       :page-size="pageSize"
       :total="listTotal"
-      @update:page="page = $event"
+      :busy="bulkBusy || typing"
+      @update:page="changePage"
     />
 
     <BulkActionBar
       v-if="bulkBarVisible"
+      ref="bulkBar"
       :count="bulk.selectedCount.value"
       :busy="bulkBusy"
       :progress="bulkProgress"
@@ -187,13 +213,20 @@
       :show="!!deletingListener"
       :title="t('infra.relay.deleteTitle')"
       :message="t('infra.relay.deleteMessage')"
-      :name="deletingListener?.name"
       :confirm-text="t('infra.common.confirmDelete')"
       :loading="deleteRelayListener.isPending?.value"
       :error="deleteError"
       @confirm="confirmDelete"
       @cancel="deletingListener = null"
-    />
+    >
+      <template #details>
+        <LazyServiceRefs v-if="deletingListener && !deleteItem.services.length" :relay-listener-id="deletingListener.id" />
+      </template>
+      <template #default>
+        {{ t('infra.relay.deleteMessage') }}
+        <ResourceDeletePreview v-if="deleteItem" :items="[deleteItem]" />
+      </template>
+    </DeleteConfirmDialog>
 
     <DeleteConfirmDialog
       :show="bulkDeleteOpen"
@@ -204,7 +237,10 @@
       :error="bulkDeleteError"
       @confirm="confirmBulkDelete"
       @cancel="closeBulkDelete"
-    />
+    >
+      {{ t('infra.relay.bulkDeleteMessage', { count: selected.length }) }}
+      <ResourceDeletePreview :items="selected.map(deletePreview)" />
+    </DeleteConfirmDialog>
 
     <TrafficTrendModal
       v-model:visible="trendModal.visible"
@@ -212,7 +248,8 @@
       :scope-type="trendModal.scopeType"
       :scope-id="trendModal.scopeId"
       :scope-label="trendModal.scopeLabel"
-      :direction="trafficDirection"
+      :direction="trendModal.policy?.direction || 'both'"
+      :cycle-start-day="trendModal.policy?.cycle_start_day"
     />
 
     <NodePickDialog
@@ -231,19 +268,22 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
 import { useI18n } from '../i18n/index.js'
 import { useRelayListenersList, useDeleteRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
+import { RELAY_LISTENER_OPTIONS_QUERY_KEY } from '../hooks/useRelayListenerOptions'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
-import { useDebouncedRef } from '../hooks/useDebouncedRef'
+import { useElementSize } from '@vueuse/core'
 import { tagFilterOptions, useListTagFacets } from '../hooks/useListTagFacets'
 import { useCertificateOptionById } from '../hooks/useCertificateOptions'
 import CertificatePicker from '../components/pickers/CertificatePicker.vue'
 import * as api from '../api'
-import { parseIdQuery } from '../hooks/useIdSearch'
+import ResourceDeletePreview from '../components/common/ResourceDeletePreview.vue'
+import { listenerEndpoint } from '../components/relay/endpointState.mjs'
 import { useTrafficSummaryForResources } from '../hooks/useTrafficSummaryForResources'
 import RelayListenerForm from '../components/RelayListenerForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
+import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import NetworkCenterChrome from '../components/relay/NetworkCenterChrome.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import NodePickDialog from '../components/common/NodePickDialog.vue'
@@ -251,6 +291,7 @@ import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
 import { listenerKey } from '../components/relay/relayPresentation'
+import LazyServiceRefs from '../components/certs/LazyServiceRefs.vue'
 import RelayCard from '../components/relay/RelayCard.vue'
 import ResourceListActions from '../components/common/ResourceListActions.vue'
 import InfraListToolbar from '../components/certs/InfraListToolbar.vue'
@@ -261,14 +302,15 @@ import ErrorState from '../components/base/ErrorState.vue'
 import ListPagination from '../components/common/ListPagination.vue'
 import RelayTable from '../components/relay/RelayTable.vue'
 import { isFilterActive, useListFirstView } from '../components/certs/infraFilters.js'
-import { NODE_SCOPE_KEY, nodeScopeField, nodeScopeQuery } from '../components/certs/nodeScopeField.js'
-import { useListFilterUrl } from '../composables/useListFilterUrl'
+import { nodeScopeField } from '../components/certs/nodeScopeField.js'
+import InfraListShortcuts from '../components/certs/InfraListShortcuts.vue'
+import { useInfraListFilters } from '../components/certs/useInfraListFilters.js'
 import TrafficTrendModal from '../components/traffic/TrafficTrendModal.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
 import { resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
 import { messageStore } from '../stores/messages'
-import { formatResourceInUseError } from '../components/relay/serviceReferences.js'
+import { formatResourceInUseError, resolveListenerServiceLinks } from '../components/relay/serviceReferences.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -300,20 +342,18 @@ const formModalSubtitle = computed(() => {
   return name ? t('infra.common.targetNodeSubtitle', { name }) : ''
 })
 
-const page = ref(1)
-const pageSize = 20
-
 function isPositiveIntString(value) {
   const num = Number(value)
   return Number.isInteger(num) && num > 0
 }
 
-const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
-  route,
-  router,
-  schema: {
-    search: { key: 'search', type: 'string', baseline: '' },
-    agentId: { key: 'agentId', type: 'string', baseline: '' },
+const {
+  urlFilters, setUrlFilter, onFilterUpdate, sort, page, pageSize, changePage,
+  resultsStart, followTotal, searchQuery, listQ, idSearch, typing
+} = useInfraListFilters({
+  route, router,
+  sortFields: ['name', 'listen_port', 'agent_name', '-id'],
+  fields: {
     enabled: { key: 'enabled', type: 'enum', values: ['true', 'false'], baseline: '' },
     sync: { key: 'sync', type: 'enum', values: ['applied', 'pending'], baseline: '' },
     ownership: { key: 'ownership', type: 'enum', values: ['managed', 'manual'], baseline: '' },
@@ -322,14 +362,19 @@ const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
   }
 })
 
-const searchQuery = computed({
-  get: () => urlFilters.search ?? '',
-  set: (value) => setUrlFilter('search', value)
-})
-// Search (including "#id=N") runs on the server, debounced; an exact id is
-// looked up on every node.
-const listQ = useDebouncedRef(() => String(searchQuery.value || '').trim())
-const idSearch = computed(() => Boolean(parseIdQuery(listQ.value)))
+const sortOptions = computed(() => [
+  { value: '', label: t('infra.common.sortDefault') },
+  { value: 'name', label: t('infra.relay.sortName') },
+  { value: 'listen_port', label: t('infra.relay.sortPort') },
+  { value: 'agent_name', label: t('infra.common.sortByNode') },
+  { value: '-id', label: t('infra.relay.sortNewest') }
+])
+const shortcuts = computed(() => [
+  { key: 'sync', value: 'pending', label: t('infra.relay.filterSyncPending'), icon: 'i-ph-clock-clockwise', tone: 'warning' },
+  { key: 'enabled', value: 'false', label: t('infra.relay.quickDisabled'), icon: 'i-ph-pause-circle' },
+  { key: 'ownership', value: 'managed', label: t('infra.relay.quickManaged'), icon: 'i-ph-stack' }
+])
+
 const agentFilter = computed(() => (idSearch.value ? ALL_AGENTS_FILTER : scopeFilter.value))
 // Rows show their node unless the list is scoped to one node.
 const listAgent = computed(() => (idSearch.value ? null : selectedAgent.value))
@@ -358,10 +403,6 @@ function filterByTag(tag) {
   if (!bulkMode.value && !tagsValue.value.includes(tag)) {
     setUrlFilter('tags', [...tagsValue.value, tag], { immediate: true })
   }
-}
-
-function onFilterUpdate({ key, value }) {
-  setUrlFilter(key, key === NODE_SCOPE_KEY ? nodeScopeQuery(value) : value, { immediate: true })
 }
 
 // Tag choices load once the Filters panel opens: the tag facet of the whole
@@ -430,14 +471,10 @@ const hasActiveFilters = computed(() => (
   || filterFields.value.some((field) => isFilterActive(field, filterValues.value[field.key]))
 ))
 
-watch(
-  [agentFilter, listQ, enabledStatusValue, ownershipValue, syncValue, tagsValue, certificateIdValue],
-  () => { page.value = 1 }
-)
-
 // Ownership is filtered server-side, so the total and pages follow it.
 const listFilters = computed(() => ({
   tags: tagsValue.value,
+  sort: sort.value || undefined,
   sync: syncValue.value || undefined,
   certificateId: certificateIdValue.value || undefined,
   ownership: ownershipValue.value || undefined
@@ -457,6 +494,7 @@ const tagFacets = useListTagFacets({
 const {
   data: listenersPage,
   isLoading,
+  isPlaceholderData,
   isError: isListErrorRef,
   error: listErrorRef,
   isFetching: isListFetchingRef,
@@ -474,6 +512,9 @@ const deleteRelayListener = useDeleteRelayListener(agentId)
 const updateRelayListener = useUpdateRelayListener(agentId)
 const listeners = computed(() => listenersPage.value?.items ?? [])
 const listTotal = computed(() => listenersPage.value?.total ?? 0)
+
+const waiting = computed(() => Boolean(isLoading.value || isPlaceholderData?.value))
+followTotal(listTotal, computed(() => waiting.value || isListErrorRef?.value || !listenersPage.value || !hasNodes.value))
 
 const isListError = computed(() => isListErrorRef?.value === true)
 const isListFetching = computed(() => isListFetchingRef?.value === true)
@@ -532,7 +573,7 @@ function clearFilters(search = false) {
 }
 
 const trafficStatsEnabled = computed(() => !!systemInfo.value && systemInfo.value.traffic_stats_enabled !== false)
-const { nodeTotalFor, trafficFor: trafficForListener } = useTrafficSummaryForResources({
+const { nodeTotalFor, trafficFor: trafficForListener, trafficSummaryData } = useTrafficSummaryForResources({
   agentId: computed(() => (idSearch.value ? null : agentId.value)),
   items: listeners,
   trafficStatsEnabled: computed(() => trafficStatsEnabled.value && view.value === 'card' && Boolean(agentId.value) && !idSearch.value),
@@ -548,7 +589,6 @@ const deletingListener = ref(null)
 const deleteError = ref('')
 
 const trendModal = ref({ visible: false, agentId: '', scopeType: '', scopeId: '', scopeLabel: '' })
-const trafficDirection = ref('both')
 
 function openTrendModal(listener) {
   const id = requireMutationAgent(listener, t('infra.relay.actionTraffic'))
@@ -556,6 +596,7 @@ function openTrendModal(listener) {
   trendModal.value = {
     visible: true,
     agentId: id,
+    policy: id === agentId.value ? trafficSummaryData?.value?.policy : undefined,
     scopeType: 'relay_listener',
     scopeId: String(listener.id),
     scopeLabel: listener.name || t('infra.relay.trafficScopeLabel', { id: listener.id })
@@ -606,6 +647,18 @@ function startEdit(listener) {
   formAgentId.value = target
   formDirty.value = false
   editingListener.value = listener
+}
+
+const deleteItem = computed(() => deletingListener.value && deletePreview(deletingListener.value))
+
+function deletePreview(listener) {
+  return {
+    key: listenerKey(listener),
+    name: listener.name || '#' + listener.id,
+    detail: listenerEndpoint(listener),
+    owner: listener.agent_name || agentById(listener.agent_id)?.name || listener.agent_id || listAgent.value?.name,
+    services: resolveListenerServiceLinks(listener).referencedBy
+  }
 }
 
 function startDelete(listener) {
@@ -661,6 +714,8 @@ async function confirmDelete() {
 
 const queryClient = useQueryClient()
 const bulkMode = ref(false)
+const bulkBar = ref(null)
+const { height: bulkHeight } = useElementSize(bulkBar, { width: 0, height: 100 }, { box: 'border-box' })
 const bulkBusy = ref(false)
 const bulkProgress = ref(null)
 const bulkDeleteOpen = ref(false)
@@ -690,12 +745,13 @@ function exitBulkMode() {
 }
 
 function onSelectListener(listener) {
-  if (!bulkMode.value) return
+  if (!bulkMode.value || bulkBusy.value || waiting.value) return
   bulk.toggle(listenerKey(listener))
 }
 
-watch([agentFilter, searchQuery, enabledStatusValue, ownershipValue, syncValue, tagsValue, certificateIdValue, page], () => {
+watch([agentFilter, searchQuery, enabledStatusValue, ownershipValue, syncValue, tagsValue, certificateIdValue, sort, page], () => {
   bulk.clear()
+  if (!bulkBusy.value) bulkDeleteOpen.value = false
   bulkDeleteError.value = ''
 })
 
@@ -710,10 +766,11 @@ watch(canBulk, (available) => {
   if (!available && bulkMode.value && !bulkBusy.value) exitBulkMode()
 })
 
-function selectedListeners() {
-  const byKey = new Map(listeners.value.map((listener) => [listenerKey(listener), listener]))
-  return bulk.selectedList.value.map((key) => byKey.get(key)).filter(Boolean)
-}
+const selected = computed(() => listeners.value.filter(listener => bulk.isSelected(listenerKey(listener))))
+
+watch(selected, items => {
+  if (!items.length && !bulkBusy.value) closeBulkDelete()
+})
 
 function bulkTarget(listener) {
   const resolved = resolveMutationAgentId(listener, agentFilter.value, { fallbackAgentId: agentId.value })
@@ -730,6 +787,7 @@ async function executeBulk(items, task) {
       onProgress: (progress) => { bulkProgress.value = progress },
       onSettled: () => {
         invalidateResourceList(queryClient, 'relayListeners')
+        queryClient.invalidateQueries({ queryKey: [RELAY_LISTENER_OPTIONS_QUERY_KEY] })
         queryClient.invalidateQueries({ queryKey: ['agents'] })
       }
     })
@@ -746,7 +804,7 @@ function onBulkAction(actionId) {
 }
 
 async function runBulkToggle(enabled) {
-  const targets = selectedListeners()
+  const targets = selected.value
   if (!targets.length || bulkBusy.value) return
   const result = await executeBulk(targets, (listener) => api.updateRelayListener(bulkTarget(listener), listener.id, { enabled }))
   bulk.setSelection(result.failed)
@@ -759,7 +817,7 @@ async function runBulkToggle(enabled) {
 }
 
 function openBulkDelete() {
-  if (!bulk.selectedCount.value) return
+  if (!selected.value.length || bulkBusy.value) return
   bulkDeleteError.value = ''
   bulkDeleteOpen.value = true
 }
@@ -771,7 +829,7 @@ function closeBulkDelete() {
 }
 
 async function confirmBulkDelete() {
-  const targets = selectedListeners()
+  const targets = selected.value
   if (!targets.length || bulkBusy.value) return
   bulkDeleteError.value = ''
   const result = await executeBulk(targets, (listener) => api.deleteRelayListener(bulkTarget(listener), listener.id))
@@ -786,59 +844,4 @@ async function confirmBulkDelete() {
 }
 </script>
 
-<style scoped>
-.relay-page {
-  max-width: 1280px;
-  margin: 0 auto;
-  animation: fadeIn var(--duration-normal) var(--ease-default) both;
-}
-
-.relay-page--bulk-active {
-  padding-bottom: 4.5rem;
-}
-
-.relay-page__empty-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-}
-
-.relay-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-4);
-}
-
-@media (min-width: 1280px) {
-  .relay-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
-}
-
-@media (max-width: 640px) {
-  .relay-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.relay-grid,
-.relay-page :deep(.relay-list) {
-  animation: viewToggleIn var(--duration-normal) var(--ease-default) both;
-}
-@keyframes viewToggleIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .relay-grid,
-  .relay-page :deep(.relay-list) {
-    animation: none;
-  }
-}
-@media (min-width: 1920px) {
-  .relay-page { max-width: 1440px; }
-}
-@media (min-width: 2560px) {
-  .relay-page { max-width: 1600px; }
-}
-</style>
+<style scoped src="../components/certs/infraList.css"></style>

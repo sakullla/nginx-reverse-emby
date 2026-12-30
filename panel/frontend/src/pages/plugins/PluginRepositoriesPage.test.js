@@ -285,6 +285,42 @@ describe('PluginRepositoriesPage', () => {
     expect(messageStore.state.messages.map((item) => item.text).join('\n')).toContain('已刷新 1 个仓库源，1 个失败')
   })
 
+  it('retries only failures matching a search and clears transient errors after recovery', async () => {
+    refreshRepositorySource
+      .mockRejectedValueOnce(new Error('timeout token=private-value'))
+      .mockRejectedValueOnce(new Error('network offline'))
+    await mountPage()
+    await chooseListMore(wrapper, 'item-refresh-all')
+    expect(wrapper.findAll('[data-test="repository-card-error"]')).toHaveLength(2)
+    expect(wrapper.html()).not.toContain('private-value')
+    const search = wrapper.get('[data-testid="filter-toolbar-search"]')
+    await search.setValue('v1.2.3')
+    expect(wrapper.get('[data-testid="repository-filter-failed"]').text()).toContain('1')
+    await chooseListMore(wrapper, 'item-refresh-failed')
+    await flushPromises()
+    expect(refreshRepositorySource.mock.calls).toEqual([['team-plugins'], ['official-market'], ['team-plugins']])
+    expect(wrapper.find('[data-test="repository-card-error"]').exists()).toBe(false)
+    await search.setValue('')
+    expect(wrapper.get('[data-test="repository-card-error"]').text()).toContain('network offline')
+    await wrapper.get('[data-test="repository-card-refresh-official-market"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="repository-filter-failed"]').exists()).toBe(false)
+  })
+
+  it('keeps URLs with embedded credentials out of search, copy and edit', async () => {
+    fetchRepositorySources.mockResolvedValueOnce([{ ...customSource, url: 'https://private-user@git.example.com/team.git' }])
+    await mountPage()
+    expect(wrapper.html()).not.toContain('private-user')
+    const search = wrapper.get('[data-testid="filter-toolbar-search"]')
+    await search.setValue('private-user')
+    expect(wrapper.find('.repository-card').exists()).toBe(false)
+    await search.setValue('')
+    await openSource('Team Plugins')
+    expect(wrapper.find('[data-test="repository-copy-url"]').exists()).toBe(false)
+    await buttonByText('编辑').trigger('click')
+    expect(wrapper.get('#repository-url').element.value).toBe('')
+  })
+
   it('localizes a raw refresh result instead of echoing the API enum', async () => {
     fetchRepositorySources.mockResolvedValueOnce([{
       ...customSource,

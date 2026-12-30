@@ -36,12 +36,6 @@
     >
       <template #title>
         <span class="relay-list__name" :title="row.name">{{ row.name }}</span>
-        <span
-          v-if="row.transport"
-          class="relay-list__transport"
-          :data-transport="transportTone(row.transport)"
-          data-testid="relay-row-transport"
-        >{{ row.transport }}</span>
         <RowDetailsToggle
           :open="expanded.has(row.key)"
           :controls="`${uid}-${row.key}`"
@@ -49,23 +43,21 @@
           @toggle="toggleDetails(row.key)"
         />
       </template>
-      <template v-if="!agent" #subtitle>
-        <AgentBadge :item="row.listener" plain />
+      <template #subtitle>
+        <RelayTransport :transport="row.transport" data-testid="relay-row-transport" />
+        <span v-if="!agent" class="relay-list__node">
+          <span class="i-ph-hard-drives" aria-hidden="true"></span>
+          <AgentBadge :item="row.listener" plain />
+        </span>
       </template>
 
       <template #meta>
-        <div class="relay-list__endpoint" data-testid="relay-row-endpoint">
-          <span v-if="row.endpoint" :title="row.endpoint">{{ row.endpoint }}</span>
-          <span v-else class="visually-hidden">{{ t('infra.common.none') }}</span>
-          <CopyButton
-            v-if="!selectable"
-            :value="row.endpoint"
-            :label="t('infra.relay.copyEndpointLabel')"
-            :success-message="t('infra.relay.copyEndpointSuccess')"
-            class="relay-list__copy"
-            data-testid="relay-copy-endpoint"
-          />
-        </div>
+        <RelayEndpoint
+          class="relay-list__endpoint"
+          data-testid="relay-row-endpoint"
+          :row="row"
+          :selectable="selectable"
+        />
         <RelayServiceLinks class="relay-list__refs" :row="row" />
         <div
           v-show="expanded.has(row.key)"
@@ -74,7 +66,7 @@
           data-testid="relay-row-details"
           @click.stop
         >
-          <RelayFacts :row="row" />
+          <RelayFacts :row="row" :selectable="selectable" />
           <ResourceTags
             v-if="!selectable && row.tags.length"
             :tags="row.tags"
@@ -85,13 +77,14 @@
       </template>
 
       <template #status>
-        <span :class="row.listener.enabled ? 'visually-hidden' : 'relay-list__state'">{{ row.status }}</span>
+        <span :class="row.listener.enabled && !selectable ? 'visually-hidden' : 'relay-list__state'">{{ row.status }}</span>
         <BaseSwitch
           v-if="!selectable"
           size="sm"
           :model-value="Boolean(row.listener.enabled)"
           :aria-label="row.toggleLabel + ' · ' + row.name"
           :disabled="pendingToggles.has(row.key)"
+          :title="row.toggleLabel"
           data-testid="relay-row-toggle"
           @update:model-value="$emit('toggle', row.listener)"
         />
@@ -116,7 +109,8 @@ import { computed, reactive, useId } from 'vue'
 import { useI18n } from '../../i18n'
 import { BaseActionMenu, BaseSwitch, ResourceList, ResourceRow } from '../base'
 import AgentBadge from '../common/AgentBadge.vue'
-import CopyButton from '../common/CopyButton.vue'
+import RelayEndpoint from './RelayEndpoint.vue'
+import RelayTransport from './RelayTransport.vue'
 import ResourceTags from '../common/ResourceTags.vue'
 import RowDetailsToggle from '../certs/RowDetailsToggle.vue'
 import RelayFacts from './RelayFacts.vue'
@@ -153,14 +147,6 @@ function isSelected(key) {
 
 function onAction(listener, id) {
   emit(id === 'traffic' ? 'traffic-click' : id, listener)
-}
-
-function transportTone(transport) {
-  const value = String(transport || '').toLowerCase()
-  if (value.includes('quic')) return 'quic'
-  if (value.includes('ws')) return 'wss'
-  if (value.includes('tls') || value.includes('tcp')) return 'tls'
-  return 'relay'
 }
 </script>
 
@@ -233,38 +219,20 @@ function transportTone(transport) {
   overflow-wrap: anywhere;
 }
 
-.relay-list__transport {
-  display: inline-flex;
-  align-items: center;
-  height: 1.25rem;
-  padding: 0 0.4375rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.relay-list__endpoint {
-  grid-area: endpoint;
+.relay-list :deep(.resource-row__subtitle),
+.relay-list__node {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.6;
+  gap: var(--space-1) var(--space-2);
+  white-space: normal;
   overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
 }
-
+.relay-list :deep(.resource-row__subtitle) { flex-wrap: wrap; }
+.relay-list__node { gap: var(--space-1); min-width: 0; }
+.relay-list__node > span:first-child { flex-shrink: 0; }
+.relay-list__endpoint { grid-area: endpoint; }
 .relay-list__refs { grid-area: refs; }
 
 .relay-list__facts {
@@ -272,22 +240,17 @@ function transportTone(transport) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-4);
+  gap: var(--space-2) var(--space-4);
   min-width: 0;
-  padding-top: var(--space-2);
-  color: var(--color-text-tertiary);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
   cursor: auto;
-}
-
-@media (hover: hover) {
-  .relay-list :deep(.resource-row:not(:hover, :focus-within) .relay-list__copy) { opacity: 0; }
-}
-
-/* Without hover the copy button comes with the opened details, not on every row. */
-@media (hover: none) {
-  .relay-list :deep(.resource-row:not(.relay-list__row--open) .relay-list__copy) { display: none; }
 }
 
 @container relays (max-width: 44rem) {
@@ -311,7 +274,9 @@ function transportTone(transport) {
       '. refs refs'
       '. facts facts';
   }
-  .relay-list :deep(.resource-row__status) { padding-block: 3px; }
+  .relay-list :deep(.resource-row__status) { padding-block: 3px; flex-direction: column-reverse; gap: var(--space-1); }
+  .relay-list :deep(.resource-row__subtitle) { margin-top: var(--space-1); }
+  .relay-list__endpoint { margin-top: var(--space-1); }
   .relay-list :deep(.resource-row__actions) { margin-top: -4px; }
 }
 </style>

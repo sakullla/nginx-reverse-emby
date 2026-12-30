@@ -42,6 +42,18 @@ describe('CopyField', () => {
     wrapper.unmount()
   })
 
+  it('preserves the full value including URL punctuation when copying a wrapping address', async () => {
+    const write = vi.spyOn(clipboard, 'copyText').mockResolvedValue({ ok: true })
+    const value = 'https://media.edge.example.com:8443/video?a=1&b=2'
+    const wrapper = mount(CopyField, { props: { value, wrap: true } })
+    expect(wrapper.get('.copy-field__value').element.textContent).toBe(value)
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(write).toHaveBeenCalledWith(value)
+    expect(wrapper.emitted('copied')).toEqual([[value]])
+    wrapper.unmount()
+  })
+
   it('copies the value, announces success and resets', async () => {
     vi.useFakeTimers()
     const writeText = vi.fn(async () => undefined)

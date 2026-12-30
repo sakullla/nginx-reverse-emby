@@ -42,13 +42,13 @@
             <template v-if="group.key === 'converted'">
               {{ kindLabel(item.source_kind) }} #{{ item.source_id }}
               <span v-if="item.source_agent_id">({{ item.source_agent_id }})</span>
-              → {{ kindLabel(item.kind || 'service') }} #{{ item.service_id }} {{ item.name }}
+              → {{ kindLabel(item.kind || 'service') }} #{{ item.service_id }} {{ redactText(item.name) }}
               <small v-if="item.entry_agent_id || item.path_mode">
                 {{ t('settings.backup.report.agentPath', { agent: item.entry_agent_id || '—', path: item.path_mode || '—' }) }}
               </small>
             </template>
             <template v-else-if="group.key === 'merged'">
-              {{ item.name || item.access_service_id }} → {{ t('settings.backup.migration.serviceRef', { id: item.service_id }) }}
+              {{ redactText(item.name || item.access_service_id) }} → {{ t('settings.backup.migration.serviceRef', { id: item.service_id }) }}
               <span v-if="item.cutover">{{ t('settings.backup.migration.mergedCutover') }}</span>
               <small v-if="item.rule_ids?.length">{{ t('settings.backup.migration.mergedRuleIds', { ids: item.rule_ids.join(', ') }) }}</small>
               <small v-if="item.managed_listener_id">{{ t('settings.backup.migration.mergedListener', { id: item.managed_listener_id }) }}</small>
@@ -67,11 +67,11 @@
               <small v-if="item.backups?.database">{{ item.backups.database }}</small>
             </template>
             <template v-else>
-              {{ item.source }}
+              {{ redactText(item.source) }}
               <span v-if="item.service_id">{{ t('settings.backup.migration.serviceRef', { id: item.service_id }) }}</span>
               <small v-if="item.field">{{ t('settings.backup.report.fieldLabel', { field: item.field }) }}</small>
             </template>
-            <small v-if="item.reason">{{ item.reason }}</small>
+            <small v-if="item.reason">{{ backupReason(item.reason, t) }}</small>
           </li>
         </ul>
       </section>
@@ -82,6 +82,9 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { BaseButton, BaseKeyValue } from '../../base'
+import { formatPanelDateTime as formatTimestamp } from '../../../utils/panelDateTime'
+import { redactText } from '../../../utils/redactText'
+import { backupReason } from './backupReason'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -90,7 +93,7 @@ const props = defineProps({
 })
 defineEmits(['retry'])
 
-const { locale, t } = useI18n()
+const { t } = useI18n()
 const expanded = ref(false)
 const report = computed(() => props.record?.report || {})
 const stats = computed(() => {
@@ -132,12 +135,6 @@ function kindLabel(kind) {
   const path = 'settings.backup.kinds.' + key
   const label = t(path)
   return label === path ? key : label
-}
-
-function formatTimestamp(value) {
-  if (!value) return '—'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value)
 }
 </script>
 

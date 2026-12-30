@@ -1,9 +1,13 @@
 <script setup>
-import { computed, reactive, useId } from 'vue'
+import { computed, reactive, ref, useId, watch } from 'vue'
 import { safePluginJSON, sanitizePluginText } from '../../api/pluginSecurity'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import { pluginOperationKindLabel, pluginOperationStatusLabel } from '../../utils/pluginOperationLabels.js'
 import { useI18n } from '../../i18n'
+import { desiredRevision, executionState, executionTone, isFailureState, uniqueAgentStatuses } from './pluginAgentStatus.js'
+import BaseBadge from '../base/BaseBadge.vue'
+import FilterToolbar from '../base/FilterToolbar.vue'
+import ListPagination from '../common/ListPagination.vue'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
 import BaseButton from '../base/BaseButton.vue'
 
@@ -14,23 +18,59 @@ const props = defineProps({
   agents: { type: Array, default: () => [] },
   actionable: { type: Boolean, default: false },
   busyAgent: { type: String, default: '' },
+  showLogs: { type: Boolean, default: false },
   emptyText: { type: String, default: '' }
 })
-const emit = defineEmits(['retry', 'uninstall'])
+const emit = defineEmits(['retry', 'uninstall', 'logs'])
+const filter = defineModel('filter', { type: String, default: 'all' })
 
 const resolvedEmptyText = computed(() => props.emptyText || t('plugins.agentStatus.emptyDefault'))
 
-const visibleStatuses = computed(() => {
-  const keys = []
-  const byTarget = new Map()
-  for (const status of props.statuses || []) {
-    const key = `${String(status?.instance_id || '').trim()}\u0000${String(status?.agent_id || '').trim()}`
-    const current = byTarget.get(key)
-    if (!current) keys.push(key)
-    if (!current || targetScopePriority(status) >= targetScopePriority(current)) byTarget.set(key, status)
-  }
-  return keys.map((key) => byTarget.get(key))
+const PAGE_SIZE = 20
+const page = ref(1)
+const root = ref(null)
+const query = ref('')
+const agentMap = computed(() => new Map(props.agents.map(agent => [String(agent.id || '').trim(), agent])))
+const visibleStatuses = computed(() => uniqueAgentStatuses(props.statuses))
+const matched = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  if (!needle) return visibleStatuses.value
+  return visibleStatuses.value.filter(status => [
+    agentLabel(status.agent_id), status.agent_id, status.instance_id, status.generation_id,
+    statusLabel(status), status.runtime_error_code, sanitizePluginText(status.last_apply_message)
+  ].join(' ').toLowerCase().includes(needle))
 })
+const filters = computed(() => {
+  const items = matched.value
+  const count = tone => items.filter(status => statusTone(status) === tone).length
+  const options = [
+    { value: 'issues', label: t('plugins.agentStatus.failures'), count: count('danger') },
+    { value: 'pending', label: t('plugins.agentStatus.waiting'), count: count('warning') }
+  ].filter(option => option.count || option.value === filter.value)
+  if (!options.length) return []
+  return [{ value: 'all', label: t('plugins.common.all'), count: items.length }, ...options]
+})
+const matches = computed(() => {
+  if (filter.value === 'issues') return matched.value.filter(status => statusTone(status) === 'danger')
+  if (filter.value === 'pending') return matched.value.filter(status => statusTone(status) === 'warning')
+  return matched.value
+})
+const lastPage = computed(() => Math.max(1, Math.ceil(matches.value.length / PAGE_SIZE)))
+const rows = computed(() => matches.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE))
+const showFilters = computed(() => visibleStatuses.value.length > 1 || query.value || filter.value !== 'all')
+
+watch([query, filter], () => { page.value = 1 })
+watch(lastPage, max => { page.value = Math.min(page.value, max) })
+
+function changePage(next) {
+  page.value = next
+  root.value?.scrollIntoView?.({ block: 'start' })
+}
+
+function clearFilters() {
+  query.value = ''
+  filter.value = 'all'
+}
 
 const listId = `plugin-agent-status-${useId()}`
 const expanded = reactive(new Set())
@@ -58,10 +98,6 @@ function hasProblem(status) {
   return Boolean(status.runtime_error_code) || (statusTone(status) !== 'success' && Boolean(status.last_apply_message))
 }
 
-function targetScopePriority(status) {
-  return String(status?.target_scope || '').trim().toLowerCase() === 'pending' ? 1 : 0
-}
-
 function targetScopeLabel(scope) {
   const value = String(scope || '').trim().toLowerCase()
   if (value === 'active') return t('plugins.agentStatus.scopeActive')
@@ -77,36 +113,15 @@ function agentLabel(agentID) {
 }
 
 function agentRecord(agentID) {
-  const id = String(agentID || '').trim()
-  return (props.agents || []).find((item) => String(item?.id || '') === id)
+  return agentMap.value.get(String(agentID || '').trim())
 }
 
 function statusValue(status) {
-  const agentState = String(agentRecord(status.agent_id)?.status || '').trim().toLowerCase()
-  if (status.available === false || ['offline', 'unreachable', 'disconnected'].includes(agentState)) return 'offline'
-  const runtimeState = String(status.runtime_state || '').trim().toLowerCase()
-  if (isFailureState(runtimeState)) return runtimeState
-  const operationStatus = String(status.operation_status || '').trim().toLowerCase()
-  if (isFailureState(operationStatus)) return operationStatus
-  const applyStatus = String(status.last_apply_status || '').trim().toLowerCase()
-  if (isFailureState(applyStatus)) return applyStatus
-  if (desiredRevision(status) > (Number(status.current_revision) || 0)) return 'unsynced'
-  return runtimeState || String(status.current_state || '').trim().toLowerCase()
-}
-
-function isFailureState(value) {
-  return ['failed', 'degraded', 'crashed'].includes(value) || /(?:fail|error|crash)/.test(value)
+  return executionState(status, agentRecord(status.agent_id))
 }
 
 function statusTone(status) {
-  const value = statusValue(status)
-  if (value === 'offline' || isFailureState(value)) return 'danger'
-  if (['active', 'ready', 'applied'].includes(value)) return 'success'
-  return 'warning'
-}
-
-function desiredRevision(status) {
-  return Math.max(Number(status.desired_revision) || 0, Number(status.target_revision) || 0)
+  return executionTone(statusValue(status))
 }
 
 function canRetry(status) {
@@ -122,7 +137,7 @@ const KNOWN_STATES = new Set([
 function statusLabel(status) {
   const value = statusValue(status)
   if (KNOWN_STATES.has(value)) return t(`plugins.agentStatus.states.${value}`)
-  return status.runtime_state || status.current_state || t('plugins.agentStatus.states.waiting')
+  return sanitizePluginText(status.runtime_state || status.current_state) || t('plugins.agentStatus.states.waiting')
 }
 
 function syncLabel(status) {
@@ -199,13 +214,29 @@ function runtimeHighlights(status) {
 </script>
 
 <template>
-  <div class="agent-status-table">
+  <div ref="root" class="agent-status-table">
+    <FilterToolbar
+      v-if="showFilters"
+      v-model:search="query"
+      v-model:segment="filter"
+      compact
+      :segments="filters"
+      :segment-label="t('plugins.agentStatus.filterLabel')"
+      :search-label="t('plugins.agentStatus.search')"
+      :search-placeholder="t('plugins.agentStatus.search')"
+      data-test="plugin-agent-filters"
+    />
     <p v-if="!visibleStatuses.length" class="agent-status-table__empty">{{ resolvedEmptyText }}</p>
+    <div v-else-if="!matches.length" class="agent-status-table__empty">
+      <p role="status">{{ t('plugins.agentStatus.noMatch') }}</p>
+      <BaseButton variant="secondary" size="sm" @click="clearFilters">{{ t('plugins.agentStatus.viewAll') }}</BaseButton>
+    </div>
     <ul v-else class="agent-status-list">
       <li
-        v-for="(status, index) in visibleStatuses"
+        v-for="(status, index) in rows"
         :key="rowKey(status)"
         class="agent-status"
+        :data-severity="statusTone(status)"
         data-test="plugin-agent-execution-status"
       >
         <div class="agent-status__row">
@@ -221,14 +252,27 @@ function runtimeHighlights(status) {
             <span class="i-ph-caret-right agent-status__caret" aria-hidden="true"></span>
             <strong class="agent-status__name">{{ agentLabel(status.agent_id) }}</strong>
           </button>
-          <span class="agent-status__state" :data-tone="statusTone(status)" :title="status.runtime_state || undefined">{{ statusLabel(status) }}</span>
+          <BaseBadge class="agent-status__state" :tone="statusTone(status)" :data-tone="statusTone(status)" dot>{{ statusLabel(status) }}</BaseBadge>
           <span v-if="showsInstance" class="agent-status__instance">{{ status.instance_id }}</span>
           <span v-for="item in runtimeProblems(status)" :key="item.key" class="agent-status__state" data-tone="danger">
             {{ item.label }} {{ item.value }}
           </span>
-          <div v-if="actionable" class="agent-status__actions">
+          <div v-if="actionable || showLogs" class="agent-status__actions">
             <BaseButton
-              v-if="canRetry(status)"
+              v-if="showLogs && status.agent_id && status.instance_id"
+              variant="ghost"
+              size="sm"
+              class="agent-status__logs"
+              :aria-label="t('plugins.agentStatus.openLogs', { name: agentLabel(status.agent_id) })"
+              :title="t('plugins.agentStatus.viewLogs')"
+              data-test="plugin-agent-logs"
+              @click="emit('logs', status)"
+            >
+              <span class="i-ph-scroll" aria-hidden="true"></span>
+              <span>{{ t('plugins.agentStatus.viewLogs') }}</span>
+            </BaseButton>
+            <BaseButton
+              v-if="actionable && canRetry(status)"
               variant="secondary"
               size="sm"
               data-test="plugin-agent-retry"
@@ -238,7 +282,7 @@ function runtimeHighlights(status) {
             >
               {{ busyAgent === status.agent_id ? t('plugins.agentStatus.retrying') : t('plugins.agentStatus.retrySync') }}
             </BaseButton>
-            <BaseActionMenu :items="menuItems(status)" data-test="plugin-agent-menu" @select="emit('uninstall', status)" />
+            <BaseActionMenu v-if="actionable" :items="menuItems(status)" data-test="plugin-agent-menu" @select="emit('uninstall', status)" />
           </div>
         </div>
 
@@ -294,10 +338,25 @@ function runtimeHighlights(status) {
         </div>
       </li>
     </ul>
+    <ListPagination
+      v-if="matches.length > PAGE_SIZE"
+      :page="page"
+      :page-size="PAGE_SIZE"
+      :total="matches.length"
+      test-prefix="plugin-agent"
+      @update:page="changePage"
+    />
   </div>
 </template>
 
 <style scoped>
+.agent-status-table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  scroll-margin-top: 4.5rem;
+  container: plugin-agent / inline-size;
+}
 .agent-status-table__empty {
   margin: 0;
   padding: var(--space-5) var(--space-2);
@@ -306,8 +365,22 @@ function runtimeHighlights(status) {
   text-align: center;
 }
 
-.agent-status-list { margin: 0; padding: 0; list-style: none; }
-.agent-status { padding-block: var(--space-2); font-size: var(--text-sm); min-width: 0; }
+.agent-status-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.agent-status { padding: var(--space-2-5) var(--space-4); font-size: var(--text-sm); min-width: 0; }
+.agent-status:first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
+.agent-status:last-child { border-end-start-radius: inherit; border-end-end-radius: inherit; }
+.agent-status[data-severity="danger"] { box-shadow: inset 3px 0 var(--color-danger); }
+.agent-status__logs > span:first-child { font-size: 1.0625rem; }
+.agent-status__toggle { flex: 0 1 28%; }
+
 .agent-status + .agent-status { border-top: 1px solid var(--color-border-subtle); }
 
 .agent-status__row {
@@ -338,19 +411,27 @@ function runtimeHighlights(status) {
 .agent-status__caret { flex: none; color: var(--color-text-tertiary); transition: transform var(--duration-fast) var(--ease-default); }
 .agent-status__toggle[aria-expanded="true"] .agent-status__caret { transform: rotate(90deg); }
 .agent-status__name { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: var(--font-medium); }
-.agent-status__state, .agent-status__instance { color: var(--color-text-secondary); }
+.agent-status__state { white-space: normal; overflow-wrap: anywhere; }
+.agent-status__instance { color: var(--color-text-secondary); }
 .agent-status__instance { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .agent-status__actions { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
 
-[data-tone="success"].agent-status__state { color: var(--color-success); }
-[data-tone="warning"] { color: var(--color-warning); }
-[data-tone="danger"] { color: var(--color-danger); }
+[data-tone="warning"] { color: var(--color-warning-text); }
+[data-tone="danger"] { color: var(--color-danger-text); }
 
 .agent-status__problem, .agent-status__details { margin: 0 0 var(--space-2); padding-inline-start: 1.5rem; }
 .agent-status__problem { line-height: 1.6; overflow-wrap: anywhere; }
 .agent-status__problem code { margin-inline-end: var(--space-2); font-family: var(--font-mono); font-size: var(--text-xs); }
 
-.agent-status__details { display: grid; gap: var(--space-3); padding-top: var(--space-2); }
+.agent-status__details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+}
 .agent-status__details p { margin: 0; color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .agent-status__details dl {
   display: grid;
@@ -369,9 +450,17 @@ pre {
   margin: var(--space-2) 0 0;
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-sunken);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: var(--text-xs);
+}
+@container plugin-agent (max-width: 680px) {
+  .agent-status { padding-inline: var(--space-3); }
+  .agent-status__row { column-gap: var(--space-2); }
+  .agent-status__toggle { flex: 0 1 auto; }
+  .agent-status__logs > span:last-child { display: none; }
+  .agent-status__logs { padding-inline: var(--space-2); }
+  .agent-status__actions { gap: var(--space-1); }
 }
 </style>

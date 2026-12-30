@@ -8,6 +8,8 @@
       'svc-card--deleting': service.status === 'deleting'
     }"
     :data-proto="protocol.proto"
+    @mousedown.shift="onRangeMouseDown"
+    @click="onItemClick"
     :data-testid="`service-card-${service.id}`"
   >
     <div class="svc-card__head">
@@ -19,7 +21,8 @@
             :checked="selected"
             :aria-label="t('ui.table.selectRow', { name: displayName })"
             data-testid="service-card-checkbox"
-            @change="$emit('toggle-select', service.id)"
+            @click="rememberSelectionModifier"
+            @change="toggleCheckbox"
           />
         </label>
         <RouterLink
@@ -68,7 +71,8 @@
 
     <div class="svc-card__status-row">
       <ServiceStatusBadge :service="service" size="sm" :show-cutover="false" class="svc-card__status" />
-      <span v-if="pathBadge.relay" class="svc-card__relay" data-testid="service-card-path">
+      <ServiceTagList :service="service" card @select="$emit('select-tag', $event)" />
+      <span v-if="pathBadge.relay && singleNode" class="svc-card__relay" data-testid="service-card-path">
         <span class="i-ph-arrows-left-right" aria-hidden="true"></span>
         {{ pathBadge.label }}
       </span>
@@ -76,29 +80,53 @@
     <ServiceEntryAddress :service="service" :agents="entryAgents" card />
 
     <dl class="svc-card__facts">
+      <div v-if="showRouteInfo && !singleNode">
+        <dt>
+          <span class="i-ph-path" aria-hidden="true"></span>
+          {{ t('serviceCenter.fields.path') }}
+        </dt>
+        <dd class="svc-card__nodes" data-testid="service-card-route">
+          <ServiceRouteNodes
+            :service="service"
+            :agents="entryAgents"
+            card
+            @select-node="$emit('select-node', $event)"
+            @select-via="$emit('select-via', $event)"
+          />
+          <span v-if="pathBadge.relay" class="svc-card__relay" data-testid="service-card-path">{{ pathBadge.label }}</span>
+        </dd>
+      </div>
       <div>
-        <dt>{{ t('serviceCenter.fields.backends') }}</dt>
+        <dt>
+          <span class="i-ph-hard-drives" aria-hidden="true"></span>
+          {{ t('serviceCenter.fields.backends') }}
+        </dt>
         <dd :title="backendTitle" data-testid="service-card-backend">
           <template v-for="(segment, index) in backendSegments" :key="index">
             <span v-if="index > 0" aria-hidden="true"> · </span>
             <span
               :class="segment.tone !== 'neutral' ? `svc-card__backend--${segment.tone}` : undefined"
               :data-tone="segment.tone !== 'neutral' ? segment.tone : undefined"
-            >{{ segment.text }}</span>
+            >
+              <template v-for="(part, idx) in breakableUrl(segment.text)" :key="idx"><wbr v-if="idx" />{{ part }}</template>
+            </span>
           </template>
         </dd>
       </div>
       <div v-if="trafficStatsEnabled" data-testid="service-card-traffic">
-        <dt>{{ t('serviceCenter.fields.cycleTraffic') }}</dt>
+        <dt>
+          <span class="i-ph-chart-bar" aria-hidden="true"></span>
+          {{ t('serviceCenter.fields.cycleTraffic') }}
+        </dt>
         <dd>
-          <button
-            v-if="traffic"
-            type="button"
-            class="svc-card__value"
+          <ServiceTrafficValue
+            :traffic="traffic"
+            :peak="trafficPeak"
             :title="trafficTitle"
-            @click="$emit('open-traffic', service)"
-          >{{ formatBytes(traffic.usedBytes) }}</button>
-          <span v-else class="visually-hidden" data-testid="service-card-traffic-nodata">{{ t('serviceCenter.traffic.noData') }}</span>
+            :name="displayName"
+            missing-test-id="service-card-traffic-nodata"
+            @open="$emit('open-traffic', service)"
+          />
         </dd>
       </div>
     </dl>
@@ -108,12 +136,15 @@
 </template>
 
 <script setup>
+import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseMenu, BaseSwitch } from '../../base'
-import { formatBytes } from '../../../utils/trafficStats.js'
+import ServiceRouteNodes from './ServiceRouteNodes.vue'
+import ServiceTagList from './ServiceTagList.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import ServiceEntryAddress from './ServiceEntryAddress.vue'
+import ServiceTrafficValue from './ServiceTrafficValue.vue'
 import ServiceNotices from './ServiceNotices.vue'
 import { serviceProtocolBadge } from './servicePresenter.js'
 import { serviceListItemEvents, serviceListItemProps, useServiceListItem } from './useServiceListItem.js'
@@ -124,8 +155,8 @@ const props = defineProps({
 })
 const emit = defineEmits(serviceListItemEvents)
 const {
-  t, detailRoute, displayName, pathBadge, backendSegments, backendTitle, notices, traffic, trafficTitle,
-  menuItems, handleMenuSelect
+  t, detailRoute, displayName, pathBadge, showRouteInfo, backendSegments, backendTitle, notices, traffic, trafficTitle,
+  menuItems, handleMenuSelect, onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
 } = useServiceListItem(props, emit)
 const protocol = computed(() => serviceProtocolBadge(props.service, t))
 </script>
@@ -133,6 +164,7 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
 <style scoped>
 .svc-card {
   position: relative;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
@@ -196,11 +228,9 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
 
 .svc-card__name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--color-text-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   font-weight: var(--font-semibold);
   text-decoration: none;
 }
@@ -271,8 +301,15 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
   min-width: 0;
 }
 
-.svc-card__status {
-  align-self: flex-start;
+.svc-card__status-row :deep(.resource-tags) { margin-inline-start: auto; }
+.svc-card__status-row :deep(.resource-tags button) {
+  border-radius: var(--radius-md);
+  font-size: 0.6875rem;
+  line-height: 1.25rem;
+}
+.svc-card__status-row :deep(.resource-tags button:not(:hover, :focus-visible)) {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
 }
 
 .svc-card__relay {
@@ -292,35 +329,44 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
 }
 
 .svc-card__facts {
+  container: service-card / inline-size;
   display: grid;
   gap: var(--space-1-5);
   margin: 0;
-  padding-top: var(--space-2-5);
-  border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-0-5);
   font-size: var(--text-xs);
 }
 
 .svc-card__facts > div {
   display: grid;
-  align-items: baseline;
+  align-items: center;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--space-3);
   line-height: 1.35rem;
 }
 
 .svc-card__facts dt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
   color: var(--color-text-tertiary);
   white-space: nowrap;
 }
+.svc-card__facts dt > span { font-size: var(--text-base); }
 .svc-card__facts dd {
   margin: 0;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--color-text-primary);
   font-family: var(--font-mono);
   text-align: right;
+}
+.svc-card__nodes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
 }
 .svc-card__backend--danger {
   display: inline-flex;
@@ -342,43 +388,34 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
   font-family: var(--font-sans);
   font-weight: var(--font-semibold);
 }
-.svc-card__value {
-  color: var(--color-text-primary);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  padding: 0;
-  font: inherit;
-  font-family: var(--font-mono);
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-  min-height: 1.5rem;
-  cursor: pointer;
-}
-.svc-card__name:hover, .svc-card__value:hover {
+.svc-card__name:hover {
   color: var(--color-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.svc-card__notices { margin-top: auto; }
-.svc-card__notices :deep(.svc-notice) { justify-content: space-between; min-height: 1.5rem; }
-.svc-card__notices :deep(.svc-notice__text) { white-space: normal; overflow-wrap: anywhere; }
-
-/* Keep copy and open subtly visible on cards, rising to full clarity on hover/focus. */
-.svc-card:not(:hover, :focus-within) :deep(:is(.entry-address__copy, .entry-address__link .i-ph-arrow-square-out)) {
-  opacity: 0.65;
-  transition: opacity var(--duration-fast) var(--ease-default);
+.svc-card__notices {
+  margin-top: auto;
+  display: grid;
+  gap: var(--space-1);
 }
+.svc-card__notices :deep(.svc-notice) {
+  justify-content: space-between;
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+.svc-card__notices :deep(.svc-notice--danger) { background: var(--color-danger-soft); }
+.svc-card__notices :deep(.svc-notice--warning) { background: var(--color-warning-soft); }
+.svc-card__notices :deep(.svc-notice__text) { -webkit-line-clamp: unset; }
 
-@media (hover: hover) and (pointer: fine) {
-  .svc-card :deep(.entry-address__text) { white-space: nowrap; }
+@container service-card (width < 18rem) {
+  .svc-card__facts dt > span { display: none; }
+  .svc-card__facts > div { gap: var(--space-1-5); }
 }
 
 @media (pointer: coarse) {
-  .svc-card__value { min-height: 2rem; }
   .svc-card__head-actions :deep(.base-menu__trigger) {
     min-height: 2.25rem;
     width: 2.25rem;

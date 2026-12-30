@@ -12,13 +12,41 @@
       {{ t('serviceWizard.backToServices') }}
     </BaseButton>
     <PageHeader :title="t('agents.page.title')" compact inline-actions>
+      <template #badge>
+        <span
+          v-if="data && !noAgentsAtAll && connected != null"
+          class="agents-page__online"
+          :title="t('agents.page.connectedHint')"
+          :class="{ 'agents-page__online--empty': !connected }"
+        >
+          {{ t('agents.page.connected', { count: connected }) }}
+        </span>
+      </template>
       <template #actions>
+        <BaseButton
+          v-if="data && !noAgentsAtAll"
+          variant="secondary"
+          :loading="isFetching"
+          :title="t('agents.page.refreshTitle')"
+          :aria-label="t('agents.page.refreshTitle')"
+          data-testid="agents-refresh"
+          class="agents-page__refresh"
+          @click="refreshAgents"
+        >
+          <span v-if="!isFetching" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+        </BaseButton>
         <BaseButton v-if="!noAgentsAtAll" variant="primary" data-testid="agents-join-btn" @click="openJoinModal">
           <span class="i-ph-plus" aria-hidden="true" />
           {{ t('agents.page.addNode') }}
         </BaseButton>
       </template>
     </PageHeader>
+
+    <AgentStatusFilters
+      v-if="data && !noAgentsAtAll"
+      v-model="statusFilter"
+      :counts="counts"
+    />
 
     <AgentUpgradeNotice
       v-if="showUpgradeNotice"
@@ -32,12 +60,16 @@
       @dismiss="dismissUpgradeNotice"
     />
 
-    <p v-if="data && !noAgentsAtAll" class="visually-hidden" role="status" data-testid="agents-subtitle">{{ subtitleText }}</p>
+    <p v-if="data && !noAgentsAtAll" class="visually-hidden" role="status" data-testid="agents-subtitle">
+      {{ changingPage ? t('agents.page.updating') : subtitleText }}
+    </p>
 
     <OperationStatusList />
 
     <AgentFilterBar
       v-if="!noAgentsAtAll"
+      ref="filterBar"
+      tabindex="-1"
       v-model:view="view"
       v-model:search-query="searchQuery"
       v-model:status-filter="statusFilter"
@@ -64,6 +96,13 @@
       @retry="refreshAgents"
     />
 
+    <BaseCallout v-if="isError && hasResult" tone="warning" inline-actions live>
+      {{ t('agents.page.stale') }}
+      <template #actions>
+        <BaseButton size="sm" variant="secondary" :loading="isFetching" @click="refreshAgents">{{ t('common.retry') }}</BaseButton>
+      </template>
+    </BaseCallout>
+
     <EmptyState
       v-if="filterEmpty"
       illustration="search"
@@ -79,6 +118,10 @@
     <AgentTable
       v-else-if="view === 'list' && hasResult"
       :agents="pagedAgents"
+      :aria-busy="changingPage"
+      :busy="changingPage"
+      :sort-field="sortField"
+      :sort-order="sortOrder"
       :traffic-summaries="trafficSummaries"
       :show-traffic="trafficStatsEnabled"
       :clickable="true"
@@ -86,9 +129,11 @@
       :selected-keys="bulk.selectedIds.value"
       :all-selected="bulk.isAllSelected.value"
       :indeterminate="bulk.isIndeterminate.value"
+      @sort="sortBy"
       @select="onSelectAgent"
       @select-all="bulk.toggleAll()"
-      @click="agent => router.push(`/agents/${agent.id}`)"
+      @click="openNode"
+      @upgrade="showAgentUpgrade"
       @rename="startEdit"
       @delete="startDelete"
     />
@@ -99,22 +144,33 @@
       tag="div"
       class="agent-grid"
       data-testid="agent-monitor-grid"
+      :aria-busy="changingPage"
+      :inert="changingPage"
     >
       <AgentMonitorCard
         v-for="agent in pagedAgents"
         :key="agent.id"
         :agent="agent"
+        show-actions
+        :live="monitorStreamActive"
         :traffic-summary="trafficStatsEnabled ? trafficSummaries[String(agent.id)] || null : null"
         :show-traffic="trafficStatsEnabled"
         :selectable="bulkMode"
         :selected="bulkMode && bulk.isSelected(String(agent.id))"
-        @details="bulkMode ? onSelectAgent(agent) : router.push(`/agents/${agent.id}`)"
+        @details="bulkMode ? onSelectAgent(agent) : openNode(agent)"
+        @open-tab="tab => openNode(agent, tab)"
+        @upgrade="showAgentUpgrade"
+        @rename="startEdit"
+        @delete="startDelete"
       />
     </transition-group>
 
     <ListPagination
       v-if="filteredTotal > AGENT_PAGE_SIZE"
-      v-model:page="page"
+      :page="page"
+      :busy="changingPage"
+      test-prefix="agents"
+      @update:page="changePage"
       :page-size="AGENT_PAGE_SIZE"
       :total="filteredTotal"
     />
@@ -153,6 +209,12 @@
     <AgentUpgradeGuideModal
       v-model="upgradeGuideOpen"
       :agents="needsUpgradeAgents"
+      :agent="upgradeTarget"
+      :total="upgradeTotal"
+      :pending="upgradeLoading || changingPage || previousUpgrades || (outdatedUpgrades && updatingUpgrades)"
+      :failed="upgradeFailed"
+      @retry="retryUpgrades"
+      @view-all="showAllUpgrades"
       :show-node-links="true"
       @view-node="openUpgradeNode"
     />
@@ -189,7 +251,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '../i18n/index.js'
 import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
@@ -203,6 +265,7 @@ import { useTrafficSummaries } from '../hooks/useTrafficSummaries'
 import { mergeAgentsWithMonitor } from '../utils/agentMonitor.js'
 import { useAgentFilters } from '../hooks/useAgentFilters'
 import AgentFilterBar from '../components/AgentFilterBar.vue'
+import AgentStatusFilters from '../components/agent/AgentStatusFilters.vue'
 import AgentMonitorCard from '../components/AgentMonitorCard.vue'
 import AgentTable from '../components/AgentTable.vue'
 import AgentEditModal from '../components/agent/AgentEditModal.vue'
@@ -213,6 +276,7 @@ import { isAgentNeedsUpgrade } from '../components/agent/agentUpgrade.js'
 import ListPagination from '../components/common/ListPagination.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import BaseButton from '../components/base/BaseButton.vue'
+import BaseCallout from '../components/base/BaseCallout.vue'
 import PageHeader from '../components/base/PageHeader.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
@@ -232,6 +296,7 @@ const { t } = useI18n()
 // pages (GET /agents in paged mode). Only the visible page polls.
 const {
   view,
+  page,
   statusFilter,
   modeFilter,
   tagFilter,
@@ -244,9 +309,9 @@ const {
 } = useAgentFilters({ defaultView: 'list' })
 
 const AGENT_PAGE_SIZE = 20
-const page = ref(1)
+const filterBar = ref(null)
 
-const { data, isLoading, isError, isFetching, refetch } = useAgentsPage({
+const { data, isLoading, isError, isFetching, isPlaceholderData, refetch } = useAgentsPage({
   page,
   pageSize: AGENT_PAGE_SIZE,
   q: computed(() => listParams.value.q),
@@ -278,13 +343,15 @@ const pagedAgents = computed(() => mergeAgentsWithMonitor(pageItems.value, monit
 }))
 const filteredTotal = computed(() => Number(data.value?.total) || 0)
 const counts = computed(() => data.value?.counts || { all: 0 })
+const connected = computed(() => connectedAgentCount(counts.value))
+const changingPage = computed(() => Boolean(isPlaceholderData?.value || searchQuery.value.trim() !== listParams.value.q))
 const hasResult = computed(() => pagedAgents.value.length > 0)
 // No node exists at all (not just none matching the filters).
 const noAgentsAtAll = computed(() => (
-  !isLoading.value && !isError.value && !hasActiveFilters.value && Boolean(data.value) && filteredTotal.value === 0
+  !changingPage.value && !isLoading.value && !isError.value && !hasActiveFilters.value && Boolean(data.value) && filteredTotal.value === 0
 ))
 const filterEmpty = computed(() => (
-  !isLoading.value && Boolean(data.value) && hasActiveFilters.value && filteredTotal.value === 0
+  !changingPage.value && !isLoading.value && !isError.value && Boolean(data.value) && hasActiveFilters.value && filteredTotal.value === 0
 ))
 
 // Tag choices: the tag facet of the whole list (every filter except tag,
@@ -294,13 +361,11 @@ const availableTags = computed(() => tagFilterOptions(
   tagFilter.value ? [tagFilter.value] : []
 ).map((option) => option.value))
 
-// Reset to page 1 only on user-side input changes, never on background polls.
-watch([listParams, view], () => {
-  page.value = 1
-})
-watch(() => Math.ceil(filteredTotal.value / AGENT_PAGE_SIZE), (totalPages) => {
-  if (data.value && page.value > totalPages) page.value = Math.max(1, totalPages)
-})
+watch([filteredTotal, changingPage], ([total, changing]) => {
+  if (changing || !data.value) return
+  const last = Math.max(1, Math.ceil(total / AGENT_PAGE_SIZE))
+  if (page.value > last) page.value = last
+}, { immediate: true })
 
 // Shared upgrade notice below the page header (dismissible per session),
 // plus deep-link support via /agents?upgrade=1 from ServicesListPage.
@@ -317,18 +382,49 @@ const upgradeCount = computed(() => Number(counts.value.upgrade) || 0)
 const hasUpgradeStatus = computed(() => upgradeCount.value > 0 && ['', 'upgrade'].includes(statusFilter.value))
 const showUpgradeNotice = computed(() => hasUpgradeStatus.value && !upgradeNoticeDismissed.value)
 const upgradeGuideOpen = ref(false)
-const { data: upgradeData } = useAgentsPage({
+const upgradeTarget = ref(null)
+const showUpgradeList = computed(() => upgradeGuideOpen.value && !upgradeTarget.value)
+
+function showAgentUpgrade(agent) {
+  upgradeTarget.value = agent
+  upgradeGuideOpen.value = true
+}
+
+const {
+  data: upgradeData,
+  isPlaceholderData: previousUpgrades,
+  isLoading: upgradeLoading,
+  isError: upgradeFailed,
+  isStale: upgradesStale,
+  isFetching: updatingUpgrades,
+  refetch: retryUpgrades
+} = useAgentsPage({
   page: 1,
   pageSize: 100,
   status: 'upgrade',
-  enabled: computed(() => hasUpgradeStatus.value || upgradeGuideOpen.value),
+  q: computed(() => listParams.value.q),
+  mode: modeFilter,
+  tag: tagFilter,
+  enabled: computed(() => showUpgradeNotice.value || showUpgradeList.value),
 })
+// The regular page polls. Refresh the larger preview only when its count
+// goes out of date or the user opens a stale list.
+const outdatedUpgrades = computed(() => Boolean(
+  data.value && upgradeData.value && upgradeCount.value !== upgradeData.value.total
+))
+watch([upgradeCount, showUpgradeList, changingPage], ([, open, changing]) => {
+  if (changing || !upgradeData.value || previousUpgrades?.value || updatingUpgrades?.value) return
+  if (!showUpgradeNotice.value && !open) return
+  if (outdatedUpgrades.value || (open && upgradesStale?.value)) retryUpgrades?.()
+}, { flush: 'post' })
+
 const needsUpgradeAgents = computed(() => {
-  if (!upgradeCount.value && !upgradeGuideOpen.value) return []
+  if (changingPage.value || previousUpgrades?.value || (!upgradeCount.value && !upgradeGuideOpen.value)) return []
+  if (outdatedUpgrades.value && updatingUpgrades?.value) return []
   return (upgradeData.value?.items || []).filter(isAgentNeedsUpgrade)
 })
 // The server count; the loaded page (≤100) only supplies names and links.
-const upgradeTotal = computed(() => Math.max(upgradeCount.value, needsUpgradeAgents.value.length))
+const upgradeTotal = computed(() => upgradeCount.value || needsUpgradeAgents.value.length)
 const upgradeBannerNodesText = computed(() => {
   const list = needsUpgradeAgents.value
   if (!list.length) return ''
@@ -341,10 +437,26 @@ const upgradeBannerNodesText = computed(() => {
 
 let skipUpgradeQueryCleanup = false
 
+function openNode(agent, tab) {
+  const path = '/agents/' + encodeURIComponent(agent.id)
+  router.push(tab ? { path, query: { tab } } : path)
+}
+
+async function showAllUpgrades() {
+  skipUpgradeQueryCleanup = true
+  upgradeGuideOpen.value = false
+  const query = { ...route.query, status: 'upgrade' }
+  delete query.upgrade
+  delete query.page
+  await router.replace({ query })
+  await nextTick()
+  focusFilters()
+}
+
 function openUpgradeNode(item) {
   skipUpgradeQueryCleanup = true
   upgradeGuideOpen.value = false
-  router.push(`/agents/${item.id}`)
+  openNode(item)
 }
 
 watch(() => route?.query?.upgrade, (value) => {
@@ -359,6 +471,7 @@ watch(upgradeGuideOpen, (open) => {
     skipUpgradeQueryCleanup = false
     return
   }
+  upgradeTarget.value = null
   if (skipUpgradeQueryCleanup) {
     skipUpgradeQueryCleanup = false
     return
@@ -374,6 +487,24 @@ function refreshAgents() {
   return refetch?.()
 }
 
+function sortBy(field, order) {
+  sortField.value = field
+  sortOrder.value = order
+}
+
+async function changePage(next) {
+  if (changingPage.value || next === page.value) return
+  page.value = next
+  await nextTick()
+  focusFilters()
+}
+
+function focusFilters() {
+  const toolbar = filterBar.value?.$el
+  toolbar?.focus?.({ preventScroll: true })
+  toolbar?.scrollIntoView?.({ block: 'start' })
+}
+
 // ---- Bulk actions ----
 const bulkMode = ref(false)
 const bulkBusy = ref(false)
@@ -385,7 +516,7 @@ const bulkActions = computed(() => [
 ])
 const pageAgentIds = computed(() => pagedAgents.value.filter(canDeleteAgent).map((agent) => String(agent.id)))
 const bulk = useBulkSelection(pageAgentIds)
-const canBulk = computed(() => pageAgentIds.value.length > 0)
+const canBulk = computed(() => !changingPage.value && pageAgentIds.value.length > 0)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
 function toggleBulkMode() {
@@ -490,7 +621,7 @@ const subtitleText = computed(() => {
   const params = {
     total: Number(counts.value.all) || 0,
     shown: filteredTotal.value,
-    online: connectedAgentCount(counts.value) ?? 0,
+    online: connected.value ?? 0,
   }
   return hasActiveFilters.value
     ? t('agents.page.subtitleFiltered', params)
@@ -519,7 +650,7 @@ function startEdit(agent) {
 .agents-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5);
+  gap: var(--space-3);
   min-width: 0;
   margin: 0 auto;
 }
@@ -527,6 +658,32 @@ function startEdit(agent) {
 .agents-page :deep(.page-header) {
   margin-bottom: 0;
 }
+
+.agents-page__online {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-1-5);
+  color: var(--color-success-text);
+  background: var(--color-success-soft);
+  padding: 3px var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
+}
+.agents-page__online::before {
+  content: '';
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.agents-page__online--empty { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
+.agents-page__refresh { width: var(--control-height-md); padding: 0; font-size: var(--text-lg); }
+.agents-page__filters { scroll-margin-top: var(--space-4); }
+.agents-page__filters:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; border-radius: var(--radius-control); }
+.agents-page > [aria-busy="true"] { opacity: 0.57; cursor: progress; }
 
 .agent-list-move {
   transition: transform 0.3s ease;
@@ -550,12 +707,19 @@ function startEdit(agent) {
 }
 
 @media (max-width: 640px) {
-  .agents-page { gap: var(--space-3-5); }
+  .agents-page { gap: var(--space-2-5); }
+  .agents-page__online { padding: 0; background: transparent; gap: var(--space-1); }
+  .agents-page__refresh { display: none; }
 
   .agent-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
   }
+}
+
+@media (max-width: 365px) {
+  .agents-page__online::before { display: none; }
+  .agents-page :deep(.page-header__title-row) { flex-wrap: wrap; }
 }
 
 @media (min-width: 1920px) {

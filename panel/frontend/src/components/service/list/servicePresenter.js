@@ -1,10 +1,11 @@
 // Pure presentation helpers for the Service Center list and detail views.
 // Keeps formatting, traffic no-data rules, delete-impact computation and
 // connectivity hints deterministic and testable without Vue or transport.
-import { formatServiceProtocol, serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
-import { accountedBytes, agentTrafficBytes, formatBytes } from '../../../utils/trafficStats.js'
+import { formatServiceHostPort, formatServiceProtocol, serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
+import { agentTrafficBytes, formatBytes, reportedTrafficBucket } from '../../../utils/trafficStats.js'
 import { nodeSyncState, serviceProbe, serviceBackendCounts, serviceIssues } from '../detail/serviceHealth.js'
 import { safeChangeText } from '../editor/serviceDiff.js'
+import { isLoopbackEntry, isLoopbackHost, isWildcardHost, normalizedHost } from '../serviceHosts.js'
 
 export { serviceNeedsAttention }
 
@@ -147,18 +148,6 @@ export function serviceEntrySummary(service = {}) {
 
 // Listen addresses belong to configuration. Clients need the entry machine,
 // never the Relay host (which may be on the other end of the tunnel).
-function clientHost(value) {
-  const host = text(value).replace(/^\[(.+)\]$/, '$1')
-  if (!/^[a-z0-9:][a-z0-9.:-]*$/i.test(host)) return ''
-  try {
-    const parsed = new URL(`http://${host.includes(':') ? `[${host}]` : host}`)
-    if (['0.0.0.0', '[::]', '[::1]', 'localhost'].includes(parsed.hostname) || parsed.hostname.startsWith('127.')) return ''
-    return parsed.hostname
-  } catch {
-    return ''
-  }
-}
-
 export function serviceClientAddress(service = {}, agents = [], t) {
   const entry = service.entry || {}
   if (service.kind !== 'port') {
@@ -167,8 +156,10 @@ export function serviceClientAddress(service = {}, agents = [], t) {
   }
   const agent = agents.find((item) => item.id === service.entry_agent_id)
   const listen = text(entry.listen_host)
-  const wildcard = !listen || /^(?:0\.0\.0\.0|\[?::\]?|(?:0+:){7}0+|\*)$/.test(listen)
-  const host = clientHost(wildcard ? agent?.public_host : listen)
+  const wildcard = isWildcardHost(listen)
+  const candidate = normalizedHost(wildcard ? agent?.public_host : listen)
+  const loopback = isLoopbackHost(candidate)
+  const host = wildcard && loopback ? '' : candidate
   const start = Number(entry.listen_port) || 0
   const end = Number(entry.listen_port_end) || 0
   if (!Number.isInteger(start) || start < 1 || start > 65535) return { display: '', copy: '', host: '' }
@@ -177,7 +168,7 @@ export function serviceClientAddress(service = {}, agents = [], t) {
   const fallback = t ? t('serviceCenter.guide.missingHost', { ports }) : ports
   const names = entry.listen_mode === 'tls_sni' && Array.isArray(entry.sni_hosts) ? entry.sni_hosts.filter(Boolean) : []
   const suffix = names.length ? ` (${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''})` : ''
-  return { display: (copy || fallback) + suffix, copy, host, ports }
+  return { display: (copy || fallback) + suffix, copy, host, ports, loopback: !wildcard && loopback }
 }
 
 // List and search shortcuts may copy the port alone. Never use this value
@@ -207,10 +198,7 @@ export function serviceBackendLabel(backend, t) {
     return instance ? `${name} · ${instance}` : name
   }
   if (text(backend.url)) return safeChangeText(backend.url)
-  const host = text(backend.host)
-  if (!host || !backend.port) return host
-  const address = host.includes(':') ? `[${host.replace(/^\[|\]$/g, '')}]` : host
-  return `${address}:${backend.port}`
+  return text(backend.host) ? formatServiceHostPort(backend.host, backend.port) : ''
 }
 
 export function serviceBackendLabels(service = {}, t) {
@@ -263,8 +251,8 @@ export function serviceBackendEntries(service = {}, t) {
       return { index, label, state, detail, isolated: Boolean(healthTarget.isolated) }
     }
 
-    const host = text(backend?.host).replace(/^\[|\]$/g, '')
-    const rawTarget = text(backend?.url) || (host && backend?.port ? `${host.includes(':') ? `[${host}]` : host}:${backend.port}` : '')
+    const host = text(backend?.host)
+    const rawTarget = text(backend?.url) || (host && backend?.port ? formatServiceHostPort(host, backend.port) : '')
     const probe = rawTarget ? probeByTarget.get(rawTarget) : null
     if (probe) {
       const isOk = probe.healthy === true || ['ok', 'connected', 'ready'].includes(probe.status)
@@ -357,9 +345,31 @@ export function servicePathBadge(service = {}, t) {
 export function serviceCycleTraffic(service = {}) {
   const traffic = service?.traffic
   if (!traffic || typeof traffic !== 'object') return null
-  const used = Number(traffic.used_bytes)
-  if (!Number.isFinite(used)) return null
-  return { usedBytes: Math.max(0, used), cycleStart: text(traffic.cycle_start), cycleEnd: text(traffic.cycle_end) }
+  const raw = traffic.used_bytes
+  if (typeof raw !== 'number' && !(typeof raw === 'string' && raw.trim())) return null
+  const usedBytes = Number(raw)
+  if (!Number.isFinite(usedBytes) || usedBytes < 0) return null
+  return { usedBytes, cycleStart: text(traffic.cycle_start), cycleEnd: text(traffic.cycle_end) }
+}
+
+// Entry nodes can have different cycle start days. Use one linear comparison
+// only when all measured services on this page cover the same interval.
+export function servicePageTrafficPeak(services = []) {
+  let windowStart = ''
+  let windowEnd = ''
+  let count = 0
+  let peak = 0
+  for (const service of services) {
+    const traffic = serviceCycleTraffic(service)
+    if (!traffic) continue
+    if (!traffic.cycleStart || !traffic.cycleEnd) return null
+    if (count && (windowStart !== traffic.cycleStart || windowEnd !== traffic.cycleEnd)) return null
+    windowStart = traffic.cycleStart
+    windowEnd = traffic.cycleEnd
+    peak = Math.max(peak, traffic.usedBytes)
+    count++
+  }
+  return count > 1 && peak > 0 && Date.parse(windowStart) < Date.parse(windowEnd) ? peak : null
 }
 
 /** Whole days from now until an ISO date (negative when past); null when unknown. */
@@ -542,17 +552,11 @@ export function resolveServiceTrafficState(rawSummary, serviceId, { enabled = tr
   }
   const buckets = Array.isArray(rawSummary.services) ? rawSummary.services : []
   const found = buckets.find((item) => String(item?.scope_id) === String(serviceId))
-  const nodeTotal = agentTrafficBytes(rawSummary)
-  const bytes = value => text(value) && Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : null
-  const rx = bytes(found?.rx_bytes)
-  const tx = bytes(found?.tx_bytes)
-  const accounted = bytes(found?.accounted_bytes)
-  if (rx == null && tx == null && accounted == null) return { state: 'no_data', bucket: null, nodeTotal }
-
-  const bucket = { rx_bytes: rx, tx_bytes: tx, accounted_bytes: accounted }
+  const nodeTotal = agentTrafficBytes(rawSummary) ?? 0
   const direction = rawSummary.policy?.direction || rawSummary.direction || 'both'
-  if (accounted == null && (rx != null || direction === 'tx') && (tx != null || direction === 'rx')) {
-    bucket.accounted_bytes = accountedBytes(bucket, direction)
+  const bucket = reportedTrafficBucket(found, direction)
+  if (bucket.rx_bytes == null && bucket.tx_bytes == null && bucket.accounted_bytes == null) {
+    return { state: 'no_data', bucket: null, nodeTotal }
   }
   return { state: 'ready', bucket, nodeTotal }
 }
@@ -629,8 +633,8 @@ export function serviceGuidance(service, t, locale) {
   if (client?.confirmed && !client.stale) {
     return guide('confirmed', 'success', { time: formatServiceTimestamp(client.confirmed_at, locale) })
   }
-  if (client?.stale) return guide('stale', 'info')
-  return guide('unverified', 'info')
+  const verification = guide(client?.stale ? 'stale' : 'unverified', 'info')
+  return isLoopbackEntry(service) ? { ...verification, text: t('serviceCenter.guide.loopbackHint') } : verification
 }
 
 // Only offer client verification after the current configuration has taken effect.
@@ -749,8 +753,8 @@ export function serviceConnectivityCommand(service = {}, agents = []) {
   const proto = text(service?.entry?.protocol).toLowerCase() || 'tcp'
   const port = Number(service?.entry?.listen_port) || 0
   if (!port) return ''
-  const { host } = serviceClientAddress(service, agents)
-  if (!host) return ''
+  const { host, loopback } = serviceClientAddress(service, agents)
+  if (!host || loopback) return ''
   const ncHost = host.replace(/^\[(.+)\]$/, '$1')
   if (proto === 'udp') return `nc -zvu ${ncHost} ${port}`
   if (service?.entry?.listen_mode === 'tls_sni') {

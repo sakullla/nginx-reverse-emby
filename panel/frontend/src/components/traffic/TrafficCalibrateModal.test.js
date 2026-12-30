@@ -98,7 +98,7 @@ describe('TrafficCalibrateModal', () => {
   it('keeps invalid and unsafe quantities editable without sending a calibration', async () => {
     const wrapper = mountModal({ visible: true, agentId: 'edge-1' })
     const input = wrapper.get('.traffic-calibrate-modal__input')
-    for (const value of ['', '-2', 'x', '9999999999999 TiB']) {
+    for (const value of ['', '-2', 'x', '0.1 B', '9999999999999 TiB']) {
       await input.setValue(value)
       await wrapper.get('.traffic-calibrate-modal__confirm').trigger('click')
       expect(input.attributes('aria-invalid')).toBe('true')

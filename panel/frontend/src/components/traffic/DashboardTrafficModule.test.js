@@ -209,6 +209,25 @@ describe('DashboardTrafficModule', () => {
     expect(wrapper.find('.dashboard-traffic').exists()).toBe(false)
   })
 
+  it('summarizes only the plotted interval and opens the current ranking without a new request', async () => {
+    aggregateByRequest.all = {
+      ...buildAggregate(),
+      trend: [
+        { bucket_start: '2026-05-01T00:00:00Z', accounted_bytes: 120, rx_bytes: 100, tx_bytes: 20 },
+        { bucket_start: '2026-05-02T00:00:00Z', accounted_bytes: 50, rx_bytes: 20, tx_bytes: 30 }
+      ]
+    }
+    const wrapper = await mountModule()
+    const values = () => wrapper.get('[data-testid="traffic-telemetry"]').findAll('dd').map(dd => dd.text())
+    expect(values()).toEqual(['170 B', '120 B', '85 B'])
+    await chooseMore(wrapper, 'item-details')
+    expect(values()).toEqual(['170 B', '120 B', '50 B'])
+    await wrapper.get('[data-testid="traffic-open-ranking"]').trigger('click')
+    await settleAsyncWork()
+    expect(inBody('top-node-item')).toHaveLength(2)
+    expect(fetchTrafficAggregate).toHaveBeenCalledTimes(1)
+  })
+
   it('loads the aggregate dashboard at day granularity by default', async () => {
     await mountModule()
 
@@ -268,6 +287,8 @@ describe('DashboardTrafficModule', () => {
     await settleAsyncWork()
     expect(fetchTrafficAggregate).toHaveBeenCalledWith('all', 'day')
     expect(wrapper.find('[data-testid="kpi-used"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="traffic-telemetry"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="traffic-open-ranking"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="traffic-trend-loading"]').exists()).toBe(true)
     await openRanking(wrapper)
     expect(inBody('top-node-item')).toHaveLength(0)
@@ -442,7 +463,7 @@ describe('DashboardTrafficModule', () => {
     expect(granularityButton(wrapper, 'day').attributes('aria-checked')).toBe('false')
   })
 
-  it('shows SkeletonList while loading and ErrorState with retry on aggregate failure', async () => {
+  it('announces initial loading and offers a retry after an aggregate failure', async () => {
     let resolvePending
     fetchTrafficAggregate.mockImplementationOnce(() => new Promise((resolve) => { resolvePending = resolve }))
 
@@ -456,12 +477,12 @@ describe('DashboardTrafficModule', () => {
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.find('.skeleton-list').exists()).toBe(true)
+    expect(wrapper.find('[role="status"][aria-label]').exists()).toBe(true)
     expect(wrapper.find('.spinner').exists()).toBe(false)
 
     resolvePending(buildAggregate())
     await settleAsyncWork()
-    expect(wrapper.find('.skeleton-list').exists()).toBe(false)
+    expect(wrapper.find('[role="status"][aria-label]').exists()).toBe(false)
 
     fetchTrafficAggregate.mockRejectedValueOnce(new Error('aggregate unavailable'))
     await granularityButton(wrapper, 'hour').trigger('click')
@@ -516,7 +537,7 @@ describe('DashboardTrafficModule', () => {
   it('offers the node picker while the first totals are still loading', async () => {
     fetchTrafficAggregate.mockImplementationOnce(() => new Promise(() => {}))
     const wrapper = await mountModule()
-    expect(wrapper.find('.skeleton-list').exists()).toBe(true)
+    expect(wrapper.find('[role="status"][aria-label]').exists()).toBe(true)
     await chooseMore(wrapper, 'item-node')
     expect(wrapper.findComponent({ name: 'NodePicker' }).exists()).toBe(true)
   })

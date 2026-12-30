@@ -201,6 +201,15 @@ describe('DashboardPage health overview', () => {
     expect(button.attributes('aria-busy')).toBe('false')
   })
 
+  it('moves from the issue summary to the first priority action without opening it', async () => {
+    const wrapper = await mountPage()
+    const first = wrapper.get('[data-testid="attention-action-services"]').element
+    const focus = vi.spyOn(first, 'focus')
+    await wrapper.get('[data-testid="dashboard-summary"]').trigger('click')
+    expect(focus).toHaveBeenCalledOnce()
+    expect(first.dataset.to).toBe('/services/7')
+  })
+
   it('keeps the last update time on the refresh action', async () => {
     attentionState.updatedAt = new Date(2026, 0, 1, 9, 8, 7).getTime()
     const wrapper = await mountPage()

@@ -1,5 +1,5 @@
 <template>
-  <div class="service-create-page" data-testid="service-create-page">
+  <div class="service-create-page" :class="{ 'service-create-page--result': phase === 'result' }" data-testid="service-create-page">
     <PageHeader
       :title="phase === 'compose' ? t('serviceWizard.pageTitle') : t('serviceWizard.guide.resultTitle')"
       class="service-create-page__header"
@@ -75,7 +75,7 @@
 import { usePageDraftGuard } from '../../composables/usePageDraftGuard'
 import { useServiceDraftPreview } from '../../components/service/workbench/useServiceDraftPreview'
 import { isUncertainPublish } from '../../components/service/workbench/publishError'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
 import { ServiceWorkbenchForm } from '../../components/service/workbench'
@@ -230,6 +230,7 @@ function handleCreateAnother() {
   idempotencyKey.value = newServiceIdempotencyKey()
   sessionKey.value += 1
   phase.value = 'compose'
+  nextTick(() => formRef.value?.focusStart?.())
 }
 </script>
 
@@ -237,11 +238,14 @@ function handleCreateAnother() {
 .service-create-page {
   display: grid;
   gap: var(--space-3);
-  /* One column of fields: wider lines only add distance between label and value. */
-  max-width: 48rem;
+  container: workbench-page / inline-size;
+  margin-inline: auto;
+  max-width: 74rem;
   width: 100%;
   min-width: 0;
 }
+
+.service-create-page--result { max-width: 58rem; }
 
 .service-create-page__header {
   margin: 0;
@@ -267,5 +271,13 @@ function handleCreateAnother() {
 
 .service-create-page__card {
   min-width: 0;
+}
+
+@container workbench-page (width < 59rem) {
+  .service-create-page:not(.service-create-page--result) > .service-create-page__card,
+  .service-create-page:not(.service-create-page--result) > .service-create-page__header {
+    width: min(100%, 48rem);
+    margin-inline: auto;
+  }
 }
 </style>

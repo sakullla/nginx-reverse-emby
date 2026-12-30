@@ -447,7 +447,7 @@ describe('SetupWizardPage & OnboardingChecklist polish', () => {
     expect(collectLeakedChinese(en.element)).toEqual([])
   })
 
-  it('renders semantic step labels on OnboardingChecklist', () => {
+  it('moves the active onboarding step back to node setup when the last node goes offline', async () => {
     localStorage.clear()
     const wrapper = mount(OnboardingChecklist, {
       global: { components: { RouterLink } },
@@ -460,8 +460,13 @@ describe('SetupWizardPage & OnboardingChecklist polish', () => {
     })
     mounted.push(wrapper)
 
-    expect(wrapper.get('[data-testid="onboarding-step-label-1"]').text()).toContain('节点就绪')
+    expect(wrapper.get('[data-testid="onboarding-step-label-1"]').text()).toContain('1 个节点在线')
+    expect(wrapper.get('[aria-current="step"]').text()).toContain('发布服务')
     expect(wrapper.get('[data-testid="onboarding-step-label-2"]').text()).toContain('发布服务')
     expect(wrapper.get('[data-testid="onboarding-step-label-3"]').text()).toContain('外部验证')
+    await wrapper.setProps({ onlineAgentCount: 0, agents: [{ id: 'edge', status: 'offline' }] })
+    expect(wrapper.get('[aria-current="step"]').text()).toContain('节点就绪')
+    expect(wrapper.getComponent('[data-testid="onboarding-add-node"]').props('to')).toBe('/agents?status=offline')
+    expect(wrapper.find('[data-testid="onboarding-step-service"]').exists()).toBe(false)
   })
 })

@@ -22,7 +22,7 @@
           <span class="svc-topo__icon" aria-hidden="true">
             <span :class="publicEntryIcon"></span>
           </span>
-          <span class="svc-topo__role">{{ t('serviceCenter.topology.publicEntry') }}</span>
+          <span class="svc-topo__role">{{ t(entryAddress.loopback ? 'serviceCenter.guide.loopbackLabel' : 'serviceCenter.topology.publicEntry') }}</span>
           <span
             v-if="protocol.label"
             class="svc-topo__proto"
@@ -31,7 +31,9 @@
           >{{ protocol.label }}</span>
         </div>
 
-        <code class="svc-topo__entry-host" :title="publicEntryDisplay">{{ publicEntryDisplay }}</code>
+        <code class="svc-topo__entry-host" :title="publicEntryDisplay">
+          <template v-for="(part, i) in breakableUrl(publicEntryDisplay)" :key="i"><wbr v-if="i" />{{ part }}</template>
+        </code>
 
         <div v-if="certStateInfo" class="svc-topo__cert" data-testid="topology-cert-state">
           <span
@@ -287,9 +289,12 @@
               class="svc-topo__dot"
               :class="`svc-topo__dot--${backendDotTone(item.state)}`"
               :title="backendHealthLabel(item.state)"
-              aria-hidden="true"
+              :aria-label="backendHealthLabel(item.state)"
+              role="img"
             ></span>
-            <code class="svc-topo__backend" :title="item.label">{{ item.label }}</code>
+            <code class="svc-topo__backend" :title="item.label">
+              <template v-for="(part, i) in breakableUrl(item.label)" :key="i"><wbr v-if="i" />{{ part }}</template>
+            </code>
             <span
               v-if="item.state === 'unhealthy'"
               class="svc-topo__backend-flag"
@@ -304,7 +309,11 @@
           :aria-expanded="showAll"
           @click="showAll = !showAll"
         >
+          <span :class="showAll ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
           {{ showAll ? t('serviceCenter.topology.fewerBackends') : t('serviceCenter.topology.moreBackends', { count: backendEntries.length - 3 }) }}
+          <span v-if="!showAll && hiddenFailures" class="svc-topo__failures">
+            {{ t('serviceCenter.topology.hiddenFailures', { count: hiddenFailures }) }}
+          </span>
         </button>
 
         <span v-if="!backendEntries.length" class="svc-topo__subtle">
@@ -339,12 +348,10 @@
 </template>
 
 <script setup>
-// Precision vector forwarding pipeline on an engineering dot-grid canvas:
-// Public Entry -> Entry Node (+ dual-branch Bezier fork/merge for parallel
-// cutover) -> Transport & non-overlapping RTT capsule -> [Target/Relay Node] ->
-// Single-line non-breaking Backends & health.
+// The diagram follows the request from the public entry to the backend.
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
@@ -389,7 +396,8 @@ const transportIcon = computed(() => {
   return 'i-ph-arrow-right'
 })
 
-// Public entry display (hostname without duplicating the header external link)
+const entryAddress = computed(() => serviceClientAddress(props.service, props.agents, t))
+// Show the hostname without duplicating the header link.
 const publicEntryDisplay = computed(() => {
   if (props.service?.kind === 'web') {
     const raw = String(props.service?.entry?.frontend_url || '').trim()
@@ -401,7 +409,7 @@ const publicEntryDisplay = computed(() => {
       return raw.replace(/^https?:\/\//i, '')
     }
   }
-  return serviceClientAddress(props.service, props.agents, t).display
+  return entryAddress.value.display
 })
 const showPublicEntry = computed(() => Boolean(publicEntryDisplay.value))
 const isHttps = computed(() => isHttpsWebService(props.service))
@@ -442,6 +450,7 @@ const publicEntryState = computed(() => {
 
 const backendEntries = computed(() => serviceBackendEntries(props.service, t))
 const visibleBackends = computed(() => (showAll.value ? backendEntries.value : backendEntries.value.slice(0, 3)))
+const hiddenFailures = computed(() => backendEntries.value.slice(3).filter(item => item.state === 'unhealthy').length)
 const isProxyEntry = computed(() => props.service?.kind === 'port' && props.service?.entry?.listen_mode === 'proxy')
 const hasUnhealthyBackend = computed(() => backendEntries.value.some((item) => item.state === 'unhealthy'))
 const canDiagnose = computed(() => serviceCanDiagnose(props.service))
@@ -570,8 +579,8 @@ function backendHealthLabel(state) {
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-3);
-  min-width: 12.25rem;
-  flex: 1.05 0 12.25rem;
+  min-width: 10.25rem;
+  flex: 1.05 1 12.25rem;
 }
 
 .svc-topo__node {
@@ -604,18 +613,18 @@ function backendHealthLabel(state) {
 }
 
 .svc-topo__flow > .svc-topo__node {
-  flex: 0.95 0 9.5rem;
-  min-width: 9.5rem;
+  flex: 0.95 1 9.5rem;
+  min-width: 8.25rem;
 }
 
 .svc-topo__flow > .svc-topo__node--entry-public {
-  flex: 1 0 9.5rem;
-  min-width: 9.5rem;
+  flex: 1 1 9.5rem;
+  min-width: 8.75rem;
 }
 
 .svc-topo__flow > .svc-topo__node--backend {
-  flex: 1.35 0 13.75rem;
-  min-width: 13.75rem;
+  flex: 1.35 1 13.75rem;
+  min-width: 11rem;
 }
 
 /* Stage-specific restrained neutral instrumentation accents.
@@ -739,9 +748,7 @@ function backendHealthLabel(state) {
   font-weight: var(--font-semibold);
   line-height: 1.3;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .svc-topo__proto {
@@ -808,14 +815,13 @@ function backendHealthLabel(state) {
 
 .svc-topo__entry-host {
   max-width: 100%;
+  text-wrap: balance;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .svc-topo__cert,
@@ -860,9 +866,7 @@ function backendHealthLabel(state) {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .svc-topo__node-link {
@@ -897,13 +901,13 @@ function backendHealthLabel(state) {
 
 .svc-topo__backend {
   min-width: 0;
+  text-wrap: balance;
+  line-height: 1.5;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .svc-topo__backend-item[data-health="unhealthy"] .svc-topo__backend {
@@ -921,8 +925,16 @@ function backendHealthLabel(state) {
   overflow-wrap: anywhere;
 }
 
+.svc-topo__failures {
+  color: var(--color-danger-text);
+  font-weight: var(--font-semibold);
+}
+
 .svc-topo__more,
 .svc-topo__inline-action {
+  min-height: 1.75rem;
+  flex-wrap: wrap;
+  gap: var(--space-1);
   display: inline-flex;
   align-items: center;
   border: 0;

@@ -34,15 +34,23 @@ export async function probePluginNodes({ excludeId = '' } = {}) {
   }
 }
 
-/** Rows for a bounded set of node ids (one /agents/options?ids= request). */
-export async function lookupPluginNodes(ids = []) {
-  const wanted = [...new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean))]
+// Limit each id query both for the option page cap and the encoded URL.
+// A failing batch can reuse known labels without retaining stale online states.
+export async function lookupPluginNodes(ids = [], previous = []) {
+  const wanted = [...new Set((ids || []).map(id => String(id || '').trim()).filter(Boolean))]
   const fetchAgentOptions = agentOptionsFn()
   if (!wanted.length || !fetchAgentOptions) return []
-  try {
-    const page = await fetchAgentOptions({ ids: wanted, pageSize: Math.min(wanted.length, 200) })
-    return Array.isArray(page?.items) ? page.items : []
-  } catch {
-    return []
-  }
+  const batches = []
+  const size = 100
+  for (let offset = 0; offset < wanted.length; offset += size) batches.push(wanted.slice(offset, offset + size))
+  const pages = await Promise.all(batches.map(async ids => {
+    try {
+      const page = await fetchAgentOptions({ ids, pageSize: ids.length })
+      return Array.isArray(page?.items) ? page.items : []
+    } catch {
+      const failed = new Set(ids)
+      return previous.filter(item => failed.has(item.id)).map(({ id, name }) => ({ id, name }))
+    }
+  }))
+  return pages.flat()
 }

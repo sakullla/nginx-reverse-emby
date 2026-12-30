@@ -63,11 +63,13 @@ export const steps = [
           await page.locator('#sidebar-group-pluginApps.nav-section__collapse--open').waitFor()
           await capture('sidebar-advanced')
 
-          // Open groups show their caret on hover and focus only; the search
-          // box keeps its position on list and detail pages.
+          // Keep a visible expand/collapse cue at rest, with extra emphasis on
+          // interaction. Search stays in place between list and detail pages.
           const heading = page.locator('[data-nav-group-toggle="observe"]')
           const caretOpacity = () => heading.locator('.nav-section__chevron').evaluate((el) => Number(getComputedStyle(el).opacity))
-          if (await caretOpacity() !== 0) throw new Error('sidebar caret is visible without hover')
+          const restingOpacity = await caretOpacity()
+          if (!(restingOpacity > 0 && restingOpacity < 1)) throw new Error('open sidebar group needs a subdued, visible caret')
+          if (await heading.getAttribute('aria-expanded') !== 'true') throw new Error('open sidebar group did not announce its state')
           await heading.hover()
           await page.waitForTimeout(250)
           if (await caretOpacity() !== 1) throw new Error('sidebar caret is missing on hover')
@@ -78,6 +80,7 @@ export const steps = [
           await page.locator('[data-testid="topbar-search"]').focus()
           await page.waitForTimeout(250)
           if (await caretOpacity() !== 1) throw new Error('folded sidebar group lost its caret')
+          if (await heading.getAttribute('aria-expanded') !== 'false') throw new Error('folded sidebar group did not announce its state')
           await heading.focus()
           await page.keyboard.press('Enter')
           await page.locator('#sidebar-group-observe.nav-section__collapse--open').waitFor()

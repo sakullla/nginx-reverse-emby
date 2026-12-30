@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { setLocale, t } from '../../i18n'
 import {
+  describeServiceIssue,
   formatListenErrorSummary,
   formatPerformanceHintMessage,
   formatPreflightBackendReason,
@@ -17,6 +18,31 @@ afterEach(() => {
 })
 
 describe('serviceBackendMessages localization helpers', () => {
+  it('keeps only the conflicting service number for known servicespec field errors', () => {
+    for (const [field, message] of [
+      ['entry.frontend_url', 'frontend_url conflicts with existing service #31'],
+      ['entry.frontend_url', 'https listener on port 80 conflicts with redirect_http_to_https of service #31'],
+      ['entry.redirect_http_to_https', 'redirect_http_to_https conflicts with https listener on port 80: service #31'],
+      ['entry.redirect_http_to_https', 'redirect_http_to_https conflicts with existing service #31 on port 80'],
+      ['entry.listen_port', 'listen tcp:0.0.0.0:30000-30050 conflicts with service #31'],
+      ['entry.listen_port', 'service #19 conflicts with service #31 on udp [::]:30001'],
+      ['entry.sni_hosts', 'tls_sni listen tcp:0.0.0.0:443 has conflicting SNI route with service #31'],
+      ['routing.relay_listen_port', 'port 40001 is already used by service #31 on node local']
+    ]) {
+      const result = describeServiceIssue({ field, message }, t)
+      expect(result).toMatchObject({ field, serviceId: '31' })
+      expect(result.message).toContain('服务 #31')
+    }
+    setLocale('en-US', { persist: false })
+    const port = describeServiceIssue({ field: 'entry.listen_port', message: 'tcp/1080 is already used by service #42' }, t)
+    expect(port.message).toContain('Service #42 uses TCP 1080')
+    const freeText = describeServiceIssue({ field: 'entry.frontend_url', message: 'https://user:secret@a.invalid/?key=hidden#31' }, t)
+    expect(freeText.message).not.toMatch(/secret|hidden|#31/)
+    expect(freeText.serviceId).toBeUndefined()
+    const nonEntry = describeServiceIssue({ field: 'backends', message: 'frontend_url conflicts with existing service #31' }, t)
+    expect(nonEntry.serviceId).toBeUndefined()
+  })
+
   it('localizes all preflight backend reason codes in zh-CN and en-US with fallback for unknown codes', () => {
     const codes = [
       'connection_refused',

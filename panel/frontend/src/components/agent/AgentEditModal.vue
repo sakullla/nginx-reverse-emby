@@ -2,7 +2,6 @@
   <BaseModal
     :model-value="Boolean(agent)"
     :title="t('agents.edit.title')"
-    :subtitle="agent?.name || agent?.id || ''"
     size="md"
     :show-footer="true"
     :before-close="guardBeforeClose"
@@ -12,6 +11,14 @@
     @confirm="confirm"
   >
     <div class="agent-edit" :data-testid="`${testidPrefix}-modal-body`">
+      <div v-if="agent" class="agent-edit__identity">
+        <AgentPlatformMark :agent="agent" />
+        <div class="agent-edit__identity-main">
+          <strong>{{ agent.name || agent.id }}</strong>
+          <span v-if="platform || version">{{ [platform, version].filter(Boolean).join(' · ') }}</span>
+        </div>
+        <CopyField v-if="agent.name && agent.name !== agent.id" :value="agent.id" :label="t('agents.edit.nodeId')" inline />
+      </div>
       <div class="agent-edit__field">
         <label class="agent-edit__label" :for="ids.name">{{ t('agents.edit.nameLabel') }}</label>
         <input
@@ -25,13 +32,34 @@
           :aria-invalid="errors.name ? 'true' : undefined"
           :aria-describedby="errors.name ? `${ids.name}-error` : undefined"
           @input="errors.name = ''"
-          @keyup.enter="confirm"
+          :disabled="saving"
+          autocomplete="off"
+          @keydown.enter="onEnter"
         />
         <FieldError v-if="errors.name" :id="`${ids.name}-error`" :data-testid="`${testidPrefix}-name-error`">
           {{ errors.name }}
         </FieldError>
       </div>
 
+      <div v-if="!isLocal" class="agent-edit__field">
+        <label class="agent-edit__label" :for="ids.tags">{{ t('agents.edit.tagsLabel') }}</label>
+        <BaseTagsInput
+          :id="ids.tags"
+          v-model="tags"
+          :key="agent?.id"
+          class="agent-edit__tags"
+          :disabled="saving"
+          :aria-label="t('agents.edit.tagsLabel')"
+          :data-testid="`${testidPrefix}-tags`"
+          :input-test-id="`${testidPrefix}-tag-input`"
+          :placeholder="t('agents.edit.tagsPlaceholder')"
+        />
+      </div>
+
+      <div v-if="!isLocal" class="agent-edit__section-title">
+        <span class="i-ph-plugs-connected" aria-hidden="true"></span>
+        {{ t('agents.edit.connections') }}
+      </div>
       <div v-if="agent && !isLocal" class="agent-edit__field">
         <label class="agent-edit__label" :for="ids.download">{{ t('agents.edit.downloadLabel') }}</label>
         <RelayListenerPicker
@@ -53,19 +81,38 @@
 
       <div v-if="!isLocal" class="agent-edit__field">
         <label class="agent-edit__label" :for="ids.outbound">{{ t('agents.edit.outboundLabel') }}</label>
-        <input
-          :id="ids.outbound"
-          ref="outboundInputRef"
-          v-model="outboundProxy"
-          class="input-base agent-edit__mono"
-          :class="{ 'input-error': Boolean(errors.outbound_proxy_url) }"
-          :data-testid="`${testidPrefix}-outbound`"
-          :placeholder="t('agents.edit.outboundPlaceholder')"
-          :aria-invalid="errors.outbound_proxy_url ? 'true' : undefined"
-          :aria-describedby="errors.outbound_proxy_url ? `${ids.outbound}-hint ${ids.outbound}-error` : `${ids.outbound}-hint`"
-          @input="errors.outbound_proxy_url = ''"
-          @keyup.enter="confirm"
-        />
+        <div class="agent-edit__proxy">
+          <input
+            :id="ids.outbound"
+            ref="outboundInputRef"
+            v-model="outboundProxy"
+            class="input-base agent-edit__mono"
+            :class="{ 'input-error': Boolean(errors.outbound_proxy_url) }"
+            :type="privateProxy && !proxyVisible ? 'password' : 'text'"
+            :disabled="saving"
+            :data-testid="`${testidPrefix}-outbound`"
+            :placeholder="t('agents.edit.outboundPlaceholder')"
+            :aria-invalid="errors.outbound_proxy_url ? 'true' : undefined"
+            :aria-describedby="errors.outbound_proxy_url ? `${ids.outbound}-hint ${ids.outbound}-error` : `${ids.outbound}-hint`"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            dir="ltr"
+            @input="errors.outbound_proxy_url = ''"
+            @keydown.enter="onEnter"
+          />
+          <button
+            v-if="privateProxy"
+            type="button"
+            :aria-label="t(proxyVisible ? 'agents.edit.hideProxy' : 'agents.edit.showProxy')"
+            :aria-controls="ids.outbound"
+            :data-testid="`${testidPrefix}-show-proxy`"
+            :disabled="saving"
+            @click="proxyVisible = !proxyVisible"
+          >
+            <span :class="proxyVisible ? 'i-ph-eye-slash' : 'i-ph-eye'" aria-hidden="true"></span>
+          </button>
+        </div>
         <FieldError
           v-if="errors.outbound_proxy_url"
           :id="`${ids.outbound}-error`"
@@ -76,41 +123,20 @@
         <FieldHint :id="`${ids.outbound}-hint`" :text="t('agents.edit.outboundHint')" />
       </div>
 
-      <div v-if="!isLocal" class="agent-edit__field">
-        <label class="agent-edit__label" :for="ids.tags">{{ t('agents.edit.tagsLabel') }}</label>
-        <div class="agent-edit__tags" :data-testid="`${testidPrefix}-tags`">
-          <span v-for="(tag, index) in tags" :key="tag" class="agent-edit__tag">
-            {{ tag }}
-            <button
-              type="button"
-              class="agent-edit__tag-remove"
-              :aria-label="t('agents.edit.removeTagAria', { tag })"
-              @click="removeTag(index)"
-            >
-              <span class="i-ph-x" aria-hidden="true"></span>
-            </button>
-          </span>
-          <input
-            :id="ids.tags"
-            v-model="tagInput"
-            class="agent-edit__tag-input"
-            :data-testid="`${testidPrefix}-tag-input`"
-            :placeholder="t('agents.edit.tagsPlaceholder')"
-            @keydown.enter.prevent="addTag"
-          />
-        </div>
-      </div>
       <BaseSwitch
         v-if="agent?.version_lock_supported && !isLocal"
         v-model="versionLocked"
         :label="t('agents.edit.lockVersion')"
         :description="versionHint"
+        class="agent-edit__lock"
+        :class="{ 'is-warning': unlocking || (initialVersion && agent.package_sync_status === 'unavailable') }"
         :disabled="saving || (!initialVersion && !initialDigest)"
         :data-testid="`${testidPrefix}-version-lock`"
       />
     </div>
 
     <template #footer>
+      <span v-if="isDirty && !saving" class="agent-edit__dirty">{{ t('agents.edit.changed') }}</span>
       <BaseButton
         variant="secondary"
         :data-testid="`${testidPrefix}-cancel`"
@@ -133,10 +159,10 @@
 
   <ConfirmDialog
     v-model="confirmOpen"
-    :title="confirmTitle"
-    :message="confirmMessage"
-    :confirm-text="confirmText"
-    :cancel-text="cancelText"
+    :title="t('agents.edit.discardTitle')"
+    :message="t('agents.edit.discardBody')"
+    :confirm-text="t('agents.detail.traffic.discard')"
+    :cancel-text="t('agents.detail.traffic.keepEditing')"
     tone="warning"
     :data-test="`${testidPrefix}-unsaved-confirm`"
     @confirm="confirmLeave"
@@ -151,7 +177,13 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useI18n } from '../../i18n/index.js'
 import { useUpdateAgent } from '../../hooks/useAgents'
-import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
+import { useDirtySnapshot } from '../../composables/useUnsavedGuard'
+import { usePageDraftGuard } from '../../composables/usePageDraftGuard'
+import { useOptionalRouter } from '../../composables/useOptionalRouter'
+import AgentPlatformMark from './AgentPlatformMark.vue'
+import { agentPlatform, agentVersionLabel } from './agentPresentation'
+import BaseTagsInput from '../base/BaseTagsInput.vue'
+import CopyField from '../base/CopyField.vue'
 import { buildOutboundProxyPayload } from '../../pages/outboundProxyURL.js'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
@@ -186,7 +218,13 @@ const downloadRelayId = ref(0)
 let initialRelayId = 0
 const outboundProxy = ref('')
 const tags = ref([])
-const tagInput = ref('')
+const proxyVisible = ref(false)
+const privateProxy = computed(() => /:\/\/[^/?#]*@/.test(outboundProxy.value))
+const platform = computed(() => props.agent ? agentPlatform(props.agent) : '')
+const version = computed(() => props.agent ? agentVersionLabel(props.agent, t) : '')
+let originalName = ''
+let originalProxy = ''
+let originalTags = []
 const errors = ref({ name: '', outbound_proxy_url: '' })
 const nameInputRef = ref(null)
 const outboundInputRef = ref(null)
@@ -222,21 +260,19 @@ const { isDirty, markClean } = useDirtySnapshot(() => ({
   download_relay_listener_id: downloadRelayId.value,
   outbound_proxy_url: outboundProxy.value,
   tags: [...tags.value],
-  tag_input: tagInput.value,
 }))
 
 const {
   confirmOpen,
-  confirmTitle,
-  confirmMessage,
-  confirmText,
-  cancelText,
   requestLeave,
   confirmLeave,
   cancelLeave,
   reset: resetGuard,
   guardBeforeClose,
-} = useUnsavedGuard({
+} = usePageDraftGuard({
+  router: useOptionalRouter(),
+  saving,
+  keepsDraft: (to, from) => to.path === from.path,
   isDirty: () => Boolean(props.agent) && isDirty.value,
 })
 
@@ -249,7 +285,10 @@ function seed(agent) {
   downloadRelayId.value = initialRelayId
   outboundProxy.value = agent && !agent.is_local ? agent.outbound_proxy_url || '' : ''
   tags.value = agent && !agent.is_local && Array.isArray(agent.tags) ? [...agent.tags] : []
-  tagInput.value = ''
+  originalName = name.value
+  originalTags = [...tags.value]
+  originalProxy = outboundProxy.value
+  proxyVisible.value = false
   errors.value = { name: '', outbound_proxy_url: '' }
   markClean()
   resetGuard()
@@ -257,7 +296,7 @@ function seed(agent) {
 
 // Re-seed only when a different node is opened, never on background refreshes.
 watch(() => props.agent?.id ?? null, (id) => {
-  if (id != null) seed(props.agent)
+  seed(id == null ? null : props.agent)
 }, { immediate: true })
 
 function close() {
@@ -275,14 +314,10 @@ async function requestClose() {
   if (await requestLeave()) close()
 }
 
-function addTag() {
-  const tag = tagInput.value.trim()
-  if (tag && !tags.value.includes(tag)) tags.value.push(tag)
-  tagInput.value = ''
-}
-
-function removeTag(index) {
-  tags.value.splice(index, 1)
+function onEnter(event) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  confirm()
 }
 
 async function confirm() {
@@ -293,13 +328,13 @@ async function confirm() {
   if (!trimmedName) nextErrors.name = t('agents.edit.nameRequired')
 
   let proxyPayload = null
-  if (!agent.is_local) {
+  if (!agent.is_local && outboundProxy.value.trim() !== originalProxy.trim()) {
     const formatError = validateOutboundProxyInput(outboundProxy.value, t)
     if (formatError) {
       nextErrors.outbound_proxy_url = formatError
     } else {
       try {
-        proxyPayload = buildOutboundProxyPayload(agent.outbound_proxy_url, outboundProxy.value)
+        proxyPayload = buildOutboundProxyPayload(originalProxy, outboundProxy.value)
       } catch {
         nextErrors.outbound_proxy_url = t('agents.edit.outboundRedacted')
       }
@@ -316,17 +351,15 @@ async function confirm() {
   }
 
   const payload = {}
-  if (trimmedName !== agent.name) payload.name = trimmedName
+  if (trimmedName !== originalName.trim()) payload.name = trimmedName
   if (!agent.is_local) {
     if (downloadRelayId.value !== initialRelayId) payload.download_relay_listener_id = downloadRelayId.value
     if (agent.version_lock_supported && versionLocked.value !== Boolean(initialVersion.value)) {
       payload.expected_desired_version = initialVersion.value
       payload.desired_version = versionLocked.value ? `sha256:${initialDigest.value}` : ''
     }
-    if (proxyPayload && outboundProxy.value.trim() !== (agent.outbound_proxy_url || '').trim()) Object.assign(payload, proxyPayload)
-    addTag()
-    const currentTags = Array.isArray(agent.tags) ? agent.tags : []
-    if (JSON.stringify(tags.value) !== JSON.stringify(currentTags)) payload.tags = [...tags.value]
+    if (proxyPayload) Object.assign(payload, proxyPayload)
+    if (JSON.stringify(tags.value) !== JSON.stringify(originalTags)) payload.tags = [...tags.value]
   }
 
   if (Object.keys(payload).length) {
@@ -336,6 +369,7 @@ async function confirm() {
       // The mutation hook reports the error; keep the draft open for a retry.
       return
     }
+    if (props.agent?.id !== agent.id) return
     emit('saved', payload)
   }
   close()
@@ -345,91 +379,106 @@ async function confirm() {
 <style scoped>
 .agent-edit {
   display: grid;
-  gap: var(--space-4-5);
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: var(--space-4);
+  overflow-wrap: anywhere;
 }
-
+.agent-edit__identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.agent-edit__identity-main {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  line-height: 1.35;
+  flex: 1;
+}
+.agent-edit__identity-main strong { font-weight: var(--font-semibold); }
+.agent-edit__identity-main span {
+  color: var(--color-text-secondary);
+  font: var(--text-xs)/1.5 var(--font-mono);
+}
+.agent-edit__identity :deep(.copy-field) { max-width: 45%; }
+.agent-edit__identity :deep(.copy-field__value) { color: var(--color-text-secondary); }
+.agent-edit__section-title {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-4);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  line-height: 1.4;
+}
+.agent-edit__section-title span { color: var(--color-primary); font-size: var(--text-lg); }
 .agent-edit__field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: var(--space-1-5);
 }
-
 .agent-edit__label {
-  color: var(--color-text-primary);
+  color: var(--color-text-secondary);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
 }
-
-.agent-edit__mono {
-  font-family: var(--font-mono);
-}
-
-.agent-edit__tags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: var(--control-height-md);
-  padding: var(--space-1) var(--space-2-5);
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-control);
+.agent-edit__field :deep(.input-base),
+.agent-edit__field :deep(.base-tags),
+.agent-edit__field :deep(.resource-picker__trigger) {
+  min-height: 2.625rem;
   background: var(--color-bg-surface);
-  box-sizing: border-box;
-  transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
-
-.agent-edit__tags:focus-within {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.agent-edit__tag {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 1.5rem;
-  padding: 0 var(--space-1) 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-subtle);
+.agent-edit__mono { font-family: var(--font-mono); font-size: var(--text-sm); }
+.agent-edit__proxy { position: relative; }
+.agent-edit__proxy input { width: 100%; }
+.agent-edit__proxy input:has(+ button) { padding-inline-end: 2.875rem; }
+.agent-edit__proxy button {
+  position: absolute;
+  inset: 2px 2px 2px auto;
+  display: grid;
+  place-items: center;
+  width: 2.375rem;
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-}
-
-.agent-edit__tag-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.125rem;
-  height: 1.125rem;
-  padding: 0;
   border: 0;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-control);
   background: transparent;
-  color: var(--color-text-muted);
+  font-size: var(--text-lg);
   cursor: pointer;
 }
-
-.agent-edit__tag-remove:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
+.agent-edit__proxy button:hover { color: var(--color-primary); background: var(--color-bg-hover); }
+.agent-edit__lock {
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  align-items: center;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
 }
-
-.agent-edit__tag-remove:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+.agent-edit__lock.is-warning { background: var(--color-warning-soft); }
+.agent-edit__lock.is-warning :deep(.base-switch__description) { color: var(--color-warning-text); }
+.agent-edit__dirty {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-right: auto;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
 }
-
-.agent-edit__tag-input {
-  flex: 1;
-  min-width: 8rem;
-  padding: var(--space-1) 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--color-text-primary);
-  font: inherit;
-  font-size: var(--text-sm);
+.agent-edit__dirty::before {
+  content: '';
+  width: 0.4375rem;
+  height: 0.4375rem;
+  background: var(--color-warning);
+  border-radius: var(--radius-full);
+}
+@media (max-width: 640px) {
+  .agent-edit__dirty { display: none; }
+  .agent-edit { gap: var(--space-3); }
+  .agent-edit__field .input-base { font-size: 1rem; }
 }
 </style>

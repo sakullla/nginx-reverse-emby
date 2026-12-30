@@ -83,6 +83,29 @@ describe('HotServicesOverviewCard', () => {
     expect(collectLeakedChinese(enWrapper.element)).toEqual([])
   })
 
+  it('switches from a full queue of issues to the highest measured traffic without duplicating services', async () => {
+    const attentionServices = [41, 42, 43, 44, 45, 46, 42].map(id => ({ id, name: 'service-' + id }))
+    const wrapper = mountCard({
+      attentionServices,
+      services: [
+        { id: 90, name: 'unknown', traffic: { used_bytes: null } },
+        { id: '42', name: 'measured', traffic: { used_bytes: 3000 } },
+        { id: 16, name: 'hot', traffic: { used_bytes: 5000 } },
+        { id: 81, name: 'idle', traffic: { used_bytes: 0 } }
+      ]
+    })
+    const ids = () => wrapper.findAll('[data-testid="hot-service-link"]').map(link => link.attributes('href'))
+    const initial = [41, 42, 43, 44, 45].map(id => '/services/' + id)
+    expect(ids()).toEqual(initial)
+    await wrapper.get('[role="radio"][data-value="priority"]').trigger('keydown', { key: 'ArrowRight' })
+    expect(ids()).toEqual(['/services/16', '/services/42', '/services/81'])
+    expect(wrapper.get('[data-testid="hot-service-diagnose"]').attributes('aria-label')).toContain('measured')
+    await wrapper.get('[role="radio"][data-value="priority"]').trigger('click')
+    expect(ids()).toEqual(initial)
+    await wrapper.setProps({ showTraffic: false })
+    expect(wrapper.find('[role="radiogroup"]').exists()).toBe(false)
+  })
+
   it('handles loading, error retry, and empty states cleanly', async () => {
     const loading = mountCard({ services: [], attentionServices: [], loading: true })
     expect(loading.find('.skeleton-list').exists()).toBe(true)
@@ -99,7 +122,7 @@ describe('HotServicesOverviewCard', () => {
   it('renders cleanly in en-US with zero leaked Chinese', () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountCard()
-    expect(wrapper.text()).toContain('Active & Hot Services')
+    expect(wrapper.text()).toContain('Service Activity')
     expect(wrapper.text()).toContain('Diagnose')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })

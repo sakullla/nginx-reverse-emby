@@ -53,10 +53,11 @@ function platformTab(wrapper, label) {
   return wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes(label))
 }
 
-function commandText(wrapper) {
-  return wrapper.find('.cmd-snippet__code').exists()
-    ? wrapper.get('.cmd-snippet__code').text()
-    : wrapper.get('.join-command-line').text()
+async function commandText(wrapper) {
+  if (!wrapper.find('.cmd-snippet__code').exists()) {
+    await wrapper.get('[data-testid="command-snippet-toggle"]').trigger('click')
+  }
+  return wrapper.get('.cmd-snippet__code').text()
 }
 
 beforeEach(() => {
@@ -103,7 +104,7 @@ describe('AgentJoinModal', () => {
     const wrapper = mountModal()
     await open(wrapper)
 
-    const command = commandText(wrapper)
+    const command = await commandText(wrapper)
     // Explanations and rarely used switches wait behind "More options".
     const options = wrapper.get('[data-testid="agents-join-options"]')
     expect(options.element.open).toBe(false)
@@ -149,7 +150,7 @@ describe('AgentJoinModal', () => {
     await nextTick()
     expect(windowsTab.attributes('aria-selected')).toBe('true')
 
-    const command = commandText(wrapper)
+    const command = await commandText(wrapper)
     expect(command).toContain(`-MasterUrl '${master}'`)
     expect(command).toContain(`-ControlCaSha256 '${fingerprint}'`)
     expect(command).toContain("-RegisterToken 'win-one-time''token'")
@@ -178,7 +179,7 @@ describe('AgentJoinModal', () => {
     const wrapper = mountModal()
     await open(wrapper)
     await platformTab(wrapper, 'macOS').trigger('click')
-    expect(commandText(wrapper)).toContain('--install-launchd')
+    expect(await commandText(wrapper)).toContain('--install-launchd')
     expect(wrapper.findAll('.join-steps li')).toHaveLength(3)
   })
 
@@ -190,14 +191,14 @@ describe('AgentJoinModal', () => {
     await nextTick()
     expect(wrapper.get('[data-testid="agents-join-status"]').text()).toContain('不会签发 Relay mTLS')
 
-    const linuxCommand = commandText(wrapper)
+    const linuxCommand = await commandText(wrapper)
     expect(linuxCommand).toContain(`${window.location.origin}/panel-api/public/join-agent.sh`)
     expect(linuxCommand).toContain(`--master-url '${window.location.origin}'`)
     expect(linuxCommand).toContain("--register-token 'fixed-token' --fixed-register-token")
     expect(wrapper.find('[data-testid="agents-join-regenerate"]').exists()).toBe(false)
 
     await platformTab(wrapper, 'Windows').trigger('click')
-    const command = commandText(wrapper)
+    const command = await commandText(wrapper)
     expect(command).toContain("/join-agent.ps1')))")
     expect(command).toContain(`-MasterUrl '${window.location.origin}'`)
     expect(command).toContain("-RegisterToken 'fixed-token'")
@@ -219,18 +220,19 @@ describe('AgentJoinModal', () => {
   })
 
   it('shows token errors and regenerates on demand', async () => {
-    createPkiEnrollmentToken.mockRejectedValueOnce(new Error('内部 PKI 不可用'))
+    createPkiEnrollmentToken.mockRejectedValueOnce(new Error('内部 PKI 不可用 credential=secret'))
     const wrapper = mountModal()
     await open(wrapper)
 
-    expect(wrapper.get('[data-testid="agents-join-status"]').text()).toContain('内部 PKI 不可用')
+    expect(wrapper.get('[data-testid="agents-join-status"]').text()).toContain('内部 PKI')
+    expect(wrapper.html()).not.toContain('credential=secret')
     expect(wrapper.find('[data-testid="command-snippet-copy"]').exists()).toBe(false)
 
     createPkiEnrollmentToken.mockResolvedValueOnce({ token: 'retry-token', expires_at: '2030-01-01T00:00:00Z' })
     await wrapper.get('[data-testid="agents-join-regenerate"]').trigger('click')
     await flushPromises()
     expect(createPkiEnrollmentToken).toHaveBeenCalledTimes(2)
-    expect(commandText(wrapper)).toContain("--register-token 'retry-token'")
+    expect(await commandText(wrapper)).toContain("--register-token 'retry-token'")
   })
 
   it('reports an explicit error when enrollment API returns an empty token object', async () => {
@@ -272,13 +274,13 @@ describe('AgentJoinModal', () => {
       await platformTab(wrapper, 'Windows').trigger('click')
       await nextTick()
 
-      expect(commandText(wrapper)).toContain('-ConfigureFirewall')
+      expect(await commandText(wrapper)).toContain('-ConfigureFirewall')
       expect(wrapper.find('[data-testid="agents-join-windows-modes"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="agents-join-offline-guide"]').exists()).toBe(true)
 
       await wrapper.get('[data-testid="agents-join-windows-firewall-checkbox"]').setValue(false)
       await nextTick()
-      expect(commandText(wrapper)).toContain('-SkipFirewall')
+      expect(await commandText(wrapper)).toContain('-SkipFirewall')
 
       await wrapper.get('[data-testid="command-snippet-copy"]').trigger('click')
       await flushPromises()
@@ -293,6 +295,149 @@ describe('AgentJoinModal', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('AgentJoinModal credential and discovery lifetime', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    createPkiEnrollmentToken.mockResolvedValue({ token: 'sample-only' })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function manualCheck(wrapper) {
+    await wrapper.get('[data-testid="agents-join-start-waiting"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(3100)
+    await flushPromises()
+  }
+
+  it('hides credential material, retires expired commands and reissues only on request', async () => {
+    createPkiEnrollmentToken.mockResolvedValueOnce({
+      token: 'first-test-token', expires_at: new Date(Date.now() + 2000).toISOString(),
+      control_master_url: 'https://a:b@example.test/edge?token=other-test-token',
+      control_ca_sha256: 'a'.repeat(64)
+    })
+    const wrapper = mountModal()
+    await open(wrapper)
+    expect(wrapper.html()).not.toContain('test-token')
+    expect(wrapper.html()).not.toContain('a:b@')
+    expect(wrapper.text()).toContain('https://example.test')
+    expect(await commandText(wrapper)).toContain('first-test-token')
+    await vi.advanceTimersByTimeAsync(2001)
+    expect(wrapper.html()).not.toContain('test-token')
+    expect(wrapper.find('[data-testid="command-snippet-copy"]').exists()).toBe(false)
+    expect(createPkiEnrollmentToken).toHaveBeenCalledOnce()
+    await wrapper.get('[data-testid="agents-join-regenerate"]').trigger('click')
+    await flushPromises()
+    expect(await commandText(wrapper)).toContain('sample-only')
+    await wrapper.setProps({ modelValue: false })
+    expect(wrapper.html()).not.toContain('sample-only')
+  })
+
+  it('does not expose an expired token on resume while timers are still suspended', async () => {
+    const now = Date.now()
+    createPkiEnrollmentToken.mockResolvedValue({ token: 'resume-test', expires_at: new Date(now + 5000).toISOString() })
+    const wrapper = mountModal()
+    await open(wrapper)
+    vi.setSystemTime(now + 6000)
+    await wrapper.get('[data-testid="command-snippet-toggle"]').trigger('click')
+    expect(wrapper.html()).not.toContain('resume-test')
+    expect(wrapper.find('[data-testid="command-snippet-copy"]').exists()).toBe(false)
+  })
+
+  it('allows a failed static token lookup to be retried without creating another enrollment', async () => {
+    const wrapper = mountModal()
+    await open(wrapper)
+    expect(fetchSystemInfo).not.toHaveBeenCalled()
+    fetchSystemInfo.mockRejectedValueOnce(new Error('secret-error-123'))
+    await wrapper.get('[data-testid="agents-join-one-time"]').setValue(false)
+    await flushPromises()
+    expect(wrapper.html()).not.toContain('secret-error-123')
+    expect(wrapper.find('[data-testid="command-snippet-copy"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="agents-join-regenerate"]').trigger('click')
+    await flushPromises()
+    expect(await commandText(wrapper)).toContain('fixed-token')
+    expect(createPkiEnrollmentToken).toHaveBeenCalledOnce()
+  })
+
+  it('never interprets an existing node as new when the initial ID list is incomplete', async () => {
+    fetchAgentOptions.mockResolvedValueOnce({ ids: ['local'], truncated: true, total: 12345 })
+    const wrapper = mountModal()
+    await open(wrapper)
+    await manualCheck(wrapper)
+    expect(fetchAgentOptions).toHaveBeenCalledWith({ idsOnly: true })
+    expect(fetchAgentOptions).toHaveBeenCalledOnce()
+    expect(wrapper.emitted('node-joined')).toBeUndefined()
+    expect(wrapper.get('[data-testid="agents-join-detection"]').text()).toContain('节点列表')
+  })
+
+  it('ignores a delayed discovery result after reopening and a delayed credential of the previous session', async () => {
+    let resolvePoll
+    let resolveCredential
+    fetchAgentOptions
+      .mockResolvedValueOnce({ ids: ['local'], total: 1 })
+      .mockReturnValueOnce(new Promise(resolve => { resolvePoll = resolve }))
+    const wrapper = mountModal()
+    await open(wrapper)
+    await manualCheck(wrapper)
+    await wrapper.setProps({ modelValue: false })
+    createPkiEnrollmentToken.mockReturnValueOnce(new Promise(resolve => { resolveCredential = resolve }))
+    await open(wrapper)
+    await wrapper.setProps({ modelValue: false })
+    await open(wrapper)
+    resolveCredential({ token: 'old-credential' })
+    resolvePoll({ items: [{ id: 'stale', online: true }] })
+    await flushPromises()
+    expect(wrapper.emitted('node-joined')).toBeUndefined()
+    expect(await commandText(wrapper)).toContain('sample-only')
+    expect(wrapper.html()).not.toContain('old-credential')
+  })
+
+  it('retries transient failures, ignores returning nodes and allows a choice of multiple new nodes', async () => {
+    const one = { id: 'a', online: true }
+    const two = { id: 'b', online: true }
+    fetchAgentOptions
+      .mockResolvedValueOnce({ ids: ['old', 'local'], total: 2 })
+      .mockRejectedValueOnce(new Error('temporary'))
+      .mockResolvedValueOnce({ items: [{ id: 'old', online: true }, { id: 'offline', online: false }, one, two] })
+    const wrapper = mountModal()
+    await open(wrapper)
+    await manualCheck(wrapper)
+    expect(wrapper.get('[data-testid="agents-join-waiting"]').text()).toContain('重试')
+    await vi.advanceTimersByTimeAsync(3000)
+    const candidates = wrapper.findAll('[data-testid="agents-join-candidate"]')
+    expect(candidates).toHaveLength(2)
+    expect(wrapper.emitted('node-joined')).toBeUndefined()
+    await candidates[1].trigger('click')
+    expect(wrapper.emitted('node-joined')).toEqual([[two]])
+    expect(wrapper.find('[data-testid="command-snippet"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="agents-join-another"]').trigger('click')
+    await flushPromises()
+    expect(createPkiEnrollmentToken).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="agents-join-online-success"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="command-snippet-copy"]').exists()).toBe(true)
+  })
+
+  it('can ignore unrelated new nodes and stop polling when the platform changes', async () => {
+    const unrelated = [{ id: 'a', online: true }, { id: 'b', online: true }]
+    fetchAgentOptions
+      .mockResolvedValueOnce({ ids: [], total: 0 })
+      .mockResolvedValue({ items: unrelated })
+    const wrapper = mountModal()
+    await open(wrapper)
+    await manualCheck(wrapper)
+    await wrapper.get('[data-testid="agents-join-skip-candidates"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(wrapper.find('[data-testid="agents-join-candidates"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agents-join-waiting"]').exists()).toBe(true)
+    await platformTab(wrapper, 'Windows').trigger('click')
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(fetchAgentOptions).toHaveBeenCalledTimes(3)
+    expect(wrapper.emitted('node-joined')).toBeUndefined()
+    expect(wrapper.find('[data-testid="agents-join-waiting"]').exists()).toBe(false)
   })
 })
 

@@ -34,6 +34,14 @@
       </div>
     </template>
 
+    <template #actions>
+      <ViewToggle
+        :view="view"
+        card-value="monitor"
+        test-prefix="agents-view"
+        @update:view="emit('update:view', $event)"
+      />
+    </template>
     <template #more>
       <ListMoreMenu
         :can-bulk="canBulk"
@@ -57,12 +65,13 @@
 <script setup>
 import { computed } from 'vue'
 import ListMoreMenu from './common/ListMoreMenu.vue'
+import ViewToggle from './common/ViewToggle.vue'
 import { useI18n } from '../i18n/index.js'
 import FilterToolbar from './base/FilterToolbar.vue'
 
 // Nodes list filters on the shared FilterToolbar: the search box stays
 // visible; status, mode and tag live in the Filters popover (bottom drawer on
-// phones); bulk, view, sort and refresh live in the More menu. Active filters
+// phones). The layout switch also remains available in More. Active filters
 // and a non-default sort show as removable chips. The owner (useAgentFilters)
 // keeps the state and the URL query.
 const DEFAULT_SORT = { field: 'last_seen_at', order: 'desc' }
@@ -182,6 +191,9 @@ function removeChip(key) {
 </script>
 
 <style scoped>
+.agent-filter-bar :deep(.filter-toolbar__bar) { flex-wrap: nowrap; }
+.agent-filter-bar :deep(.filter-toolbar__search) { max-width: 32rem; }
+
 .agent-filter-bar__field {
   display: grid;
   gap: var(--space-2);
@@ -232,5 +244,9 @@ function removeChip(key) {
 
 @media (max-width: 640px), (pointer: coarse) {
   .agent-filter-bar__option { min-height: 2.5rem; }
+}
+
+@media (max-width: 640px) {
+  .agent-filter-bar :deep(.filter-toolbar__search) { max-width: none; }
 }
 </style>

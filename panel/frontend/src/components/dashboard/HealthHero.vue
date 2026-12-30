@@ -17,24 +17,27 @@
         @click="stat.to || emit('open-traffic')"
       >
         <span class="health-stat__label">
+          <span :class="icons[stat.key]" class="health-stat__icon" aria-hidden="true"></span>
           <span class="health-stat__label-text">{{ stat.label }}</span>
           <span
+            v-if="!stat.badge"
             class="health-stat__dot"
             :class="`health-stat__dot--${stat.dotTone}`"
             aria-hidden="true"
           ></span>
-        </span>
-
-        <span class="health-stat__main">
-          <span class="health-stat__value tabular-nums">
-            {{ stat.value }}<span v-if="stat.valueSuffix" class="health-stat__value-suffix">{{ stat.valueSuffix }}</span>
-          </span>
           <span
-            v-if="stat.badge"
+            v-else
             class="health-stat__badge tabular-nums"
             :class="`health-stat__badge--${stat.badgeTone}`"
             data-testid="health-badge"
-          >{{ stat.badge }}</span>
+          >
+            <span class="health-stat__dot" :class="`health-stat__dot--${stat.dotTone}`" aria-hidden="true"></span>
+            {{ stat.badge }}
+          </span>
+        </span>
+
+        <span class="health-stat__value tabular-nums">
+          {{ stat.value }}<span v-if="stat.valueSuffix" class="health-stat__value-suffix">{{ stat.valueSuffix }}</span>
         </span>
 
         <span class="health-stat__meta tabular-nums">
@@ -62,9 +65,17 @@
 <script setup>
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
+import { attentionServiceCount } from './attentionItems'
 import { connectedAgentCount } from '../../utils/agentHelpers'
 import { formatBytes, formatPercentage, quotaColorThreshold } from '../../utils/trafficStats'
 import { useI18n } from '../../i18n'
+
+const icons = {
+  services: 'i-ph-stack-duotone',
+  nodes: 'i-ph-hard-drives-duotone',
+  certs: 'i-ph-shield-check-duotone',
+  traffic: 'i-ph-chart-bar-duotone'
+}
 
 const props = defineProps({
   // null = not known (loading or failed): shown as a dash.
@@ -76,6 +87,7 @@ const props = defineProps({
   certs: { type: Number, default: null },
   // Count of expiring certificates from /dashboard/attention.
   expiringCerts: { type: Number, default: 0 },
+  expiringItems: { type: Array, default: () => [] },
   // Bytes used in the current cycle; the card is omitted without `showTraffic`.
   traffic: { type: Number, default: null },
   // Optional result of summarizeTrafficUsage(agents) for quota progress & alerts.
@@ -84,7 +96,17 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['open-traffic'])
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+const nextExpiry = computed(() => {
+  let first = Infinity
+  for (const item of props.expiringItems || []) {
+    const date = Date.parse(item?.not_after)
+    if (date < first) first = date
+  }
+  if (!Number.isFinite(first)) return ''
+  return new Date(first).toLocaleDateString(locale.value, { month: 'short', day: 'numeric' })
+})
 
 function known(value) {
   return typeof value === 'number' && Number.isFinite(value)
@@ -116,15 +138,20 @@ const stats = computed(() => {
 
   // ---- 1. Services KPI ----
   const servicesKnown = known(props.services)
-  const attentionListCount = Array.isArray(props.serviceSummary?.attention) ? props.serviceSummary.attention.length : 0
   const byStatus = props.serviceSummary?.by_status || {}
-  const statusIssues = (Number(byStatus.failed) || 0) + (Number(byStatus.degraded) || 0) + (Number(byStatus.blocked) || 0)
-  const serviceIssues = Math.max(attentionListCount, statusIssues)
-  const serviceHealthy = servicesKnown ? Math.max(0, props.services - serviceIssues) : 0
+  const serviceIssues = attentionServiceCount(props.serviceSummary)
+  // Disabled, pending and deleting services are neither running nor failed.
+  // Older summaries can omit the active bucket.
+  const inactive = ['disabled', 'pending', 'deleting', 'deleted']
+    .reduce((sum, key) => sum + (Number(byStatus[key]) || 0), 0)
+  const serviceHealthy = servicesKnown
+    ? Math.max(0, byStatus.active ?? (props.services - serviceIssues - inactive))
+    : 0
+  const otherServices = Math.max(0, props.services - serviceHealthy - serviceIssues)
   const serviceTone = servicesKnown && serviceIssues > 0
     ? ((Number(byStatus.failed) || 0) > 0 || serviceHealthy === 0 ? 'danger' : 'warning')
     : ''
-  const serviceDotTone = serviceTone || (servicesKnown && props.services > 0 ? 'success' : 'neutral')
+  const serviceDotTone = serviceTone || (serviceHealthy > 0 ? 'success' : 'neutral')
   const serviceBadge = servicesKnown && serviceIssues > 0
     ? t('overview.health.servicesIssuesBadge', { count: serviceIssues }, serviceIssues)
     : ''
@@ -132,7 +159,7 @@ const stats = computed(() => {
   if (servicesKnown) {
     if (props.services === 0) {
       serviceMetaParts.push(t('overview.health.servicesEmpty'))
-    } else if (serviceIssues > 0) {
+    } else if (serviceIssues > 0 || otherServices > 0) {
       serviceMetaParts.push(t('overview.health.servicesHealthyCount', { count: serviceHealthy }))
     } else if (known(props.serviceSummary?.web) || known(props.serviceSummary?.port)) {
       serviceMetaParts.push(t('overview.health.servicesSplit', {
@@ -147,6 +174,7 @@ const stats = computed(() => {
   const serviceSegments = servicesKnown
     ? shares(props.services, [
         { tone: 'success', count: serviceHealthy },
+        { tone: 'neutral', count: otherServices },
         { tone: 'warning', count: serviceIssues - serviceFailed },
         { tone: 'danger', count: serviceFailed }
       ])
@@ -223,14 +251,16 @@ const stats = computed(() => {
     if (props.certs === 0) {
       certMetaParts.push(t('overview.health.certsEmpty'))
     } else if (expiring > 0) {
-      const valid = Math.max(0, props.certs - expiring)
-      certMetaParts.push(
-        valid > 0
-          ? t('overview.health.certsValidCount', { count: valid })
-          : t('overview.health.certsExpiring', { count: expiring })
-      )
+      // The summary reports upcoming renewals, not certificate validity.
+      if (nextExpiry.value) {
+        certMetaParts.push(t('overview.health.certsNextExpiry', { date: nextExpiry.value }))
+      } else if (props.certs > expiring) {
+        certMetaParts.push(t('overview.health.certsNotExpiring', { count: props.certs - expiring }))
+      } else {
+        certMetaParts.push(t('overview.health.certsExpiring', { count: expiring }))
+      }
     } else {
-      certMetaParts.push(t('overview.health.certsAllValid'))
+      certMetaParts.push(t('overview.health.certsNoneExpiring'))
     }
   }
   const certSegments = certsKnown
@@ -309,7 +339,10 @@ const stats = computed(() => {
         trafficBadgeTone = quotaThreshold
       }
 
-      if (quota != null) {
+      if (quota != null && props.trafficSummary.mixed) {
+        const count = props.trafficSummary.limited
+        trafficMetaParts.push(t('overview.health.limitedUsage', { count, pct: formatPercentage(pct) }, count))
+      } else if (quota != null) {
         trafficMetaParts.push(t('overview.health.trafficQuota', {
           pct: formatPercentage(pct),
           quota: formatBytes(quota)
@@ -343,14 +376,13 @@ const stats = computed(() => {
 </script>
 
 <style scoped>
-/* Four calibrated neutral instrumentation KPI cards (three when traffic is off). */
 .health-hero {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3-5);
   margin: 0;
   padding: 0;
   list-style: none;
+  gap: var(--space-4);
 }
 
 .health-hero--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -358,17 +390,18 @@ const stats = computed(() => {
 .health-hero__item {
   display: flex;
   min-width: 0;
+  container-type: inline-size;
 }
 
 .health-stat {
-  position: relative;
   display: flex;
   flex-direction: column;
+  gap: var(--space-1);
   width: 100%;
   min-width: 0;
-  padding: var(--space-3-5) var(--space-4);
+  padding: var(--space-4) clamp(1rem, 8cqi, 1.625rem);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
   color: var(--color-text-primary);
@@ -377,44 +410,47 @@ const stats = computed(() => {
   text-decoration: none;
   cursor: pointer;
   box-sizing: border-box;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .health-stat:hover {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-primary-300);
   box-shadow: var(--shadow-surface-hover);
 }
 
-.health-stat:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
+.health-stat:hover .health-stat__label-text { color: var(--color-primary); }
+.health-stat:focus-visible { outline-offset: -2px; }
 
 .health-stat__label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-width: 0;
+  gap: var(--space-1) var(--space-1-5);
+  min-height: 1.375rem;
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
   line-height: 1.35;
 }
 
 .health-stat__label-text {
   min-width: 0;
-  overflow-wrap: break-word;
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
+}
+
+.health-stat__icon {
+  flex-shrink: 0;
+  width: 1.375rem;
+  height: 1.375rem;
+  color: var(--color-primary);
 }
 
 .health-stat__dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   flex-shrink: 0;
-  border-radius: var(--radius-full);
+  border-radius: 50%;
 }
 
 .health-stat__dot--success { background: var(--color-success-solid); }
@@ -423,116 +459,119 @@ const stats = computed(() => {
 .health-stat__dot--danger { background: var(--color-danger-solid); }
 .health-stat__dot--neutral { background: var(--color-border-strong); }
 
-.health-stat__main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-2);
-  margin-top: var(--space-2);
-  min-width: 0;
-}
-
 .health-stat__value {
-  font-family: var(--font-mono);
-  font-size: 1.625rem;
-  font-weight: var(--font-bold);
-  letter-spacing: -0.03em;
-  line-height: 1.15;
-  color: var(--color-text-primary);
+  font-size: clamp(1.625rem, 12cqi, 2rem);
+  font-weight: var(--font-display);
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .health-stat__value-suffix {
-  font-size: 1rem;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-md);
   font-weight: var(--font-medium);
-  color: var(--color-text-muted);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
 
 .health-stat__badge {
   display: inline-flex;
   align-items: center;
-  height: 1.25rem;
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-xs);
-  border: 1px solid transparent;
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-  line-height: 1;
-  white-space: nowrap;
+  gap: var(--space-1);
+  padding: var(--space-0-5) var(--space-1-5);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  line-height: 1.45;
 }
 
 .health-stat__badge--danger {
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
+  background: var(--color-danger-50);
   color: var(--color-danger-text);
 }
 
 .health-stat__badge--warning {
-  background: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
+  background: var(--color-warning-50);
   color: var(--color-warning-text);
 }
 
 .health-stat__meta {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.125rem 0.3125rem;
+  gap: 0 var(--space-1-5);
   min-height: 1.125rem;
-  margin-top: var(--space-1-5);
-  margin-bottom: var(--space-2-5);
+  margin-bottom: var(--space-1-5);
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  line-height: 1.4;
-}
-
-.health-stat__meta-sep {
-  color: var(--color-text-muted);
-}
-
-.health-stat__meta-part {
-  overflow-wrap: break-word;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .health-stat__bar {
   display: flex;
-  gap: 2px;
-  height: 3px;
+  height: 8px;
   margin-top: auto;
   overflow: hidden;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
+  mask-image: repeating-linear-gradient(to right, #000 0 5px, transparent 5px 7px);
 }
 
 .health-stat__bar-fill {
-  display: block;
   height: 100%;
-  border-radius: var(--radius-full);
   transition: width var(--duration-slow) var(--ease-default);
 }
 
 .health-stat__bar--none { background: transparent; }
-
-.health-stat__bar-fill--success { background: var(--color-success-solid); }
+.health-stat__bar-fill--success { background: var(--color-health-good); }
 .health-stat__bar-fill--warning { background: var(--color-warning-solid); }
 .health-stat__bar-fill--danger { background: var(--color-danger-solid); }
-.health-stat__bar-fill--neutral { background: var(--color-primary); }
+.health-stat__bar-fill--neutral { background: var(--color-border-strong); }
 
-@media (max-width: 960px) {
-  .health-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .health-hero--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@container (max-width: 284px) {
+  .health-stat:lang(en) { padding-inline: var(--space-4); }
+  .health-stat:lang(en) .health-stat__icon { display: none; }
 }
 
-@media (max-width: 640px) {
+@container (max-width: 228px) {
+  .health-stat, .health-stat:lang(en) { padding: var(--space-3-5); }
+  .health-stat__icon { display: none; }
+  .health-stat__label { font-size: var(--text-xs); gap: var(--space-1); }
+  .health-stat__bar { height: 6px; }
+  .health-stat__badge { padding-inline: var(--space-1); }
+  .health-stat__value { font-size: 1.5rem; }
+  .health-stat__value-suffix { font-size: var(--text-base); }
+  .health-stat__meta { gap: 0 var(--space-1); }
+}
+
+@container (max-width: 180px) {
+  .health-stat, .health-stat:lang(en) { padding: var(--space-3); }
+  .health-stat__badge .health-stat__dot { display: none; }
+  .health-stat__value { font-size: 1.375rem; }
+}
+
+@container (max-width: 160px) {
+  .health-stat, .health-stat:lang(en) { padding: var(--space-2-5); }
+  .health-stat__meta { margin-bottom: var(--space-1); }
+  .health-stat__badge { padding-inline: var(--space-0-5); }
+}
+
+@container (max-width: 207px) {
+  .health-stat:lang(en) .health-stat__label {
+    align-content: start;
+    min-height: 2.625rem;
+  }
+  .health-stat:lang(en) .health-stat__label:has(.health-stat__badge) .health-stat__label-text { width: 100%; }
+}
+
+@container (max-width: 810px) {
+  .health-hero { gap: var(--space-3); }
+  .health-hero:not(.health-hero--three) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (max-width: 555px) {
   .health-hero { gap: var(--space-2-5); }
   .health-hero--three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .health-hero--three > .health-hero__item:last-child { grid-column: 1 / -1; }
-  .health-stat { padding: var(--space-3) var(--space-3-5); }
-  .health-stat__value { font-size: 1.3125rem; }
-  .health-stat__value-suffix { font-size: 0.875rem; }
-  .health-stat__badge { font-size: 0.6875rem; padding: 0 0.3125rem; }
-  .health-stat__meta { margin-top: var(--space-1); margin-bottom: var(--space-2); font-size: 0.71875rem; }
 }
 </style>

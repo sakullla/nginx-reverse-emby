@@ -6,6 +6,8 @@
       :initial-service-id="initialServiceId"
       :initial-view="initialView"
       :initial-rule-id="initialRuleId"
+      :initial-history="initialHistory"
+      @update:history="applyQueryPatch"
       :initial-create-rule="initialCreateRule"
       @update:service-filter="handleServiceFilterChange"
       @update:rule-filter="handleRuleFilterChange"
@@ -19,6 +21,7 @@
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import { computed, nextTick, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { normalizeDeliveryFilters } from '../components/alerts/alertModel.js'
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 
 const route = useRoute()
@@ -32,6 +35,7 @@ function normalizeQueryString(raw) {
 const initialServiceId = computed(() => normalizeQueryString(route?.query?.service_id))
 const initialView = computed(() => normalizeQueryString(route?.query?.view))
 const initialRuleId = computed(() => normalizeQueryString(route?.query?.rule_id))
+const initialHistory = computed(() => normalizeDeliveryFilters(route?.query))
 const initialCreateRule = computed(() => {
   const raw = normalizeQueryString(route?.query?.create).toLowerCase()
   return raw === '1' || raw === 'true'
@@ -94,7 +98,10 @@ function applyQueryPatch(patch, { push = false } = {}) {
 }
 
 function handleServiceFilterChange(nextServiceId) {
-  applyQueryPatch({ service_id: nextServiceId }, { push: false })
+  // Service links imply the history tab. Make it explicit before the last
+  // service chip disappears so the user stays on the list they cleared.
+  const keepHistory = !nextServiceId && initialServiceId.value && !initialView.value
+  applyQueryPatch({ service_id: nextServiceId, ...(keepHistory ? { view: 'deliveries' } : {}) })
 }
 
 function handleRuleFilterChange(nextRuleId) {
@@ -111,6 +118,7 @@ function handleViewChange(nextView, queryPatch = {}) {
   if (nextView !== 'deliveries' && !Object.prototype.hasOwnProperty.call(extra, 'rule_id')) {
     patch.rule_id = ''
   }
+  if (nextView !== 'deliveries') Object.assign(patch, normalizeDeliveryFilters())
   applyQueryPatch(patch, { push: true })
 }
 

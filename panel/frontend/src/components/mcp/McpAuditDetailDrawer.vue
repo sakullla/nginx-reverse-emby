@@ -3,20 +3,21 @@
     :model-value="Boolean(record)"
     :title="t('mcpCenter.audit.detailTitle')"
     size="md"
+    mobile-full
     data-testid="mcp-audit-detail-drawer"
     @update:model-value="$emit('close')"
   >
     <div v-if="record" class="audit-detail">
-      <header>
-        <h3>{{ record.tool || actionText }}</h3>
+      <div class="audit-detail__heading">
+        <h3>{{ mcpAuditText(record.tool || actionText) }}</h3>
         <span :data-tone="auditStatusTone(record.status)" :title="record.status">
           {{ auditStatusLabel(record.status, t) }}
         </span>
-      </header>
+      </div>
       <dl class="record-meta">
         <div v-for="item in metadata" :key="item.key">
           <dt>{{ t('mcpCenter.audit.meta.' + item.key) }}</dt>
-          <dd>{{ item.value }}</dd>
+          <dd>{{ mcpAuditText(item.value) }}</dd>
         </div>
       </dl>
 
@@ -26,19 +27,31 @@
           {{ t('mcpCenter.audit.fieldsTitle') }} · <code>{{ fieldTokens.join(', ') }}</code>
         </p>
         <template v-if="record.before || record.after">
-          <div v-for="side in ['before', 'after']" :key="side" class="diff">
+          <div v-for="side in ['before', 'after']" :key="side" class="diff" :data-side="side">
             <span>{{ t('mcpCenter.audit.' + side) }}</span>
-            <pre tabindex="0"><code>{{ record[side] || '—' }}</code></pre>
+            <pre tabindex="0"><code>{{ mcpAuditText(record[side]) || '—' }}</code></pre>
           </div>
         </template>
       </section>
 
-      <details v-if="traceItems.length">
+      <details v-if="traceItems.length" open>
         <summary>{{ t('mcpCenter.audit.traceTitle') }}</summary>
         <dl>
           <div v-for="item in traceItems" :key="item.key">
             <dt>{{ t('mcpCenter.audit.' + item.key) }}</dt>
-            <dd><CopyField :value="item.value" :label="t('mcpCenter.audit.' + item.key)" inline /></dd>
+            <dd class="audit-trace">
+              <CopyField :value="item.value" :label="t('mcpCenter.audit.' + item.key)" inline wrap />
+              <BaseButton
+                size="sm"
+                variant="ghost"
+                :data-testid="'mcp-trace-' + item.key"
+                :aria-label="t('mcpCenter.audit.traceAria', { label: t('mcpCenter.audit.' + item.key), id: item.value })"
+                @click="$emit('trace', item.value)"
+              >
+                <span class="i-ph-magnifying-glass" aria-hidden="true"></span>
+                {{ t('mcpCenter.audit.traceBy') }}
+              </BaseButton>
+            </dd>
           </div>
         </dl>
       </details>
@@ -62,21 +75,22 @@
 import { computed } from 'vue'
 import { BaseButton, BaseDrawer, CopyField } from '../base'
 import { useI18n } from '../../i18n'
-import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, auditStatusLabel, auditStatusTone, splitList } from '../settings/mcpModel'
+import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime'
+import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, auditStatusLabel, auditStatusTone, mcpAuditText, splitList } from '../settings/mcpModel'
 
 const props = defineProps({
   record: { type: Object, default: null },
   clientNameMap: { type: Object, default: () => ({}) }
 })
-defineEmits(['close'])
+defineEmits(['close', 'trace'])
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const fieldTokens = computed(() => splitList(props.record?.fields || '').map(field => {
   // The audit log stores the field name without its value.
   if (field === 'agent_id' || field === 'agent_ids') return t('mcpCenter.scope.agent_ids.label')
   if (field === 'entry_agent_id') return t('serviceCenter.fields.entryNode')
   if (field === 'service_agent_id') return t('serviceCenter.fields.serviceNode')
-  return field
+  return mcpAuditText(field)
 }))
 const actionText = computed(() => {
   const key = props.record?.action
@@ -91,7 +105,7 @@ const metadata = computed(() => {
   const decision = ['allowed', 'denied'].includes(row.decision) ? t('mcpCenter.audit.' + row.decision) : row.decision
   return [
     { key: 'client', value: name && name !== row.client_id ? name + ' (' + row.client_id + ')' : row.client_id },
-    { key: 'time', value: row.created_at && Number.isFinite(date.getTime()) ? date.toLocaleString(locale.value) : '' },
+    { key: 'time', value: row.created_at && Number.isFinite(date.getTime()) ? formatPanelDateTime(date) + ' · ' + panelTimeZone.value : '' },
     { key: 'action', value: row.tool && row.action ? actionText.value : '' },
     { key: 'decision', value: decision },
     { key: 'actor', value: row.actor_id },
@@ -102,7 +116,7 @@ const traceItems = computed(() => [
   { key: 'receiptId', value: props.record?.receipt_id },
   { key: 'operationId', value: props.record?.operation_id },
   { key: 'sourceReceiptId', value: props.record?.source_receipt_id }
-].filter(item => item.value))
+].filter(item => item.value && mcpAuditText(item.value) === String(item.value)))
 </script>
 
 <style scoped>
@@ -117,7 +131,7 @@ const traceItems = computed(() => [
 }
 
 .audit-detail { gap: var(--space-5); }
-header {
+.audit-detail__heading {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -131,7 +145,16 @@ dd, p { margin: 0; }
 [data-tone="danger"] { color: var(--color-danger-text); }
 [data-tone="warning"] { color: var(--color-warning-text); }
 [data-tone="success"] { color: var(--color-success-text); }
-.record-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.record-meta {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+.audit-trace { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.audit-trace .btn { color: var(--color-primary); margin-inline-start: auto; }
+.diff[data-side="before"] pre { border-inline-start: 3px solid var(--color-border-default); }
+.diff[data-side="after"] pre { border-inline-start: 3px solid var(--color-success); }
 summary { cursor: pointer; font-weight: var(--font-medium); padding-block: var(--space-2); }
 summary:hover { color: var(--color-primary); }
 details[open] summary { margin-bottom: var(--space-2); }
@@ -146,6 +169,11 @@ pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+@media (max-width: 399px) {
+  .audit-trace { flex-direction: column; align-items: flex-start; gap: 0; }
+  .audit-trace .btn { margin-inline-start: 0; padding-inline: 0; min-height: 2.25rem; }
+}
+
 @media (max-width: 365px) {
   .record-meta { grid-template-columns: minmax(0, 1fr); }
 }

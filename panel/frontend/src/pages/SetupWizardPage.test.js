@@ -148,6 +148,39 @@ describe('SetupWizardPage', () => {
     expect(routerPush).toHaveBeenCalledWith({ name: 'dashboard' })
   })
 
+  it('hides generated values on demand and keeps copy and manual save status independent', async () => {
+    completeSetup.mockResolvedValueOnce({
+      ok: true,
+      completed: true,
+      panel_token: 'sample-console-credential',
+      register_token: 'sample-node-credential'
+    })
+    const wrapper = mount(SetupWizardPage)
+    await flushPromises()
+    const code = wrapper.get('[data-testid="setup-code-input"]')
+    expect(code.attributes('type')).toBe('password')
+    await wrapper.get('[aria-controls="setup-code-input"]').trigger('click')
+    expect(code.attributes('type')).toBe('text')
+    await code.setValue('fixture-code')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    const toggle = wrapper.get('[data-testid="setup-toggle-secrets"]')
+    await toggle.trigger('click')
+    expect(wrapper.text()).not.toContain('sample-console-credential')
+    expect(wrapper.text()).not.toContain('sample-node-credential')
+    const status = wrapper.get('.setup-complete [role="status"]')
+    expect(status.text()).toContain('0 / 2')
+    await wrapper.get('[data-testid="copy-panel-token"]').trigger('click')
+    await flushPromises()
+    expect(copyText).toHaveBeenCalledWith('sample-console-credential')
+    expect(status.text()).toContain('1 / 2')
+    await wrapper.get('[data-testid="checklist-register-saved"]').setValue(true)
+    expect(status.text()).toContain('2 / 2')
+    await toggle.trigger('click')
+    expect(wrapper.get('[data-testid="generated-register-token"]').text()).toBe('sample-node-credential')
+  })
+
   it('supports optional custom tokens and validates minimum length', async () => {
     completeSetup.mockResolvedValue({
       ok: true,

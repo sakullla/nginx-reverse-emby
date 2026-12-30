@@ -149,7 +149,7 @@ const groupedTabs = computed(() => {
 .settings-nav__item.active {
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  background: var(--color-sidebar-active-bg);
+  background: var(--color-nav-selected);
   box-shadow: var(--shadow-sidebar-active);
 }
 
@@ -174,7 +174,7 @@ const groupedTabs = computed(() => {
   .settings-nav__groups { display: none; }
   .settings-nav__picker {
     display: block;
-    width: clamp(8.5rem, 42vw, 12.5rem);
+    width: clamp(9.25rem, 43vw, 12.5rem);
   }
 
   .settings-nav__picker :deep(.base-select__trigger) {

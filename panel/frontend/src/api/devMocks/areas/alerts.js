@@ -1,14 +1,6 @@
 // Area: Alert Center (rules, channels, deliveries, global mute) for DEV mode.
-import { isDev, sleep } from './_shared.js'
+import { isDev, isEnglishLocale, sleep } from './_shared.js'
 import { normalizeAlertDelivery } from '../../serviceReferences.js'
-
-function isEnglishLocale() {
-  try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem('nre_locale') === 'en-US'
-  } catch {
-    return false
-  }
-}
 
 function L(zh, en) {
   return isEnglishLocale() ? en : zh

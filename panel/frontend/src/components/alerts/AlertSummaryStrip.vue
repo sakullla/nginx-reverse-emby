@@ -1,246 +1,151 @@
 <template>
-  <section
-    class="alert-summary-strip"
-    :aria-label="t('settings.alerts.pageTitle')"
-    data-testid="alert-summary-strip"
-  >
+  <section class="alert-summary-strip" :aria-label="t('settings.alerts.pageTitle')" data-testid="alert-summary-strip">
     <button
+      v-for="metric in metrics"
+      :key="metric.key"
       type="button"
-      class="summary-card summary-card--rules"
-      :class="{ 'summary-card--active': activeView === 'rules' }"
-      data-testid="alert-summary-rules"
-      @click="$emit('select-rules')"
+      class="summary-card"
+      :class="{ 'summary-card--danger': metric.tone === 'danger' }"
+      :data-tone="metric.tone"
+      :data-testid="'alert-summary-' + metric.key"
+      :aria-pressed="active === metric.key"
+      :aria-busy="metric.loading"
+      :title="metric.title"
+      @click="emit(metric.event)"
     >
-      <div class="summary-card__head">
-        <span class="summary-card__label">{{ t('settings.alerts.summary.enabledRules') }}</span>
-        <span
-          class="summary-card__dot"
-          :class="enabledRulesCount > 0 ? 'summary-card__dot--primary' : 'summary-card__dot--neutral'"
-          aria-hidden="true"
-        ></span>
-      </div>
-      <div class="summary-card__value">{{ enabledRulesCount }}</div>
-      <div class="summary-card__meta">
-        {{ t('settings.alerts.summary.enabledRulesMeta', { total: totalRulesCount }) }}
-      </div>
-    </button>
-
-    <button
-      type="button"
-      class="summary-card summary-card--firing"
-      :class="{ 'summary-card--danger': firingCount > 0, 'summary-card--clear': firingCount === 0 }"
-      data-testid="alert-summary-firing"
-      @click="$emit('select-firing')"
-    >
-      <div class="summary-card__head">
-        <span class="summary-card__label">{{ t('settings.alerts.summary.firingNow') }}</span>
-        <span
-          class="summary-card__dot"
-          :class="firingCount > 0 ? 'summary-card__dot--danger' : 'summary-card__dot--success'"
-          aria-hidden="true"
-        ></span>
-      </div>
-      <div class="summary-card__value" :class="{ 'summary-card__value--danger': firingCount > 0 }">
-        {{ firingCount }}
-      </div>
-      <div class="summary-card__meta">
-        {{ firingCount > 0
-          ? t('settings.alerts.summary.firingTargets', { count: firingCount })
-          : t('settings.alerts.summary.allQuiet') }}
-      </div>
-    </button>
-
-    <button
-      type="button"
-      class="summary-card summary-card--failed"
-      :class="{ 'summary-card--warning': failed24hCount > 0 }"
-      data-testid="alert-summary-failed"
-      @click="$emit('select-failed')"
-    >
-      <div class="summary-card__head">
-        <span class="summary-card__label">{{ t('settings.alerts.summary.failed24h') }}</span>
-        <span
-          class="summary-card__dot"
-          :class="failed24hCount > 0 ? 'summary-card__dot--warning' : 'summary-card__dot--neutral'"
-          aria-hidden="true"
-        ></span>
-      </div>
-      <div class="summary-card__value" :class="{ 'summary-card__value--warning': failed24hCount > 0 }">
-        {{ failed24hCount }}
-      </div>
-      <div class="summary-card__meta">
-        {{ failed24hCount > 0
-          ? t('settings.alerts.summary.failed24hMeta')
-          : t('settings.alerts.summary.noFailures') }}
-      </div>
-    </button>
-
-    <button
-      type="button"
-      class="summary-card summary-card--channels"
-      :class="{ 'summary-card--active': activeView === 'channels' }"
-      data-testid="alert-summary-channels"
-      @click="$emit('select-channels')"
-    >
-      <div class="summary-card__head">
-        <span class="summary-card__label">{{ t('settings.alerts.summary.activeChannels') }}</span>
-        <span
-          class="summary-card__dot"
-          :class="enabledChannelsCount > 0 ? 'summary-card__dot--success' : 'summary-card__dot--neutral'"
-          aria-hidden="true"
-        ></span>
-      </div>
-      <div class="summary-card__value">{{ enabledChannelsCount }}</div>
-      <div class="summary-card__meta">
-        {{ t('settings.alerts.summary.activeChannelsMeta', { total: totalChannelsCount }) }}
-      </div>
+      <span class="summary-card__icon" aria-hidden="true">
+        <span :class="metric.icon"></span>
+      </span>
+      <span class="summary-card__body">
+        <span class="summary-card__label">{{ metric.title }}</span>
+        <span class="summary-card__numbers">
+          <strong class="summary-card__value">{{ metric.count ?? (metric.loading ? '…' : '—') }}</strong>
+          <span v-if="metric.count != null && metric.total != null" class="summary-card__total">/ {{ metric.total }}</span>
+          <span v-if="metric.hint" class="summary-card__hint">{{ metric.hint }}</span>
+        </span>
+      </span>
+      <span class="i-ph-caret-right summary-card__arrow" aria-hidden="true"></span>
     </button>
   </section>
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { useI18n } from '../../i18n'
 
-defineProps({
-  activeView: { type: String, default: 'rules' },
-  enabledRulesCount: { type: Number, default: 0 },
-  totalRulesCount: { type: Number, default: 0 },
-  firingCount: { type: Number, default: 0 },
-  failed24hCount: { type: Number, default: 0 },
-  enabledChannelsCount: { type: Number, default: 0 },
-  totalChannelsCount: { type: Number, default: 0 }
+const props = defineProps({
+  active: { type: String, default: '' },
+  enabledRulesCount: { type: Number, default: null },
+  totalRulesCount: { type: Number, default: null },
+  firingCount: { type: Number, default: null },
+  failed24hCount: { type: Number, default: null },
+  enabledChannelsCount: { type: Number, default: null },
+  totalChannelsCount: { type: Number, default: null },
+  rulesLoading: Boolean,
+  channelsLoading: Boolean,
+  failuresLoading: Boolean,
+  failuresError: Boolean,
+  serviceId: { type: String, default: '' }
 })
 
-defineEmits(['select-rules', 'select-firing', 'select-failed', 'select-channels'])
-
+const emit = defineEmits(['select-rules', 'select-firing', 'select-failed', 'select-channels', 'retry-failed'])
 const { t } = useI18n()
+const metrics = computed(() => [
+  {
+    key: 'rules', event: 'select-rules', title: t('settings.alerts.summary.enabledRules'), icon: 'i-ph-sliders-horizontal',
+    count: props.enabledRulesCount, total: props.totalRulesCount, loading: props.rulesLoading
+  },
+  {
+    key: 'firing', event: 'select-firing', title: t('settings.alerts.summary.firingNow'), icon: 'i-ph-bell-ringing',
+    count: props.firingCount, tone: props.firingCount > 0 ? 'danger' : '', loading: props.rulesLoading
+  },
+  {
+    key: 'failed', event: props.failuresError ? 'retry-failed' : 'select-failed',
+    title: t('settings.alerts.summary.failed24h'), icon: props.failuresError ? 'i-ph-arrow-clockwise' : 'i-ph-warning-circle',
+    count: props.failed24hCount, tone: props.failed24hCount > 0 || props.failuresError ? 'warning' : '',
+    loading: props.failuresLoading, hint: props.failuresError ? t('common.retry') : (props.serviceId ? '#' + props.serviceId : '')
+  },
+  {
+    key: 'channels', event: 'select-channels', title: t('settings.alerts.summary.activeChannels'), icon: 'i-ph-paper-plane-tilt',
+    count: props.enabledChannelsCount, total: props.totalChannelsCount, loading: props.channelsLoading
+  }
+])
 </script>
 
 <style scoped>
-/* Four clean precision telemetry KPI cards (zero pastel washes, top bars or glow shadows). */
 .alert-summary-strip {
+  container: alert-summary / inline-size;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3-5);
+  gap: 1px;
   min-width: 0;
-}
-
-.summary-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  min-width: 0;
-  padding: var(--space-3-5) var(--space-4);
+  overflow: hidden;
+  background: var(--color-border-subtle);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
-  background: var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
+}
+.summary-card {
+  --ink: var(--color-primary);
+  --wash: var(--color-primary-50);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3-5) var(--space-4);
+  border: 0;
+  background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font: inherit;
   text-align: start;
   cursor: pointer;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
-
-.summary-card--danger {
-  border-color: var(--color-danger-border);
-}
-
-.summary-card--warning {
-  border-color: var(--color-warning-border);
-}
-
-.summary-card:hover {
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-surface-hover);
-}
-
-.summary-card--danger:hover {
-  border-color: var(--color-danger-solid);
-}
-
-.summary-card--warning:hover {
-  border-color: var(--color-warning-solid);
-}
-
-.summary-card:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.summary-card--active {
-  border-color: var(--color-primary);
-  box-shadow:
-    0 0 0 1px var(--color-primary-200),
-    var(--shadow-surface);
-}
-
-.summary-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.summary-card__label {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  line-height: 1.35;
-}
-
-.summary-card__dot {
+.summary-card--danger { --ink: var(--color-danger-text); --wash: var(--color-danger-soft); }
+.summary-card[data-tone="warning"] { --ink: var(--color-warning-text); --wash: var(--color-warning-soft); }
+.summary-card:hover { background: var(--color-bg-hover); }
+.summary-card:focus-visible { z-index: 1; outline: 2px solid var(--color-focus-ring); outline-offset: -3px; }
+.summary-card[aria-pressed="true"] { background: var(--wash); box-shadow: inset 0 -2px var(--ink); }
+.summary-card__icon {
   flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-full);
-  background: var(--color-text-muted);
+  display: grid;
+  place-items: center;
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: var(--radius-lg);
+  font-size: 1.25rem;
+  color: var(--ink);
+  background: var(--wash);
 }
-
-.summary-card__dot--primary { background: var(--color-primary); }
-.summary-card__dot--success { background: var(--color-success-solid); }
-.summary-card__dot--warning { background: var(--color-warning-solid); }
-.summary-card__dot--danger { background: var(--color-danger-solid); }
-.summary-card__dot--neutral { background: var(--color-border-strong); }
-
-.summary-card__value {
-  margin-top: var(--space-0-5);
-  color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-size: 1.625rem;
-  font-weight: var(--font-semibold);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: var(--tracking-tight);
-  line-height: 1.15;
-}
-
-.summary-card__value--danger { color: var(--color-danger-text); }
-.summary-card__value--warning { color: var(--color-warning-text); }
-
-.summary-card__meta {
+.summary-card__body { display: grid; gap: var(--space-1); min-width: 0; }
+.summary-card__label { font-size: var(--text-xs); color: var(--color-text-secondary); line-height: 1.35; }
+.summary-card__numbers {
   display: flex;
-  align-items: center;
   gap: var(--space-1-5);
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
+  flex-wrap: wrap;
+  align-items: baseline;
   font-variant-numeric: tabular-nums;
-  line-height: 1.4;
+  font-size: var(--text-sm);
+  color: var(--color-text-tertiary);
+  line-height: 1.1;
 }
-
-@media (max-width: 860px) {
-  .alert-summary-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
-  }
+.summary-card__value { color: var(--color-text-primary); font-size: 1.375rem; font-weight: var(--font-semibold); }
+.summary-card:is(.summary-card--danger, [data-tone="warning"]) .summary-card__value { color: var(--ink); }
+.summary-card__hint { font-size: var(--text-xs); overflow-wrap: anywhere; }
+.summary-card__arrow { margin-inline-start: auto; color: var(--color-text-muted); font-size: var(--text-sm); }
+@container alert-summary (max-width: 56rem) {
+  .summary-card { gap: var(--space-2); padding: var(--space-3); }
+  .summary-card__arrow { display: none; }
 }
-
-@media (max-width: 420px) {
-  .summary-card { padding: var(--space-3) var(--space-3-5); }
-  .summary-card__value { font-size: 1.375rem; }
+@container alert-summary (max-width: 42rem) {
+  .summary-card { grid-column: span 2; padding: var(--space-2-5) var(--space-3); }
+  .summary-card__body { gap: var(--space-0-5); }
+  .summary-card__icon { width: 2rem; height: 2rem; font-size: 1.125rem; }
+  .summary-card__value { font-size: 1.125rem; }
+}
+@container alert-summary (max-width: 21rem) {
+  .summary-card { gap: var(--space-1-5); padding-inline: var(--space-2); }
+  .summary-card__icon { background: transparent; width: 1.25rem; }
+  .summary-card__label { font-size: 0.6875rem; }
 }
 </style>

@@ -248,6 +248,29 @@ describe('PluginsPage', () => {
     expect(wrapper.text()).toContain('打开详情重试')
   })
 
+  it('retries failed details in place and only exposes the recovered actor-visible nodes', async () => {
+    mocks.fetchPlugins.mockResolvedValue([summaryItem('summary'), { plugin_id: 'foreign' }, { plugin_id: 'visible' }])
+    mocks.fetchPluginDetail.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mountPage()
+    await flushPromises()
+    const pending = Promise.withResolvers()
+    mocks.fetchPluginDetail.mockReturnValueOnce(pending.promise)
+    await wrapper.get('[data-test="plugins-retry-details"]').trigger('click')
+    expect(wrapper.get('[data-test="plugins-refresh"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(3)
+    pending.resolve(detail('foreign', 'group-b', {
+      published_entries: [{ agent_id: 'edge-a', enabled: true, accessible: true, frontend_url: 'private.internal' }]
+    }))
+    await flushPromises()
+    expect(mocks.fetchPluginDetail.mock.calls.map(([id]) => id)).toEqual(['foreign', 'visible', 'foreign'])
+    expect(mocks.fetchPlugins).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test="plugins-retry-details"]').exists()).toBe(false)
+    const recovered = wrapper.findAll('[data-test="plugin-row"]')[1]
+    expect(recovered.text()).toContain('foreign')
+    expect(recovered.find('[data-test="plugin-nodes"]').exists()).toBe(false)
+    expect(recovered.find('[data-test="plugin-open-entry"]').exists()).toBe(false)
+  })
+
   it('shows an empty state that points to the marketplace', async () => {
     mocks.fetchPlugins.mockResolvedValue([])
     const wrapper = mountPage()
@@ -378,6 +401,20 @@ describe('PluginsPage', () => {
     expect(wrapper.get('[data-test="plugin-open-entry"]').text()).toContain('admin-visible.example.com')
     expect(wrapper.get('[data-test="plugin-open-entry"]').attributes('href')).toBe('https://admin-visible.example.com')
     expect(wrapper.find('[data-test="plugin-open-manage"]').exists()).toBe(false)
+  })
+
+  it('counts pending activation failures in the legacy list and opens the same issues across instances', async () => {
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: 'gateway' }])
+    mocks.fetchPluginDetail.mockResolvedValue(detail('gateway', 'group-a', {
+      agent_statuses: [
+        { instance_id: 'gateway-instance', agent_id: 'edge-a', runtime_state: 'active' },
+        { instance_id: 'gateway-instance', agent_id: 'edge-a', target_scope: 'pending', runtime_state: 'activation_failed' }
+      ]
+    }))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-test="plugin-item-note"]').attributes('href')).toBe('/plugins/gateway?tab=nodes&scope=all&state=issues')
+    expect(wrapper.find('[data-test="plugin-task-status-available"]').exists()).toBe(false)
   })
 
   it('marks failed node runtimes as abnormal even without a published entry', async () => {
@@ -621,6 +658,49 @@ describe('PluginsPage', () => {
     expect(wrapper.find('[data-test="plugin-task-status-undeployed"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="plugin-open-entry"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="plugin-open-manage"]').exists()).toBe(false)
+  })
+
+  it('restores the requested catalog page, sorts by node count and links an issue to the nodes', async () => {
+    routeState.query = { page: '2' }
+    const many = Array.from({ length: 20 }, (_, i) => summaryItem('helper-' + i))
+    mocks.fetchPlugins.mockResolvedValue([...many, summaryItem('gateway', {
+      summary: { target_agent_count: 7, abnormal_agent_count: 2, has_http_backend: true }
+    })])
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-test="plugin-item-note"]').attributes('href')).toBe('/plugins/gateway?tab=nodes&scope=all&state=issues')
+    expect(wrapper.find('[data-test="plugin-task-status-abnormal"]').exists()).toBe(true)
+    await chooseListMore(wrapper, 'sort-nodes')
+    expect(routeState.query).toEqual({ sort: 'nodes' })
+    expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(20)
+    const first = wrapper.findAll('[data-test="plugin-row"]')[0]
+    expect(first.get('[data-test="plugin-nodes"]').attributes('href')).toBe('/plugins/gateway?tab=nodes&scope=all')
+    routeState.query = { page: '88', sort: 'nodes' }
+    await flushPromises()
+    expect(routeState.query).toEqual({ sort: 'nodes', page: '2' })
+    expect(mocks.fetchPluginDetail).not.toHaveBeenCalled()
+  })
+
+  it('filters pending operations and never offers a credential-bearing public link', async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      summaryItem('pending-app', {
+        pending_kind: 'enable',
+        pending_operation_id: 'op-1',
+        summary: { first_published_url: 'https://user:unsafe@example.org' }
+      }),
+      summaryItem('regular', { summary: { first_published_url: 'https://media.example.org' } })
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    await openFilters(wrapper)
+    await wrapper.get('[data-test="plugins-filter-pending"]').trigger('click')
+    expect(routeState.query).toEqual({ status: 'pending' })
+    expect(wrapper.findAll('[data-test="plugin-row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-test="plugin-row"]').text()).toContain('pending-app')
+    expect(wrapper.find('[data-test="plugin-open-entry"]').exists()).toBe(false)
+    expect(wrapper.html()).not.toContain('unsafe')
+    expect(wrapper.get('[data-test="plugin-quick-action"]').attributes('href')).toBe('/plugins/pending-app')
   })
 
   it('offers a clear-filters action on empty filter match and paginates large plugin lists', async () => {

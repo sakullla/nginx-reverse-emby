@@ -155,6 +155,33 @@ describe('ServicePreflightPanel', () => {
     expect(wrapper.get(command).text()).toContain('25566:25568/tcp')
   })
 
+  it('drops public firewall suggestions when only the listener changes to loopback', async () => {
+    const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
+    draft.listen_port = '7300'
+    draft.port_backends = [{ host: '127.0.0.1', port: '8010' }]
+    const wrapper = mountPanel({ draft })
+    const command = '[data-testid="preflight-firewall-command"]'
+    expect(wrapper.get(command).text()).toContain('7300/tcp')
+    let finish
+    preflightService.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
+    draft.listen_host = '127.0.0.1'
+    await nextTick()
+    finish({
+      firewall_command: 'old firewall rule',
+      backend: { index: 0, checked: true, reachable: true, status: 'reachable' }
+    })
+    await flushPromises()
+    expect(wrapper.find(command).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="preflight-backend-result"]').exists()).toBe(true)
+    draft.listen_host = '::1'
+    await nextTick()
+    expect(wrapper.find(command).exists()).toBe(false)
+    draft.listen_host = '::'
+    await nextTick()
+    expect(wrapper.get(command).text()).toContain('7300/tcp')
+  })
+
   it('shows OS-specific Windows Defender Firewall command for tcp_udp port services on Windows entry nodes', async () => {
     const draft = reactive(createEmptyDraft('port', { entryAgentId: 'win-01' }))
     draft.protocol = 'tcp_udp'

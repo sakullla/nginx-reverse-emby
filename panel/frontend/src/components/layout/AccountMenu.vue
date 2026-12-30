@@ -6,7 +6,7 @@
       class="topbar__avatar"
       :class="{ 'topbar__avatar--open': accountMenuOpen }"
       :title="t('topbar.account')"
-      :aria-label="t('topbar.account')"
+      :aria-label="compact || !accountLabel ? t('topbar.account') : undefined"
       aria-haspopup="menu"
       :aria-expanded="accountMenuOpen ? 'true' : 'false'"
       aria-controls="topbar-account-menu"
@@ -20,6 +20,7 @@
         <span v-else class="i-ph-user"></span>
       </span>
       <span v-if="!compact" class="topbar__account-label">{{ accountLabel }}</span>
+      <span v-if="!compact && accountLabel" class="visually-hidden">{{ t('topbar.account') }}</span>
       <span v-if="!compact" class="i-ph-caret-up-down topbar__caret" aria-hidden="true"></span>
     </button>
 
@@ -198,7 +199,14 @@ function toggleAccountMenu() {
 }
 
 function onMenuKeydown(event) {
-  if (!accountMenuOpen.value) return
+  if (!accountMenuOpen.value || event.isComposing || event.keyCode === 229) return
+  // Return to the trigger before the document shortcut records its opener.
+  const searchShortcut = (event.ctrlKey || event.metaKey) && event.key?.toLowerCase() === 'k'
+  const plainShortcut = !event.altKey && !event.ctrlKey && !event.metaKey && ['?', '/'].includes(event.key)
+  if (!event.defaultPrevented && !event.repeat && (searchShortcut || plainShortcut)) {
+    closeAccountMenu(true)
+    return
+  }
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -231,8 +239,6 @@ function onDocumentClick(event) {
 }
 
 function onDocumentKeydown(event) {
-  // "?" opens the help drawer; never leave the menu open behind it.
-  if (event.key === '?' && event.defaultPrevented) closeAccountMenu()
   if (event.defaultPrevented || event.isComposing) return
   if (event.key === 'Escape' && accountMenuOpen.value) closeAccountMenu(true)
 }
@@ -297,9 +303,9 @@ async function handleLogout() {
   height: 2rem;
   flex-shrink: 0;
   border-radius: var(--radius-full);
-  background: var(--color-button-bg);
-  color: var(--color-button-ink);
-  box-shadow: var(--shadow-xs);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary-100);
   font-weight: var(--font-semibold);
 }
 
@@ -334,6 +340,8 @@ async function handleLogout() {
   max-width: calc(100vw - var(--space-6));
   max-height: calc(100dvh - var(--header-height) - var(--space-4));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-2);
   padding: var(--space-2);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
@@ -541,7 +549,7 @@ async function handleLogout() {
   max-width: none;
   text-align: left;
 }
-.topbar__account--up .topbar__initial { width: 1.75rem; height: 1.75rem; }
+.topbar__account--up .topbar__initial { width: 2rem; height: 2rem; }
 .topbar__account--up .topbar__menu {
   top: auto;
   bottom: calc(100% + var(--space-2));
@@ -572,6 +580,19 @@ async function handleLogout() {
   .topbar__menu-item {
     min-height: 2.5rem;
   }
+}
+
+@media (min-width: 600px) and (max-width: 1023px) and (max-height: 575px) {
+  .topbar__menu {
+    width: 36rem;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: end;
+  }
+  .topbar__menu-sep { display: none; }
+  .topbar__menu-identity { grid-column: 1 / -1; border-bottom: 1px solid var(--color-border-subtle); }
+  .topbar__menu-group { grid-column: span 2; }
+  .topbar__menu-item { margin-bottom: var(--space-1-5); }
 }
 
 @media (prefers-reduced-motion: reduce) {

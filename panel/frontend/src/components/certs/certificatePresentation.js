@@ -1,4 +1,7 @@
+import { softBreakParts } from '../../utils/softBreak.js'
+import { safeChangeText } from '../../utils/safeChangeText.js'
 import { certExpiryInfo } from '../../utils/certExpiry'
+import { formatPanelDateTime } from '../../utils/panelDateTime.js'
 import { isSystemManagedRelayListenerCertificate, isSystemRelayCA } from '../../utils/certificateTemplates'
 import { resolveCertificateServiceLinks } from '../relay/serviceReferences'
 
@@ -40,44 +43,43 @@ function sourceLabel(cert, t) {
   return key ? t(`infra.certs.${key}`) : cert.certificate_type
 }
 
-function formatTime(timestamp, locale, includeYear = true) {
-  if (!Number.isFinite(timestamp)) return ''
-  const value = new Date(timestamp)
-  if (Number.isNaN(value.getTime())) return ''
-  return value.toLocaleString(locale, {
-    year: includeYear ? 'numeric' : undefined,
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+function formatTime(timestamp) {
+  if (!Number.isFinite(new Date(timestamp).getTime())) return ''
+  return formatPanelDateTime(timestamp).slice(0, 16)
 }
 
-function retryLabel(cert, locale, t) {
+function retryLabel(cert, t) {
   const seconds = Number(cert.next_retry_at_unix)
   if (!(seconds > 0)) return ''
-  const time = formatTime(seconds * 1000, locale, false)
+  const time = formatTime(seconds * 1000)
   if (!time) return ''
   const count = Number(cert.retry_count)
   return count > 0 ? t('infra.certs.nextRetryCount', { time, count }) : t('infra.certs.nextRetry', { time })
 }
 
-function expiryProgressPercent(cert, expiry) {
+function expiryProgressPercent(cert, expiry, now) {
   if (!expiry || cert.status !== 'active' || !cert.enabled) return null
   if (expiry.expired) return 0
   if (!Number.isFinite(expiry.daysLeft)) return null
-  // Compute percentage remaining relative to actual issue window when available, else 90-day ACME standard.
-  const endMs = Date.parse(cert.not_after)
-  const startMs = cert.last_issue_at ? Date.parse(cert.last_issue_at) : NaN
-  const totalDays = Number.isFinite(endMs) && Number.isFinite(startMs) && endMs > startMs
-    ? Math.max(1, (endMs - startMs) / (24 * 60 * 60 * 1000))
-    : 90
-  return Math.max(2, Math.min(100, Math.round((expiry.daysLeft / totalDays) * 100)))
+  // Compare all certificates on one scale, including short-lived IP certificates.
+  const remaining = new Date(cert.not_after).getTime() - now
+  const days = remaining / 86400000
+  return Math.max(1, Math.min(100, Math.round(days / 90 * 100)))
+}
+
+// The same API endpoint re-distributes existing PEM material on uploaded certificates.
+export function canSyncCertificate(cert) {
+  return Boolean(cert?.enabled && !isSystemRelayCA(cert) && cert.status !== 'issuing'
+    && cert.certificate_type === 'uploaded' && (!cert.issuer_mode || cert.issuer_mode === 'local_http01'))
+}
+
+export function canIssueCertificate(cert) {
+  return Boolean(cert?.enabled && !isSystemRelayCA(cert) && cert.status !== 'issuing' && cert.certificate_type !== 'uploaded')
 }
 
 // The list and the card must agree on ownership, validity and available actions.
-export function presentCertificate(cert, locale, t) {
-  const expiry = certExpiryInfo(cert.not_after)
+export function presentCertificate(cert, t, now = Date.now()) {
+  const expiry = certExpiryInfo(cert.not_after, now)
   const services = resolveCertificateServiceLinks(cert)
   const usageText = usageLabel(cert, t)
   const sourceText = sourceLabel(cert, t)
@@ -88,30 +90,39 @@ export function presentCertificate(cert, locale, t) {
   const tags = Array.isArray(cert.tags) ? cert.tags.filter(tag => tag && !String(tag).startsWith('system:')) : []
   const status = statusOf(cert, expiry, t)
   const canDelete = !isSystemRelayCA(cert)
-  const canIssue = canDelete && cert.certificate_type !== 'uploaded' && (cert.status === 'error' || cert.status === 'pending')
+  const canRenew = cert.status === 'active' && cert.certificate_type === 'acme' && ['danger', 'warning'].includes(expiry?.tone)
+  const canIssue = canIssueCertificate(cert) && (cert.status === 'error' || cert.status === 'pending' || canRenew)
   // Nobody renews an uploaded certificate but its owner, so an outdated or
   // failed one offers the replacement right where it is reported.
   const needsReplacement = cert.enabled && canDelete && cert.certificate_type === 'uploaded'
     && (cert.status === 'error' || ['danger', 'warning'].includes(expiry?.tone))
-  const retry = retryLabel(cert, locale, t)
+  const retry = retryLabel(cert, t)
+  const reason = String(cert.last_error || '').replace(/https?:\/\/[^\s]+/gi, safeChangeText)
   const actions = []
   const failed = cert.enabled && cert.status === 'error'
-  if (canIssue) actions.push({ id: 'issue', label: t(failed ? 'infra.common.retry' : 'infra.certs.actionIssue') })
+  if (canIssue) {
+    const key = failed ? 'infra.common.retry' : canRenew ? 'infra.certs.canRenew' : 'infra.certs.actionIssue'
+    actions.push({ id: 'issue', label: t(key) })
+  }
+  if (canSyncCertificate(cert)) actions.push({ id: 'issue', label: t('infra.certs.resync') })
   actions.push({ id: 'edit', label: canDelete ? t('infra.common.edit') : t('infra.certs.details') })
   if (canDelete) actions.push({ id: 'delete', label: t('infra.common.delete'), tone: 'danger' })
 
   return {
     cert,
+    nameParts: softBreakParts(cert.domain || '#' + cert.id),
     ...status,
     category,
     isRelay,
     usageText,
     sourceText,
-    expiryProgress: expiryProgressPercent(cert, expiry),
+    expiryProgress: expiryProgressPercent(cert, expiry, now),
+    expiryDay: expiry ? expiry.dateLabel.slice(0, 10).replaceAll('/', '-') : '',
     meta: meta.filter(Boolean).join(' · '),
     expiry,
-    issued: cert.last_issue_at ? formatTime(Date.parse(cert.last_issue_at), locale) : '',
+    issued: cert.last_issue_at ? formatTime(Date.parse(cert.last_issue_at)) : '',
     retry,
+    reason,
     problem: Boolean(cert.last_error || retry || (canIssue && failed) || needsReplacement),
     needsReplacement,
     tags,

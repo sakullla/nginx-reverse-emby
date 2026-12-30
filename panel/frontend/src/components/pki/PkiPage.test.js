@@ -284,6 +284,29 @@ describe('PkiPage behavior boundary', () => {
     expect(wrapper.text()).toContain('香港边缘节点')
   })
 
+  it('retries a failed alert or authority request without reloading valid identity data', async () => {
+    pki.alerts.mockRejectedValueOnce(new Error('alerts unavailable')).mockResolvedValue([{
+      id: 'alert-later', kind: 'renewal_due', level: 'warning', object_type: 'identity', object_id: 'identity-1'
+    }])
+    pki.authorities.mockRejectedValueOnce(new Error('roots unavailable'))
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-test="pki-error-state"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="identity-row"]').text()).toContain('香港边缘节点')
+    await wrapper.get('[data-test="pki-alert-error"] button').trigger('click')
+    await flushPromises()
+    expect(pki.alerts).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-test="alert-row"]').text()).toContain('即将续签')
+    await selectSection(wrapper, 'trust')
+    expect(wrapper.find('[data-test="root-rotate"]').exists()).toBe(false)
+    await wrapper.get('[data-test="pki-root-error"] button').trigger('click')
+    await flushPromises()
+    expect(pki.authorities).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-test="authority-row"]').text()).toContain('第 2 代')
+    expect(pki.certificates).toHaveBeenCalledTimes(1)
+    expect(pki.identities).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps mounted dialogs inside the mobile viewport and safe area', async () => {
     const wrapper = await mountPage()
     await flushPromises()
@@ -445,6 +468,40 @@ describe('PkiPage behavior boundary', () => {
     expect(pki.revoke).not.toHaveBeenCalled()
   })
 
+  it('counts affected identities once, searches formatted fingerprints, and never substitutes an old certificate for a missing current one', async () => {
+    pki.identities.mockResolvedValue([
+      { id: 'id-a', state: 'active', agent_id: 'agent-1', current_certificate_id: 'cert-a', rotation_phase: 'renewing' },
+      { id: 'id-b', state: 'active', agent_id: 'agent-2', current_certificate_id: 'missing' },
+      { id: 'id-c', state: 'active', agent_id: 'local', current_certificate_id: 'cert-c' }
+    ])
+    pki.certificates.mockResolvedValue([
+      { id: 'cert-a', identity_id: 'id-a', status: 'active', public_key_fingerprint_sha256: '01abcc44', not_after: '2099-01-01T00:00:00Z' },
+      { id: 'old', identity_id: 'id-b', status: 'active', public_key_fingerprint_sha256: 'retired-fingerprint' },
+      { id: 'cert-c', identity_id: 'id-c', status: 'active', not_after: '2099-01-02T00:00:00Z' }
+    ])
+    pki.alerts.mockResolvedValue([
+      { id: 'a', level: 'warning', kind: 'renewal_due', object_type: 'identity', object_id: 'id-a' },
+      { id: 'b', level: 'warning', kind: 'renewal_due', object_type: 'certificate', object_id: 'cert-a' }
+    ])
+    const wrapper = await mountPage()
+    await flushPromises()
+    const rows = () => wrapper.findAll('[data-test="identity-row"]')
+    expect(rows()).toHaveLength(3)
+    await wrapper.get('[data-test="pki-alert-toggle"]').trigger('click')
+    expect(wrapper.get('[data-test="pki-alert-toggle"]').attributes('aria-expanded')).toBe('false')
+    await wrapper.get('[data-test="identity-filter-attention"]').trigger('click')
+    expect(rows()).toHaveLength(2)
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('01:AB:cc:44')
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0].text()).toContain('香港边缘节点')
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('东京')
+    await rows()[0].get('[data-test="identity-details"]').trigger('click')
+    await flushPromises()
+    expect(findInPage('[data-test="identity-inspect"]').textContent).not.toContain('retired-fingerprint')
+    expect(findInPage('[data-test="identity-force-rotate"]').disabled).toBe(true)
+    expect(pki.identities).toHaveBeenCalledTimes(1)
+  })
+
   it('opens the exact identity from an alert outside the search and loads history only on demand', async () => {
     pki.alerts.mockResolvedValue([{
       id: 'a', object_type: 'identity', object_id: 'identity-1', level: 'critical', kind: 'renewal_due'
@@ -497,6 +554,26 @@ describe('PkiPage behavior boundary', () => {
     await flushPromises()
     expect(wrapper.get('[data-test="event-row"]').text()).toContain('current')
     expect(wrapper.text()).not.toContain('stale')
+  })
+
+  it('narrows audit failures locally and follows an event back to its identity', async () => {
+    pki.events.mockResolvedValue([
+      { id: 'ev-pass', type: 'rotate', object_type: 'identity', object_id: 'identity-1', result: 'success' },
+      { id: 'ev-bad', type: 'rotate', object_type: 'identity', object_id: 'identity-1', result: 'rejected' }
+    ])
+    const wrapper = await mountPage('/pki?tab=audit')
+    await flushPromises()
+    await wrapper.get('[data-test="event-failures"]').trigger('click')
+    expect(wrapper.findAll('[data-test="event-row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-test="event-row"]').text()).toContain('ev-bad')
+    expect(pki.events).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-test="event-open-identity"]').trigger('click')
+    await flushPromises()
+    expect(findInPage('[data-test="identity-inspect"]').textContent).toContain('identity-1')
+    findInPage('[data-test="identity-history"]').click()
+    await flushPromises()
+    expect(wrapper.get('[data-test="event-failures"]').attributes('aria-pressed')).toBe('false')
+    expect(pki.events).toHaveBeenLastCalledWith(expect.objectContaining({ identity_id: 'identity-1' }))
   })
 
   it('shows a failed action returned in an accepted response and does not resubmit on mismatched text', async () => {
@@ -890,6 +967,34 @@ describe('PkiPage behavior boundary', () => {
       expect(wrapper.get('[data-test="export-passphrase"]').element.value).toBe('')
     } finally {
       click.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps a generated archive available for retry if download fails and requires explicit discard', async () => {
+    pki.exportBackup.mockResolvedValue({ id: 'ready', state: 'succeeded' })
+    pki.archiveBlob.mockReturnValueOnce(new Blob(['sample']))
+    const wrapper = await mountPage('/pki?tab=backup')
+    await flushPromises()
+    for (const input of wrapper.findAll('input[type="password"]')) await input.setValue('fixture-value')
+    await wrapper.get('.backup-card').trigger('submit')
+    await flushPromises()
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { throw new Error('blocked') }
+    })
+    try {
+      await wrapper.get('[data-test="download-pki"]').trigger('click')
+      expect(wrapper.get('[role="alert"]').text()).toContain('重试')
+      await wrapper.get('[data-test="discard-pki"]').trigger('click')
+      findInPage('[data-test="confirm-dialog-cancel"]').click()
+      await flushPromises()
+      expect(wrapper.find('[data-test="download-pki"]').exists()).toBe(true)
+      await wrapper.get('[data-test="discard-pki"]').trigger('click')
+      findInPage('[data-test="confirm-dialog-confirm"]').click()
+      await flushPromises()
+      expect(wrapper.find('[data-test="download-pki"]').exists()).toBe(false)
+      expect(wrapper.get('[data-test="export-passphrase"]').element.value).toBe('')
+    } finally {
       vi.unstubAllGlobals()
     }
   })

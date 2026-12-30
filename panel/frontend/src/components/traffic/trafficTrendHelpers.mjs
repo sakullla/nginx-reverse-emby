@@ -1,5 +1,5 @@
 const BINARY_BASE = 1024
-const MAX_BINARY_UNIT_EXP = 4 // TiB (matches formatBytes: B, KiB, MiB, GiB, TiB)
+const MAX_BINARY_UNIT_EXP = 6 // EiB, the largest unit in formatBytes
 const NICE_BINARY_STEPS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500]
 const BINARY_BRIDGE_STEPS = [256, 512]
 const DECIMAL_NICE_MANTISSAS = [1, 2, 2.5, 5, 10]
@@ -38,13 +38,13 @@ export function computeNiceByteAxis(maxBytes, tickAmount = 4) {
     }
   }
 
-  const tibScale = BINARY_BASE ** MAX_BINARY_UNIT_EXP
-  const rawTibStep = rawStep / tibScale
-  const magnitude = 10 ** Math.floor(Math.log10(Math.max(rawTibStep, 1)))
+  const largestUnit = BINARY_BASE ** MAX_BINARY_UNIT_EXP
+  const rawUnitStep = rawStep / largestUnit
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(rawUnitStep, 1)))
   for (const mantissa of DECIMAL_NICE_MANTISSAS) {
-    const stepTib = mantissa * magnitude
-    if (stepTib >= rawTibStep) {
-      const stepBytes = stepTib * tibScale
+    const unitStep = mantissa * magnitude
+    if (unitStep >= rawUnitStep) {
+      const stepBytes = unitStep * largestUnit
       return {
         max: stepBytes * safeTicks,
         tickAmount: safeTicks,
@@ -53,7 +53,7 @@ export function computeNiceByteAxis(maxBytes, tickAmount = 4) {
     }
   }
 
-  const fallbackStep = 10 * magnitude * tibScale
+  const fallbackStep = 10 * magnitude * largestUnit
   return {
     max: fallbackStep * safeTicks,
     tickAmount: safeTicks,
@@ -78,10 +78,25 @@ export function dateInputToRFC3339(value, endOfDay = false) {
   return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), hours, minutes, seconds, milliseconds)).toISOString()
 }
 
-export function previousPeriodRange(from, to) {
+export function previousPeriodRange(from, to, granularity = 'day', cycleStartDay = 1) {
   const start = parseDateInputStart(from)
   const end = parseDateInputEnd(to)
   if (!start || !end || end < start) return { from: '', to: '' }
+  // The control plane expands monthly filters to entire billing cycles.
+  // Subtract whole cycles to avoid overlapping the current one, including
+  // when February or a non-calendar start date is involved.
+  if (granularity === 'month') {
+    const day = Number(cycleStartDay)
+    if (!Number.isInteger(day) || day < 1 || day > 28) return { from: '', to: '' }
+    const cycle = date => date.getUTCFullYear() * 12 + date.getUTCMonth() - Number(date.getUTCDate() < day)
+    const first = cycle(start)
+    const count = cycle(end) - first + 1
+    const boundary = month => Date.UTC(Math.floor(month / 12), month % 12, day)
+    return {
+      from: new Date(boundary(first - count)).toISOString(),
+      to: new Date(boundary(first) - 1).toISOString()
+    }
+  }
   const durationMs = end.getTime() - start.getTime() + 1
   const prevTo = new Date(start.getTime() - 1)
   const prevFrom = new Date(prevTo.getTime() - durationMs + 1)

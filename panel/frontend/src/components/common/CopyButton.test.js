@@ -70,6 +70,24 @@ describe('CopyButton', () => {
     expect(wrapper.get('button.copy-button').classes()).not.toContain('copy-button--copied')
   })
 
+  it('keeps a masked value out of the manual-copy dialog on clipboard failure', async () => {
+    vi.spyOn(clipboard, 'copyText').mockResolvedValue({ ok: false, error: 'Permission denied' })
+    const error = vi.spyOn(messageStore, 'error')
+    const wrapper = mount(CopyButton, {
+      attachTo: document.body,
+      props: { value: 'masked-sample', allowManualCopy: false, errorMessage: 'Reveal the value to copy it manually' }
+    })
+    const button = wrapper.get('button')
+    button.element.focus()
+    await button.trigger('click')
+    await flushPromises()
+    expect(error).toHaveBeenCalledWith('Reveal the value to copy it manually', '复制失败')
+    expect(document.activeElement).toBe(button.element)
+    expect(document.querySelector('[role="dialog"] textarea')).toBeNull()
+    expect(wrapper.emitted('copied')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('offers a selected manual fallback on denial, closing it on value change', async () => {
     vi.spyOn(clipboard, 'copyText').mockResolvedValue({ ok: false, error: 'Permission denied' })
     const value = 'https://example.com:8443/abc'

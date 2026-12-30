@@ -91,8 +91,11 @@
     </FilterToolbar>
 
     <!-- The line keeps its height, so refreshing never moves the list. -->
-    <div class="delivery-progress" :class="{ 'delivery-progress--busy': refreshing }" data-testid="delivery-refresh-status">
-      <span role="status">{{ refreshStatus }}</span>
+    <div class="delivery-progress">
+      <span v-if="deliveries.length && !error">
+        {{ showTotal ? t('settings.alerts.deliveryTotal', { count: total }) : t('settings.alerts.deliveryCountShown', { count: deliveries.length }) }}
+      </span>
+      <span :class="{ 'delivery-progress--busy': refreshing }" role="status" data-testid="delivery-refresh-status">{{ refreshStatus }}</span>
     </div>
 
     <ErrorState
@@ -123,7 +126,7 @@
 
     <ul v-else-if="deliveries.length" class="delivery-list" :aria-busy="loading">
       <li
-        v-for="{ item, title, headline } in rows"
+        v-for="{ item, title, headline, reason, review } in rows"
         :key="item.id"
         class="alert-delivery-row"
         :class="{ 'alert-delivery-row--failed': item.status === 'failed' }"
@@ -154,6 +157,7 @@
               {{ t('settings.alerts.affectedServicesMore', { count: item.affected_services.length - 3 }) }}
             </span>
           </div>
+          <span v-if="reason" class="delivery-reason" :title="reason" data-testid="delivery-reason">{{ reason }}</span>
           <span v-if="item.rule_name || item.rule_id" class="delivery-rule-tag" data-testid="delivery-rule-tag">
             <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
             <span>{{ item.rule_name || item.rule_id }}</span>
@@ -162,7 +166,7 @@
         <div class="delivery-meta">
           <span
             class="delivery-channel-chip"
-            :data-channel-tone="deliveryChannelTone(item.channel_type)"
+            :data-channel-tone="channelChipTone(item.channel_type)"
             :title="item.channel_name || item.channel_id"
           >
             <AlertChannelIcon v-if="item.channel_type" :type="item.channel_type" />
@@ -176,8 +180,18 @@
           {{ deliveryStatusLabel(item.status, t) }}
         </span>
         <BaseButton
-          v-if="item.status === 'failed'"
+          v-if="review"
           class="delivery-retry"
+          variant="ghost"
+          size="sm"
+          :title="review"
+          data-testid="delivery-review-btn"
+          @click.stop="inspect($event, item)"
+        >{{ t('settings.alerts.deliveryInspect') }}</BaseButton>
+        <BaseButton
+          v-else-if="item.status === 'failed'"
+          class="delivery-retry"
+          :title="t('settings.alerts.deliveryRetryInfo')"
           variant="ghost"
           size="sm"
           :loading="retryingDeliveryId === item.id"
@@ -216,10 +230,12 @@ import {
 } from '../base'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
 import ListPagination from '../common/ListPagination.vue'
+import { channelChipTone } from './alertRouting.js'
 import AlertChannelIcon from './AlertChannelIcon.vue'
 import { deliveryServiceLink } from '../service/detail/serviceContext.js'
 import {
   TIME_RANGE_PRESETS,
+  deliveryMessage,
   deliveryStatusLabel,
   deliveryStatusTone,
   deliveryTitle,
@@ -231,6 +247,8 @@ import { useI18n } from '../../i18n'
 
 const props = defineProps({
   sending: Boolean,
+  muted: Boolean,
+  disabledChannels: { type: Set, default: () => new Set() },
   deliveries: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
   clearing: { type: Boolean, default: false },
@@ -273,6 +291,7 @@ const emit = defineEmits([
 ])
 
 const { locale, t } = useI18n()
+const showTotal = computed(() => props.total >= effectiveTotal.value)
 const rows = computed(() => props.deliveries.map(item => {
   const title = deliveryTitle(item, t)
   const services = item.affected_services
@@ -280,7 +299,17 @@ const rows = computed(() => props.deliveries.map(item => {
   // Keep the event button and the service link separate keyboard targets.
   const prefix = name && title.endsWith(name) ? title.slice(0, -name.length).trimEnd() : ''
   const headline = /[:：]$/.test(prefix) ? prefix : title
-  return { item, title, headline }
+  let reason = ''
+  let review = ''
+  if (item.status === 'failed') {
+    if (props.disabledChannels.has(item.channel_id)) review = t('settings.alerts.deliveryDisabled')
+    else if (props.muted) review = t('settings.alerts.deliveryRetryMuted')
+    reason = deliveryMessage(item, item.error_message) || review
+  } else if (item.status === 'suppressed') {
+    const note = deliveryMessage(item, item.summary).trim().split('\n').at(-1)
+    reason = note && note !== title ? note : t('settings.alerts.deliveryNoAttempt')
+  }
+  return { item, title, headline, reason, review }
 }))
 const injectedRouter = inject(routerKey, null)
 const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'function')
@@ -373,14 +402,6 @@ const effectiveTotal = computed(() => Math.max(
   props.hasMore ? props.page * props.pageSize + 1 : 0
 ))
 
-function deliveryChannelTone(type) {
-  if (type === 'telegram') return 'sky'
-  if (type === 'smtp') return 'indigo'
-  if (type === 'bark') return 'amber'
-  if (type === 'webhook') return 'relay'
-  return 'neutral'
-}
-
 function inspect(event, item) {
   const selection = window.getSelection?.()
   if (event.detail && selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
@@ -405,8 +426,12 @@ function changePage(page) {
 .delivery-progress {
   position: relative;
   box-sizing: border-box;
-  height: 1.75rem;
-  margin-block: calc(-1 * var(--space-3));
+  min-height: 1.75rem;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  margin-block: calc(-1 * var(--space-2));
   padding-top: var(--space-1);
   overflow: hidden;
   color: var(--color-text-secondary);
@@ -511,6 +536,17 @@ function changePage(page) {
 .alert-delivery-row[data-tone="danger"]:hover {
   background: var(--color-danger-soft);
 }
+.delivery-reason {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--color-warning-text);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.alert-delivery-row--failed .delivery-reason { color: var(--color-danger-text); }
 .delivery-rule-tag {
   display: inline-flex;
   align-items: center;
@@ -524,10 +560,11 @@ function changePage(page) {
   color: var(--color-text-secondary);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
+.delivery-rule-tag > span:first-child { flex-shrink: 0; }
 .delivery-state {
   grid-area: state;
   justify-self: end;
@@ -580,11 +617,11 @@ function changePage(page) {
   background: var(--color-warning-solid);
 }
 .delivery-main, .delivery-meta { min-width: 0; display: grid; gap: var(--space-1); }
-.delivery-main { grid-area: main; }
+.delivery-main { grid-area: main; grid-template-columns: minmax(0, 1fr); }
 .delivery-main--linked { display: flex; align-items: baseline; flex-wrap: wrap; }
 .delivery-main--linked .delivery-services { max-width: 100%; font-size: inherit; }
 .delivery-main--linked .delivery-service { color: var(--color-primary); }
-.delivery-meta { grid-area: meta; color: var(--color-text-secondary); font-size: var(--text-xs); justify-items: start; }
+.delivery-meta { grid-area: meta; grid-template-columns: minmax(0, 1fr); color: var(--color-text-secondary); font-size: var(--text-xs); justify-items: start; }
 .delivery-channel-chip {
   display: inline-flex;
   align-items: center;

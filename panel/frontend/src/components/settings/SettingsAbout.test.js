@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import * as clipboard from '../../utils/clipboard'
+import { setPanelTimeZone } from '../../utils/panelDateTime'
+import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import SettingsAbout from './SettingsAbout.vue'
 import { __resetPreferenceCacheForTests } from '../../hooks/usePreference'
@@ -120,6 +122,36 @@ describe('SettingsAbout 定位与入口', () => {
       httpsDone: false,
       reopened: true
     })
+  })
+
+  it('copies only support facts and shows the same summary on clipboard failure', async () => {
+    Object.assign(systemInfoState.data.value, {
+      timezone: 'Asia/Shanghai',
+      master_register_token: 'example-private-register',
+      service_center_migration: { paths: ['example-private-path'] }
+    })
+    const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValueOnce({ ok: false })
+    setPanelTimeZone('Asia/Shanghai')
+    const wrapper = mountAbout()
+    try {
+      await wrapper.get('[data-testid="about-copy-summary"]').trigger('click')
+      await flushPromises()
+      const text = copy.mock.calls[0][0]
+      expect(text).toContain('1.2.3')
+      expect(text).toContain('Asia/Shanghai')
+      expect(text).toContain('2026/10/05 08:00:00')
+      expect(text).toContain('1 / 1')
+      expect(text).not.toContain('/data')
+      expect(text).not.toContain('example-private')
+      expect(wrapper.get('.manual-copy textarea').element.value).toBe(text)
+      systemInfoState.data.value = null
+      await flushPromises()
+      expect(wrapper.find('.manual-copy').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      copy.mockRestore()
+      setPanelTimeZone('UTC')
+    }
   })
 
   it('系统信息加载失败时展示 ErrorState 并支持重试', async () => {

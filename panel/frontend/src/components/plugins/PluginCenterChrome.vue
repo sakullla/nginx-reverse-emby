@@ -1,31 +1,31 @@
 <template>
-  <PageHeader class="plugin-center" :title="title" compact inline-actions>
-    <template #meta>
-      <nav
-        class="plugin-center__switcher"
-        :aria-label="t('plugins.center.switcherAria')"
-        data-testid="plugin-center-switcher"
+  <div class="plugin-center">
+    <PageHeader :title="title" compact inline-actions>
+      <template v-if="$slots.actions" #actions>
+        <slot name="actions" />
+      </template>
+    </PageHeader>
+    <nav
+      class="plugin-center__switcher"
+      :aria-label="t('plugins.center.switcherAria')"
+      data-testid="plugin-center-switcher"
+    >
+      <router-link
+        v-for="tab in tabs"
+        :key="tab.id"
+        :to="tab.path"
+        class="plugin-center__tab"
+        :class="{ 'plugin-center__tab--active': tab.id === domain }"
+        :aria-current="tab.id === domain ? 'page' : undefined"
+        :data-testid="`plugin-center-tab-${tab.id}`"
+        :data-test="tab.dataTest || undefined"
+        :data-tab="tab.id"
       >
-        <router-link
-          v-for="tab in tabs"
-          :key="tab.id"
-          :to="tab.path"
-          class="plugin-center__tab"
-          :class="{ 'plugin-center__tab--active': tab.id === domain }"
-          :aria-current="tab.id === domain ? 'page' : undefined"
-          :data-testid="`plugin-center-tab-${tab.id}`"
-          :data-test="tab.dataTest || undefined"
-          :data-tab="tab.id"
-        >
-          <span :class="tab.icon" aria-hidden="true"></span>
-          <span>{{ tab.label }}</span>
-        </router-link>
-      </nav>
-    </template>
-    <template v-if="$slots.actions" #actions>
-      <slot name="actions" />
-    </template>
-  </PageHeader>
+        <span :class="tab.icon" aria-hidden="true"></span>
+        <span>{{ tab.label }}</span>
+      </router-link>
+    </nav>
+  </div>
 </template>
 
 <script setup>
@@ -33,7 +33,7 @@ import { computed } from 'vue'
 import PageHeader from '../base/PageHeader.vue'
 import { useI18n } from '../../i18n'
 
-// Unified segmented header shared by Installed Plugins, Marketplace and Repositories.
+// Shared navigation used by Installed Plugins, Marketplace and Repositories.
 const props = defineProps({
   domain: {
     type: String,
@@ -73,52 +73,66 @@ const tabs = computed(() => [
 </script>
 
 <style scoped>
-.plugin-center__switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  max-width: 100%;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-control);
-  background: var(--color-segment-bg, var(--color-bg-sunken));
-  box-shadow: var(--shadow-inner);
-  overflow-x: auto;
-  scrollbar-width: none;
+.plugin-center {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
 }
-
+.plugin-center :deep(.page-header) { margin: 0; }
+.plugin-center__switcher {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-4);
+  padding-inline: 1px;
+  box-shadow: inset 0 -1px var(--color-border-default);
+  container-type: inline-size;
+}
 .plugin-center__tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
-  min-height: calc(var(--control-height-sm) - 4px);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-sm);
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 2.625rem;
+  padding: var(--space-1) var(--space-2);
+  text-decoration: none;
+  text-align: center;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
+  line-height: 1.3;
   font-weight: var(--font-medium);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  transition: color var(--duration-fast) var(--ease-default);
 }
-
-.plugin-center__tab:hover {
-  color: var(--color-text-primary);
-}
-
+.plugin-center__tab > span:first-child { font-size: 1.1rem; flex-shrink: 0; }
+.plugin-center__tab:hover { color: var(--color-text-primary); }
 .plugin-center__tab--active {
-  background: var(--color-segment-active-bg, var(--color-bg-surface));
-  color: var(--color-text-primary);
-  font-weight: var(--font-semibold);
-  box-shadow: var(--shadow-sidebar-active);
-}
-
-.plugin-center__tab--active > span:first-child {
   color: var(--color-primary);
+  font-weight: var(--font-semibold);
 }
-
+.plugin-center__tab--active::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2.5px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+}
 .plugin-center__tab:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: -1px;
+  border-radius: var(--radius-sm);
+}
+@container (max-width: 36rem) {
+  .plugin-center__tab { flex: 1 1 0; gap: var(--space-1-5); padding-inline: 1px; }
+}
+@container (max-width: 26rem) {
+  .plugin-center__tab { flex: auto; font-size: var(--text-xs); }
+  .plugin-center__tab > span:first-child { display: none; }
+}
+@media (max-width: 540px) {
+  .plugin-center { gap: var(--space-1-5); }
+  .plugin-center__switcher { gap: var(--space-1); }
 }
 </style>

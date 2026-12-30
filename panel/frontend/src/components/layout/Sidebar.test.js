@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, reactive, ref } from 'vue'
-import { parse } from '@vue/compiler-sfc'
 import { QueryClient } from '@tanstack/vue-query'
 import Sidebar from './Sidebar.vue'
-import sidebarSource from './Sidebar.vue?raw'
 
 const pluginRoutes = ref([])
 const route = reactive({ name: 'dashboard', path: '/' })
@@ -84,11 +82,22 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     }
   })
 
-  it('raises the active sidebar item with the calibrated neutral surface and a 2.5px solid accent bar', () => {
-    const css = parse(sidebarSource).descriptor.styles.map((style) => style.content).join('\n')
-    expect(css).toMatch(/\.sidebar__nav-item--active[^{]*\{[^}]*background:\s*var\(--color-sidebar-active-bg\)/)
-    expect(css).toMatch(/\.sidebar__nav-item--active[^{]*\{[^}]*box-shadow:\s*var\(--shadow-sidebar-active\)/)
-    expect(css).toMatch(/\.sidebar__nav-item--active::before[^{]*\{[^}]*width:\s*2\.5px[^}]*background:\s*var\(--color-primary\)/)
+  it('retains the selected destination while the user collapses the sidebar and navigates', async () => {
+    const sidebar = mountSidebar()
+    expect(expandedNav(sidebar).get('[aria-current="page"]').attributes('href')).toBe('/')
+    const trigger = sidebar.get('.sidebar__collapse-btn')
+    await trigger.trigger('click')
+    expect(trigger.attributes('aria-pressed')).toBe('true')
+    const rail = sidebar.get('.sidebar__nav--collapsed')
+    expect(rail.get('[aria-current="page"]').attributes('href')).toBe('/')
+
+    route.name = 'service-create'
+    route.path = '/services/new'
+    await nextTick()
+    expect(rail.findAll('[aria-current="page"]')).toHaveLength(1)
+    expect(rail.get('[aria-current="page"]').attributes('href')).toBe('/services')
+    await trigger.trigger('click')
+    expect(expandedNav(sidebar).get('[aria-current="page"]').attributes('href')).toBe('/services')
   })
 
   it('displays on-demand monospace resource counts, anomaly badges and panel version from Vue Query cache without a brand subtitle', async () => {
@@ -238,6 +247,18 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     expect(links.find((a) => a.attributes('href') === activeHref).attributes('aria-current')).toBe('page')
   })
 
+  it('counts connected nodes consistently when some are still syncing or failed to sync', async () => {
+    const queryClient = new QueryClient()
+    const key = ['agents', 'page', { status: 'offline', page: 1 }]
+    queryClient.setQueryData(key, { counts: { all: 33, online: 20, pending: 4, failed: 4, offline: 5 } })
+    const sidebar = mountSidebar({ global: { provide: { VUE_QUERY_CLIENT: queryClient } } })
+    expect(sidebar.get('[data-testid="nav-item-badge-nodes"]').text()).toBe('28/33')
+    queryClient.setQueryData(key, { counts: { all: 33, online: 20, pending: 6, failed: 7, offline: 0 } })
+    await nextTick()
+    expect(sidebar.get('[data-testid="nav-item-badge-nodes"]').text()).toBe('33/33')
+    queryClient.clear()
+  })
+
   it('renders declared plugin UI pages in their own collapsible Plugin Apps section with count badge and >5 overflow toggle', async () => {
     pluginRoutes.value = [
       { id: 'dns', label: '多 DNS 凭证', href: '/panel-api/plugins/dns/' },
@@ -270,12 +291,7 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     expect(sidebar.find('[data-testid="nav-group-count-pluginApps"]').exists()).toBe(false)
   })
 
-  it('shows a group caret only on hover, focus or while the group is folded, and folds from the keyboard target', async () => {
-    const css = parse(sidebarSource).descriptor.styles.map((style) => style.content).join('\n')
-    expect(css).toMatch(/\.nav-section__chevron--open \{[^}]*opacity: 0;/)
-    expect(css).toMatch(/\.nav-section__header:hover \.nav-section__chevron--open,\s*\.nav-section__header:focus-visible \.nav-section__chevron--open \{\s*opacity: 1;/)
-    expect(css.match(/\.nav-section__chevron \{[^}]*\}/)[0]).not.toMatch(/opacity: 0/)
-
+  it('folds and reopens the group from the keyboard target', async () => {
     const sidebar = mountSidebar()
     const header = groupHeader(sidebar, 'observe')
     const caret = () => header.get('.nav-section__chevron').classes()

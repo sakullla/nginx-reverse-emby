@@ -18,11 +18,10 @@
       </button>
     </template>
     <template #default="{ id, invalid, describedBy }">
-      <BaseInput
+      <SensitiveInput
         :id="id"
         :model-value="modelValue"
-        input-type="password"
-        autocomplete="new-password"
+        :field="label"
         :invalid="invalid"
         :aria-describedby="describedBy"
         :required="required"
@@ -37,7 +36,8 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from '../../i18n'
-import { BaseField, BaseInput } from '../base'
+import { BaseField } from '../base'
+import SensitiveInput from '../common/SensitiveInput.vue'
 
 const props = defineProps({
   field: { type: String, required: true },

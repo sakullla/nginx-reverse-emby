@@ -16,12 +16,22 @@
           class="agent-table__checkbox"
           :checked="allSelected"
           :indeterminate.prop="indeterminate"
-          :disabled="!agents.some(canDelete)"
+          :disabled="busy || !agents.some(canDelete)"
           data-testid="agent-table-select-all"
           @change="$emit('select-all')"
         />
         {{ t('agents.table.selectAll') }}
       </label>
+      <ListSortButton
+        v-else-if="sortField"
+        field="name"
+        default-order="asc"
+        :label="t('agents.table.colNode')"
+        :sort="sortField"
+        :order="sortOrder"
+        data-testid="agents-sort-name"
+        @sort="onSort"
+      />
       <span v-else>{{ t('agents.table.colNode') }}</span>
       <span>{{ t('agents.table.colStatus') }}</span>
       <span class="agent-table__col-resources" :aria-label="t('agents.table.colResources')">
@@ -30,13 +40,25 @@
         <span>{{ t('agents.table.diskShort') }}</span>
       </span>
       <span v-if="showTraffic" class="agent-table__col-traffic">{{ t('agents.table.colTraffic') }}</span>
-      <span class="agent-table__col-services">{{ t('agents.table.colServices') }}</span>
+      <ListSortButton
+        v-if="sortField && !selectable"
+        class="agent-table__col-services"
+        field="services_count"
+        :label="t('agents.table.colServices')"
+        :sort="sortField"
+        :order="sortOrder"
+        data-testid="agents-sort-services"
+        @sort="onSort"
+      />
+      <span v-else class="agent-table__col-services">{{ t('agents.table.colServices') }}</span>
     </template>
 
     <li
       v-for="row in rows"
       :key="row.agent.id"
       class="agent-table__row resource-row"
+      :inert="busy"
+      :data-status="row.status"
       :class="{ 'is-selected': selectable && isSelected(row.agent) }"
       :data-testid="`agent-row-${row.agent.id}`"
     >
@@ -60,6 +82,7 @@
 
         <!-- Col 1: Identity (Name, Endpoint, Local badge, Tags) -->
         <span class="agent-table__identity">
+          <AgentPlatformMark class="agent-table__platform" :agent="row.agent" />
           <span class="agent-table__name-line">
             <span class="agent-table__name" :title="row.name">{{ row.name }}</span>
             <span v-if="row.agent.is_local" class="agent-table__local">{{ t('agents.table.localBadge') }}</span>
@@ -145,14 +168,13 @@
         </span>
       </component>
 
-      <template v-if="showActions && !selectable">
-        <BaseActionMenu
-          :label="t('agents.table.actionsAria', { name: row.name })"
-          :items="canDelete(row.agent) ? actions : localActions"
-          data-testid="agent-row-actions"
-          @select="item => $emit(item.id === 'edit' ? 'rename' : 'delete', row.agent)"
-        />
-      </template>
+      <AgentRowActions
+        v-if="showActions && !selectable"
+        :agent="row.agent"
+        @rename="emit('rename', $event)"
+        @upgrade="emit('upgrade', $event)"
+        @delete="emit('delete', $event)"
+      />
     </li>
   </ResourceList>
 </template>
@@ -160,11 +182,13 @@
 <script setup>
 import { computed } from 'vue'
 import AgentStatusBadge from './AgentStatusBadge.vue'
-import BaseActionMenu from './base/BaseActionMenu.vue'
+import AgentPlatformMark from './agent/AgentPlatformMark.vue'
+import ListSortButton from './common/ListSortButton.vue'
+import AgentRowActions from './agent/AgentRowActions.vue'
 import ResourceList from './base/ResourceList.vue'
 import { canDeleteAgent as canDelete, getAgentEndpointDisplay, getAgentStatus, timeAgoLong } from '../utils/agentHelpers.js'
 import { barTone, bytesPair, clamp, cpuUsage } from '../utils/agentMetrics.js'
-import { agentTrafficBytes, formatBytes, usagePercent } from '../utils/trafficStats.js'
+import { agentTrafficInfo, agentVersionLabel } from './agent/agentPresentation.js'
 import {
   getAgentPortServiceCount,
   getAgentTotalServiceCount,
@@ -179,13 +203,17 @@ const props = defineProps({
   showTraffic: { type: Boolean, default: true },
   showActions: { type: Boolean, default: true },
   clickable: { type: Boolean, default: false },
+  busy: Boolean,
+  sortField: { type: String, default: '' },
+  sortOrder: { type: String, default: 'desc' },
   selectable: { type: Boolean, default: false },
   selectedKeys: { type: [Object, Array], default: () => new Set() },
   allSelected: { type: Boolean, default: false },
   indeterminate: { type: Boolean, default: false },
 })
 
-defineEmits(['click', 'rename', 'delete', 'select', 'select-all'])
+const emit = defineEmits(['click', 'rename', 'delete', 'select', 'select-all', 'sort', 'upgrade'])
+const onSort = (field, order) => emit('sort', field, order)
 
 const { t } = useI18n()
 
@@ -235,48 +263,22 @@ function buildResourceBars(agent, offline) {
   ]
 }
 
-function buildTrafficInfo(agent) {
-  const summary = props.trafficSummaries?.[String(agent.id)]
-  if (!summary) return null
-  const used = agentTrafficBytes(summary)
-  const rawQuota = summary.quota_bytes ?? summary.monthly_quota_bytes
-  const quotaNum = rawQuota == null || rawQuota === '' ? null : Number(rawQuota)
-  const hasQuota = quotaNum !== null && Number.isFinite(quotaNum) && quotaNum >= 0
-  const pct = hasQuota ? usagePercent(used, quotaNum) : null
-  const blocked = Boolean(summary.blocked || summary.quota_blocked)
-  const tone = blocked || (pct != null && pct >= 95)
-    ? 'danger'
-    : (pct != null && pct >= 80 ? 'warning' : 'success')
-  return {
-    usedLabel: formatBytes(used),
-    hasQuota,
-    quotaLabel: hasQuota ? formatBytes(quotaNum) : '',
-    percentWidth: pct != null ? clamp(pct) : 0,
-    blocked,
-    tone,
-  }
-}
-
-function agentVersionLabel(agent) {
-  const raw = String(agent.runtime_package_version || agent.version || '').trim()
-  if (!raw) return ''
-  return raw.startsWith('v') ? raw : `v${raw}`
-}
-
 const rows = computed(() => props.agents.map((agent) => {
-  const offline = getAgentStatus(agent) === 'offline'
+  const status = getAgentStatus(agent)
+  const offline = status === 'offline'
   const tags = Array.isArray(agent.tags) ? agent.tags.filter(Boolean) : []
   return {
     agent,
     name: agent.name || agent.id || t('agents.page.unnamed'),
     endpoint: getAgentEndpointDisplay(agent),
     tags,
+    status,
     offline,
     needsUpgrade: isAgentNeedsUpgrade(agent),
-    version: agentVersionLabel(agent),
+    version: agentVersionLabel(agent, t),
     lastSeen: lastSeenText(agent.last_seen_at),
     resourceBars: buildResourceBars(agent, offline),
-    traffic: props.showTraffic ? buildTrafficInfo(agent) : null,
+    traffic: props.showTraffic ? agentTrafficInfo(props.trafficSummaries?.[String(agent.id)]) : null,
     services: {
       total: getAgentTotalServiceCount(agent),
       detail: t('agents.card.servicesSummary', {
@@ -286,13 +288,6 @@ const rows = computed(() => props.agents.map((agent) => {
     },
   }
 }))
-
-const actions = computed(() => [
-  { id: 'edit', label: t('agents.table.renameAction') },
-  { id: 'delete', label: t('agents.table.deleteAction'), tone: 'danger' },
-])
-
-const localActions = computed(() => actions.value.filter((item) => item.id === 'edit'))
 
 function lastSeenText(value) {
   const time = timeAgoLong(value)
@@ -310,7 +305,7 @@ function isSelected(agent) {
 .agent-table {
   container-type: inline-size;
   container-name: agent-table;
-  --columns: minmax(12rem, 1.5fr) minmax(8rem, 0.85fr) minmax(14rem, 1.5fr) minmax(8.5rem, 0.95fr) 4rem;
+  --columns: minmax(12rem, 1.5fr) minmax(8rem, 0.85fr) minmax(14rem, 1.5fr) minmax(8.5rem, 0.95fr) 4.5rem;
   --action: 0px;
 }
 
@@ -320,6 +315,7 @@ function isSelected(agent) {
 
 .agent-table--actions { --action: 2.25rem; }
 
+.agent-table__col-services.list-sort { justify-self: end; }
 .agent-table__col-services,
 .agent-table__services {
   text-align: right;
@@ -357,7 +353,7 @@ function isSelected(agent) {
   flex: 1;
   background: transparent;
   border: 0;
-  padding: var(--space-3) 0;
+  padding: var(--space-2-5) 0;
   box-sizing: border-box;
   font: inherit;
   font-size: var(--text-sm);
@@ -402,13 +398,27 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 .agent-table--bulk .agent-table__identity { padding-left: var(--space-7); }
 
 /* Col 1: Identity */
-.agent-table__identity { display: grid; gap: 3px; min-width: 0; }
+.agent-table__identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px var(--space-2-5);
+  min-width: 0;
+}
+.agent-table__platform { grid-row: 1 / span 2; align-self: center; }
+.agent-table__name-line:last-child { grid-row: 1 / span 2; align-self: center; }
+.agent-table__row[data-status="offline"] .agent-table__platform {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
+}
+.agent-table__row[data-status="failed"] {
+  box-shadow: inset 3px 0 0 var(--color-danger-solid);
+}
 .agent-table__name-line { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
 .agent-table__name,
 .agent-table__endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-table__name {
   color: var(--color-text-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   letter-spacing: -0.01em;
 }
@@ -440,6 +450,9 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 .agent-table__extra { font-family: var(--font-mono); color: var(--color-text-muted); }
 .agent-table__tags { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .agent-table__tag {
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 0.375rem;
   border-radius: var(--radius-xs);
   border: 1px solid var(--color-border-subtle);
@@ -459,6 +472,7 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 .agent-table__status-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); }
 .agent-table__time { color: var(--color-text-tertiary); font-size: var(--text-xs); }
 .agent-table__version {
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--color-text-muted);
@@ -588,7 +602,7 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 @container agent-table (max-width: 58rem) {
   .agent-table :deep(.resource-list__header),
   .agent-table__content {
-    --columns: minmax(8.5rem, 1.25fr) minmax(6rem, 0.85fr) minmax(9rem, 1.2fr) minmax(6.5rem, 0.9fr) 3.25rem;
+    --columns: minmax(8.5rem, 1.25fr) minmax(6rem, 0.85fr) minmax(9rem, 1.2fr) minmax(6.5rem, 0.9fr) 4.125rem;
     column-gap: var(--space-3);
   }
   .agent-table--no-traffic :deep(.resource-list__header),
@@ -597,6 +611,8 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   }
   .agent-table__col-resources,
   .agent-table__resources { gap: var(--space-2-5); }
+  .agent-table__platform { display: none; }
+  .agent-table__identity { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Mobile / narrow tablet breakpoint: clean stacked card layout inside ResourceList */
@@ -604,6 +620,16 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   .agent-table :deep(.resource-list__header:not(:has(label))) { display: none; }
   .agent-table :deep(.resource-list__header:not(:has(label)) + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
   .agent-table :deep(.resource-list__header > span) { display: none; }
+  .agent-table__address { column-gap: var(--space-1); row-gap: 3px; }
+  .agent-table__name-line { flex-wrap: wrap; row-gap: 3px; }
+  .agent-table__name, .agent-table__endpoint {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+  .agent-table__name { font-size: var(--text-base); }
+  .agent-table__status { max-width: min(9rem, 32cqi); text-align: right; }
+  .agent-table__time { overflow-wrap: anywhere; }
   .agent-table__content {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: var(--space-2);
@@ -619,9 +645,10 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
     grid-column: 1 / -1;
     grid-row: 2;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-2);
+    gap: var(--space-4);
   }
-  .agent-table__resources { gap: var(--space-4); }
+  .agent-table__row[data-status="offline"] .agent-table__resources { display: none; }
+  .agent-table__row[data-status="offline"] :is(.agent-table__traffic, .agent-table__services) { grid-row: 2; }
   .agent-table__meter { grid-template-columns: auto minmax(0, 1fr); }
   .agent-table__meter-label {
     position: static;

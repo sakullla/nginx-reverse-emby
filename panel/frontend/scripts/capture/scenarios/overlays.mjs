@@ -30,9 +30,10 @@ export const steps = [
       await page.keyboard.press('Escape')
       await reviewed.waitFor({ state: 'hidden', timeout: 4000 })
 
-      // Someone else changes a selected service: its check reports the conflict.
+      // Change the same service store as the open page. Importing a mock leaf
+      // directly can create a second module instance after Vite hot updates.
       const restore = await page.evaluate(async (id) => {
-        const api = await import('/src/api/devMocks/areas/services.js')
+        const api = await import('/src/api/index.js')
         const { name } = await api.fetchService(id)
         await api.patchService(id, { name: `${name} 2` })
         return name
@@ -46,7 +47,7 @@ export const steps = [
         await page.getByTestId('retry-service-review').waitFor({ state: 'hidden', timeout: 4000 })
       } finally {
         await page.evaluate(async ({ id, name }) => {
-          const api = await import('/src/api/devMocks/areas/services.js')
+          const api = await import('/src/api/index.js')
           await api.patchService(id, { name })
         }, { id: ids[1], name: restore })
       }

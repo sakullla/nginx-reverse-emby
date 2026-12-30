@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { fetchPluginLogs } from '../../api/plugins'
-import { sanitizePluginText } from '../../api/pluginSecurity'
+import { pluginLoadError } from '../../utils/pluginPresentation'
 import { copyText } from '../../utils/clipboard.js'
 import { useI18n } from '../../i18n'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
@@ -9,6 +9,8 @@ import { messageStore } from '../../stores/messages'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
+import LogMatch from '../logs/LogMatch.vue'
+import ManualCopy from '../common/ManualCopy.vue'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 
@@ -22,6 +24,7 @@ const AUTO_REFRESH_FAILURE_LIMIT = 3
 const props = defineProps({
   pluginId: { type: String, required: true },
   instanceId: { type: String, required: true },
+  initialAgentId: { type: String, default: '' },
   agents: { type: Array, default: () => [] }
 })
 
@@ -38,6 +41,7 @@ const agentOptions = computed(() => {
     const record = agentRecord(item)
     push(record.id, record.name)
   }
+  push(agentID.value, '')
   for (const entry of entries.value) {
     push(entry?.agent_id, '')
   }
@@ -46,10 +50,14 @@ const agentOptions = computed(() => {
 
 const entries = ref([])
 const nextCursor = ref('')
-const agentID = ref('')
+const agentID = ref(props.agents.some(agent => agentRecord(agent).id === props.initialAgentId) ? props.initialAgentId : '')
 const loading = ref(false)
 const loadingMore = ref(false)
 const error = ref('')
+const moreError = ref('')
+const browsingHistory = ref(false)
+const autoStopped = ref(false)
+const failedCopy = ref(null)
 const levelFilter = ref('')
 const textFilter = ref('')
 const autoRefresh = ref(false)
@@ -125,7 +133,7 @@ const moreItems = computed(() => [
 function onMore(id) {
   if (id === 'auto') autoRefresh.value = !autoRefresh.value
   else if (id === 'refresh') void load({ force: true })
-  else void copyVisibleLogs()
+  else void copyLogs()
 }
 
 // The node is only worth a column when the lines come from several.
@@ -142,7 +150,7 @@ const levelCounts = computed(() => {
   return { error: errorCount, warning: warningCount }
 })
 
-const showsMeta = computed(() => autoRefresh.value
+const showsMeta = computed(() => autoRefresh.value || browsingHistory.value
   || (entries.value.length > 0 && Boolean(hasLocalFilters.value || levelCounts.value.error || levelCounts.value.warning)))
 
 function toggleQuickLevel(level) {
@@ -160,6 +168,8 @@ const filteredEntries = computed(() => {
   })
 })
 
+watch(filteredEntries, () => { failedCopy.value = null })
+
 onMounted(() => load({ force: true, resetCursor: true }))
 watch(() => [props.pluginId, props.instanceId], () => {
   const hadFilter = agentID.value !== ''
@@ -170,10 +180,15 @@ watch(() => [props.pluginId, props.instanceId], () => {
   error.value = ''
   if (!hadFilter) load({ force: true, resetCursor: true })
 })
-watch(agentID, () => load({ force: true, resetCursor: true }))
-watch(autoRefresh, (enabled) => {
+watch(agentID, () => {
+  // A failed request for a new target must never relabel the previous node's logs.
+  entries.value = []
+  load({ force: true, resetCursor: true })
+})
+watch([autoRefresh, browsingHistory], ([enabled, paused]) => {
   stopAutoRefresh()
-  if (enabled) {
+  if (enabled && !paused) {
+    autoStopped.value = false
     consecutiveLoadFailures = 0
     autoRefreshTimer = window.setInterval(() => load(), AUTO_REFRESH_INTERVAL_MS)
   }
@@ -205,7 +220,11 @@ async function load({ force = false, resetCursor = false } = {}) {
   }
   moreController?.abort()
   loadingMore.value = false
+  moreError.value = ''
   if (resetCursor) {
+    browsingHistory.value = false
+    autoStopped.value = false
+    consecutiveLoadFailures = 0
     nextCursor.value = ''
   }
   const requestGeneration = ++generation
@@ -221,13 +240,18 @@ async function load({ force = false, resetCursor = false } = {}) {
     })
     if (requestGeneration !== generation) return
     consecutiveLoadFailures = 0
+    browsingHistory.value = false
+    autoStopped.value = false
     entries.value = sortEntriesDesc(page?.entries).slice(0, DEFAULT_LOG_LIMIT)
     nextCursor.value = String(page?.next_cursor || '').trim()
   } catch (cause) {
     if (requestGeneration === generation && cause?.name !== 'AbortError' && cause?.code !== 'ERR_CANCELED') {
-      error.value = sanitizePluginText(cause?.message || t('plugins.logs.loadFailed'))
+      error.value = pluginLoadError(cause, t('plugins.logs.loadFailed'), t)
       consecutiveLoadFailures += 1
-      if (autoRefresh.value && consecutiveLoadFailures >= AUTO_REFRESH_FAILURE_LIMIT) autoRefresh.value = false
+      if (autoRefresh.value && consecutiveLoadFailures >= AUTO_REFRESH_FAILURE_LIMIT) {
+        autoStopped.value = true
+        autoRefresh.value = false
+      }
     }
   } finally {
     if (requestGeneration === generation) loading.value = false
@@ -241,7 +265,10 @@ async function loadMore() {
   const localController = new AbortController()
   moreController = localController
   const requestGeneration = generation
+  // The next refresh would replace older pages with the first 50 entries.
+  browsingHistory.value = true
   loadingMore.value = true
+  moreError.value = ''
   error.value = ''
   const identity = { pluginID: props.pluginId, instanceID: props.instanceId, agentID: agentID.value }
   try {
@@ -261,10 +288,11 @@ async function loadMore() {
       return true
     })
     entries.value = [...entries.value, ...incoming]
-    nextCursor.value = String(page?.next_cursor || '').trim()
+    const next = String(page?.next_cursor || '').trim()
+    nextCursor.value = next === cursor ? '' : next
   } catch (cause) {
     if (requestGeneration === generation && cause?.name !== 'AbortError' && cause?.code !== 'ERR_CANCELED') {
-      error.value = sanitizePluginText(cause?.message || t('plugins.logs.loadMoreFailed'))
+      moreError.value = pluginLoadError(cause, t('plugins.logs.loadMoreFailed'), t)
     }
   } finally {
     if (moreController === localController) {
@@ -281,16 +309,20 @@ function clearFilters() {
   }
 }
 
-async function copyVisibleLogs() {
-  if (!filteredEntries.value.length) return
-  const payload = filteredEntries.value
+async function copyLogs(line = null) {
+  const visible = filteredEntries.value
+  const list = line ? [line] : visible
+  if (!list.length) return
+  failedCopy.value = null
+  const payload = list
     .map((entry) => `[${formatStamp(entry.created_at)}] [${entry.level || 'info'}] [${agentLabel(entry.agent_id)}] ${displayMessage(entry.message)}`)
     .join('\n')
   const result = await copyText(payload)
   if (result.ok) {
-    messageStore.success(t('plugins.logs.copiedCount', { count: filteredEntries.value.length }))
-  } else {
-    messageStore.error(result.error || t('plugins.logs.copyFailed'))
+    messageStore.success(t('plugins.logs.copiedCount', { count: list.length }))
+  } else if (visible === filteredEntries.value) {
+    failedCopy.value = { line, payload }
+    messageStore.error(t('plugins.logs.copyFailed'))
   }
 }
 
@@ -309,12 +341,12 @@ function agentRecord(value) {
   return { id: String(value || '').trim(), name: '' }
 }
 
+const agentNames = computed(() => new Map(agentOptions.value.map(({ id, name }) => [id, name])))
+
 function agentLabel(agentID) {
   const id = String(agentID || '').trim()
   if (id === CONTROL_PLANE_AGENT_ID) return t('plugins.logs.controlPlane')
-  const match = agentOptions.value.find((item) => item.id === id)
-  const name = String(match?.name || '').trim()
-  return name || id
+  return agentNames.value.get(id) || id
 }
 
 function formatStamp(value) {
@@ -382,8 +414,22 @@ function displayMessage(value) {
     </FilterToolbar>
 
     <div v-if="showsMeta" class="plugin-log-viewer__meta" data-test="plugin-log-meta">
-      <span v-if="autoRefresh" role="status" data-test="plugin-log-auto-status">{{ t('plugins.logs.autoRefreshOn') }}</span>
+      <template v-if="browsingHistory">
+        <span v-if="autoRefresh" role="status">{{ t('plugins.logs.paused') }}</span>
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          :disabled="loading || loadingMore"
+          data-test="plugin-log-latest"
+          @click="load({ force: true })"
+        >
+          <span class="i-ph-arrow-up" aria-hidden="true" />
+          {{ t(autoRefresh ? 'plugins.logs.resume' : 'plugins.logs.latest') }}
+        </BaseButton>
+      </template>
+      <span v-else-if="autoRefresh" class="plugin-log-viewer__live" role="status" data-test="plugin-log-auto-status">{{ t('plugins.logs.autoRefreshOn') }}</span>
       <span v-if="hasLocalFilters">{{ t('plugins.logs.matchedOf', { count: filteredEntries.length, total: entries.length }) }}</span>
+      <span v-else-if="entries.length">{{ t('plugins.logs.loaded', { count: entries.length }) }}</span>
       <button
         v-if="levelCounts.error > 0"
         type="button"
@@ -409,10 +455,11 @@ function displayMessage(value) {
     </div>
 
     <div v-if="error" class="plugin-log-viewer__error" role="alert" data-test="plugin-log-error">
-      <span>{{ error }}</span>
+      <span><template v-if="autoStopped">{{ t('plugins.logs.autoStopped') }} </template>{{ error }}</span>
       <BaseButton variant="secondary" size="sm" :disabled="loading" data-test="plugin-log-retry" @click="load({ force: true })">{{ t('plugins.common.retry') }}</BaseButton>
     </div>
 
+    <ManualCopy v-if="failedCopy && !failedCopy.line" :text="failedCopy.payload" />
     <p v-if="loading && !entries.length" class="plugin-log-viewer__empty">{{ t('plugins.logs.loading') }}</p>
     <template v-else-if="filteredEntries.length">
       <ol class="plugin-log-list">
@@ -425,9 +472,22 @@ function displayMessage(value) {
           <header>
             <time :datetime="entry.created_at" :title="entry.created_at" :data-timezone="panelTimeZone">{{ formatStamp(entry.created_at) }}</time>
             <span class="plugin-log-level" :data-tone="levelTone(entry.level)">{{ entry.level || 'info' }}</span>
-            <strong :class="{ 'visually-hidden': !showsAgent }">{{ agentLabel(entry.agent_id) }}</strong>
+            <strong :class="{ 'visually-hidden': !showsAgent }" :title="agentLabel(entry.agent_id)">
+              <LogMatch :value="agentLabel(entry.agent_id)" :query="textFilter" />
+            </strong>
           </header>
-          <span data-i18n-ignore>{{ displayMessage(entry.message) }}</span>
+          <span data-i18n-ignore><LogMatch :value="displayMessage(entry.message)" :query="textFilter" /></span>
+          <button
+            type="button"
+            class="plugin-log-copy"
+            :aria-label="t('plugins.logs.copyLine')"
+            :title="t('plugins.logs.copyLine')"
+            data-test="plugin-log-copy-line"
+            @click="copyLogs(entry)"
+          >
+            <span class="i-ph-copy" aria-hidden="true" />
+          </button>
+          <ManualCopy v-if="failedCopy?.line === entry" :text="failedCopy.payload" />
           <em v-if="entry.truncated">{{ t('plugins.logs.truncated') }}</em>
         </li>
       </ol>
@@ -438,7 +498,11 @@ function displayMessage(value) {
     </div>
     <p v-else-if="!loading && !entries.length && !error" class="plugin-log-viewer__empty">{{ t('plugins.logs.emptyAll') }}</p>
 
-    <div v-if="nextCursor && entries.length" class="plugin-log-viewer__footer">
+    <div v-if="moreError" class="plugin-log-viewer__error" role="alert" data-test="plugin-log-older-error">
+      <span>{{ moreError }}</span>
+      <BaseButton variant="secondary" size="sm" data-test="plugin-log-retry-older" @click="loadMore">{{ t('plugins.common.retry') }}</BaseButton>
+    </div>
+    <div v-else-if="nextCursor && entries.length" class="plugin-log-viewer__footer">
       <BaseButton
         variant="secondary"
         size="sm"
@@ -490,35 +554,44 @@ function displayMessage(value) {
   font-variant-numeric: tabular-nums;
 }
 
+.plugin-log-viewer__live,
 .plugin-log-viewer__level-pill {
   display: inline-flex;
   align-items: center;
-  padding: var(--space-0-5) 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  gap: var(--space-1-5);
+  min-height: 1.875rem;
+  padding: var(--space-0-5) var(--space-2-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
   font: inherit;
-  font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  cursor: pointer;
 }
 
-.plugin-log-viewer__level-pill:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.plugin-log-viewer__live {
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
 }
+
+.plugin-log-viewer__live::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.plugin-log-viewer__level-pill { cursor: pointer; }
+.plugin-log-viewer__level-pill:hover,
+.plugin-log-viewer__level-pill.is-active { border-color: currentColor; }
 
 .plugin-log-viewer__level-pill--error {
-  color: var(--color-danger-text, var(--color-danger));
-}
-
-.plugin-log-viewer__level-pill.is-active {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--color-danger-text);
+  background: var(--color-danger-soft);
 }
 
 .plugin-log-viewer__level-pill--warning {
-  color: var(--color-warning-text, var(--color-warning));
+  color: var(--color-warning-text);
+  background: var(--color-warning-soft);
 }
 
 .plugin-log-viewer__error {
@@ -528,7 +601,11 @@ function displayMessage(value) {
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
   margin: 0;
-  color: var(--color-danger);
+  color: var(--color-danger-text);
+  background: var(--color-danger-soft);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
 }
 
@@ -557,25 +634,55 @@ function displayMessage(value) {
   margin: 0;
   padding: 0;
   list-style: none;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: clip;
 }
 
 /* Time, level and node line up in columns; the text takes the rest. */
 .plugin-log-list li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: var(--space-0-5) var(--space-4);
   align-items: baseline;
   min-width: 0;
-  padding-block: var(--space-2-5);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
 }
 
 .plugin-log-list li + li { border-top: 1px solid var(--color-border-subtle); }
+
+.plugin-log-list li:is(:hover, :focus-within) { background: var(--color-bg-subtle); }
+.plugin-log-list li[data-level-group="error"] { box-shadow: inset 3px 0 var(--color-danger); }
+.plugin-log-list li[data-level-group="warning"] { box-shadow: inset 3px 0 var(--color-warning); }
+.plugin-log-list .manual-copy { grid-column: 1 / -1; min-width: 0; }
+
+.plugin-log-copy {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  grid-column: 3;
+  grid-row: 1;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.plugin-log-copy:is(:focus-visible, :hover) { color: var(--color-primary); background: var(--color-primary-100); }
+.plugin-log-copy:focus-visible, .plugin-log-viewer__level-pill:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 
 .plugin-log-list header {
   display: flex;
   align-items: baseline;
   gap: var(--space-3);
   min-width: 0;
+  padding-top: var(--space-1);
 }
 
 .plugin-log-level {
@@ -586,8 +693,8 @@ function displayMessage(value) {
   color: var(--color-text-tertiary);
 }
 
-.plugin-log-level[data-tone="danger"] { color: var(--color-danger); font-weight: var(--font-semibold); }
-.plugin-log-level[data-tone="warning"] { color: var(--color-warning); font-weight: var(--font-semibold); }
+.plugin-log-level[data-tone="danger"] { color: var(--color-danger-text); font-weight: var(--font-semibold); }
+.plugin-log-level[data-tone="warning"] { color: var(--color-warning-text); font-weight: var(--font-semibold); }
 
 .plugin-log-list strong:not(.visually-hidden) {
   width: 8rem;
@@ -610,6 +717,7 @@ function displayMessage(value) {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   line-height: 1.6;
+  white-space: pre-wrap;
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
@@ -622,8 +730,15 @@ function displayMessage(value) {
 }
 
 @container plugin-logs (max-width: 46rem) {
-  .plugin-log-list li { grid-template-columns: minmax(0, 1fr); }
-  .plugin-log-list strong:not(.visually-hidden) { width: auto; }
+  .plugin-log-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-2) var(--space-3) var(--space-3);
+  }
+  .plugin-log-list header { align-self: center; flex-wrap: wrap; gap: var(--space-0-5) var(--space-2); padding-top: 0; }
+  .plugin-log-list strong:not(.visually-hidden) { width: auto; max-width: 100%; }
+  .plugin-log-copy { grid-column: 2; }
+  .plugin-log-list > li > span { grid-column: 1 / -1; padding-right: var(--space-1); }
   .plugin-log-level { min-width: 0; }
   .plugin-log-list em { grid-column: 1; }
 }

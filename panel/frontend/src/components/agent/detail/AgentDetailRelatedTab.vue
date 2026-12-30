@@ -7,25 +7,26 @@
       :search-placeholder="t('agents.detail.overview.search')"
       data-testid="detail-related-search"
     />
-    <p v-if="!hasMatch && query" class="agent-related__empty" role="status">
+    <p v-if="!hasMatch && query && !incomplete" class="agent-related__empty" role="status">
       {{ t('agents.detail.overview.noMatch') }}
       <BaseButton size="sm" variant="ghost" @click="search = ''">{{ t('agents.page.clearFilters') }}</BaseButton>
     </p>
     <SectionCard
-      v-if="!query || matchingServices.length"
+      v-if="!query || matchingServices.length || hasNotice('services')"
       id="detail-related-services"
       tabindex="-1"
       :title="t('agents.detail.services.title')"
       heading-tag="h2"
       data-testid="detail-services-section"
     >
-      <template #title>{{ t('agents.detail.services.title') }} <span class="agent-related__count">{{ matchingServices.length }}</span></template>
+      <template #title>{{ t('agents.detail.services.title') }} <span v-if="!hasNotice('services')" class="agent-related__count">{{ matchingServices.length }}</span></template>
       <template #actions>
         <BaseButton variant="secondary" size="sm" :to="{ path: '/services/new', query: { agent_id: agentId } }" data-testid="detail-services-publish">
           <span class="i-ph-plus" aria-hidden="true"></span>
           {{ t('agents.detail.services.publishCta') }}
         </BaseButton>
       </template>
+      <AgentResourceNotice kind="services" :state="resourceStates.services" @retry="$emit('retry-resource', $event)" />
       <ResourceList
         v-if="matchingServices.length"
         flush
@@ -42,6 +43,9 @@
           :data-testid="`detail-service-row-${service.id}`"
           @open="$emit('navigate', `/services/${service.id}`)"
         >
+          <template #leading>
+            <span :class="service.kind === 'port' ? 'i-ph-plugs-connected-duotone' : 'i-ph-globe-duotone'"></span>
+          </template>
           <template #badges>
             <span class="visually-hidden">
               {{ service.kind === 'web' ? t('agents.detail.services.kindWeb') : t('agents.detail.services.kindPort') }}
@@ -69,23 +73,31 @@
           </template>
         </ResourceRow>
         <template v-if="matchingServices.length > previewLimit" #footer>
-          <button type="button" class="agent-related__more" data-testid="detail-services-more" @click="toggle('services')">
+          <button
+            type="button"
+            class="agent-related__more"
+            data-testid="detail-services-more"
+            :aria-expanded="Boolean(expanded.services)"
+            @click="toggle('services', $event)"
+          >
+            <span :class="expanded.services ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
             {{ moreLabel(matchingServices.length, 'services') }}
           </button>
         </template>
       </ResourceList>
-      <p v-else class="agent-related__empty" data-testid="detail-services-empty">{{ t('agents.detail.services.empty') }}</p>
+      <p v-else-if="!hasNotice('services')" class="agent-related__empty" data-testid="detail-services-empty">{{ t('agents.detail.services.empty') }}</p>
     </SectionCard>
 
     <SectionCard
-      v-if="!query || matchingCertificates.length"
+      v-if="!query || matchingCertificates.length || hasNotice('certificates')"
       id="detail-related-certificates"
       tabindex="-1"
       :title="t('agents.detail.sections.certificates')"
       heading-tag="h2"
       data-testid="detail-certificates-section"
     >
-      <template #title>{{ t('agents.detail.sections.certificates') }} <span class="agent-related__count">{{ matchingCertificates.length }}</span></template>
+      <template #title>{{ t('agents.detail.sections.certificates') }} <span v-if="!hasNotice('certificates')" class="agent-related__count">{{ matchingCertificates.length }}</span></template>
+      <AgentResourceNotice kind="certificates" :state="resourceStates.certificates" @retry="$emit('retry-resource', $event)" />
       <ResourceList
         v-if="matchingCertificates.length"
         flush
@@ -103,6 +115,7 @@
           :data-testid="`detail-certificate-row-${cert.id}`"
           @open="$emit('navigate', managedLink('/certs', cert.id))"
         >
+          <template #leading><span class="i-ph-certificate-duotone"></span></template>
           <template v-if="query && listTags(cert.tags).length" #meta>
             <span class="agent-related__tags" :title="listTags(cert.tags).join(', ')">{{ listTags(cert.tags).join(' · ') }}</span>
           </template>
@@ -111,23 +124,31 @@
           </template>
         </ResourceRow>
         <template v-if="matchingCertificates.length > previewLimit" #footer>
-          <button type="button" class="agent-related__more" data-testid="detail-certificates-more" @click="toggle('certificates')">
+          <button
+            type="button"
+            class="agent-related__more"
+            data-testid="detail-certificates-more"
+            :aria-expanded="Boolean(expanded.certificates)"
+            @click="toggle('certificates', $event)"
+          >
+            <span :class="expanded.certificates ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
             {{ moreLabel(matchingCertificates.length, 'certificates') }}
           </button>
         </template>
       </ResourceList>
-      <p v-else class="agent-related__empty" data-testid="detail-certificates-empty">{{ t('agents.detail.empty.certificates') }}</p>
+      <p v-else-if="!hasNotice('certificates')" class="agent-related__empty" data-testid="detail-certificates-empty">{{ t('agents.detail.empty.certificates') }}</p>
     </SectionCard>
 
     <SectionCard
-      v-if="!query || matchingListeners.length"
+      v-if="!query || matchingListeners.length || hasNotice('listeners')"
       id="detail-related-listeners"
       tabindex="-1"
       :title="t('agents.detail.sections.relayListeners')"
       heading-tag="h2"
       data-testid="detail-listeners-section"
     >
-      <template #title>{{ t('agents.detail.sections.relayListeners') }} <span class="agent-related__count">{{ matchingListeners.length }}</span></template>
+      <template #title>{{ t('agents.detail.sections.relayListeners') }} <span v-if="!hasNotice('listeners')" class="agent-related__count">{{ matchingListeners.length }}</span></template>
+      <AgentResourceNotice kind="listeners" :state="resourceStates.listeners" @retry="$emit('retry-resource', $event)" />
       <ResourceList
         v-if="matchingListeners.length"
         flush
@@ -145,6 +166,7 @@
           :data-testid="`detail-listener-row-${listener.id}`"
           @open="$emit('navigate', managedLink('/relay-listeners', listener.id))"
         >
+          <template #leading><span class="i-ph-broadcast-duotone"></span></template>
           <template #badges>
             <span v-if="listenerTransportLabel(listener)" class="agent-related__kind">{{ listenerTransportLabel(listener) }}</span>
             <span v-if="listener.managed_by_service_id" class="agent-related__role">{{ t('agents.detail.listener.managedByService') }}</span>
@@ -168,18 +190,26 @@
           </template>
         </ResourceRow>
         <template v-if="matchingListeners.length > previewLimit" #footer>
-          <button type="button" class="agent-related__more" data-testid="detail-listeners-more" @click="toggle('listeners')">
+          <button
+            type="button"
+            class="agent-related__more"
+            data-testid="detail-listeners-more"
+            :aria-expanded="Boolean(expanded.listeners)"
+            @click="toggle('listeners', $event)"
+          >
+            <span :class="expanded.listeners ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
             {{ moreLabel(matchingListeners.length, 'listeners') }}
           </button>
         </template>
       </ResourceList>
-      <p v-else class="agent-related__empty" data-testid="detail-listeners-empty">{{ t('agents.detail.empty.relayListeners') }}</p>
+      <p v-else-if="!hasNotice('listeners')" class="agent-related__empty" data-testid="detail-listeners-empty">{{ t('agents.detail.empty.relayListeners') }}</p>
     </SectionCard>
   </div>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import AgentResourceNotice from './AgentResourceNotice.vue'
 import { useI18n } from '../../../i18n/index.js'
 import FilterToolbar from '../../base/FilterToolbar.vue'
 import BaseButton from '../../base/BaseButton.vue'
@@ -208,12 +238,19 @@ const props = defineProps({
   services: { type: Array, default: () => [] },
   certificates: { type: Array, default: () => [] },
   listeners: { type: Array, default: () => [] },
+  resourceStates: { type: Object, default: () => ({}) },
   previewLimit: { type: Number, default: 10 },
 })
 
-defineEmits(['navigate'])
+defineEmits(['navigate', 'retry-resource'])
 
 const { t, locale } = useI18n()
+
+function hasNotice(key) {
+  const state = props.resourceStates[key]
+  return state?.failed || state?.loading
+}
+const incomplete = computed(() => Object.keys(props.resourceStates).some(hasNotice))
 
 const expanded = ref({})
 const search = ref('')
@@ -227,6 +264,8 @@ watch([canSearch, () => props.agentId], ([enabled, id], [, previousId]) => {
 function matching(items, fields) {
   const needle = query.value
   if (!needle) return items
+  const id = needle.match(/^#(?:id=)?([0-9]+)$/)?.[1]
+  if (id) return items.filter(item => String(item.id) === id)
   return items.filter(item => [
     '#' + item.id, item.name, ...listTags(item.tags), ...fields(item),
   ].some(value => String(value ?? '').toLowerCase().includes(needle)))
@@ -248,8 +287,18 @@ const visibleServices = computed(() => preview(matchingServices.value, 'services
 const visibleCertificates = computed(() => preview(matchingCertificates.value, 'certificates'))
 const visibleListeners = computed(() => preview(matchingListeners.value, 'listeners'))
 
-function toggle(key) {
-  expanded.value = { ...expanded.value, [key]: !expanded.value[key] }
+async function toggle(key, event) {
+  const button = event.currentTarget
+  const opening = !expanded.value[key]
+  expanded.value = { ...expanded.value, [key]: opening }
+  await nextTick()
+  // The button can move hundreds of rows. Start at the first new link
+  // or bring the collapsed footer back into view for the next section.
+  const target = opening
+    ? button.closest('.resource-list')?.querySelectorAll('.resource-row__title')[props.previewLimit]
+    : button
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
 }
 
 function moreLabel(total, key) {
@@ -266,10 +315,19 @@ function managedLink(path, id) {
 <style scoped>
 .agent-related {
   display: grid;
-  gap: var(--space-6);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
 }
 
 .agent-related :deep(.section-block__header) { align-items: center; }
+.agent-related__row :deep(.resource-row__leading) {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+  font-size: 1.125rem;
+}
+#detail-related-certificates :deep(.resource-row__leading) { color: var(--color-success-text); background: var(--color-success-soft); }
+#detail-related-listeners :deep(.resource-row__leading) { color: var(--color-info); background: var(--color-info-subtle); }
+.agent-related__row :deep(.resource-row__title) { white-space: normal; overflow-wrap: anywhere; }
 .agent-related__row :deep(.resource-row__title-line) { flex-wrap: wrap; row-gap: 2px; }
 .agent-related__row :deep(.resource-row__badges) {
   gap: var(--space-2);
@@ -305,7 +363,12 @@ function managedLink(path, id) {
 .agent-related__count { margin-left: var(--space-1); font-weight: var(--font-normal); font-variant-numeric: tabular-nums; }
 
 .agent-related__more {
-  min-height: 2.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  width: 100%;
+  min-height: 2.5rem;
   padding: var(--space-1) 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -318,7 +381,7 @@ function managedLink(path, id) {
 }
 
 .agent-related__more:hover {
-  text-decoration: underline;
+  background: var(--color-primary-50);
 }
 
 .agent-related__more:focus-visible {
@@ -329,8 +392,37 @@ function managedLink(path, id) {
 @media (max-width: 760px) {
   .agent-related__row :deep(.resource-row__meta) { display: none; }
   .agent-related__row :deep(.resource-row__status) { min-width: 0; }
-  .agent-related__row { align-items: start; }
-  .agent-related__row :deep(.resource-row__subtitle) { display: block; white-space: nowrap; }
-  .agent-related__arrow { margin-inline: var(--space-1); }
+  .agent-related__row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    row-gap: 2px;
+  }
+  .agent-related__row :deep(.resource-row__main) { display: contents; }
+  .agent-related__row :deep(.resource-row__status) { grid-column: 3; grid-row: 1; max-width: none; }
+  .agent-related__row :deep(.resource-row__leading) { grid-row: 1 / 3; }
+  .agent-related__row :deep(.resource-row__title-line) { grid-column: 2; }
+  .agent-related__row :deep(.resource-row__subtitle) {
+    grid-column: 2 / -1;
+    display: flex;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .agent-related__mono { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  .agent-related__arrow { display: none; }
+  .agent-related__mono + .agent-related__arrow + .agent-related__mono::before {
+    content: '↳ ';
+    color: var(--color-text-muted);
+  }
+}
+@media (max-width: 479px) {
+  .agent-related__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .agent-related__row :deep(.resource-row__leading) { display: none; }
+  .agent-related__row :deep(.resource-row__status) { grid-column: 2; }
+  .agent-related__row :deep(.resource-row__title-line) { grid-column: 1; }
+  .agent-related__row :deep(.resource-row__subtitle) { grid-column: 1 / -1; }
 }
 </style>

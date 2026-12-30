@@ -13,6 +13,7 @@
         @click="activeTab = 'export'"
         @keydown="handleTabKeydown"
       >
+        <span class="i-ph-download-simple" aria-hidden="true" />
         {{ t('settings.backup.tabExport') }}
       </button>
       <button
@@ -27,6 +28,7 @@
         @click="activeTab = 'import'"
         @keydown="handleTabKeydown"
       >
+        <span class="i-ph-upload-simple" aria-hidden="true" />
         {{ t('settings.backup.tabImport') }}
       </button>
     </div>
@@ -212,6 +214,9 @@ onMounted(() => {
   font-weight: var(--font-semibold);
 }
 
+.config-io-tab > span { font-size: 1.125rem; }
+.config-io-tab.active > span { color: var(--color-primary); }
+.config-io-tab:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; border-radius: var(--radius-sm); }
 .config-io-tab:hover { color: var(--color-text-primary); }
 
 .config-io-panel { min-width: 0; }

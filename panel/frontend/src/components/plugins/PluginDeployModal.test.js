@@ -289,6 +289,26 @@ describe('PluginDeployModal target authority', () => {
     expect(submitButton(wrapper).attributes('disabled')).toBeUndefined()
   })
 
+  it('shows the exact entry protocol and blocks URLs with embedded credentials', async () => {
+    const wrapper = mountModal({ declaresHTTPBackend: true })
+    await openModal(wrapper)
+    await wrapper.findAll('[data-test="deployment-agent"]')[0].setValue(true)
+    const input = wrapper.get('[data-test="deployment-domain"]')
+    const checkbox = wrapper.get('[data-test="deployment-https"]')
+    const preview = '[data-test="plugin-entry-preview"]'
+    await input.setValue('https://account:example@host.test')
+    await input.trigger('blur')
+    expect(wrapper.get('[data-test="deployment-host-error"]').text()).toContain('移除')
+    expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(wrapper.find(preview).exists()).toBe(false)
+    await input.setValue('http://media.example:80/path')
+    expect(checkbox.element.checked).toBe(false)
+    await checkbox.setValue(true)
+    expect(input.element.value).toBe('https://media.example:80/path')
+    expect(wrapper.get(preview).text()).toBe(input.element.value)
+    expect(submitButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
+
   it('names a field problem once, at the field or in the footer', async () => {
     const wrapper = mountModal({ declaresHTTPBackend: true })
     await openModal(wrapper)
@@ -559,6 +579,51 @@ describe('PluginDeployModal target authority', () => {
       config: expect.objectContaining({ service_id: 12 })
     }))
     wrapper.unmount()
+  })
+
+  it('retains bindings across pages, searches within the node and retries a failed page', async () => {
+    const service = (id, agent = 'edge-a') => ({ id, kind: 'web', name: 'Site ' + id, entry_agent_id: agent })
+    const wrapper = mountModal({
+      pluginId: 'official.waf',
+      services: [service(10), service(20, 'edge-b')],
+      serviceSeed: { more: true },
+      packageDetail: { manifest: {
+        id: 'official.waf', runtime: { kind: 'rpc-service', host_scope: 'agent' }, extension_points: ['http.request']
+      } }
+    })
+    await openModal(wrapper)
+    mocks.listServices.mockReset()
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValueOnce([service(101), service(102, 'edge-b')])
+      .mockResolvedValueOnce([service(250), service(251, 'edge-b')])
+    await wrapper.findAll('[data-test="deployment-agent"]')[0].setValue(true)
+    const choices = () => wrapper.findAll('[data-test="deployment-service"]')
+    await choices()[0].setValue(true)
+    await wrapper.get('[data-test="binding-more"]').trigger('click')
+    await flushPromises()
+    expect(choices()[0].element.checked).toBe(true)
+    await wrapper.get('[data-test="binding-retry"]').trigger('click')
+    await flushPromises()
+    expect(mocks.listServices.mock.calls.map(([params]) => params.page)).toEqual([2, 2])
+    expect(choices().map(row => row.element.value)).toEqual(['10', '101'])
+    await choices()[1].setValue(true)
+    vi.useFakeTimers()
+    try {
+      await wrapper.get('[data-test="binding-search"]').setValue('Site 25')
+      await vi.advanceTimersByTimeAsync(300)
+      await flushPromises()
+      expect(mocks.listServices).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, q: 'Site 25', kind: 'web', agentId: 'edge-a' }))
+      expect(choices().map(row => row.element.value)).toEqual(['250'])
+      await choices()[0].setValue(true)
+      await wrapper.get('[data-test="binding-search"]').setValue('')
+      await wrapper.get('[data-test="binding-selected"]').trigger('click')
+      expect(choices().map(row => row.element.value)).toEqual(['10', '101', '250'])
+    } finally {
+      vi.useRealTimers()
+    }
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(mocks.configurePlugin.mock.calls[0][1].bindings.map(item => item.consumer.id)).toEqual(['10', '101', '250'])
   })
 
   it('lets an Agent rpc-service policy plugin bind selected services by service_id during deployment and updates published entries with service_id', async () => {

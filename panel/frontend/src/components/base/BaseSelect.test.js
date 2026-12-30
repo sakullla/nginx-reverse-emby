@@ -61,8 +61,9 @@ describe('BaseSelect', () => {
 
   it('shows the selected label and picks an option with the mouse (teleported by default)', async () => {
     const w = mountSelect()
-    const trigger = w.get('button[aria-label="排序字段"]')
+    const trigger = w.get('button[aria-haspopup="listbox"]')
     expect(trigger.text()).toBe('最后活跃')
+    expect(trigger.attributes('aria-label')).toBe('排序字段 · 最后活跃')
     expect(trigger.attributes('aria-expanded')).toBe('false')
 
     await trigger.trigger('click')
@@ -83,12 +84,14 @@ describe('BaseSelect', () => {
     options[1].click()
     await nextTick()
     expect(w.emitted('update:modelValue')).toEqual([['name']])
+    await w.setProps({ modelValue: 'name' })
+    expect(trigger.attributes('aria-label')).toBe('排序字段 · 名称')
     expect(document.body.querySelector('[role="listbox"]')).toBeNull()
   })
 
   it('supports keyboard selection starting from the current value', async () => {
     const w = mountSelect({ modelValue: 'name' })
-    const trigger = w.get('button[aria-label="排序字段"]')
+    const trigger = w.get('button[aria-haspopup="listbox"]')
 
     await trigger.trigger('keydown', { key: 'ArrowDown' })
     await nextTick()
@@ -107,7 +110,7 @@ describe('BaseSelect', () => {
 
   it('closes without emitting on Escape or an outside click', async () => {
     const w = mountSelect()
-    const trigger = w.get('button[aria-label="排序字段"]')
+    const trigger = w.get('button[aria-haspopup="listbox"]')
 
     await trigger.trigger('click')
     await nextTick()

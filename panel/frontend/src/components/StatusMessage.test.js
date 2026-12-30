@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { pushModal, resetModalStack } from '../composables/useModalStack.js'
 import StatusMessage from './StatusMessage.vue'
 import { messageStore } from '../stores/messages'
 import { setLocale } from '../i18n'
@@ -11,6 +12,7 @@ let wrapper
 afterEach(() => {
   wrapper?.unmount()
   wrapper = null
+  resetModalStack()
   messageStore.clearAll()
   document.body.innerHTML = ''
   vi.useRealTimers()
@@ -50,6 +52,17 @@ describe('StatusMessage', () => {
     closeBtn.click()
     await nextTick()
     expect(messageStore.state.messages).toHaveLength(0)
+  })
+
+  it('clears old brief confirmations on opening a dialog while retaining warnings and new feedback', async () => {
+    wrapper = mount(StatusMessage, { attachTo: document.body })
+    messageStore.success('Saved')
+    const warning = messageStore.warning('Review settings')
+    await nextTick()
+    pushModal('edit')
+    const copied = messageStore.success('Copied')
+    await nextTick()
+    expect(messageStore.state.messages.map(item => item.id)).toEqual([warning, copied])
   })
 
   it('refreshes one confirmation on repeat without resuming a hovered or focused toast', async () => {

@@ -201,6 +201,61 @@ describe('RelayListenerForm transport behavior', () => {
     }))
   })
 
+  it('offers just the host and explicit port from a web URL and previews the actual route', async () => {
+    const wrapper = mountForm()
+    await wrapper.get('#relay-name').setValue('proxy')
+    await wrapper.get('#relay-port').setValue(7443)
+    const endpoint = wrapper.get('#relay-endpoint')
+    await endpoint.setValue('https://someone:secret@host.example.org:443')
+    expect(wrapper.find('[data-testid="relay-use-endpoint"]').exists()).toBe(false)
+    await endpoint.setValue('https://[2001:db8::9]:443/admin?token=hidden')
+    const useAddress = wrapper.get('[data-testid="relay-use-endpoint"]')
+    expect(useAddress.text()).toContain('[2001:db8::9]:443')
+    expect(useAddress.text()).not.toContain('hidden')
+    await useAddress.trigger('click')
+    expect(endpoint.element.value).toBe('[2001:db8::9]:443')
+    expect(document.activeElement).toBe(endpoint.element)
+    const preview = wrapper.get('[data-testid="relay-path-preview"]')
+    expect(preview.text()).toContain('0.0.0.0:7443')
+    expect(preview.text()).toContain('[2001:db8::9]:443')
+    await chooseByLabel(wrapper, '传输协议', 'quic')
+    expect(preview.text()).toContain('QUIC')
+    await submit(wrapper)
+    expect(mocks.createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      public_host: '2001:db8::9', public_port: 443, listen_port: 7443, transport_mode: 'quic'
+    }))
+  })
+
+  it('can remove redundant addresses while preserving an implicitly selected public host', async () => {
+    const wrapper = mountForm()
+    await wrapper.get('#relay-name').setValue('edge')
+    await wrapper.get('#relay-port').setValue(8443)
+    await wrapper.get('[data-test="relay-form-advanced"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('#relay-bind-hosts').setValue('0.0.0.0\n::')
+    expect(wrapper.find('[data-testid="relay-bind-overlap"]').exists()).toBe(false)
+    await wrapper.get('#relay-bind-hosts').setValue('0.0.0.0\n203.0.113.21\n::')
+    await wrapper.get('[data-testid="relay-bind-overlap"] button').trigger('click')
+    expect(wrapper.get('#relay-bind-hosts').element.value).toBe('0.0.0.0\n::')
+    expect(wrapper.get('#relay-endpoint').element.value).toBe('203.0.113.21')
+    expect(wrapper.find('[data-testid="relay-bind-overlap"]').exists()).toBe(false)
+    await submit(wrapper)
+    expect(mocks.createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      public_host: '203.0.113.21', bind_hosts: ['0.0.0.0', '::']
+    }))
+  })
+
+  it('keeps malformed addresses and ports out of the preview and the request', async () => {
+    const wrapper = mountForm()
+    await fillRequiredFields(wrapper)
+    for (const invalid of ['[invalid]', 'missing]', 'example.org:65536', '192.168.0.999']) {
+      await wrapper.get('#relay-endpoint').setValue(invalid)
+      expect(wrapper.find('[data-testid="relay-path-preview"]').exists()).toBe(false)
+      await submit(wrapper)
+      expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+      expect(wrapper.get('#relay-endpoint').attributes('aria-invalid')).toBe('true')
+    }
+  })
+
   it('explicitly replaces a previously saved public host and port when reverting to the local endpoint', async () => {
     const wrapper = mountForm({ initialData: baseInitialData({ bind_hosts: ['203.0.113.5'], public_port: 443 }) })
     await wrapper.get('#relay-endpoint').setValue('')

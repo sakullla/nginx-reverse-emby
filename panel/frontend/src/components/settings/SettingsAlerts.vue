@@ -8,13 +8,30 @@
     >
       <template #actions>
         <BaseButton
+          v-if="!embedded"
+          variant="ghost"
+          class="alerts-refresh"
+          :title="t('common.refresh')"
+          :aria-label="t('common.refresh')"
+          :loading="refreshingAll"
+          :disabled="isAnyBusy || Boolean(togglingRuleIds.size || togglingChannelIds.size) || loadingRules || loadingChannels || loadingDeliveries"
+          data-testid="alert-refresh-all"
+          @click="refreshAll"
+        >
+          <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+        </BaseButton>
+        <BaseButton
           v-if="!muteState.active"
           variant="ghost"
           :disabled="loadingMute || Boolean(muteLoadError)"
+          class="alerts-mute"
+          :aria-label="t('settings.alerts.muteBtn')"
+          :title="t('settings.alerts.muteBtn')"
           data-testid="alert-mute-btn"
           @click="openMuteDialog"
         >
-          {{ t('settings.alerts.muteBtn') }}
+          <span class="i-ph-bell-slash" aria-hidden="true"></span>
+          <span class="alerts-mute-label">{{ t('settings.alerts.muteBtn') }}</span>
         </BaseButton>
         <BaseButton
           variant="primary"
@@ -33,17 +50,23 @@
 
     <AlertSummaryStrip
       v-if="!embedded"
-      :active-view="activeView"
-      :enabled-rules-count="enabledRulesCount"
+      :active="activeMetric"
+      :enabled-rules-count="rulesKnown ? enabledRulesCount : null"
       :total-rules-count="rules.length"
-      :firing-count="firingRulesTotal"
+      :firing-count="rulesKnown ? firingRulesTotal : null"
       :failed-24h-count="failed24hCount"
-      :enabled-channels-count="enabledChannelsCount"
+      :enabled-channels-count="channelsReady && !channelsError ? enabledChannelsCount : null"
       :total-channels-count="channels.length"
-      @select-rules="focusRulesView('')"
-      @select-firing="focusRulesView(firingRulesTotal > 0 ? 'firing' : '')"
+      :rules-loading="loadingRules"
+      :channels-loading="loadingChannels"
+      :failures-loading="loadingFailures || (loadingDeliveries && failed24hCount == null)"
+      :failures-error="failuresError || (Boolean(deliveriesError) && failed24hCount == null)"
+      :service-id="deliveryServiceFilter"
+      @select-rules="focusRulesView('enabled')"
+      @select-firing="focusRulesView('firing')"
       @select-failed="focusFailedDeliveries"
-      @select-channels="activeView = 'channels'"
+      @retry-failed="refreshFailures"
+      @select-channels="focusEnabledChannels"
     />
 
     <BaseCallout v-if="muteLoadError" tone="warning" compact live data-testid="alerts-mute-error">
@@ -66,6 +89,7 @@
         <time :datetime="muteState.muted_until" :title="t('settings.alerts.muteRemaining', { duration: muteRemainingText })">
           {{ t('settings.alerts.muteBannerUntil', { until: formatDeliveryTime(muteState.muted_until, locale) }) }}
         </time>
+        <span class="alerts-mute-banner__remaining">{{ t('settings.alerts.muteRemaining', { duration: muteRemainingText }) }}</span>
         <span v-if="muteState.reason" class="alerts-mute-banner__reason">{{ muteState.reason }}</span>
       </div>
       <div class="alerts-mute-banner__actions">
@@ -131,6 +155,8 @@
         :search-query="ruleSearch"
         :status-filter="ruleStatusFilter"
         :severity-filter="ruleSeverityFilter"
+        :channel-filter="ruleChannel"
+        :unserved="routingKnown ? routing.unserved : null"
         :toggling-ids="togglingRuleIds"
         :testing-rule-id="testingRuleId"
         :highlighted-rule-id="highlightedRuleId"
@@ -144,6 +170,8 @@
         @toggle="handleToggleRule"
         @test="handleTestRule"
         @view-deliveries="showRuleDeliveries"
+        @edit-channel="openEdit"
+        @clear-channel="ruleChannel = null"
         @reset-filters="resetRuleFilters"
         @update:search-query="ruleSearch = $event"
         @update:status-filter="ruleStatusFilter = $event"
@@ -156,14 +184,18 @@
         data-testid="alert-channels-section"
         :aria-label="t('settings.alerts.channelsTitle')"
       >
-        <input
-          v-if="channels.length > 6 || channelSearch"
-          v-model="channelSearch"
-          type="search"
-          class="channel-search"
-          :placeholder="t('settings.alerts.searchChannel')"
-          :aria-label="t('settings.alerts.searchChannel')"
+        <FilterToolbar
+          v-if="channels.length"
+          class="channel-tools"
+          :search="channelSearch"
+          :search-placeholder="t('settings.alerts.searchChannel')"
+          :search-label="t('settings.alerts.searchChannel')"
+          :segments="channelStatuses"
+          :segment="channelStatus"
+          :segment-label="t('settings.alerts.channelStatus')"
           data-testid="alert-channel-search"
+          @update:search="channelSearch = $event"
+          @update:segment="channelStatus = $event"
         />
         <SkeletonList
           v-if="loadingChannels && !channels.length"
@@ -194,7 +226,7 @@
         </div>
         <div v-else-if="!visibleChannels.length" class="alerts-no-matches">
           <span>{{ t('settings.alerts.noMatchingChannels') }}</span>
-          <BaseButton size="sm" variant="ghost" @click="channelSearch = ''">{{ t('settings.alerts.resetSearch') }}</BaseButton>
+          <BaseButton size="sm" variant="secondary" @click="resetChannelFilters">{{ t('settings.alerts.rules.resetSearch') }}</BaseButton>
         </div>
         <ul v-else class="alerts-channels__list" role="list" :aria-busy="loadingChannels">
           <AlertChannelCard
@@ -202,11 +234,13 @@
             :key="channel.id"
             :channel="channel"
             :failed-delivery="lastFailure(channel)"
+            :rule-count="routingKnown ? (routing.linked.get(channel.id)?.rules.length || 0) : null"
             :managed-bots="managedBots"
             :toggling="togglingChannelIds.has(channel.id)"
             :testing="testingChannelId === channel.id"
             :busy="isAnyBusy"
-            @toggle="handleToggleEnabled"
+            @toggle="requestChannelToggle"
+            @rules="showChannelRules"
             @test="handleTest"
             @edit="openEdit"
             @clone="openClone"
@@ -225,6 +259,8 @@
         :clearing="clearingDeliveries"
         :error="deliveriesError"
         :retrying-delivery-id="retryingDeliveryId"
+        :muted="muteState.active"
+        :disabled-channels="disabledChannelIds"
         :search-query="deliverySearch"
         :time-range="deliveryTimeRange"
         :status-filter="deliveryStatusFilter"
@@ -241,7 +277,7 @@
         :page-size="deliveryPageSize"
         :total="deliveryTotal"
         :has-more="deliveryHasMore"
-        @refresh="loadDeliveries(deliveriesError ? retryPage : deliveryPage)"
+        @refresh="loadDeliveries(deliveriesError ? retryPage : deliveryPage, true)"
         @clear="openClearConfirm"
         @inspect="openDeliveryDetail"
         @retry="handleRetryDelivery"
@@ -261,6 +297,10 @@
     <!-- Alert Rule Create / Edit / Clone Drawer -->
     <AlertRuleDrawer
       v-model="showRuleDrawer"
+      :resume-draft="resumeDraft"
+      :loading-channels="loadingChannels"
+      :channel-error="channelsError"
+      @retry-channels="loadChannels"
       :editing-rule="editingRule"
       :cloning-from="cloningRuleFrom"
       :initial-template="createInitialTemplate"
@@ -276,6 +316,7 @@
     <!-- Channel Create / Edit / Clone Drawer -->
     <AlertChannelDrawer
       v-model="showDrawer"
+      :from-rule="Boolean(pendingRule)"
       :editing-channel="editingChannel"
       :cloning-from="cloningFrom"
       :initial-type="createInitialType"
@@ -301,6 +342,9 @@
     <!-- Delivery Detail Inspector Drawer -->
     <AlertDeliveryDetailDrawer
       :delivery="inspectingDelivery"
+      :items="activeView === 'deliveries' ? deliveries : []"
+      :muted="muteState.active"
+      @inspect="openDeliveryDetail"
       :channels="channels"
       :rules="rules"
       :retrying="Boolean(inspectingDelivery && retryingDeliveryId === inspectingDelivery.id)"
@@ -311,6 +355,18 @@
       :busy="isAnyBusy"
       :retry-error="detailRetryError"
     />
+
+    <ConfirmDialog
+      :model-value="Boolean(disablingChannel)"
+      :title="t('settings.alerts.impactDisable', { name: disablingChannel?.name })"
+      :confirm-text="t('settings.alerts.disableConfirm')"
+      data-test="disable-channel-confirm"
+      tone="warning"
+      @cancel="disablingChannel = null"
+      @confirm="disableChannel"
+    >
+      <ChannelImpact :impact="routing.linked.get(disablingChannel?.id)" :unknown="!routingKnown" />
+    </ConfirmDialog>
 
     <!-- Delete Channel Confirm -->
     <DeleteConfirmDialog
@@ -323,7 +379,11 @@
       :error="deleteError"
       @confirm="executeDelete"
       @cancel="cancelDelete"
-    />
+    >
+      <template #details>
+        <ChannelImpact :impact="routing.linked.get(deletingChannel?.id)" :unknown="!routingKnown" />
+      </template>
+    </DeleteConfirmDialog>
 
     <!-- Delete Rule Confirm -->
     <DeleteConfirmDialog
@@ -387,6 +447,9 @@ import {
   PageHeader,
   SkeletonList
 } from '../base'
+import FilterToolbar from '../base/FilterToolbar.vue'
+import { indexAlertRouting } from '../alerts/alertRouting.js'
+import ChannelImpact from '../alerts/ChannelImpact.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import AlertChannelCard from '../alerts/AlertChannelCard.vue'
 import AlertChannelDrawer from '../alerts/AlertChannelDrawer.vue'
@@ -396,6 +459,7 @@ import AlertDeliveryPanel from '../alerts/AlertDeliveryPanel.vue'
 import AlertMuteDialog from '../alerts/AlertMuteDialog.vue'
 import AlertRuleDrawer from '../alerts/AlertRuleDrawer.vue'
 import AlertRulesPanel from '../alerts/AlertRulesPanel.vue'
+import { useDeliveryFailures } from '../alerts/useDeliveryFailures.js'
 import AlertSummaryStrip from '../alerts/AlertSummaryStrip.vue'
 import {
   buildRuleTogglePayload,
@@ -404,9 +468,11 @@ import {
   channelTypeLabel,
   computeTimeRangeBounds,
   deliveryMessage,
+  redactDeliveryText,
   eventLabel,
   formatDeliveryTime,
   formatRemainingDuration,
+  normalizeDeliveryFilters,
   normalizeServiceId,
   normalizeViewMode
 } from '../alerts/alertModel'
@@ -417,10 +483,11 @@ const props = defineProps({
   initialServiceId: { type: [String, Number], default: '' },
   initialView: { type: String, default: '' },
   initialRuleId: { type: String, default: '' },
+  initialHistory: { type: Object, default: () => ({}) },
   initialCreateRule: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['update:serviceFilter', 'update:ruleFilter', 'update:view', 'consume:create'])
+const emit = defineEmits(['update:serviceFilter', 'update:ruleFilter', 'update:history', 'update:view', 'consume:create'])
 
 const { locale, t } = useI18n()
 const deliveryEventTypes = ALERT_DELIVERY_EVENT_TYPES
@@ -434,6 +501,7 @@ const rulesError = ref('')
 const ruleSearch = ref('')
 const ruleStatusFilter = ref('')
 const ruleSeverityFilter = ref('')
+const ruleChannel = ref(null)
 const togglingRuleIds = ref(new Set())
 const testingRuleId = ref('')
 const initialEffectiveView =
@@ -448,7 +516,8 @@ const cloningRuleFrom = ref(null)
 const createInitialTemplate = ref('')
 const savingRule = ref(false)
 const ruleFormError = ref('')
-const returnToRuleAfterChannel = ref(false)
+const pendingRule = ref(null)
+const resumeDraft = ref(null)
 
 const deletingRule = ref(null)
 const deletingRuleBusy = ref(false)
@@ -458,10 +527,28 @@ const deleteRuleError = ref('')
 const channelsReady = ref(false)
 const channels = ref([])
 const channelSearch = ref('')
+const channelStatus = ref('')
+const disablingChannel = ref(null)
+const channelStatuses = computed(() => [
+  { value: '', label: t('common.all'), count: channels.value.length },
+  { value: 'enabled', label: t('settings.alerts.rules.filterStatusEnabled'), count: enabledChannelsCount.value },
+  { value: 'failed', label: t('settings.alerts.lastFailed'), title: t('settings.alerts.channelFailureTip'),
+    count: channels.value.filter(channel => channel.last_delivery?.status === 'failed').length },
+  { value: 'disabled', label: t('settings.alerts.rules.filterStatusDisabled'), count: channels.value.length - enabledChannelsCount.value }
+])
+const routing = computed(() => indexAlertRouting(rules.value, channels.value))
+const routingKnown = computed(() => Boolean(rulesKnown.value && channelsReady.value && !channelsError.value))
 const visibleChannels = computed(() => {
   const term = channelSearch.value.trim().toLowerCase()
-  if (!term) return channels.value
-  return channels.value.filter(channel => [
+  const list = channels.value.filter(channel => {
+    if (channelStatus.value === 'enabled') return channel.enabled
+    if (channelStatus.value === 'disabled') return !channel.enabled
+    if (channelStatus.value === 'failed') return channel.last_delivery?.status === 'failed'
+    return true
+  })
+  if (!term) return list
+  return list.filter(channel => [
+    channel.id,
     channel.name,
     channel.type,
     channelTypeLabel(channel.type, t),
@@ -481,13 +568,14 @@ const deliveries = ref([])
 const loadingDeliveries = ref(false)
 const deliveriesError = ref('')
 const deliverySearch = ref('')
-const deliveryTimeRange = ref('')
-const deliveryStatusFilter = ref('')
-const deliveryChannelFilter = ref('')
+const initialFilters = initialEffectiveView === 'deliveries' ? props.initialHistory : {}
+const deliveryTimeRange = ref(initialFilters.range || '')
+const deliveryStatusFilter = ref(initialFilters.status || '')
+const deliveryChannelFilter = ref(initialFilters.channel_id || '')
 const deliveryRuleFilter = ref(
   initialEffectiveView === 'deliveries' ? String(props.initialRuleId || '').trim() : ''
 )
-const deliveryEventFilter = ref('')
+const deliveryEventFilter = ref(initialFilters.event_type || '')
 const deliveryServiceFilter = ref(normalizeServiceId(props.initialServiceId))
 const deliveryPage = ref(1)
 const deliveryPageSize = ref(50)
@@ -555,7 +643,8 @@ function navigateToView(view, queryPatch = {}) {
     highlightedRuleId.value = ''
     consumedDeepLinkRuleId.value = ''
   }
-  emit('update:view', view, queryPatch)
+  const history = view === 'deliveries' ? historyFilters.value : {}
+  emit('update:view', view, { ...queryPatch, ...history })
 }
 
 const activeView = computed({
@@ -570,6 +659,17 @@ const activeView = computed({
       : { rule_id: '' }
     navigateToView(view, queryPatch)
   }
+})
+
+const historyFilters = computed(() => normalizeDeliveryFilters({
+  status: deliveryStatusFilter.value,
+  channel_id: deliveryChannelFilter.value,
+  event_type: deliveryEventFilter.value,
+  range: deliveryTimeRange.value
+}))
+
+watch(historyFilters, filters => {
+  if (activeView.value === 'deliveries' && !props.embedded) emit('update:history', filters)
 })
 
 const viewOptions = computed(() => {
@@ -604,34 +704,48 @@ const enabledRulesCount = computed(() => rules.value.filter((r) => r.enabled).le
 const firingRulesTotal = computed(() =>
   rules.value.reduce((sum, r) => sum + (r.enabled ? Math.max(0, Number(r.firing_count) || 0) : 0), 0)
 )
+const disabledChannelIds = computed(() => new Set(channels.value.filter(ch => ch.enabled === false).map(ch => ch.id)))
 const enabledChannelsCount = computed(() => channels.value.filter((ch) => ch.enabled).length)
-const failed24hCount = ref(0)
-const failed24hSynced = ref(false)
+const rulesKnown = computed(() => !rulesError.value && (!loadingRules.value || rules.value.length > 0))
+const {
+  count: failed24hCount,
+  loading: loadingFailures,
+  error: failuresError,
+  refresh: refreshFailures,
+  forQuery: failureQuery,
+  setCount: setFailureCount
+} = useDeliveryFailures(!props.embedded)
 
-function isWithinLast24h(rawTime) {
-  if (!rawTime) return true
-  const ts = new Date(rawTime).getTime()
-  return Number.isNaN(ts) || ts >= Date.now() - 24 * 3600 * 1000
-}
+const activeMetric = computed(() => {
+  if (activeView.value === 'rules' && !ruleChannel.value && !ruleSeverityFilter.value && !ruleSearch.value.trim()) {
+    if (ruleStatusFilter.value === 'enabled') return 'rules'
+    if (ruleStatusFilter.value === 'firing') return 'firing'
+  }
+  if (activeView.value === 'channels' && channelStatus.value === 'enabled' && !channelSearch.value.trim()) return 'channels'
+  if (activeView.value === 'deliveries' && deliveryStatusFilter.value === 'failed' && deliveryTimeRange.value === '24h' &&
+    !deliverySearch.value.trim() && !deliveryRuleFilter.value && !deliveryChannelFilter.value && !deliveryEventFilter.value) {
+    return 'failed'
+  }
+  return ''
+})
 
-function countRecentFailures(list) {
-  return (list || []).filter((item) => item?.status === 'failed' && isWithinLast24h(item.created_at)).length
-}
-
-function countRecentChannelFailures(channelList) {
-  return (channelList || []).filter(
-    (ch) => ch?.last_delivery?.status === 'failed' && isWithinLast24h(ch.last_delivery.created_at)
-  ).length
-}
-
-function focusRulesView(status = '') {
-  ruleStatusFilter.value = status
+function focusRulesView(status) {
+  const selected = activeMetric.value === (status === 'enabled' ? 'rules' : 'firing')
+  resetRuleFilters()
+  ruleStatusFilter.value = selected ? '' : status
   navigateToView('rules', { rule_id: '' })
 }
 
+function focusEnabledChannels() {
+  channelStatus.value = activeMetric.value === 'channels' ? '' : 'enabled'
+  channelSearch.value = ''
+  activeView.value = 'channels'
+}
+
 function focusFailedDeliveries() {
-  deliveryStatusFilter.value = 'failed'
-  deliveryTimeRange.value = '24h'
+  const selected = activeMetric.value === 'failed'
+  deliveryStatusFilter.value = selected ? '' : 'failed'
+  deliveryTimeRange.value = selected ? '' : '24h'
   deliveryRuleFilter.value = ''
   deliveryChannelFilter.value = ''
   deliveryEventFilter.value = ''
@@ -649,36 +763,32 @@ function consumeInitialCreateRule() {
 }
 
 watch(
-  () => props.initialServiceId,
-  (next) => {
-    const normalized = normalizeServiceId(next)
-    if (deliveryServiceFilter.value !== normalized) {
-      deliveryServiceFilter.value = normalized
-      deliveryPage.value = 1
-      loadDeliveries(1)
-    }
-  }
-)
-
-watch(
-  [() => props.initialView, () => props.initialRuleId],
-  ([nextView, nextRuleId]) => {
-    const normalizedView = normalizeViewMode(nextView)
-    requestedView.value = normalizedView
-    const effectiveView =
-      normalizedView || (deliveryServiceFilter.value ? 'deliveries' : (props.embedded ? 'channels' : 'rules'))
+  [() => props.initialServiceId, () => props.initialView, () => props.initialRuleId, () => props.initialHistory],
+  ([nextService, nextView, nextRuleId, filters]) => {
+    const service = normalizeServiceId(nextService)
+    const changedService = deliveryServiceFilter.value !== service
+    deliveryServiceFilter.value = service
+    const view = normalizeViewMode(nextView)
+    requestedView.value = view
+    const effectiveView = view || (service ? 'deliveries' : (props.embedded ? 'channels' : 'rules'))
     const id = String(nextRuleId || '').trim()
 
     if (effectiveView === 'deliveries') {
       highlightedRuleId.value = ''
-      if (deliveryRuleFilter.value !== id) {
+      const history = normalizeDeliveryFilters(filters)
+      const changed = Object.keys(history).some(key => historyFilters.value[key] !== history[key])
+      if (changedService || changed || deliveryRuleFilter.value !== id) {
         deliveryRuleFilter.value = id
-        deliveryPage.value = 1
+        deliveryChannelFilter.value = history.channel_id
+        deliveryEventFilter.value = history.event_type
+        deliveryStatusFilter.value = history.status
+        deliveryTimeRange.value = history.range
         loadDeliveries(1)
       }
       return
     }
 
+    if (changedService) loadDeliveries(1)
     if (effectiveView === 'rules') {
       highlightedRuleId.value = id
       if (!id) {
@@ -709,6 +819,8 @@ watch(deliveryServiceFilter, (next) => {
 
 watch(showRuleDrawer, (open) => {
   if (open) return
+  resumeDraft.value = null
+  if (pendingRule.value) return
   if (activeView.value === 'rules' && highlightedRuleId.value) {
     highlightedRuleId.value = ''
     consumedDeepLinkRuleId.value = ''
@@ -717,9 +829,10 @@ watch(showRuleDrawer, (open) => {
 })
 
 watch(showDrawer, (open) => {
-  if (!open) {
-    returnToRuleAfterChannel.value = false
-  }
+  if (open || !pendingRule.value) return
+  const { dirty } = pendingRule.value
+  pendingRule.value = null
+  if (dirty || editingRule.value || cloningRuleFrom.value) restoreRuleDraft()
 })
 
 function tryOpenDeepLinkedRule(ruleId) {
@@ -812,13 +925,23 @@ const serviceFilterOptions = computed(() => {
   ]
 })
 
-const channelFilterOptions = computed(() => [
-  { value: '', label: t('settings.alerts.allChannels') },
-  ...channels.value.map((ch) => ({
-    value: ch.id,
-    label: `${ch.name} (${channelTypeLabel(ch.type, t)})`
-  }))
-])
+const channelFilterOptions = computed(() => {
+  const options = new Map()
+  for (const channel of channels.value) {
+    options.set(channel.id, channel.name + ' (' + channelTypeLabel(channel.type, t) + ')')
+  }
+  for (const item of deliveries.value) {
+    if (item.channel_id && !options.has(item.channel_id)) {
+      options.set(item.channel_id, item.channel_name || item.channel_id)
+    }
+  }
+  const current = deliveryChannelFilter.value
+  if (current && !options.has(current)) options.set(current, current)
+  return [
+    { value: '', label: t('settings.alerts.allChannels') },
+    ...[...options].map(([value, label]) => ({ value, label }))
+  ]
+})
 
 const ruleFilterOptions = computed(() => {
   const seen = new Map()
@@ -895,7 +1018,19 @@ function showRuleDeliveries(rule) {
   loadDeliveries(1)
 }
 
+function showChannelRules(channel) {
+  resetRuleFilters()
+  ruleChannel.value = { id: channel.id, name: channel.name }
+  activeView.value = 'rules'
+}
+
+function resetChannelFilters() {
+  channelStatus.value = ''
+  channelSearch.value = ''
+}
+
 function resetRuleFilters() {
+  ruleChannel.value = null
   ruleSearch.value = ''
   ruleStatusFilter.value = ''
   ruleSeverityFilter.value = ''
@@ -927,12 +1062,17 @@ function openCloneRule(rule) {
 }
 
 function openCreateChannelFromRules() {
-  returnToRuleAfterChannel.value = false
+  pendingRule.value = null
   openCreate('webhook')
 }
 
-function handleCreateChannelFromRuleDrawer() {
-  returnToRuleAfterChannel.value = true
+function restoreRuleDraft(channelId = '') {
+  resumeDraft.value = { channelId }
+  showRuleDrawer.value = true
+}
+
+function handleCreateChannelFromRuleDrawer(dirty) {
+  pendingRule.value = { dirty }
   showRuleDrawer.value = false
   openCreate('webhook')
 }
@@ -952,7 +1092,7 @@ async function submitRuleForm(payload) {
       feedbackBanner.value = { ok: true, message: t('settings.alerts.rules.feedbackUpdated', { name: payload.name }) }
     } else {
       await createAlertRule(payload)
-      ruleSearch.value = ''
+      resetRuleFilters()
       activeView.value = 'rules'
       feedbackBanner.value = { ok: true, message: t('settings.alerts.rules.feedbackCreated', { name: payload.name }) }
     }
@@ -1021,19 +1161,19 @@ async function handleTestRule(rule) {
         message: t('settings.alerts.rules.feedbackTestPartial', { name: rule.name, sent, failed })
       }
     } else {
-      const firstErr = list.find((d) => d?.error_message)?.error_message || t('settings.alerts.feedbackTestCheckConfig')
+      const firstErr = redactDeliveryText(list.find((d) => d?.error_message)?.error_message) || t('settings.alerts.feedbackTestCheckConfig')
       feedbackBanner.value = {
         ok: false,
         message: t('settings.alerts.rules.feedbackTestFailed', { name: rule.name, error: firstErr })
       }
     }
-    await loadDeliveries(deliveryPage.value)
+    await loadDeliveries(deliveryPage.value, true)
   } catch (err) {
     feedbackBanner.value = {
       ok: false,
       message: t('settings.alerts.rules.feedbackTestFailed', {
         name: rule.name,
-        error: err?.message || t('settings.alerts.feedbackTestError')
+        error: redactDeliveryText(err?.message) || t('settings.alerts.feedbackTestError')
       })
     }
   } finally {
@@ -1107,30 +1247,50 @@ async function submitChannelForm(payload) {
   if (saving.value) return
   saving.value = true
   formError.value = ''
-  const shouldReturnToRule = returnToRuleAfterChannel.value
+  const shouldReturnToRule = Boolean(pendingRule.value)
+  let created
   try {
     if (editingChannel.value) {
       await updateAlertChannel(editingChannel.value.id, payload)
       feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackUpdated', { name: payload.name }) }
     } else {
-      await createAlertChannel(payload)
-      channelSearch.value = ''
+      created = await createAlertChannel(payload)
+      resetChannelFilters()
       if (!shouldReturnToRule) {
         activeView.value = 'channels'
       }
       feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackCreated', { name: payload.name }) }
     }
-    returnToRuleAfterChannel.value = false
-    showDrawer.value = false
+    pendingRule.value = null
+    if (!shouldReturnToRule) showDrawer.value = false
     await loadChannels()
     if (shouldReturnToRule) {
-      openCreateRule(createInitialTemplate.value)
+      // A slow refresh or a stale list must not drop the channel just created.
+      if (created?.id && !channels.value.some(channel => channel.id === created.id)) {
+        channels.value = [...channels.value, created]
+      }
+      showDrawer.value = false
+      restoreRuleDraft(created?.id)
     }
   } catch (err) {
-    formError.value = err?.message || t('settings.alerts.feedbackSaveFailed')
+    formError.value = redactDeliveryText(err?.message) || t('settings.alerts.feedbackSaveFailed')
   } finally {
     saving.value = false
   }
+}
+
+function requestChannelToggle(channel) {
+  if (channel.enabled && (!routingKnown.value || routing.value.linked.get(channel.id)?.dependent.length)) {
+    disablingChannel.value = channel
+    return
+  }
+  handleToggleEnabled(channel)
+}
+
+function disableChannel() {
+  const channel = channels.value.find(item => item.id === disablingChannel.value?.id)
+  disablingChannel.value = null
+  if (channel?.enabled) handleToggleEnabled(channel)
 }
 
 async function handleToggleEnabled(channel) {
@@ -1202,13 +1362,13 @@ async function handleTest(channel) {
         ok: false,
         message: t('settings.alerts.feedbackTestFailed', {
           name: channel.name,
-          error: delivery?.error_message || t('settings.alerts.feedbackTestCheckConfig')
+          error: deliveryMessage(delivery, delivery?.error_message) || t('settings.alerts.feedbackTestCheckConfig')
         })
       }
     }
-    await loadDeliveries(deliveryPage.value)
+    await loadDeliveries(deliveryPage.value, true)
   } catch (err) {
-    feedbackBanner.value = { ok: false, message: err?.message || t('settings.alerts.feedbackTestError') }
+    feedbackBanner.value = { ok: false, message: redactDeliveryText(err?.message) || t('settings.alerts.feedbackTestError') }
   } finally {
     testingChannelId.value = ''
   }
@@ -1233,6 +1393,7 @@ async function executeDelete() {
     const deletedId = deletingChannel.value.id
     await deleteAlertChannel(deletedId)
     deletingChannel.value = null
+    if (ruleChannel.value?.id === deletedId) ruleChannel.value = null
     const filterCleared = deliveryChannelFilter.value === deletedId
     if (filterCleared) {
       deliveryChannelFilter.value = ''
@@ -1389,7 +1550,7 @@ function handlePageChange(nextPage) {
 }
 
 async function handleRetryDelivery(item) {
-  if (!item?.id || item.status !== 'failed' || isAnyBusy.value) return
+  if (!item?.id || item.status !== 'failed' || isAnyBusy.value || disabledChannelIds.value.has(item.channel_id)) return
   detailRetryError.value = ''
   retryingDeliveryId.value = item.id
   feedbackBanner.value = null
@@ -1431,7 +1592,7 @@ async function handleRetryDelivery(item) {
     if (inspectingDelivery.value && inspectingDelivery.value.id === item.id && retried) {
       inspectingDelivery.value = retried
     }
-    await loadDeliveries(deliveryPage.value)
+    await loadDeliveries(deliveryPage.value, true)
   } catch (err) {
     const message = deliveryMessage(item, err?.message) || t('settings.alerts.feedbackRetryError')
     if (inspectingDelivery.value?.id === item.id) detailRetryError.value = message
@@ -1465,8 +1626,7 @@ async function executeClearDeliveries() {
     deliveryTotal.value = 0
     deliveryPage.value = 1
     deliveryHasMore.value = false
-    failed24hCount.value = 0
-    failed24hSynced.value = true
+    setFailureCount(0)
     channels.value = channels.value.map(channel => ({ ...channel, last_delivery: null }))
     feedbackBanner.value = {
       ok: true,
@@ -1543,9 +1703,6 @@ async function loadChannels() {
     if (request === channelsRequestSeq) {
       channels.value = Array.isArray(list) ? list : []
       channelsReady.value = true
-      if (!failed24hSynced.value) {
-        failed24hCount.value = Math.max(failed24hCount.value, countRecentChannelFailures(channels.value))
-      }
     }
   } catch (err) {
     if (request === channelsRequestSeq) channelsError.value = err?.message || t('settings.alerts.errorLoadChannels')
@@ -1556,7 +1713,7 @@ async function loadChannels() {
 
 let lastDeliveryFilters = ''
 const retryPage = ref(1)
-async function loadDeliveries(targetPage = deliveryPage.value) {
+async function loadDeliveries(targetPage = deliveryPage.value, refreshSummary = false) {
   cancelPendingSearchDebounce()
   const requestSeq = ++deliveriesRequestSeq
   const filters = JSON.stringify([
@@ -1604,38 +1761,20 @@ async function loadDeliveries(targetPage = deliveryPage.value) {
     if (targetPage > 1) {
       query.page = targetPage
     }
+    const updateFailures = failureQuery(query, deliveryTimeRange.value, refreshSummary)
     const raw = await fetchAlertDeliveries(query)
     if (requestSeq !== deliveriesRequestSeq) return
     const pageData = extractDeliveriesPage(raw, targetPage, deliveryPageSize.value)
     const lastPage = Math.max(1, Math.ceil(pageData.total / pageData.page_size))
     if (!pageData.deliveries.length && targetPage > lastPage) {
-      return loadDeliveries(lastPage)
+      return loadDeliveries(lastPage, refreshSummary)
     }
     recordKnownNames(pageData.deliveries)
     deliveries.value = pageData.deliveries
     deliveryPage.value = pageData.page
     deliveryTotal.value = pageData.total
     deliveryHasMore.value = pageData.has_more
-    if (!hasActiveDeliveryFilter.value && pageData.page === 1) {
-      failed24hCount.value = countRecentFailures(pageData.deliveries)
-      failed24hSynced.value = true
-    } else if (
-      deliveryStatusFilter.value === 'failed' &&
-      deliveryTimeRange.value === '24h' &&
-      !deliverySearch.value.trim() &&
-      !deliveryChannelFilter.value &&
-      !deliveryRuleFilter.value &&
-      !deliveryEventFilter.value &&
-      !deliveryServiceFilter.value
-    ) {
-      failed24hCount.value = pageData.total
-      failed24hSynced.value = true
-    } else if (!failed24hSynced.value) {
-      failed24hCount.value = Math.max(
-        countRecentFailures(pageData.deliveries),
-        countRecentChannelFailures(channels.value)
-      )
-    }
+    updateFailures?.(pageData)
   } catch (err) {
     if (requestSeq !== deliveriesRequestSeq) return
     deliveriesError.value = err?.message || t('settings.alerts.errorLoadDeliveries')
@@ -1664,11 +1803,22 @@ async function loadManagedBots() {
   }
 }
 
-async function loadAll() {
+const refreshingAll = ref(false)
+async function refreshAll() {
+  if (refreshingAll.value || isAnyBusy.value) return
+  refreshingAll.value = true
+  try {
+    await loadAll(true)
+  } finally {
+    refreshingAll.value = false
+  }
+}
+
+async function loadAll(refreshSummary = false) {
   await Promise.all([
     loadRules(),
     loadChannels(),
-    loadDeliveries(deliveryPage.value),
+    loadDeliveries(deliveryPage.value, refreshSummary),
     loadMute(),
     loadManagedBots()
   ])
@@ -1715,6 +1865,33 @@ onUnmounted(() => {
 .settings-alerts :deep(.page-header) { margin-bottom: 0; }
 .settings-alerts--standalone :deep(.page-header) { margin-bottom: calc(-1 * var(--space-1)); }
 
+.alerts-content :deep([data-channel-tone="cyan"]),
+.alerts-content :deep([data-channel-tone="sky"]) { --channel-ink: var(--color-info-text); }
+.alerts-content :deep([data-channel-tone="indigo"]),
+.alerts-content :deep([data-channel-tone="relay"]) { --channel-ink: var(--color-primary); }
+.alerts-content :deep([data-channel-tone="amber"]) { --channel-ink: var(--color-warning-text); }
+.alerts-content :deep([data-channel-tone="emerald"]) { --channel-ink: var(--color-success-text); }
+.alerts-content :deep([data-channel-tone="violet"]),
+.alerts-content :deep([data-channel-tone="fuchsia"]) { --channel-ink: var(--color-relay-text, var(--color-primary)); }
+.alerts-content :deep(.alert-channel-card:not(.channel-off) .alert-channel-card__icon[data-channel-tone]) {
+  color: var(--channel-ink, var(--color-text-secondary));
+  background: color-mix(in srgb, currentColor 8%, var(--color-bg-surface));
+  border-color: color-mix(in srgb, currentColor 18%, var(--color-border-subtle));
+}
+.alerts-content :deep([data-channel-tone] > [aria-hidden="true"]) {
+  color: var(--channel-ink, var(--color-text-secondary));
+  flex-shrink: 0;
+}
+
+.alerts-refresh {
+  width: var(--control-height-md);
+  padding-inline: 0;
+  font-size: 1.125rem;
+}
+@media (max-width: 720px) {
+  .alerts-mute { width: var(--control-height-md); padding-inline: 0; font-size: 1.125rem; }
+  .alerts-mute-label { display: none; }
+}
 .alerts-feedback {
   position: sticky;
   top: 3.25rem;
@@ -1779,16 +1956,16 @@ onUnmounted(() => {
   box-shadow: var(--shadow-surface), var(--surface-highlight);
 }
 
-.channel-search {
-  min-height: var(--control-height-md);
-  max-width: 18rem;
-  min-width: 0;
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-control);
-  font: inherit;
+.channel-tools :deep(.filter-toolbar__search) { max-width: 26rem; }
+.channel-tools :deep(.filter-toolbar__segments) { margin-inline-start: auto; }
+
+@media (max-width: 640px) {
+  .channel-tools :deep(.filter-toolbar__search) { max-width: none; }
+  .channel-tools :deep(.base-segmented__item) { padding-inline: var(--space-1-5); }
+}
+@media (max-width: 410px) {
+  .channel-tools :deep(.base-segmented__count) { display: none; }
+  .channel-tools :deep(.base-segmented__item) { padding-inline: var(--space-1); }
 }
 
 .alerts-mute-banner, .alerts-mute-banner__meta, .alerts-mute-banner__actions {
@@ -1804,6 +1981,13 @@ onUnmounted(() => {
   border-radius: var(--radius-card);
   font-size: var(--text-sm);
   color: var(--color-warning-text);
+}
+.alerts-mute-banner__remaining {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-full);
 }
 .alerts-mute-banner__reason { color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .alerts-mute-banner__actions { margin-inline-start: auto; }
@@ -1836,7 +2020,7 @@ onUnmounted(() => {
 .alerts-starter-card__icon { display: inline-flex; font-size: 1.125rem; color: var(--color-text-secondary); }
 .alerts-starter-card__desc { grid-column: 2 / 4; font-size: var(--text-xs); color: var(--color-text-muted); }
 .alerts-starter-card:hover { background: var(--color-bg-surface); border-color: var(--color-primary); box-shadow: var(--shadow-surface-hover); color: var(--color-primary); }
-.alerts-starter-card:focus-visible, .channel-search:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.alerts-starter-card:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 
 @container channels (max-width: 35rem) {
   .alerts-starters { grid-template-columns: minmax(0, 1fr); }
@@ -1844,6 +2028,7 @@ onUnmounted(() => {
 }
 
 @media (max-width: 640px) {
+  .settings-alerts { gap: var(--space-3); }
   .alerts-content { gap: var(--space-4); }
 }
 

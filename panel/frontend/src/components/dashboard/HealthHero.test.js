@@ -49,7 +49,7 @@ describe('HealthHero', () => {
     expect(stat(wrapper, 'traffic').find('.health-stat__dot--accent').exists()).toBe(true)
     expect(stat(wrapper, 'services').text()).toContain('9 网站 · 3 端口')
     expect(stat(wrapper, 'nodes').text()).toContain('全部节点在线')
-    expect(stat(wrapper, 'certs').text()).toContain('全部有效')
+    expect(stat(wrapper, 'certs').text()).toContain('暂无临期证书')
     // One whole share each; traffic without a quota has nothing to compare with.
     expect(wrapper.findAll('.health-stat__bar-fill--success')).toHaveLength(3)
     expect(wrapper.findAll('.health-stat__bar-fill')).toHaveLength(3)
@@ -80,7 +80,7 @@ describe('HealthHero', () => {
     expect(stat(wrapper, 'nodes').text()).toContain('2 需升级')
     expect(stat(wrapper, 'certs').attributes('data-tone')).toBe('warning')
     expect(stat(wrapper, 'certs').get('[data-testid="health-badge"]').text()).toBe('2 临期')
-    expect(stat(wrapper, 'certs').text()).toContain('4 张有效')
+    expect(stat(wrapper, 'certs').text()).toContain('4 张未临期')
     expect(stat(wrapper, 'traffic').attributes('data-tone')).toBe('warning')
     expect(stat(wrapper, 'traffic').text()).toContain('75%')
     expect(stat(mountHero({ nodes: { all: 2, online: 2, offline: 0, pending: 0 } }), 'nodes').attributes('title')).toBeUndefined()
@@ -94,6 +94,24 @@ describe('HealthHero', () => {
     const upgrade = mountHero({ nodes: { all: 4, online: 4, offline: 0, failed: 0, pending: 0, upgrade: 1 } })
     expect(stat(upgrade, 'nodes').attributes('href')).toBe('/agents?status=upgrade')
     expect(stat(upgrade, 'nodes').attributes('data-tone')).toBe('warning')
+  })
+
+  it('excludes disabled and transitional services from the number running', () => {
+    const hero = mountHero({ serviceSummary: { total: 12, by_status: { active: 3, failed: 2, pending: 3, disabled: 3, deleting: 1 } } })
+    expect(stat(hero, 'services').text()).toContain('3 正常运行')
+    expect(stat(hero, 'services').get('[data-testid="health-badge"]').text()).toBe('2 异常')
+    const legacy = mountHero({ serviceSummary: { total: 12, by_status: { disabled: 12 } } })
+    expect(stat(legacy, 'services').text()).toContain('0 正常运行')
+  })
+
+  it('uses the earliest known expiry and distinguishes capped nodes from total traffic', () => {
+    const hero = mountHero({
+      expiringCerts: 3,
+      expiringItems: [{ not_after: '2030-06-30T12:00:00' }, {}, { not_after: '2030-05-11T10:00:00' }],
+      trafficSummary: { mixed: true, limited: 2, percent: 26, quota: 4096 }
+    })
+    expect(stat(hero, 'certs').text()).toContain('5月11日')
+    expect(stat(hero, 'traffic').text()).toContain('2 台已用配额 26%')
   })
 
   it('leaves the traffic number out when traffic statistics are off', () => {
@@ -121,7 +139,7 @@ describe('HealthHero', () => {
     expect(stat(wrapper, 'services').get('[data-testid="health-badge"]').text()).toBe('1 issue')
     expect(stat(wrapper, 'services').text()).toContain('11 healthy')
     expect(stat(wrapper, 'certs').get('[data-testid="health-badge"]').text()).toBe('1 expiring')
-    expect(stat(wrapper, 'certs').text()).toContain('5 valid')
+    expect(stat(wrapper, 'certs').text()).toContain('5 not expiring soon')
     expect(stat(wrapper, 'traffic').get('[data-testid="health-badge"]').text()).toBe('1 over quota')
     expect(stat(wrapper, 'traffic').text()).toContain('75% of 4.00 GiB quota')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])

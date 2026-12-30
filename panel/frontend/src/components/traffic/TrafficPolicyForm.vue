@@ -1,5 +1,5 @@
 <template>
-  <form class="traffic-policy-form" novalidate @submit.prevent="submit">
+  <form ref="form" class="traffic-policy-form" novalidate @submit.prevent="submit">
     <section class="traffic-policy-form__group" data-testid="traffic-policy-card-quota">
       <div class="traffic-policy-form__grid">
         <div class="traffic-policy-form__field">
@@ -8,11 +8,12 @@
             <input
               :disabled="saving"
               :id="ids.quota"
-              :value="modelValue.monthly_quota_value"
+              :aria-describedby="!zeroQuota && !isInvalid('monthly_quota_value') ? ids.quota + '-hint' : undefined"
+              v-bind="validationAttrs('monthly_quota_value')" :value="modelValue.monthly_quota_value"
               class="input-base traffic-policy-form__input"
               type="text"
               inputmode="decimal"
-              :placeholder="t('agents.trafficTools.policy.quotaPlaceholder')"
+              :placeholder="t('agents.detail.traffic.unlimited')"
               @input="updateField('monthly_quota_value', $event.target.value)"
             >
             <BaseSelect
@@ -24,6 +25,9 @@
               @update:model-value="updateField('monthly_quota_unit', $event)"
             />
           </div>
+          <FieldError v-if="isInvalid('monthly_quota_value')" :id="ids.error">{{ error }}</FieldError>
+          <p v-else-if="zeroQuota" class="traffic-policy-form__warning" role="status">{{ t('agents.trafficTools.policy.zeroHint') }}</p>
+          <FieldHint v-else :id="ids.quota + '-hint'" :text="t('agents.trafficTools.policy.quotaPlaceholder')" />
         </div>
         <div class="traffic-policy-form__field" data-testid="traffic-policy-block-direction">
           <label class="traffic-policy-form__toggle">
@@ -53,13 +57,16 @@
           <input
             :disabled="saving"
             :id="ids.cycle"
-            :value="modelValue.cycle_start_day"
+            :aria-describedby="!isInvalid('cycle_start_day') ? ids.cycle + '-hint' : undefined"
+            v-bind="validationAttrs('cycle_start_day')" :value="modelValue.cycle_start_day"
             class="input-base traffic-policy-form__input"
             type="number"
             min="1"
             max="28"
             @input="updateField('cycle_start_day', $event.target.valueAsNumber)"
           >
+          <FieldError v-if="isInvalid('cycle_start_day')" :id="ids.error">{{ error }}</FieldError>
+          <FieldHint v-else :id="ids.cycle + '-hint'" :text="t('agents.trafficTools.policy.cycleHint')" />
         </div>
       </div>
     </section>
@@ -74,16 +81,18 @@
             {{ t('agents.trafficTools.policy.hourlyRetention') }}
             <span class="traffic-policy-form__unit-tag">{{ t('agents.trafficTools.policy.unitDays') }}</span>
           </span>
-          <input :value="modelValue.hourly_retention_days" :aria-describedby="`${ids.retention}-hourly_retention_days`" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('hourly_retention_days', $event.target.valueAsNumber)">
+          <input v-bind="validationAttrs('hourly_retention_days')" :value="modelValue.hourly_retention_days" :aria-describedby="`${ids.retention}-hourly_retention_days`" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('hourly_retention_days', $event.target.valueAsNumber)">
           <FieldHint :id="`${ids.retention}-hourly_retention_days`" :text="formatRetentionHint(modelValue.hourly_retention_days, 'days')" />
+          <FieldError v-if="isInvalid('hourly_retention_days')" :id="ids.error">{{ error }}</FieldError>
         </label>
         <label class="traffic-policy-form__field">
           <span class="traffic-policy-form__label">
             {{ t('agents.trafficTools.policy.dailyRetention') }}
             <span class="traffic-policy-form__unit-tag">{{ t('agents.trafficTools.policy.unitMonths') }}</span>
           </span>
-          <input :value="modelValue.daily_retention_months" :aria-describedby="`${ids.retention}-daily_retention_months`" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('daily_retention_months', $event.target.valueAsNumber)">
+          <input v-bind="validationAttrs('daily_retention_months')" :value="modelValue.daily_retention_months" :aria-describedby="`${ids.retention}-daily_retention_months`" :disabled="saving" class="input-base traffic-policy-form__input" type="number" min="1" @input="updateField('daily_retention_months', $event.target.valueAsNumber)">
           <FieldHint :id="`${ids.retention}-daily_retention_months`" :text="formatRetentionHint(modelValue.daily_retention_months, 'months')" />
+          <FieldError v-if="isInvalid('daily_retention_months')" :id="ids.error">{{ error }}</FieldError>
         </label>
         <label class="traffic-policy-form__field">
           <span class="traffic-policy-form__label">
@@ -92,7 +101,7 @@
           </span>
           <input
             :disabled="saving"
-            :value="modelValue.monthly_retention_months"
+            v-bind="validationAttrs('monthly_retention_months')" :value="modelValue.monthly_retention_months"
             :aria-describedby="`${ids.retention}-monthly_retention_months`"
             class="input-base traffic-policy-form__input"
             type="number"
@@ -101,6 +110,7 @@
             @input="updateField('monthly_retention_months', $event.target.value)"
           >
           <FieldHint :id="`${ids.retention}-monthly_retention_months`" :text="formatRetentionHint(modelValue.monthly_retention_months, 'months', t('agents.trafficTools.forever'))" />
+          <FieldError v-if="isInvalid('monthly_retention_months')" :id="ids.error">{{ error }}</FieldError>
         </label>
       </div>
     </section>
@@ -110,17 +120,21 @@
         <span class="traffic-policy-form__label">{{ t('agents.trafficTools.policy.interval') }}</span>
         <input
           :disabled="saving"
-          :value="modelValue.traffic_stats_interval"
+          v-bind="validationAttrs('traffic_stats_interval')" :value="modelValue.traffic_stats_interval"
           class="input-base traffic-policy-form__input"
           type="text"
-          :placeholder="t('agents.trafficTools.policy.intervalPlaceholder')"
+          :aria-describedby="!isInvalid('traffic_stats_interval') ? uid + '-interval-hint' : undefined"
+          :placeholder="t('agents.trafficTools.policy.intervalExample')"
           @input="updateField('traffic_stats_interval', $event.target.value)"
         >
+        <FieldError v-if="isInvalid('traffic_stats_interval')" :id="ids.error">{{ error }}</FieldError>
+        <FieldHint v-else :id="uid + '-interval-hint'" :text="t('agents.trafficTools.policy.intervalPlaceholder')" />
       </label>
     </section>
 
     <div class="traffic-policy-form__footer">
-      <span v-if="error" role="alert" class="traffic-policy-form__error">{{ error }}</span>
+      <FieldError v-if="error && !errorField" class="traffic-policy-form__error">{{ error }}</FieldError>
+      <span v-else-if="dirty && !error" class="traffic-policy-form__pending">{{ t('agents.detail.traffic.unsaved') }}</span>
       <BaseButton v-if="dirty" variant="ghost" :disabled="saving" @click="emit('reset')">{{ t('agents.detail.traffic.restore') }}</BaseButton>
       <BaseButton type="submit" variant="primary" class="traffic-policy-form__save" :loading="saving" :disabled="saving || dirty === false" @click.prevent="submit">
         {{ t('agents.trafficTools.policy.save') }}
@@ -130,7 +144,8 @@
 </template>
 
 <script setup>
-import { computed, useId } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
+import FieldError from '../base/FieldError.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import FieldHint from '../base/FieldHint.vue'
@@ -143,6 +158,7 @@ const props = defineProps({
   showInterval: { type: Boolean, default: true },
   dirty: { type: Boolean, default: null },
   error: { type: String, default: '' },
+  errorField: { type: String, default: '' },
 })
 
 const emit = defineEmits(['update:modelValue', 'save', 'reset'])
@@ -153,11 +169,30 @@ function submit() {
 
 const { t } = useI18n()
 const uid = useId()
+const form = ref(null)
+const isInvalid = key => Boolean(props.error && props.errorField === key)
+function validationAttrs(key) {
+  if (!isInvalid(key)) return {}
+  return { 'aria-invalid': 'true', 'aria-errormessage': ids.error }
+}
+watch(() => props.error, error => {
+  if (!error || !props.errorField) return
+  const field = form.value?.querySelector('input[aria-invalid="true"]')
+  field?.focus({ preventScroll: true })
+  field?.scrollIntoView?.({ block: 'center', behavior: 'instant' })
+}, { flush: 'post' })
+
 const ids = {
+  error: `traffic-policy-error-${uid}`,
   quota: `traffic-policy-quota-${uid}`,
   cycle: `traffic-policy-cycle-${uid}`,
   retention: `traffic-policy-retention-${uid}`,
 }
+
+const zeroQuota = computed(() => {
+  const value = String(props.modelValue.monthly_quota_value ?? '').trim()
+  return value !== '' && Number(value) === 0
+})
 
 const quotaUnits = [
   { value: 'B', label: 'B' },
@@ -219,7 +254,11 @@ function updateField(key, value) {
   min-width: 0;
 }
 
-.traffic-policy-form__field:has(.traffic-policy-form__toggle) { align-content: end; }
+.traffic-policy-form__field:has(.traffic-policy-form__toggle) { align-content: start; padding-top: 1.625rem; }
+.traffic-policy-form__input[aria-invalid=true] { border-color: var(--color-danger); }
+.traffic-policy-form__warning,
+.traffic-policy-form__pending { color: var(--color-warning-text); font-size: var(--text-xs); margin: 0; }
+.traffic-policy-form__pending { margin-right: auto; }
 
 .traffic-policy-form__label {
   display: inline-flex;
@@ -298,10 +337,24 @@ function updateField(key, value) {
   .traffic-policy-form__grid { column-gap: var(--space-3); }
   .traffic-policy-form__field:has(.traffic-policy-form__quota, .traffic-policy-form__toggle) { grid-column: 1 / -1; }
   .traffic-policy-form__quota { max-width: none; }
+  .traffic-policy-form__field:has(.traffic-policy-form__toggle) { padding-top: 0; }
+  .traffic-policy-form__unit { width: 5.375rem; }
+  .traffic-policy-form__toggle { min-height: 2rem; }
   .traffic-policy-form__label { flex-wrap: wrap; gap: 2px var(--space-1); font-size: var(--text-xs); }
   .traffic-policy-form__error { flex-basis: 100%; }
 }
-@container (max-width: 18.5rem) {
+@container (max-width: 24rem) {
   .traffic-policy-form__grid--three { grid-template-columns: minmax(0, 1fr); }
+  .traffic-policy-form__grid--three .traffic-policy-form__field {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 46%);
+    align-items: center;
+    column-gap: var(--space-2);
+  }
+  .traffic-policy-form__grid--three .traffic-policy-form__field > p { grid-column: 1 / -1; }
+}
+@container (max-width: 17rem) {
+  .traffic-policy-form__grid,
+  .traffic-policy-form__grid--three .traffic-policy-form__field { grid-template-columns: minmax(0, 1fr); }
+  .traffic-policy-form__pending { flex-basis: 100%; }
 }
 </style>

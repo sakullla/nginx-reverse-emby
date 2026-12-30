@@ -1,3 +1,6 @@
+import { formatPanelDateTime } from '../../utils/panelDateTime'
+import { redactText } from '../../utils/redactText'
+
 export const DEFAULT_TELEGRAM_API_BASE = 'https://api.telegram.org'
 
 export function botChatUrl(username) {
@@ -15,14 +18,16 @@ export function runtimeStateTone(bot) {
   if (!bot?.enabled) return 'neutral'
   const state = String(bot?.runtime?.state || '').toLowerCase()
   if (state === 'running' || state === 'webhook_ready') return 'success'
-  if (state === 'reconnecting') return 'warning'
+  if (state === 'reconnecting' || state === 'stopped' || !state) return 'warning'
   if (state === 'error') return 'danger'
   return 'neutral'
 }
 
 export function runtimeStateLabel(bot, t) {
   if (!bot?.enabled) return t('telegramCenter.states.stopped')
-  const state = String(bot?.runtime?.state || 'stopped').toLowerCase()
+  const state = String(bot?.runtime?.state || '').toLowerCase()
+  if (!state) return t('telegramCenter.bots.unknown')
+  if (state === 'stopped') return t('telegramCenter.bots.inactive')
   const key = `telegramCenter.states.${state}`
   const translated = t(key)
   return translated !== key ? translated : state
@@ -69,11 +74,15 @@ export function auditResultLabel(result, t) {
   return translated !== key ? translated : (result || '-')
 }
 
-export function formatTelegramDateTime(raw, locale) {
-  if (!raw) return '-'
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return String(raw)
-  return date.toLocaleString(locale)
+export function formatTelegramDateTime(raw) {
+  return formatPanelDateTime(raw, '-')
+}
+
+// Credentials can occur inside Telegram API request paths as well as ordinary error fields.
+export function telegramDiagnostic(message) {
+  return redactText(message)
+    .replace(/\b(bot)?\d{5,}:[\w-]{15,}/gi, '[REDACTED]')
+    .replace(/(\/bind(?:@\w+)?\s+)\S+/gi, '$1[REDACTED]')
 }
 
 export function computeAuditTimeBounds(rangeKey, nowMs = Date.now()) {
@@ -272,7 +281,7 @@ export function summarizeAuditMetadata(metadata) {
     if (value == null || value === '' || typeof value === 'object') continue
     const display = key === 'command' ? commandName(value) : value
     if (display === '') continue
-    parts.push(key + '=' + display)
+    parts.push(key + '=' + telegramDiagnostic(display))
   }
   return parts.join(' · ')
 }

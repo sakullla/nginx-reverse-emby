@@ -1,9 +1,11 @@
 <template>
   <button
+    id="shell-search-trigger"
     type="button"
+    aria-haspopup="dialog"
     class="topbar__search"
     :class="{ 'topbar__search--icon': iconOnly }"
-    :aria-label="t('topbar.globalSearch')"
+    :aria-label="iconOnly ? t('topbar.globalSearch') : [t('topbar.searchPlaceholder'), t('topbar.globalSearch')].join(' · ')"
     aria-keyshortcuts="Control+K Meta+K /"
     :title="t('topbar.globalSearchTitle')"
     data-testid="topbar-search"
@@ -60,8 +62,8 @@ const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
 }
 
 .topbar__search-icon {
-  width: 0.9375rem;
-  height: 0.9375rem;
+  width: 1.0625rem;
+  height: 1.0625rem;
   flex-shrink: 0;
 }
 
@@ -79,9 +81,9 @@ const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
   padding: 1px var(--space-1-5);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
   line-height: 1.35;

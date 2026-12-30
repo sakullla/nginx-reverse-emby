@@ -2,7 +2,7 @@
   <SectionCard class="settings-about" :aria-label="t('settings.about.title')" data-testid="about-system">
     <div class="about-identity">
       <span class="about-mark" aria-hidden="true"><BrandMark /></span>
-      <div>
+      <div class="about-copy">
         <h2>
           {{ BRAND_NAME }}
           <span v-if="info?.app_version" class="about-version" :aria-label="t('settings.about.currentVersion')">
@@ -11,7 +11,19 @@
         </h2>
         <p>{{ t('brand.tagline') }}</p>
       </div>
+      <BaseButton
+        v-if="copyable && !isError"
+        variant="secondary"
+        size="sm"
+        :title="t('settings.about.copyScope')"
+        data-testid="about-copy-summary"
+        @click="copy"
+      >
+        <span :class="state === 'copied' ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true" />
+        <span aria-live="polite">{{ state === 'copied' ? t('ui.copy.copied') : t('settings.about.copySummary') }}</span>
+      </BaseButton>
     </div>
+    <ManualCopy v-if="!isError && state === 'error'" :text="summary" />
 
     <div v-if="isError" data-testid="about-error">
       <ErrorState
@@ -28,15 +40,9 @@
     <dl v-else class="about-facts">
       <div v-for="item in facts" :key="item.key">
         <dt>{{ t('settings.about.' + item.key) }}</dt>
-        <dd>{{ item.value }}</dd>
-      </div>
-      <div v-if="typeof info.local_agent_enabled === 'boolean'">
-        <dt>{{ t('settings.about.localAgent') }}</dt>
         <dd>
-          <StatusPill
-            :status="info.local_agent_enabled ? 'active' : 'disabled'"
-            :label="info.local_agent_enabled ? t('common.active') : t('common.inactive')"
-          />
+          <StatusPill v-if="item.status" :status="item.status" :label="item.value" />
+          <template v-else>{{ item.value }}</template>
         </dd>
       </div>
       <div v-if="info.data_dir" class="about-directory">
@@ -74,7 +80,11 @@
 import { computed, ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useRouter } from 'vue-router'
-import { CopyField, ErrorState, SectionCard, StatusPill } from '../base'
+import { BaseButton, CopyField, ErrorState, SectionCard, StatusPill } from '../base'
+import { useCopyFeedback } from '../../composables/useCopyFeedback'
+import { formatPanelDateTime } from '../../utils/panelDateTime'
+import { redactText } from '../../utils/redactText'
+import ManualCopy from '../common/ManualCopy.vue'
 import BrandMark from '../base/BrandMark.vue'
 import { useSystemInfo } from '../../hooks/useSystemInfo'
 import { reopenOnboardingChecklist } from '../dashboard/onboardingState'
@@ -101,32 +111,48 @@ const {
 } = useSystemInfo()
 
 const systemErrorMessage = computed(
-  () => infoError.value?.response?.data?.message || infoError.value?.message || t('settings.about.errorFallback')
+  () => redactText(infoError.value?.response?.data?.message || infoError.value?.message || t('settings.about.errorFallback'))
 )
 
+function feature(key, flag, available = false) {
+  const enabled = available ? 'settings.about.available' : 'common.active'
+  const disabled = available ? 'settings.about.unavailableRuntime' : 'common.inactive'
+  return { key, status: flag ? 'active' : 'disabled', value: typeof flag === 'boolean' ? t(flag ? enabled : disabled) : '' }
+}
+
+// This allowlist also defines the clipboard payload. /info can contain a
+// registration token, local directories and migration details for admins.
 const facts = computed(() => {
   const data = info.value || {}
   const hasCounts = data.online_agents != null && data.total_agents != null
   return [
     { key: 'onlineAgents', value: hasCounts ? data.online_agents + ' / ' + data.total_agents : '' },
     { key: 'uptime', value: uptime(data.started_at) },
+    { key: 'timezone', value: data.timezone },
     { key: 'platform', value: data.platform },
     { key: 'architecture', value: data.local_apply_runtime },
+    { key: 'role', value: data.role },
     { key: 'goVersion', value: data.go_version },
-    { key: 'buildTime', value: buildDate(data.build_time) },
-    { key: 'role', value: data.role }
+    { key: 'buildTime', value: formatPanelDateTime(data.build_time, '') },
+    feature('sandbox', data.process_plugin_sandbox_available, true),
+    feature('localAgent', data.local_agent_enabled),
+    feature('traffic', data.traffic_stats_enabled)
   ].filter(item => item.value)
 })
+
+const summary = computed(() => {
+  if (!info.value || (!info.value.app_version && !facts.value.length)) return ''
+  const version = [BRAND_NAME, info.value.app_version].filter(Boolean).join(' ')
+  return [
+    version,
+    ...facts.value.map(item => t('settings.about.' + item.key) + '  ' + item.value)
+  ].map(line => redactText(line.replace(/[\r\n]+/g, ' '))).join('\n')
+})
+const { state, copyable, copy } = useCopyFeedback(summary)
 
 function reopenOnboarding() {
   reopenOnboardingChecklist()
   router.push('/')
-}
-
-function buildDate(raw) {
-  if (!raw) return ''
-  const value = new Date(raw)
-  return Number.isNaN(value.getTime()) ? raw : value.toLocaleString(locale.value)
 }
 
 function uptime(startedAt) {
@@ -150,6 +176,16 @@ function uptime(startedAt) {
   align-items: center;
   gap: var(--space-3-5);
   min-width: 0;
+}
+
+.about-identity { flex-wrap: wrap; }
+.about-copy { flex: 1 1 14rem; min-width: 0; }
+.about-identity .about-version {
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-full);
+  color: var(--color-primary);
+  background: var(--color-primary-100);
+  font: var(--font-semibold) var(--text-xs) / 1.5 var(--font-mono);
 }
 
 .about-mark {
@@ -181,7 +217,7 @@ function uptime(startedAt) {
 
 .about-facts {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-5) var(--space-6);
   margin: var(--space-2) 0;
   padding-top: var(--space-4);
@@ -197,7 +233,7 @@ function uptime(startedAt) {
 
 .project-links {
   display: flex;
-  gap: 0 var(--space-5);
+  gap: var(--space-1) var(--space-4);
   flex-wrap: wrap;
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-border-subtle);
@@ -217,10 +253,20 @@ function uptime(startedAt) {
 }
 
 .project-link:hover { text-decoration: underline; }
-.project-link__icon { display: flex; font-size: 1rem; }
+.project-link__icon { display: flex; font-size: 1.125rem; }
+.project-link:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; border-radius: var(--radius-sm); }
+.project-links > span { margin-left: auto; }
+
+@container about (max-width: 41rem) {
+  .about-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .project-links > span { margin-left: 0; }
+}
 
 @container about (max-width: 460px) {
-  .project-links { column-gap: var(--space-3); }
+  .project-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-2); }
+  .project-link { text-align: left; overflow-wrap: anywhere; }
+  .about-identity :deep(.btn) { width: 100%; justify-content: center; }
+  .about-copy { flex-basis: 9rem; }
   .about-facts { gap: var(--space-4) var(--space-3); }
   .about-identity { align-items: flex-start; }
 }

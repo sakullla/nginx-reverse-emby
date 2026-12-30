@@ -4,6 +4,9 @@
 // Keeps zh-CN and en-US primary views free of raw English backend prose while
 // safely falling back to backend text for unrecognized future codes.
 
+import { safeChangeText } from './editor/serviceDiff.js'
+import { parseServiceConflict } from './serviceConflict.js'
+
 function text(value) {
   return value == null ? '' : String(value).trim()
 }
@@ -12,6 +15,26 @@ function translateKey(t, key, params) {
   if (typeof t !== 'function' || !key) return ''
   const out = params ? t(key, params) : t(key)
   return out && out !== key ? out : ''
+}
+
+export function describeServiceIssue(issue, t) {
+  const field = text(issue?.field)
+  const raw = text(issue?.message)
+  const localized = (key, args) => translateKey(t, 'serviceWizard.workbench.occupied.' + key, args)
+  if (field.startsWith('entry.') || field === 'routing.relay_listen_port') {
+    const conflict = parseServiceConflict(raw)
+    if (conflict) {
+      const { key, id, address } = conflict
+      const message = localized(key, { id, address })
+      if (message) return { field, message, serviceId: id }
+    }
+    const published = /^([\w.-]+) is already published on ([\w.-]+)$/.exec(raw)
+    if (published) {
+      const message = localized('published', { domain: published[1], node: published[2] })
+      if (message) return { field, message }
+    }
+  }
+  return { field, message: safeChangeText(raw) }
 }
 
 const PREFLIGHT_REASON_CODES = new Set([

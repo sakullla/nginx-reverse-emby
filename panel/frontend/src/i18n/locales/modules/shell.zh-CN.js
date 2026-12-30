@@ -9,7 +9,7 @@ export default {
     designSystem: '设计系统样张'
   },
   topbar: {
-    searchPlaceholder: '搜索服务、节点、证书、命令…'
+    searchPlaceholder: '搜索与命令'
   },
   shell: {
     nav: {
@@ -120,6 +120,13 @@ export default {
     }
   },
   ui: {
+    revealInput: '显示{field}',
+    maskInput: '隐藏{field}',
+    detailPrev: '上一条',
+    detailNext: '下一条',
+    detailPrevShortcut: '上一条 (↑ / K)',
+    detailNextShortcut: '下一条 (↓ / J)',
+    detailPosition: '第 {current} 条，共 {total} 条',
     dismiss: '关闭提示',
     loading: '加载中…',
     field: {
@@ -148,6 +155,11 @@ export default {
       jump: '请输入 1 到 {pages} 之间的页码。'
     },
     copy: {
+      copyCommand: '复制命令',
+      showCommand: '显示命令',
+      hideCommand: '隐藏命令',
+      revealToCopy: '复制失败。展开命令后可手动复制。',
+      commandPrivacy: '命令包含令牌，请勿分享。',
       copy: '复制',
       copyNamed: '复制{name}',
       errorTitle: '复制失败',

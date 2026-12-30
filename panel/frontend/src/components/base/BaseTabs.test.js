@@ -116,6 +116,28 @@ describe('BaseTabs', () => {
     wrapper.unmount()
   })
 
+  it('reveals an off-screen tab on route changes without stealing focus', async () => {
+    const wrapper = mount(BaseTabs, {
+      attachTo: document.body,
+      props: {
+        tabs: [{ id: 'overview', label: 'Overview' }, { id: 'history', label: 'History' }],
+        modelValue: 'overview',
+      },
+    })
+    const bar = wrapper.element
+    Object.defineProperties(bar, { clientWidth: { value: 280 }, scrollWidth: { value: 360 } })
+    bar.getBoundingClientRect = () => ({ left: 16, right: 296 })
+    const [first, last] = wrapper.findAll('[role="tab"]')
+    last.element.getBoundingClientRect = () => ({ left: 286, right: 376 })
+    first.element.getBoundingClientRect = () => ({ left: -64, right: 46 })
+    await wrapper.setProps({ modelValue: 'history' })
+    expect(bar.scrollLeft).toBe(80)
+    expect(document.activeElement).toBe(document.body)
+    await wrapper.setProps({ modelValue: 'overview' })
+    expect(bar.scrollLeft).toBe(0)
+    wrapper.unmount()
+  })
+
   it('skips disabled tabs on keyboard navigation and ignores clicks on disabled tabs', async () => {
     const wrapper = mount(BaseTabs, {
       attachTo: document.body,

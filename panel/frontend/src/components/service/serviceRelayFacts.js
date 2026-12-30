@@ -100,5 +100,11 @@ export function useServiceRelayFacts(services, options = {}) {
     return refsQuery.data.value ? refsQuery.data.value.complete !== false : true
   })
   const loading = computed(() => Boolean(optionsQuery.isFetching?.value) || Boolean(refsQuery.isFetching?.value))
-  return { listenerIds, relayListeners, referencingServices, sharingComplete, loading }
+  const failed = computed(() => Boolean(optionsQuery.isError?.value || refsQuery.isError?.value))
+  function retryFailed() {
+    if (!enabled.value || !listenerIds.value.length || loading.value) return
+    if (optionsQuery.isError?.value) optionsQuery.refetch()
+    if (refsQuery.isError?.value) refsQuery.refetch()
+  }
+  return { listenerIds, relayListeners, referencingServices, sharingComplete, loading, failed, retryFailed }
 }

@@ -119,3 +119,10 @@ export function describePluginPermission(code) {
 
   return en ? DEFAULT_PLUGIN_PERMISSION_LABEL_EN : DEFAULT_PLUGIN_PERMISSION_LABEL
 }
+
+// An absent comparison is different from a comparison with no changes.
+export function packagePermissionChanges(detail) {
+  const diff = detail?.permission_diff
+  if (!Array.isArray(diff?.added) || !Array.isArray(diff?.removed)) return null
+  return { added: diff.added, removed: diff.removed }
+}

@@ -1,5 +1,9 @@
 <script setup>
 import { computed, proxyRefs } from 'vue'
+import { packagePermissionChanges } from '../../utils/pluginPermissions.js'
+import BaseCallout from '../base/BaseCallout.vue'
+import PluginMark from './PluginMark.vue'
+import PluginPackageOrigin from './PluginPackageOrigin.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import PluginPermissionList from './PluginPermissionList.vue'
@@ -37,8 +41,7 @@ const addedPermissions = computed(() => state.permissionDiff?.added || [])
 const removedPermissions = computed(() => state.permissionDiff?.removed || [])
 
 const hasPermissionComparison = computed(() => state.isUpgrade && state.detailPrepared
-  && Array.isArray(state.detail?.permission_diff?.added)
-  && Array.isArray(state.detail?.permission_diff?.removed))
+  && Boolean(packagePermissionChanges(state.detail)))
 
 const otherPermissions = computed(() => hasPermissionComparison.value
   ? state.requiredPermissions.filter(permission => !addedPermissions.value.includes(permission))
@@ -80,7 +83,7 @@ const submitLabel = computed(() => {
     :model-value="state.confirmVisible"
     :title="modalTitle"
     :subtitle="modalSubtitle"
-    size="sm"
+    size="md"
     fit-content-on-mobile
     :prevent-close="state.submissionLocked"
     show-footer
@@ -101,20 +104,21 @@ const submitLabel = computed(() => {
           {{ state.statusRefreshing ? t('plugins.common.refreshing') : t('plugins.common.refreshStatus') }}
         </BaseButton>
       </section>
-      <div v-if="state.actionError" class="confirmation__error" role="alert" data-test="marketplace-action-error">
+      <BaseCallout v-if="state.actionError" tone="danger" live data-test="marketplace-action-error">
         <p>{{ state.actionError }}</p>
-        <BaseButton
-          v-if="!state.hasPendingDetailLink"
-          variant="secondary"
-          size="sm"
-          data-test="marketplace-error-refresh"
-          :loading="state.statusRefreshing"
-          :disabled="state.statusRefreshing || state.actionBusy || state.detailLoading"
-          @click="state.refreshOperationStatus"
-        >
-          {{ state.statusRefreshing ? t('plugins.common.refreshing') : t('plugins.common.refreshStatus') }}
-        </BaseButton>
-      </div>
+        <template v-if="!state.hasPendingDetailLink" #actions>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            data-test="marketplace-error-refresh"
+            :loading="state.statusRefreshing"
+            :disabled="state.statusRefreshing || state.actionBusy || state.detailLoading"
+            @click="state.refreshOperationStatus"
+          >
+            {{ state.statusRefreshing ? t('plugins.common.refreshing') : t('plugins.common.refreshStatus') }}
+          </BaseButton>
+        </template>
+      </BaseCallout>
       <div v-if="state.detailLoading" class="confirmation__progress" data-test="marketplace-detail-loading">
         <div class="confirmation__meta">
           <strong role="status">{{ state.downloadLabel }}</strong>
@@ -125,16 +129,24 @@ const submitLabel = computed(() => {
       </div>
       <template v-else-if="!state.hasPendingDetailLink">
         <div class="confirmation__identity">
-          <strong>{{ state.pluginTitle(state.selected) }}</strong>
-          <div class="confirmation__meta">
-            <span
-              :class="{ 'confirmation__version-diff': hasUpgradeVersionDiff }"
-              :data-test="hasUpgradeVersionDiff ? 'marketplace-confirm-version-diff' : undefined"
-            >{{ versionMetaLabel }}</span>
-            <span>{{ sourceMetaLabel }}</span>
-            <span v-if="sizeMetaLabel" class="confirmation__size">{{ sizeMetaLabel }}</span>
+          <PluginMark :item="state.selected" />
+          <div>
+            <strong>{{ state.pluginTitle(state.selected) }}</strong>
+            <div class="confirmation__meta">
+              <span
+                class="confirmation__version"
+                :class="{ 'confirmation__version-diff': hasUpgradeVersionDiff }"
+                :data-test="hasUpgradeVersionDiff ? 'marketplace-confirm-version-diff' : undefined"
+              >{{ versionMetaLabel }}</span>
+              <span>{{ sourceMetaLabel }}</span>
+              <span v-if="sizeMetaLabel" class="confirmation__size">{{ sizeMetaLabel }}</span>
+            </div>
           </div>
         </div>
+        <details v-if="state.detailPrepared" class="confirmation__origin" data-test="marketplace-confirm-origin">
+          <summary>{{ t('plugins.packageSummary.verificationDetails') }}</summary>
+          <PluginPackageOrigin :detail="state.detail" :source="state.source" :plugin-id="state.selected.plugin.id" />
+        </details>
         <section
           v-if="hasPermissionComparison"
           class="confirmation__diff"
@@ -156,12 +168,17 @@ const submitLabel = computed(() => {
           <PluginPermissionList :permissions="otherPermissions" />
         </details>
         <section v-else-if="state.detailPrepared && !hasPermissionComparison" class="confirmation__permissions">
+          <p v-if="state.isUpgrade">{{ t('plugins.packageSummary.permissionDiffUnavailable') }}</p>
           <h4>{{ otherPermissions.length ? t('plugins.marketplace.confirm.requiredPermissionsTitle') : t('plugins.marketplace.confirm.noExtraPermissionsTitle') }}</h4>
           <PluginPermissionList v-if="otherPermissions.length" :permissions="otherPermissions" />
         </section>
-        <p v-if="state.detailPrepared && state.source.kind !== 'official'" class="confirmation__risk">{{ t('plugins.marketplace.confirm.unofficialRisk') }}</p>
+        <BaseCallout v-if="state.detailPrepared && state.source.kind !== 'official'" tone="warning" compact>
+          {{ t('plugins.marketplace.confirm.unofficialRisk') }}
+        </BaseCallout>
         <p v-if="submissionStatus" role="status" data-test="marketplace-submission-status">{{ submissionStatus }}</p>
-        <p v-else-if="state.reviewChanged && !state.actionError" role="status">{{ t('plugins.marketplace.confirm.reviewChanged') }}</p>
+        <BaseCallout v-else-if="state.reviewChanged && !state.actionError" tone="warning" live>
+          {{ t('plugins.marketplace.confirm.reviewChanged') }}
+        </BaseCallout>
         <p v-else-if="!state.actionError && (state.detailPrepared || state.alreadyInstalled)" data-test="marketplace-confirm-next">{{ state.nextStepHint }}</p>
       </template>
     </div>
@@ -200,7 +217,8 @@ const submitLabel = computed(() => {
 <style scoped>
 .confirmation {
   display: grid;
-  gap: 1.25rem;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.55;
@@ -213,8 +231,7 @@ const submitLabel = computed(() => {
 }
 
 .confirmation section,
-.confirmation__progress,
-.confirmation__error {
+.confirmation__progress {
   display: grid;
   gap: 0.55rem;
 }
@@ -231,16 +248,30 @@ const submitLabel = computed(() => {
   justify-content: flex-end;
 }
 
+.confirmation__identity {
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+}
+.confirmation__identity .plugin-mark { height: 2.75rem; }
+.confirmation__origin {
+  border-block: 1px solid var(--color-border-subtle);
+}
+.confirmation__origin[open] { padding-bottom: var(--space-3); }
+.confirmation__origin summary,
 .confirmation__retained summary {
   color: var(--color-text-primary);
   cursor: pointer;
-  padding-block: var(--space-1);
+  padding-block: var(--space-2);
 }
 
+.confirmation__origin summary:hover,
 .confirmation__retained summary:hover {
   color: var(--color-primary);
 }
 
+.confirmation__origin[open] summary,
 .confirmation__retained[open] summary {
   margin-bottom: var(--space-2);
 }
@@ -262,13 +293,12 @@ const submitLabel = computed(() => {
   font-size: var(--text-base);
 }
 
-.confirmation__version-diff,
-.confirmation__risk {
-  color: var(--color-warning);
-}
-
-.confirmation__error {
-  color: var(--color-danger);
+.confirmation__version { font-family: var(--font-mono); font-weight: var(--font-medium); }
+.confirmation__version-diff { color: var(--color-warning-text); }
+.confirmation__status {
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
 }
 
 .confirmation .btn {

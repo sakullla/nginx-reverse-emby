@@ -119,9 +119,18 @@ describe('AgentFilterBar', () => {
     expect(fieldButton(panel, 'status', 'upgrade').getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('keeps the toolbar to search, filters and more', () => {
-    const w = mountBar({ canBulk: true })
-    expect(w.findAll('button').map((button) => button.attributes('data-testid'))).toEqual(['filter-toolbar-trigger', 'list-more-trigger'])
+  it('keeps the layout switch and More menu in sync without changing filters', async () => {
+    const w = mountBar({ canBulk: true, statusFilter: 'offline' })
+    await w.get('[data-testid="agents-view-list"]').trigger('click')
+    expect(w.emitted('update:view')?.at(-1)).toEqual(['list'])
+    await w.setProps({ view: 'list' })
+    const panel = await openMore(w)
+    expect(panel.querySelector('[data-testid="list-more-view-list"]').getAttribute('aria-checked')).toBe('true')
+    panel.querySelector('[data-testid="list-more-view-monitor"]').click()
+    await w.setProps({ view: 'monitor' })
+    expect(w.get('[data-testid="agents-view-cards"]').attributes('aria-pressed')).toBe('true')
+    expect(w.emitted('update:statusFilter')).toBeUndefined()
+    expect(w.emitted('clear-filters')).toBeUndefined()
   })
 
   it('switches sort field, sort direction and view from the More menu', async () => {

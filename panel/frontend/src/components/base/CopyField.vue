@@ -13,7 +13,18 @@
       @keydown.esc.prevent.stop="cancelManual"
       @click.stop
     ></textarea>
-    <span v-else class="copy-field__value" :title="displayValue">{{ displayValue }}</span>
+    <span
+      v-else
+      class="copy-field__value"
+      :class="{ 'copy-field__value--wrap': wrap }"
+      :title="scrollable ? undefined : displayValue"
+      :tabindex="scrollable ? 0 : undefined"
+    >
+      <template v-if="wrap">
+        <template v-for="(part, index) in breakableUrl(displayValue)" :key="index"><wbr v-if="index" />{{ part }}</template>
+      </template>
+      <template v-else>{{ displayValue }}</template>
+    </span>
     <button
       ref="copyButton"
       type="button"
@@ -26,6 +37,7 @@
     >
       <svg v-if="state === 'copied'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7" /></svg>
       <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></svg>
+      <span v-if="actionLabel">{{ state === 'copied' ? t('ui.copy.copied') : actionLabel }}</span>
     </button>
     <span :class="state === 'error' ? 'copy-field__hint' : 'visually-hidden'" aria-live="polite">{{ announcement }}</span>
   </div>
@@ -33,6 +45,7 @@
 
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import { breakableUrl } from '../../utils/breakableUrl.js'
 import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { useI18n } from '../../i18n'
 
@@ -41,6 +54,9 @@ const props = defineProps({
   label: { type: String, default: '' },
   mono: { type: Boolean, default: true },
   inline: { type: Boolean, default: false },
+  wrap: { type: Boolean, default: false },
+  scrollable: Boolean,
+  actionLabel: { type: String, default: '' },
   placeholder: { type: String, default: '—' },
 })
 
@@ -55,7 +71,7 @@ const { copyable, state, copy: copyValue, reset } = useCopyFeedback(text)
 const displayValue = computed(() => (copyable.value ? text.value : props.placeholder))
 const buttonLabel = computed(() => {
   if (state.value === 'copied') return t('ui.copy.copied')
-  return props.label ? t('ui.copy.copyNamed', { name: props.label }) : t('ui.copy.copy')
+  return props.actionLabel || (props.label ? t('ui.copy.copyNamed', { name: props.label }) : t('ui.copy.copy'))
 })
 const announcement = computed(() => {
   if (state.value === 'copied') return t('ui.copy.copied')
@@ -117,6 +133,19 @@ function cancelManual() {
   font-size: var(--text-sm);
 }
 
+.copy-field__value--wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.copy-field__value[tabindex] {
+  max-height: min(12rem, 28dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.copy-field__value[tabindex]:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+
 .copy-field--mono .copy-field__value {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -145,6 +174,14 @@ function cancelManual() {
 .copy-field__button:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+.copy-field__button:has(span) {
+  width: auto;
+  gap: var(--space-1-5);
+  min-height: 2.25rem;
+  font: var(--font-medium) var(--text-xs) var(--font-sans);
+  padding-inline: var(--space-2);
 }
 
 .copy-field__button[data-state='copied'] {

@@ -2,10 +2,13 @@
   <div class="app-shell">
     <a class="skip-link" href="#main-content">{{ t('nav.skipToContent') }}</a>
     <OperationTracker />
+    <!-- Keep the active help topic and local search when the navigation moves. -->
+    <ShellHelp v-model="helpOpen" />
     <GlobalSearch
       :open="searchOpen"
       @update:open="searchOpen = $event"
       @create-resource="openCreation"
+      @open-help="helpOpen = true"
     />
     <!-- Desktop frame: brand, search, navigation, account and help -->
     <Sidebar v-if="!isMobile">
@@ -26,13 +29,19 @@
         >
           <span :class="isDarkTheme ? 'i-ph-sun' : 'i-ph-moon'" aria-hidden="true"></span>
         </button>
-        <HelpEntry />
+        <HelpEntry :open="helpOpen" @open="helpOpen = true" />
       </template>
     </Sidebar>
     <div class="app-main">
-      <ShellLocation />
-      <TopBar v-if="isMobile" :scrolled="contentScrolled" @open-search="searchOpen = true" />
+      <TopBar
+        v-if="isMobile"
+        :scrolled="contentScrolled"
+        :help-open="helpOpen"
+        @open-search="searchOpen = true"
+        @open-help="helpOpen = true"
+      />
       <main id="main-content" ref="mainRef" class="content" tabindex="-1" @scroll.passive="syncContentScrolled">
+        <ShellLocation />
         <div class="content__inner">
           <OperationStatusList v-if="showGlobalOperationList" />
           <RouterView v-slot="{ Component }">
@@ -50,6 +59,7 @@ import { computed, nextTick, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AccountMenu from './AccountMenu.vue'
 import HelpEntry from './HelpEntry.vue'
+import ShellHelp from './ShellHelp.vue'
 import ShellLocation from './ShellLocation.vue'
 import ShellSearch from './ShellSearch.vue'
 import TopBar from './TopBar.vue'
@@ -83,6 +93,7 @@ const router = useRouter()
 const mainRef = ref(null)
 const currentPage = ref(null)
 const searchOpen = ref(false)
+const helpOpen = ref(false)
 const contentScrolled = ref(false)
 const isMobile = ref(window.innerWidth < 1024)
 const showGlobalOperationList = computed(
@@ -119,7 +130,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* Precision architectural frame: neutral sidebar separated from canvas by a 1px hairline. */
 .app-shell {
   background: var(--color-bg-canvas);
   height: 100dvh;
@@ -250,6 +260,23 @@ onUnmounted(() => {
 
   .content {
     --content-inset-top: var(--space-4);
+  }
+}
+
+@media (max-width: 1023px) and (max-height: 480px) {
+  .app-shell {
+    --header-height: 3rem;
+    --bottom-nav-height: 3.5rem;
+  }
+  .content { --content-inset-top: var(--space-3); }
+}
+
+/* The navigation fits between the brand and actions on a short, wide screen. */
+@media (568px <= width < 1024px) and (max-height: 480px) {
+  .app-shell { --bottom-nav-height: 0px; }
+  .content {
+    --content-inset-top: var(--space-2);
+    --content-inset-bottom: max(var(--space-4), env(safe-area-inset-bottom));
   }
 }
 </style>

@@ -68,6 +68,7 @@
         :retrying="traffic.summaryRetrying"
         @retry="traffic.retrySummary"
       />
+      <p v-else-if="traffic.summaryLoading" class="agent-traffic__loading" role="status">{{ t('common.loading') }}</p>
       <div v-else data-testid="traffic-analysis-breakdown-panel">
         <TrafficBreakdownTable :tabs="traffic.breakdownTabs" :clickable="true" @click-row="openTrend" />
       </div>
@@ -80,7 +81,10 @@
       @toggle="managementOpen = $event.target.open"
     >
       <summary class="agent-traffic__toggle" data-testid="traffic-management-toggle">
-        {{ t('agents.detail.traffic.managementTitle') }}
+        <span class="agent-traffic__toggle-title">
+          <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
+          {{ t('agents.detail.traffic.managementTitle') }}
+        </span>
         <span
           class="agent-traffic__context"
           :class="{ 'is-alert': traffic.dirty || traffic.managementTone === 'alert' }"
@@ -106,8 +110,9 @@
             :show-interval="!local"
             :saving="traffic.savingPolicy"
             :dirty="traffic.dirty"
-            :error="traffic.policyError"
-            @update:model-value="traffic.policyError = ''"
+            :error="traffic.policyError ? t('agents.detail.traffic.' + traffic.policyError.key) : ''"
+            :error-field="traffic.policyError?.field"
+            @update:model-value="traffic.policyError = null"
             @reset="traffic.resetPolicy"
             @save="traffic.savePolicy"
           />
@@ -133,12 +138,13 @@
       :scope-type="trendModal.scopeType"
       :scope-id="trendModal.scopeId"
       :scope-label="trendModal.scopeLabel"
-      :direction="traffic.savedPolicy.direction"
+      :direction="traffic.summary.policy?.direction || traffic.savedPolicy.direction"
+      :cycle-start-day="traffic.summary.policy?.cycle_start_day ?? traffic.savedPolicy.cycle_start_day"
     />
     <TrafficCalibrateModal
       v-model:visible="calibrateModalVisible"
       :agent-id="agentId"
-      :current-used-bytes="traffic.summary.used_bytes ?? 0"
+      :current-used-bytes="quotaUsageBytes(traffic.summary) ?? 0"
       :cycle-start="traffic.summary.cycle_start ?? ''"
       :cycle-end="traffic.summary.cycle_end ?? ''"
       :saving="traffic.calibrating"
@@ -160,6 +166,7 @@
 
 <script setup>
 import { nextTick, ref } from 'vue'
+import { quotaUsageBytes } from '../../../utils/trafficStats'
 import { useI18n } from '../../../i18n/index.js'
 import BaseButton from '../../base/BaseButton.vue'
 import BaseCallout from '../../base/BaseCallout.vue'
@@ -215,8 +222,10 @@ async function runConfirm() {
   const isCleanup = confirm.value.type === 'cleanup'
   try {
     const done = isCleanup ? await props.traffic.cleanup() : await props.traffic.calibrate(0)
-    if (done) confirm.value.visible = false
-    else confirm.value.error = t(isCleanup ? 'agents.detail.traffic.cleanupError' : 'agents.detail.traffic.calibrateError')
+    if (done) {
+      confirm.value.visible = false
+      if (!isCleanup) calibrateModalVisible.value = false
+    } else confirm.value.error = t(isCleanup ? 'agents.detail.traffic.cleanupError' : 'agents.detail.traffic.calibrateError')
   } finally {
     confirm.value.loading = false
   }
@@ -230,6 +239,8 @@ function openCalibration() {
 async function submitCalibration(usedBytes) {
   if (props.traffic.calibrating) return
   calibrateError.value = ''
+  // A zero calibration deletes this cycle's buckets, even if typed directly.
+  if (usedBytes === 0) return openConfirm('calibrate-zero')
   if (await props.traffic.calibrate(usedBytes)) calibrateModalVisible.value = false
   else calibrateError.value = t('agents.detail.traffic.calibrateError')
 }
@@ -249,6 +260,8 @@ async function openManagement() {
   policyRef.value?.querySelector('summary')?.focus({ preventScroll: true })
   policyRef.value?.scrollIntoView?.({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
 }
+
+defineExpose({ openManagement })
 </script>
 
 <style scoped>
@@ -320,8 +333,16 @@ async function openManagement() {
 .agent-traffic__context.is-alert { color: var(--color-warning-text); }
 .agent-traffic__management {
   min-width: 0;
-  border-top: 1px solid var(--color-border-subtle);
+  padding-inline: var(--space-5);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-surface);
+  background: var(--color-bg-surface);
 }
+.agent-traffic__management[open] { padding-bottom: var(--space-5); }
+.agent-traffic__toggle-title { display: inline-flex; align-items: center; gap: var(--space-2); }
+.agent-traffic__toggle-title span { color: var(--color-primary); }
+.agent-traffic__policy { padding-top: var(--space-3); border-top: 1px solid var(--color-border-subtle); }
 
 .agent-traffic__toggle {
   display: flex;
@@ -341,7 +362,12 @@ async function openManagement() {
 .agent-traffic__caret { flex-shrink: 0; color: var(--color-text-tertiary); }
 .agent-traffic__management[open] .agent-traffic__caret { transform: rotate(180deg); }
 
-.agent-traffic__history { margin-top: var(--space-6); }
+.agent-traffic__history {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
+}
+.agent-traffic__loading { margin: 0; font-size: var(--text-sm); color: var(--color-text-secondary); }
 .agent-traffic__history h2 { margin: 0 0 var(--space-3); font-size: var(--text-base); }
 .agent-traffic__management > p { margin: 0; color: var(--color-text-tertiary); font-size: var(--text-sm); }
 
@@ -350,6 +376,16 @@ async function openManagement() {
 }
 
 @media (max-width: 640px) {
+  .agent-traffic { gap: var(--space-4); }
+  .agent-traffic__management { padding-inline: var(--space-4); }
+  .agent-traffic__toggle {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-2);
+    font-size: var(--text-base);
+  }
+  .agent-traffic__caret { grid-row: 1 / 3; grid-column: 2; }
+  .agent-traffic__context { margin-left: 0; }
   .agent-traffic__chart {
     height: clamp(12rem, 53vw, 15rem);
   }

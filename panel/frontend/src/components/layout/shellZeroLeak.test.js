@@ -6,6 +6,7 @@ import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 import { ThemeProvider } from '../../context/ThemeContext'
 import Sidebar from './Sidebar.vue'
 import BottomNav from './BottomNav.vue'
+import ShellHelp from './ShellHelp.vue'
 import TopBar from './TopBar.vue'
 import ThemeSelector from '../base/ThemeSelector.vue'
 import CommandSnippet from '../base/CommandSnippet.vue'
@@ -67,7 +68,17 @@ describe('en-US shell, theme menu and service placeholders render with zero leak
 
   it('renders the sidebar, top bar avatar menu, help drawer, theme menu and mobile More drawer', async () => {
     const sidebar = track(Sidebar)
-    const topbar = track(defineComponent({ setup: () => () => h(ThemeProvider, null, { default: () => h(TopBar) }) }), { global: { stubs: { BrandMark: true } } })
+    const topbar = track(defineComponent({
+      setup() {
+        const open = ref(false)
+        return () => h(ThemeProvider, null, {
+          default: () => [
+            h(TopBar, { helpOpen: open.value, onOpenHelp: () => { open.value = true } }),
+            h(ShellHelp, { modelValue: open.value, 'onUpdate:modelValue': value => { open.value = value } })
+          ]
+        })
+      }
+    }), { global: { stubs: { BrandMark: true } } })
     await topbar.get('[data-testid="help-entry-btn"]').trigger('click')
     const bottom = track(BottomNav)
     await bottom.get('[data-testid="bottom-nav-more"]').trigger('click')

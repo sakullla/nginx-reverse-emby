@@ -12,6 +12,16 @@ export default {
       refreshBtn: '刷新状态'
     },
     bots: {
+      filterLabel: '按机器人状态筛选',
+      all: '全部机器人',
+      pending: '待审批',
+      issues: '需排查',
+      disabled: '已停用',
+      inactive: '未运行',
+      unknown: '暂无状态',
+      polling: '长轮询',
+      displayName: '显示名称',
+      statusHint: '先验证连接，再配对会话并设置权限。',
       search: '搜索机器人名称或 @用户名',
       noMatches: '没有匹配的机器人',
       loading: '正在加载机器人…',
@@ -106,6 +116,11 @@ export default {
       tokenRequired: '请填写 Bot Token'
     },
     bindings: {
+      search: '查找会话名称或 ID',
+      operatorsOnly: '仅运维',
+      searchEmpty: '没有匹配的会话',
+      sendPrivate: '仅在要配对的会话内发送',
+      timeLeft: '剩余 {duration}',
       drawerTitle: '会话与权限',
       drawerSubtitle: '{name} · 请核对申请人和会话',
       refreshBtn: '刷新',
@@ -185,6 +200,7 @@ export default {
       deletingBtn: '删除中…'
     },
     audit: {
+      clearFilter: '取消筛选「{label}」',
       title: '操作审计',
       description: '查看命令、授权变更和被拒绝的请求',
       botLabel: '机器人',

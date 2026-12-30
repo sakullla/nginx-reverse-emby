@@ -65,6 +65,7 @@
               <span class="i-ph-arrows-down-up" aria-hidden="true"></span>
               {{ t('agents.detail.overview.networkRate') }}
             </span>
+            <AgentNetworkTrend :key="agent?.id" :network="networkMetrics" />
             <span class="agent-overview__network-rates">
               <span class="agent-overview__rate agent-overview__rate--down">
                 <span class="agent-overview__rate-arrow" aria-hidden="true">↓</span>
@@ -110,25 +111,25 @@
         <template v-else>
           <TrafficSummaryCards
             :summary="traffic.summary"
-            :network-metrics="networkMetrics"
             :loading="traffic.summaryLoading"
           />
           <div
-            v-if="quotaProgress && !traffic.summaryLoading"
+            v-if="!traffic.summaryLoading"
             class="agent-overview__quota-bar"
-            :class="{ 'agent-overview__quota-bar--danger': quotaProgress.tone === 'danger' }"
+            :class="{ 'agent-overview__quota-bar--danger': quotaProgress?.tone === 'danger' }"
             data-testid="detail-overview-quota-bar"
           >
             <div class="agent-overview__quota-meta">
-              <span>{{ t('agents.detail.overview.quotaUsed', { pct: quotaProgress.pctLabel }) }}</span>
+              <span v-if="quotaProgress">{{ t('agents.detail.overview.quotaUsed', { pct: quotaProgress.pctLabel }) }} · {{ quotaProgress.limit }}</span>
+              <span v-else>{{ directionLabel }}</span>
               <button
                 type="button"
                 class="agent-overview__inline-action"
                 data-testid="detail-overview-calibrate"
-                @click="$emit('open-tab', 'traffic')"
+                @click="$emit('open-management')"
               >{{ t('agents.detail.overview.calibrateCta') }}</button>
             </div>
-            <div class="agent-overview__quota-track" aria-hidden="true">
+            <div v-if="quotaProgress" class="agent-overview__quota-track" aria-hidden="true">
               <span
                 class="agent-overview__quota-fill"
                 :class="`agent-overview__quota-fill--${quotaProgress.tone}`"
@@ -160,17 +161,20 @@
           type="button"
           class="agent-overview__count"
           :data-resource="item.key"
+          :class="{ 'has-error': item.failed }"
+          :aria-busy="item.loading"
+          :disabled="item.loading"
           :title="item.hint || undefined"
           :data-testid="`detail-count-${item.key}`"
-          @click="$emit('open-related', item.anchor)"
+          @click="item.failed ? $emit('retry-resource', item.key) : $emit('open-related', item.anchor)"
         >
           <span class="agent-overview__count-head">
             <span class="agent-overview__count-icon" :data-resource="item.key" aria-hidden="true">
               <span :class="item.icon"></span>
             </span>
             <span class="agent-overview__count-label">{{ item.label }}</span>
-            <span class="i-ph-caret-right agent-overview__count-arrow" aria-hidden="true"></span>
           </span>
+          <span class="agent-overview__count-arrow" :class="item.failed ? 'i-ph-arrow-clockwise' : 'i-ph-caret-right'" aria-hidden="true"></span>
           <span class="agent-overview__count-value">
             {{ item.value }}<span v-if="item.hint" class="visually-hidden"> {{ item.hint }}</span>
           </span>
@@ -192,6 +196,7 @@
           <span class="i-ph-arrow-right" aria-hidden="true"></span>
         </BaseButton>
       </template>
+      <AgentRevisionStatus v-if="agent" :agent="agent" :tone="syncTone" />
       <dl class="agent-overview__sys-grid">
         <div class="agent-overview__sys-item">
           <dt>{{ t('agents.detail.sync.status') }}</dt>
@@ -205,7 +210,7 @@
         </div>
         <div class="agent-overview__sys-item">
           <dt>{{ t('agents.detail.system.packageStatus') }}</dt>
-          <dd>{{ packageStatusLabel }}</dd>
+          <dd :class="{ 'is-warning': ['unavailable', 'pending'].includes(packageStatus) }">{{ packageStatusLabel }}</dd>
         </div>
         <div class="agent-overview__sys-item">
           <dt>{{ t('agents.detail.system.lastSeen') }}</dt>
@@ -215,7 +220,7 @@
           <dt>{{ t('agents.detail.system.platform') }}</dt>
           <dd class="agent-overview__mono">{{ platformDisplay }}</dd>
         </div>
-        <div v-if="agentTags.length" class="agent-overview__sys-item agent-overview__sys-item--wide">
+        <div v-if="agentTags.length" class="agent-overview__sys-item">
           <dt>{{ t('agents.edit.tagsLabel') }}</dt>
           <dd class="agent-overview__tags">
             <span v-for="tag in agentTags" :key="tag" class="agent-overview__tag">{{ tag }}</span>
@@ -231,6 +236,9 @@
 import { computed } from 'vue'
 import { useI18n } from '../../../i18n/index.js'
 import AgentMetricTile from '../../AgentMetricTile.vue'
+import AgentNetworkTrend from '../AgentNetworkTrend.vue'
+import AgentRevisionStatus from './AgentRevisionStatus.vue'
+import { agentPlatform } from '../agentPresentation'
 import BaseBadge from '../../base/BaseBadge.vue'
 import BaseButton from '../../base/BaseButton.vue'
 import ErrorState from '../../base/ErrorState.vue'
@@ -238,7 +246,7 @@ import SectionCard from '../../base/SectionCard.vue'
 import StatusPill from '../../base/StatusPill.vue'
 import TrafficSummaryCards from '../../traffic/TrafficSummaryCards.vue'
 import { barTone, bytesPair, clamp, cpuUsage, rate } from '../../../utils/agentMetrics.js'
-import { agentTrafficBytes, formatPercentage, usagePercent } from '../../../utils/trafficStats.js'
+import { formatBytes, formatPercentage, normalizeNullableBytes, quotaUsageBytes, usagePercent } from '../../../utils/trafficStats.js'
 
 const props = defineProps({
   agent: { type: Object, default: null },
@@ -253,28 +261,35 @@ const props = defineProps({
   showOfflinePanel: { type: Boolean, default: false },
   offlineTitle: { type: String, default: '' },
   traffic: { type: Object, required: true },
+  resourceStates: { type: Object, default: () => ({}) },
   webCount: { type: Number, default: 0 },
   portCount: { type: Number, default: 0 },
   certificateCount: { type: Number, default: 0 },
   listenerCount: { type: Number, default: 0 },
 })
 
-defineEmits(['retry-metrics', 'open-tab', 'open-related'])
+defineEmits(['retry-metrics', 'open-tab', 'open-related', 'open-management', 'retry-resource'])
 
 const { t } = useI18n()
 
 const networkMetrics = computed(() => props.metrics?.network || null)
 const hasNetworkRates = computed(() => {
   const net = networkMetrics.value
-  return Boolean(net && (net.rx_bytes_per_second != null || net.tx_bytes_per_second != null))
+  return Boolean(net && net.rate_available !== false && (net.rx_bytes_per_second != null || net.tx_bytes_per_second != null))
+})
+
+const directionLabel = computed(() => {
+  const { policy, direction } = props.traffic.summary || {}
+  const name = { rx: 'directionRx', tx: 'directionTx', both: 'directionBoth', max: 'directionMax' }[policy?.direction || direction]
+  if (!name) return t('agents.trafficTools.policy.quotaTitle')
+  return t('agents.trafficTools.policy.direction') + ' · ' + t('agents.trafficTools.policy.' + name)
 })
 
 const quotaProgress = computed(() => {
   const summary = props.traffic?.summary
-  const rawQuota = summary?.monthly_quota_bytes ?? summary?.quota_bytes
-  const quotaNum = rawQuota == null || rawQuota === '' ? null : Number(rawQuota)
-  if (quotaNum === null || !Number.isFinite(quotaNum) || quotaNum < 0) return null
-  const used = agentTrafficBytes(summary)
+  const quotaNum = normalizeNullableBytes(summary?.monthly_quota_bytes ?? summary?.quota_bytes)
+  const used = quotaUsageBytes(summary)
+  if (quotaNum == null || used == null) return null
   const pct = usagePercent(used, quotaNum)
   if (pct == null) return null
   const tone = props.traffic?.healthBadge?.tone === 'danger' || pct >= 95
@@ -282,6 +297,7 @@ const quotaProgress = computed(() => {
     : (pct >= 80 ? 'warning' : 'success')
   return {
     width: clamp(pct),
+    limit: formatBytes(quotaNum),
     pctLabel: formatPercentage(pct),
     tone,
   }
@@ -295,6 +311,7 @@ const syncPillStatus = computed(() => {
 })
 
 const packageStatusLabel = computed(() => {
+  if (props.agent?.desired_version && props.packageStatus === 'aligned') return t('agents.detail.system.packageLocked')
   const map = {
     aligned: 'agents.detail.system.packageAligned',
     pending: 'agents.detail.system.packagePending',
@@ -305,11 +322,7 @@ const packageStatusLabel = computed(() => {
   return key ? t(key) : '—'
 })
 
-const platformDisplay = computed(() => {
-  const platform = String(props.agent?.runtime_package_platform || props.agent?.platform || '').trim()
-  const arch = String(props.agent?.runtime_package_arch || '').trim()
-  return [platform, arch].filter(Boolean).join(' / ')
-})
+const platformDisplay = computed(() => props.agent && agentPlatform(props.agent))
 
 const agentTags = computed(() => (Array.isArray(props.agent?.tags) ? props.agent.tags.filter(Boolean) : []))
 
@@ -338,7 +351,17 @@ const relatedCounts = computed(() => [
     label: t('agents.detail.overview.listeners'),
     hint: '',
   },
-])
+].map(item => {
+  const state = props.resourceStates[item.key]
+  if (!state?.failed && !state?.loading) return item
+  return {
+    ...item,
+    failed: state.failed,
+    loading: state.fetching || state.loading,
+    value: state.available ? item.value : '—',
+    hint: state.failed ? t('agents.detail.overview.retry') : t('common.loading')
+  }
+}))
 </script>
 
 <style scoped>
@@ -437,6 +460,9 @@ const relatedCounts = computed(() => [
   font-weight: var(--font-medium);
 }
 
+.agent-overview__rate--down .agent-overview__rate-arrow { color: var(--color-chart-2); }
+.agent-overview__rate--up .agent-overview__rate-arrow { color: var(--color-chart-3); }
+
 .agent-overview__rate-sep {
   color: var(--color-text-muted);
   opacity: 0.6;
@@ -451,7 +477,7 @@ const relatedCounts = computed(() => [
 .agent-overview__quota-bar {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
@@ -473,6 +499,7 @@ const relatedCounts = computed(() => [
 }
 
 .agent-overview__inline-action {
+  min-height: 2rem;
   padding: 0;
   border: 0;
   background: transparent;
@@ -506,125 +533,70 @@ const relatedCounts = computed(() => [
 /* Related resources card */
 .agent-overview__counts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
 }
-
 .agent-overview__count {
   display: grid;
-  align-content: start;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
+  align-items: center;
+  min-height: 3.25rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default), border-color var(--duration-fast) var(--ease-default);
 }
-
-.agent-overview__count:hover {
-  background: var(--color-bg-surface);
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
-}
-
-.agent-overview__count:focus-visible {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus);
-}
-
-.agent-overview__count-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.agent-overview__count-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font-size: 0.9375rem;
-  flex-shrink: 0;
-  transition:
-    color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
-}
-
-.agent-overview__count:hover .agent-overview__count-icon,
-.agent-overview__count:focus-visible .agent-overview__count-icon {
-  color: var(--color-primary);
+.agent-overview__count.has-error { color: var(--color-warning-text); border-color: var(--color-warning-border); }
+.agent-overview__count:hover:not(:disabled) {
   border-color: var(--color-primary-200);
   background: var(--color-primary-50);
 }
-
-.agent-overview__count-label {
-  flex: 1;
+.agent-overview__count:disabled { cursor: progress; }
+.agent-overview__count:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.agent-overview__count-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2-5);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  transition: color var(--duration-fast) var(--ease-default);
 }
-
-.agent-overview__count-arrow {
-  width: 0.75rem;
-  height: 0.75rem;
-  color: var(--color-text-muted);
-  opacity: 0.6;
-  flex-shrink: 0;
-  transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-}
-
-.agent-overview__count:hover .agent-overview__count-label,
-.agent-overview__count:focus-visible .agent-overview__count-label,
-.agent-overview__count:hover .agent-overview__count-arrow,
-.agent-overview__count:focus-visible .agent-overview__count-arrow {
+.agent-overview__count-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
+  font-size: 1.125rem;
+  flex: none;
 }
-
-.agent-overview__count:hover .agent-overview__count-arrow,
-.agent-overview__count:focus-visible .agent-overview__count-arrow {
-  opacity: 1;
-  transform: translateX(2px);
+.agent-overview__count-icon[data-resource="certificates"] { color: var(--color-success-text); background: var(--color-success-soft); }
+.agent-overview__count-icon[data-resource="listeners"] { color: var(--color-info-text); background: var(--color-info-soft); }
+.agent-overview__count-label {
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  overflow-wrap: anywhere;
 }
-
+.agent-overview__count-arrow { grid-area: 1 / 4; color: var(--color-text-tertiary); font-size: var(--text-sm); }
 .agent-overview__count-value {
-  margin: 0;
-  color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xl);
+  grid-area: 1 / 3;
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
-
 .agent-overview__count-sub {
-  color: var(--color-text-tertiary);
+  grid-area: 1 / 2;
   font-size: var(--text-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--color-text-secondary);
 }
+.has-error .agent-overview__count-sub { color: var(--color-warning-text); }
 
 /* System & Sync card */
 .agent-overview__sys-grid {
@@ -641,12 +613,15 @@ const relatedCounts = computed(() => [
   align-content: start;
 }
 
-.agent-overview__sys-item--wide {
-  grid-column: 1 / -1;
+.agent-overview__sys-item dd.is-warning { color: var(--color-warning-text); }
+.agent-overview__card--system :deep(.node-revision) {
+  padding-block-end: var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
+  margin-bottom: var(--space-3);
 }
 
 .agent-overview__sys-item dt {
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
 
@@ -702,23 +677,10 @@ const relatedCounts = computed(() => [
   }
 }
 
-@container agent-overview (max-width: 30rem) {
-  .agent-overview__counts {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-  }
-  .agent-overview__count {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    column-gap: var(--space-2);
-    min-height: 2.75rem;
-    padding: var(--space-2-5) var(--space-3);
-  }
+@container agent-overview (max-width: 25rem) {
+  .agent-overview__count { gap: var(--space-1-5); padding-inline: var(--space-2); }
   .agent-overview__count-arrow { display: none; }
-  .agent-overview__count-sub { grid-area: 1 / 2; }
-  .agent-overview__count-value { grid-area: 1 / 3; font-size: var(--text-lg); }
-  .agent-overview__sys-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .agent-overview__count-sub { max-width: 9em; text-align: end; }
+  .agent-overview__sys-grid { gap: var(--space-3); }
 }
 </style>

@@ -27,9 +27,9 @@
           :aria-describedby="ariaDescribedby || undefined"
           @click.stop
         >
-          <header class="drawer__header">
+          <div class="drawer__header">
             <div class="drawer__heading">
-              <h3 :id="titleId" class="drawer__title">{{ title }}</h3>
+              <h2 :id="titleId" class="drawer__title">{{ title }}</h2>
               <p v-if="subtitle" class="drawer__subtitle" :title="subtitle">{{ subtitle }}</p>
             </div>
             <div class="drawer__header-actions">
@@ -47,13 +47,13 @@
                 </svg>
               </button>
             </div>
-          </header>
+          </div>
 
           <div ref="bodyRef" class="drawer__body" :class="bodyClass">
             <slot />
           </div>
 
-          <footer v-if="hasFooter" class="drawer__footer">
+          <div v-if="hasFooter" class="drawer__footer">
             <slot name="footer">
               <button
                 type="button"
@@ -71,7 +71,7 @@
                 {{ t('common.confirm') }}
               </button>
             </slot>
-          </footer>
+          </div>
         </div>
       </div>
     </Transition>

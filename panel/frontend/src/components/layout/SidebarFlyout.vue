@@ -344,9 +344,9 @@ onUnmounted(() => {
 
 .sidebar-flyout__item--active,
 .sidebar-flyout__item--active:hover {
-  background: var(--color-sidebar-active-bg);
+  background: var(--color-nav-selected);
   box-shadow: var(--shadow-sidebar-active);
-  color: var(--color-sidebar-active-text, var(--color-text-primary));
+  color: var(--color-primary);
   font-weight: var(--font-semibold);
 }
 

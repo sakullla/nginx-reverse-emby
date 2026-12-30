@@ -1,6 +1,9 @@
 <template>
   <div class="backup-export">
-    <p class="export-hint">{{ t('settings.backup.exportHint') }}</p>
+    <p class="export-hint">
+      <span class="i-ph-shield-check" aria-hidden="true" />
+      {{ t('settings.backup.exportHint') }}
+    </p>
     <div class="export-selection">
       <label>
         <input
@@ -18,27 +21,39 @@
         {{ t('settings.backup.countsFailed') }}
         <button type="button" @click="$emit('retry')">{{ t('common.retry') }}</button>
       </span>
-      <span v-else-if="!allSelected" role="status">
-        {{ selected.length ? t('settings.backup.selectedSummary', { selected: selected.length, total: BACKUP_EXPORT_KEYS.length }) : t('settings.backup.selectAtLeastOne') }}
-      </span>
+      <button
+        v-else-if="counts && nonempty.length && nonempty.length < BACKUP_EXPORT_KEYS.length"
+        type="button"
+        data-testid="backup-select-nonempty"
+        :disabled="exporting"
+        @click="selected = [...nonempty]"
+      >{{ t('settings.backup.nonempty') }}</button>
     </div>
     <div class="resource-list">
-      <label v-for="key in BACKUP_EXPORT_KEYS" :key="key" :data-resource="key">
+      <label v-for="key in BACKUP_EXPORT_KEYS" :key="key" :data-resource="key" :class="{ 'is-selected': selected.includes(key) }">
         <input v-model="selected" type="checkbox" :value="key" :disabled="exporting">
+        <span class="resource-list__icon" :class="icons[key]" aria-hidden="true" />
         <span>{{ t('settings.backup.resources.' + key) }}</span>
         <span class="resource-list__count">{{ counts ? resourceCount(key) : '—' }}</span>
       </label>
     </div>
-    <BaseButton
-      variant="primary"
-      :loading="exporting"
-      :disabled="!selected.length"
-      data-testid="backup-export-btn"
-      @click="handleExport"
-    >
-      <span class="i-ph-download-simple" aria-hidden="true"></span>
-      {{ exportButtonText }}
-    </BaseButton>
+    <p v-if="exportError" role="alert" class="export-error">{{ exportError }}</p>
+    <div class="export-footer">
+      <span role="status">
+        {{ selected.length ? t('settings.backup.selectedSummary', { selected: selected.length, total: BACKUP_EXPORT_KEYS.length }) : t('settings.backup.selectAtLeastOne') }}
+      </span>
+      <span v-if="counts && selected.length" class="export-footer__records">{{ t('settings.backup.records', { count: selectedRecords }) }}</span>
+      <BaseButton
+        variant="primary"
+        :loading="exporting"
+        :disabled="!selected.length"
+        data-testid="backup-export-btn"
+        @click="handleExport"
+      >
+        <span class="i-ph-download-simple" aria-hidden="true"></span>
+        {{ exportButtonText }}
+      </BaseButton>
+    </div>
   </div>
 </template>
 
@@ -49,6 +64,7 @@ import { useI18n } from '../../../i18n'
 import { exportBackup, exportBackupSelective } from '../../../api'
 import { BACKUP_EXPORT_KEYS } from '../../../api/serviceReferences'
 import { messageStore } from '../../../stores/messages'
+import { redactText } from '../../../utils/redactText'
 
 const props = defineProps({
   counts: { type: Object, default: null },
@@ -58,7 +74,15 @@ const props = defineProps({
 defineEmits(['retry'])
 
 const { t } = useI18n()
+const icons = {
+  agents: 'i-ph-hard-drives', services: 'i-ph-stack', egress_profiles: 'i-ph-arrow-square-out',
+  relay_listeners: 'i-ph-broadcast', certificates: 'i-ph-certificate', version_policies: 'i-ph-git-branch',
+  traffic_policies: 'i-ph-gauge', traffic_baselines: 'i-ph-chart-line', alert_rules: 'i-ph-bell'
+}
 const selected = ref([...BACKUP_EXPORT_KEYS])
+const exportError = ref('')
+const nonempty = computed(() => BACKUP_EXPORT_KEYS.filter(key => resourceCount(key) > 0))
+const selectedRecords = computed(() => selected.value.reduce((sum, key) => sum + resourceCount(key), 0))
 const exporting = ref(false)
 const allSelected = computed(() => selected.value.length === BACKUP_EXPORT_KEYS.length)
 const exportButtonText = computed(() => {
@@ -69,6 +93,7 @@ const exportButtonText = computed(() => {
 
 function resourceCount(key) {
   const counts = props.counts
+  if (!counts) return 0
   if (key === 'services' && counts.services === undefined) {
     return (Number(counts.http_rules) || 0) + (Number(counts.l4_rules) || 0)
   }
@@ -91,6 +116,7 @@ function downloadBlob(blob, filename) {
 
 async function handleExport() {
   if (exporting.value || !selected.value.length) return
+  exportError.value = ''
   exporting.value = true
   try {
     const result = allSelected.value
@@ -99,7 +125,8 @@ async function handleExport() {
     downloadBlob(result.blob, result.filename)
     messageStore.success(t('settings.backup.exportSuccess'))
   } catch (error) {
-    messageStore.error(error, t('settings.backup.exportFailed'))
+    const reason = redactText(error?.response?.data?.message || error?.message || '')
+    exportError.value = [t('settings.backup.exportFailed'), reason].filter(Boolean).join(' · ')
   } finally {
     exporting.value = false
   }
@@ -109,17 +136,26 @@ async function handleExport() {
 <style scoped>
 .backup-export {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container: backup-export / inline-size;
   gap: var(--space-3);
   font-size: var(--text-sm);
 }
 
-.export-hint {
+.export-hint, .export-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--color-text-secondary);
   line-height: 1.6;
 }
 
-.export-selection {
+.export-hint > span { flex: none; color: var(--color-primary); font-size: 1.125rem; margin-top: 2px; }
+.export-error { color: var(--color-danger-text); }
+
+.export-selection, .export-footer {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -140,22 +176,22 @@ async function handleExport() {
   background: none;
   border: 0;
   color: var(--color-primary);
-  padding: var(--space-2);
-  font: inherit;
+  padding: var(--space-2) var(--space-1);
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
 .resource-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
-  gap: 0 var(--space-5);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
 }
 
 label {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  min-height: 42px;
+  min-height: 2.25rem;
   cursor: pointer;
 }
 
@@ -170,15 +206,44 @@ input {
   cursor: inherit;
 }
 
-.resource-list__count { margin-inline-start: auto; }
-.backup-export > .btn { justify-self: start; }
+.export-selection button:hover { text-decoration: underline; text-underline-offset: 2px; }
+.export-selection button:focus-visible, .resource-list label:has(:focus-visible) { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.resource-list label {
+  padding: var(--space-3);
+  gap: var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  min-height: 3.25rem;
+  box-sizing: border-box;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.resource-list label.is-selected { background: var(--color-primary-50); border-color: var(--color-primary-200); }
+.resource-list label:hover { border-color: var(--color-primary); }
+.resource-list__icon { flex: none; font-size: 1.125rem; color: var(--color-text-tertiary); }
+.is-selected .resource-list__icon { color: var(--color-primary); }
+.resource-list__count { flex: none; margin-inline-start: auto; font-size: var(--text-sm); }
+.export-footer { padding-top: var(--space-2); font-variant-numeric: tabular-nums; }
+.export-footer [role="status"] { font-weight: var(--font-medium); }
+.export-footer__records { color: var(--color-text-secondary); font-size: var(--text-xs); margin-inline-end: auto; }
+.export-footer > .btn { margin-inline-start: auto; }
 
-@media (min-width: 560px) {
-  .resource-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-10); }
-  .resource-list__count { margin-inline-start: 0; }
+@container backup-export (max-width: 45rem) {
+  .resource-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 480px) {
-  .backup-export > .btn { justify-self: stretch; }
+@container backup-export (max-width: 29rem) {
+  .resource-list__icon { display: none; }
+  .resource-list label { gap: var(--space-1-5); padding: var(--space-2); font-size: var(--text-xs); min-height: 2.875rem; }
+  .resource-list__count { font-size: var(--text-xs); }
+  .export-footer > .btn { flex: 1 0 100%; justify-content: center; }
+  .export-hint { font-size: var(--text-xs); }
+}
+
+@container backup-export (max-width: 17rem) {
+  .resource-list label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; row-gap: 0; }
+  .resource-list input { grid-row: span 2; }
+  .resource-list__count { margin-inline-start: 0; }
 }
 </style>

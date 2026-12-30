@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDebouncedRef } from './useDebouncedRef'
+import { AGENT_LIST_STATUSES } from '../api/listContracts'
 
 const STORAGE_KEY = 'agent-list-view'
 
@@ -39,6 +40,16 @@ export function normalizeAgentSortField(value) {
   return AGENT_SORT_FIELDS.includes(mapped) ? mapped : 'last_seen_at'
 }
 
+function normalizePage(value) {
+  const page = Number(firstQueryValue(value))
+  return Number.isSafeInteger(page) && page > 0 ? page : 1
+}
+
+function normalizeStatus(value) {
+  const status = firstQueryValue(value).toLowerCase()
+  return AGENT_LIST_STATUSES.includes(status) ? status : ''
+}
+
 function normalizeSortOrder(value) {
   return firstQueryValue(value).trim().toLowerCase() === 'asc' ? 'asc' : 'desc'
 }
@@ -64,19 +75,16 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
   const router = useRouter()
   const fallbackView = AGENT_VIEWS.has(defaultView) ? defaultView : 'monitor'
 
-  // View preference (monitor/list) from the URL, then the stored choice.
-  const view = ref(normalizeAgentView(route.query.view || localStorage.getItem(STORAGE_KEY), fallbackView))
-  watch(view, (v) => {
-    const normalized = normalizeAgentView(v, fallbackView)
-    if (normalized !== v) {
-      view.value = normalized
-      return
-    }
-    localStorage.setItem(STORAGE_KEY, normalized)
-    syncQuery({ view: normalized })
-  })
+  const listPath = route.path
+  function readView(query) {
+    let preferred = ''
+    try { preferred = localStorage.getItem(STORAGE_KEY) } catch { /* private browser */ }
+    return normalizeAgentView(query.view || preferred, fallbackView)
+  }
 
-  const statusFilter = ref(firstQueryValue(route.query.status))
+  const view = ref(readView(route.query))
+  const page = ref(normalizePage(route.query.page))
+  const statusFilter = ref(normalizeStatus(route.query.status))
   const modeFilter = ref(firstQueryValue(route.query.mode))
   const tagFilter = ref(firstQueryValue(route.query.tag))
   const sortField = ref(normalizeAgentSortField(route.query.sort))
@@ -84,14 +92,51 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
   const searchQuery = ref(firstQueryValue(route.query.search))
   const debouncedSearch = useDebouncedRef(() => searchQuery.value.trim(), debounceMs)
 
-  function syncQuery(overrides = {}) {
+  watch(view, (value) => {
+    const normalized = normalizeAgentView(value, fallbackView)
+    if (value !== normalized) view.value = normalized
+    try { localStorage.setItem(STORAGE_KEY, normalized) } catch { /* URL still works */ }
+  })
+
+  // Preserve the page across layout changes and polling. A new filter or
+  // sort starts over when it reaches the request, including debounced search.
+  watch([statusFilter, modeFilter, tagFilter, sortField, sortOrder, debouncedSearch], () => {
+    page.value = 1
+  }, { flush: 'sync' })
+
+  // Also follow a new link to this list while it is already mounted. Apply
+  // the requested page last, after changes that normally reset pagination.
+  watch(() => route.query, (query) => {
+    if (route.path !== listPath) return
+    view.value = readView(query)
+    statusFilter.value = normalizeStatus(query.status)
+    modeFilter.value = firstQueryValue(query.mode)
+    tagFilter.value = firstQueryValue(query.tag)
+    sortField.value = normalizeAgentSortField(query.sort)
+    sortOrder.value = normalizeSortOrder(query.order)
+    const search = firstQueryValue(query.search)
+    if (searchQuery.value.trim() !== search.trim()) {
+      searchQuery.value = search
+      debouncedSearch.cancel()
+      debouncedSearch.value = search.trim()
+    }
+    page.value = normalizePage(query.page)
+  })
+
+  watch([statusFilter, modeFilter, tagFilter, sortField, sortOrder, searchQuery, view, page], () => {
+    if (route.path !== listPath) return
     const query = { ...route.query }
     const entries = {
       status: statusFilter.value,
       mode: modeFilter.value,
       tag: tagFilter.value,
-      search: searchQuery.value.trim()
+      search: searchQuery.value.trim(),
+      page: page.value > 1 ? String(page.value) : ''
     }
+    if (Object.entries(entries).every(([key, value]) => firstQueryValue(query[key]) === value)
+      && firstQueryValue(query.view) === view.value
+      && normalizeAgentSortField(query.sort) === sortField.value
+      && normalizeSortOrder(query.order) === sortOrder.value) return
     for (const [key, value] of Object.entries(entries)) {
       if (value) query[key] = value
       else delete query[key]
@@ -99,17 +144,12 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
     query.view = view.value
     query.sort = sortField.value
     query.order = sortOrder.value
-    Object.assign(query, overrides)
     router.replace({ query })
-  }
-
-  watch([statusFilter, modeFilter, tagFilter, sortField, sortOrder, searchQuery], () => {
-    syncQuery()
   })
 
   const sortParam = computed(() => agentSortParam(sortField.value, sortOrder.value))
 
-  /** Server-side list inputs (page and page size are owned by the page). */
+  /** Server-side filters and sort. Pagination uses the page ref directly. */
   const listParams = computed(() => ({
     q: debouncedSearch.value,
     status: statusFilter.value,
@@ -133,6 +173,7 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
 
   return {
     view,
+    page,
     statusFilter,
     modeFilter,
     tagFilter,

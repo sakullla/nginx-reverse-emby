@@ -4,6 +4,7 @@ import { fetchRepositoryContents, fetchRepositorySources, refreshRepositorySourc
 import { fetchPluginPackageDetail, fetchPlugins, installPlugin, upgradePlugin } from '../api/plugins'
 import { sanitizePluginText } from '../api/pluginSecurity'
 import { messageStore } from '../stores/messages'
+import { formatVersionTag } from '../utils/pluginPresentation'
 import { formatPanelDateTime } from '../utils/panelDateTime.js'
 import { pluginOperationKindLabel } from '../utils/pluginOperationLabels.js'
 import { t } from '../i18n/index.js'
@@ -64,11 +65,7 @@ export function sourceName(sourceItem) {
   return name
 }
 
-export function formatVersionTag(version) {
-  const text = String(version || '').trim()
-  if (!text) return ''
-  return /^[vV]/.test(text) ? text : `v${text}`
-}
+export { formatVersionTag }
 
 export function formatPackageSize(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return ''

@@ -1,6 +1,7 @@
 <template>
   <div class="cert-problem" data-testid="cert-problem">
-    <span v-if="row.cert.last_error" class="cert-problem__reason" :title="row.cert.last_error">{{ row.cert.last_error }}</span>
+    <span v-if="row.reason" class="cert-problem__reason" :title="row.reason">{{ row.reason }}</span>
+    <span v-else-if="row.needsReplacement" class="cert-problem__replacement">{{ t('infra.certs.replacementHint') }}</span>
     <span v-if="row.retry" class="cert-problem__retry">{{ row.retry }}</span>
     <span class="cert-problem__actions">
       <button
@@ -20,9 +21,9 @@
         @click.stop="$emit('replace')"
       >{{ t('infra.certs.actionReplace') }}</button>
       <CopyButton
-        v-if="row.cert.last_error"
+        v-if="row.reason"
         class="cert-problem__copy"
-        :value="row.cert.last_error"
+        :value="row.reason"
         :label="t('infra.certs.copyErrorLabel')"
         data-testid="cert-copy-error"
       />
@@ -63,6 +64,7 @@ const { t } = useI18n()
   overflow-wrap: anywhere;
 }
 
+.cert-problem__replacement { color: var(--color-text-secondary); }
 .cert-problem__retry { color: var(--color-text-tertiary); }
 
 .cert-problem__actions {

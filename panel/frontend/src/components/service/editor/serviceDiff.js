@@ -1,3 +1,8 @@
+import { formatServiceHostPort, serviceEntryLabel } from '../../../api/serviceModel.js'
+import { isLoopbackHost } from '../serviceHosts.js'
+import { safeChangeText } from '../../../utils/safeChangeText.js'
+export { safeChangeText }
+
 // Pure diff calculator and human-readable change formatter for Service editing
 // (before/after ServiceInput).
 
@@ -151,10 +156,6 @@ function formatBool(value, t) {
   return value ? t('serviceFields.common.enabled') : t('serviceFields.common.disabled')
 }
 
-export function safeChangeText(value) {
-  return text(value).replace(/(https?:\/\/)[^/\s@]+@/gi, '$1…@').replace(/[?#][^\s]*/g, '…')
-}
-
 function formatEntryValue(entry, t) {
   if (!entry || typeof entry !== 'object') return t('serviceFields.common.none')
   if (text(entry.frontend_url)) {
@@ -166,12 +167,8 @@ function formatEntryValue(entry, t) {
     if (entry.http3_enabled === false) parts.push(t('serviceFields.diffValues.http3Off'))
     return parts.join(' · ')
   }
-  const proto = text(entry.protocol).toUpperCase() || 'TCP'
-  const host = text(entry.listen_host) || '0.0.0.0'
-  const port = Number(entry.listen_port) || 0
-  const end = Number(entry.listen_port_end) || 0
-  const addr = port ? `${proto} ${host}:${port}${end > port ? `-${end}` : ''}` : proto
-  const parts = [addr]
+  const parts = [serviceEntryLabel({ kind: 'port', entry })]
+  if (isLoopbackHost(entry.listen_host)) parts.push(t('serviceCenter.guide.loopbackLabel'))
   const mode = text(entry.listen_mode).toLowerCase()
   if (mode === 'tls_sni') {
     const hosts = Array.isArray(entry.sni_hosts) ? entry.sni_hosts.map(text).filter(Boolean) : []
@@ -200,7 +197,7 @@ function formatBackendsValue(backends, t) {
       })
     }
     if (text(item.url)) return safeChangeText(item.url)
-    if (text(item.host)) return item.port ? `${text(item.host)}:${item.port}` : text(item.host)
+    if (text(item.host)) return formatServiceHostPort(item.host, item.port)
     return ''
   }).filter(Boolean)
   if (labels.length === 0) return t('serviceFields.common.none')

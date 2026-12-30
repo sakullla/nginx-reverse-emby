@@ -27,7 +27,7 @@
       </div>
 
       <BaseCallout v-if="!loading && failed.length" tone="warning" compact role="alert">
-        {{ multiple ? t('serviceCenter.actionPreview.failed', { count: failed.length }) : failed[0].error }}
+        {{ failureSummary }}
         <template v-if="multiple && failed.length < rows.length" #actions>
           <button type="button" class="action-review__filter" :aria-pressed="onlyErrors" @click="onlyErrors = !onlyErrors">
             {{ t(onlyErrors ? 'serviceCenter.actionPreview.all' : 'serviceCenter.actionPreview.onlyErrors') }}
@@ -68,9 +68,9 @@
         v-if="!loading && failed.length"
         variant="primary"
         data-testid="retry-service-review"
-        @click="inspect(failed)"
+        @click="recover"
       >
-        {{ t('common.retry') }}
+        {{ t(stale ? 'serviceCenter.actionPreview.refresh' : 'common.retry') }}
       </BaseButton>
       <BaseButton
         v-else
@@ -86,7 +86,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from '../../../i18n'
 import { previewService } from '../../../api'
 import { BaseButton, BaseCallout, BaseModal } from '../../base'
@@ -95,6 +95,7 @@ import ServiceImpact from './ServiceImpact.vue'
 import { protectionError } from './serviceChanges'
 
 const { t, isEnglish: en } = useI18n()
+const queryClient = inject('VUE_QUERY_CLIENT', null)
 const open = ref(false)
 const action = ref('')
 const loading = ref(false)
@@ -102,6 +103,11 @@ const rows = ref([])
 const onlyErrors = ref(false)
 const multiple = computed(() => rows.value.length > 1)
 const failed = computed(() => rows.value.filter(row => row.error))
+const stale = computed(() => failed.value.some(row => row.stale))
+const failureSummary = computed(() => {
+  if (stale.value) return t('serviceCenter.actionPreview.stale')
+  return multiple.value ? t('serviceCenter.actionPreview.failed', { count: failed.value.length }) : failed.value[0]?.error
+})
 const visibleRows = computed(() => onlyErrors.value ? failed.value : rows.value)
 const completed = computed(() => rows.value.filter(row => row.error || row.preview).length)
 const nodeCount = computed(() => new Set(rows.value.flatMap(row => row.preview?.impact?.affected_agents || [])).size)
@@ -132,6 +138,17 @@ function close(token) {
   resolve = null
 }
 
+function recover() {
+  if (!stale.value) return inspect(failed.value)
+  // A retry with the same If-Match will always fail. Discard this entire
+  // review, refresh the list and any open details, then require a new action.
+  const ids = new Set(failed.value.filter(row => row.stale).map(row => String(row.service.id)))
+  close(null)
+  queryClient?.invalidateQueries({
+    predicate: ({ queryKey }) => queryKey[0] === 'services' || (queryKey[0] === 'service' && ids.has(String(queryKey[1])))
+  })
+}
+
 async function inspect(targets) {
   if (loading.value || !open.value) return
   loading.value = true
@@ -151,7 +168,9 @@ async function inspect(targets) {
         if (!preview?.valid || !preview.plan_token) throw preview || new Error()
         row.preview = preview
       } catch (error) {
-        if (!signal.aborted) row.error = protectionError(error, en.value)
+        if (signal.aborted) return
+        row.stale = error?.code === 'service_version_conflict' || error?.code === 'service_version_required'
+        row.error = row.stale ? t('serviceCenter.actionPreview.staleRow') : protectionError(error, en.value)
       } finally {
         if (!signal.aborted) row.checking = false
       }

@@ -10,6 +10,7 @@ import {
   serviceCertificateDisplay,
   serviceCertificateNotice,
   serviceCycleTraffic,
+  servicePageTrafficPeak,
   serviceClientAddress,
   serviceListAccess,
   serviceBackendsSummary,
@@ -315,6 +316,29 @@ describe('servicePresenter dense row helpers', () => {
     expect(servicePathBadge({ path: { mode: 'auto', determined: false } }, tt)).toMatchObject({ mode: 'auto', relay: false, tone: 'warning' })
   })
 
+  it('distinguishes an explicit zero counter from missing or invalid measurements', () => {
+    for (const used_bytes of [null, undefined, '', ' ', false, [], -1, Infinity, 'bad']) {
+      expect(serviceCycleTraffic({ traffic: { used_bytes } })).toBeNull()
+    }
+    expect(serviceCycleTraffic({ traffic: { used_bytes: 0 } }).usedBytes).toBe(0)
+    expect(serviceCycleTraffic({ traffic: { used_bytes: '123' } }).usedBytes).toBe(123)
+  })
+
+  it('compares only multiple measured services in the same valid cycle with non-zero usage', () => {
+    const item = (used_bytes, cycle_start = '2026-11-01', cycle_end = '2026-12-01') => ({
+      traffic: { used_bytes, cycle_start, cycle_end }
+    })
+    expect(servicePageTrafficPeak([{}, item(3072), item(0), item(90)])).toBe(3072)
+    expect(servicePageTrafficPeak([item(3072), item(0)])).toBe(3072)
+    expect(servicePageTrafficPeak([item(3072), item(null)])).toBeNull()
+    expect(servicePageTrafficPeak([item(0), item(0)])).toBeNull()
+    expect(servicePageTrafficPeak([item(10), item(20, '2026-11-02')])).toBeNull()
+    expect(servicePageTrafficPeak([item(10), item(20, undefined, '2026-12-02')])).toBeNull()
+    expect(servicePageTrafficPeak([item(10, ''), item(20, '')])).toBeNull()
+    expect(servicePageTrafficPeak([item(10, 'bad'), item(20, 'bad')])).toBeNull()
+    expect(servicePageTrafficPeak([item(10, '2026-12-01'), item(20, '2026-12-01')])).toBeNull()
+  })
+
   it('reads cycle traffic from the list item and computes days until certificate expiry', () => {
     expect(serviceCycleTraffic({ traffic: { used_bytes: 3072, cycle_start: 'a', cycle_end: 'b' } })).toEqual({ usedBytes: 3072, cycleStart: 'a', cycleEnd: 'b' })
     expect(serviceCycleTraffic({})).toBeNull()
@@ -349,7 +373,7 @@ describe('servicePresenter dense row helpers', () => {
     const hosts = [{ id: 'edge', public_host: 'entry.example.net' }]
     expect(serviceClientAddress(port, hosts).copy).toBe('entry.example.net:25600')
     expect(serviceConnectivityCommand(port, hosts)).toBe('nc -zv entry.example.net 25600')
-    for (const public_host of ['0.0.0.0', '::', '::1', '[::]', 'localhost', '127.0.0.1', '']) {
+    for (const public_host of ['0.0.0.0', '::', '::1', '[::]', 'localhost', 'localhost.', '127.0.0.1', '::ffff:127.0.0.1', '']) {
       const agents = [{ id: 'edge', public_host }]
       expect(serviceClientAddress(port, agents).copy).toBe('')
       expect(serviceConnectivityCommand(port, agents)).toBe('')
@@ -362,6 +386,26 @@ describe('servicePresenter dense row helpers', () => {
     expect(serviceClientAddress(port, hosts)).toMatchObject({
       copy: 'entry.example.net:8443', display: 'entry.example.net:8443 (stream.example.com)'
     })
+  })
+
+  it('preserves explicit loopback bindings without directing clients to the node public address', () => {
+    const hosts = [{ id: 'edge', public_host: 'edge.example.net' }]
+    for (const [listen_host, address] of [
+      ['127.0.0.1', '127.0.0.1:25565'],
+      ['127.11.0.2', '127.11.0.2:25565'],
+      ['::1', '[::1]:25565'],
+      ['[::1]', '[::1]:25565'],
+      ['0:0:0:0:0:0:0:1', '[::1]:25565']
+    ]) {
+      const svc = { kind: 'port', entry_agent_id: 'edge', status: 'active', entry: { listen_host, listen_port: 25565 } }
+      expect(serviceListAccess(svc, hosts)).toMatchObject({ loopback: true, display: address, copy: address })
+      expect(serviceConnectivityCommand(svc, hosts)).toBe('')
+      expect(serviceGuidance(svc, t)).toMatchObject({ key: 'unverified', text: 'serviceCenter.guide.loopbackHint' })
+      svc.client_check = { confirmed: true, stale: true }
+      expect(serviceGuidance(svc, t)).toMatchObject({ key: 'stale', text: 'serviceCenter.guide.loopbackHint' })
+      svc.client_check.stale = false
+      expect(serviceGuidance(svc, t).key).toBe('confirmed')
+    }
   })
 
   it('offers only the port for wildcard listeners until the node reports an entry address', () => {

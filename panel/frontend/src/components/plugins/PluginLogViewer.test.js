@@ -441,6 +441,77 @@ describe('PluginLogViewer', () => {
     expect(wrapper.find('[data-test="plugin-log-load-more"]').exists()).toBe(true)
   })
 
+  it('retries the failed cursor and keeps history until the reader returns to live logs', async () => {
+    vi.useFakeTimers()
+    const props = { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: ['edge-a'] }
+    const page = (id, cursor) => ({
+      entries: [{ id, agent_id: 'edge-a', level: 'info', message: 'page-' + id }],
+      next_cursor: cursor
+    })
+    mocks.fetchPluginLogs
+      .mockResolvedValueOnce(page(3, 'before-3'))
+      .mockResolvedValueOnce(page(2, 'before-2'))
+      .mockRejectedValueOnce(new Error('older logs unavailable'))
+      .mockResolvedValueOnce(page(1, ''))
+      .mockResolvedValue(page(4, 'before-4'))
+    const wrapper = mountViewer(props)
+    await flushPromises()
+    await chooseListMore(wrapper, 'item-auto')
+    for (let i = 0; i < 2; i++) {
+      await wrapper.get('[data-test="plugin-log-load-more"]').trigger('click')
+      await flushPromises()
+    }
+    expect(wrapper.get('[data-test="plugin-log-older-error"]').text()).toContain('older logs unavailable')
+    await wrapper.get('[data-test="plugin-log-retry-older"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.rpc', 'rpc-a', expect.objectContaining({ cursor: 'before-2' }))
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(4)
+    expect(wrapper.findAll('li > span').map(el => el.text())).toEqual(['page-3', 'page-2', 'page-1'])
+    await wrapper.get('[data-test="plugin-log-latest"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('li > span').map(el => el.text())).toEqual(['page-4'])
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(6)
+  })
+
+  it('copies the selected line with context and clears its manual fallback when the scope changes', async () => {
+    mocks.fetchPluginLogs.mockResolvedValue({
+      entries: [
+        { id: 3, agent_id: 'edge-a', level: 'error', message: 'failed [dns] request', created_at: '2026-08-03T00:00:00Z' },
+        { id: 2, agent_id: 'edge-b', level: 'info', message: 'other [dns]' }
+      ]
+    })
+    mocks.copyText.mockResolvedValueOnce({ ok: false })
+    const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: FLEET })
+    await flushPromises()
+    await wrapper.get(searchInput).setValue('[DNS]')
+    expect(wrapper.get('li mark').text()).toBe('[dns]')
+    await wrapper.get('[data-test="plugin-log-copy-line"]').trigger('click')
+    await flushPromises()
+    const manual = wrapper.get('li textarea').element.value
+    expect(manual).toContain('[error] [Edge A] failed [dns] request')
+    expect(manual).not.toContain('other')
+    expect(mocks.copyText).toHaveBeenCalledWith(manual)
+    await wrapper.setProps({ instanceId: 'rpc-b' })
+    await flushPromises()
+    expect(wrapper.find('textarea').exists()).toBe(false)
+  })
+
+  it('does not misattribute the previous logs after a target change fails', async () => {
+    mocks.fetchPluginLogs
+      .mockResolvedValueOnce({ entries: [{ agent_id: 'edge-a', level: 'info', message: 'from node A' }], next_cursor: 'a' })
+      .mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: ['edge-a', 'edge-b'] })
+    await flushPromises()
+    expect(wrapper.text()).toContain('from node A')
+    await pickAgent(wrapper, 'edge-b')
+    await flushPromises()
+    expect(wrapper.get('[data-test="plugin-log-error"]').text()).toContain('offline')
+    expect(wrapper.text()).not.toContain('from node A')
+    expect(wrapper.find('[data-test="plugin-log-load-more"]').exists()).toBe(false)
+  })
+
   it('preserves existing entries when a manual refresh fails', async () => {
     mocks.fetchPluginLogs
       .mockResolvedValueOnce({

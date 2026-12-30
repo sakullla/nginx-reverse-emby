@@ -4,7 +4,7 @@
       <form class="tg-audit__filters" @submit.prevent="submitSearch">
         <div class="tg-search">
           <BaseInput
-            :model-value="filters.q || ''"
+            :model-value="keyword"
             size="sm"
             input-type="search"
             :aria-label="t('telegramCenter.audit.keywordLabel')"
@@ -46,9 +46,21 @@
             @update:model-value="updateFilter(field.key, $event)"
           />
         </div>
-        <div v-if="appliedLabels.length || filters.q" class="tg-audit__chosen">
-          <span>{{ showFilters ? '' : appliedLabels.join(' · ') }}</span>
-          <BaseButton type="button" size="sm" variant="ghost" @click="$emit('reset')">
+        <div v-if="appliedFilters.length || keyword || filters.q" class="tg-audit__chosen">
+          <div v-if="!showFilters" class="tg-audit__tags">
+            <button
+              v-for="filter in appliedFilters"
+              :key="filter.key"
+              type="button"
+              :aria-label="t('telegramCenter.audit.clearFilter', { label: filter.label })"
+              :data-testid="'telegram-clear-' + filter.key"
+              @click="updateFilter(filter.key, '')"
+            >
+              {{ filter.label }}
+              <span class="i-ph-x" aria-hidden="true"></span>
+            </button>
+          </div>
+          <BaseButton type="button" size="sm" variant="ghost" data-testid="telegram-audit-reset" @click="$emit('reset')">
             {{ t('telegramCenter.audit.resetBtn') }}
           </BaseButton>
         </div>
@@ -56,14 +68,15 @@
 
       <BaseCallout v-if="error" tone="danger" compact live>
         {{ error }}
-        <BaseButton size="sm" variant="ghost" :loading="loading" @click="submitSearch">{{ t('common.retry') }}</BaseButton>
+        <BaseButton size="sm" variant="ghost" :loading="loading" data-testid="telegram-audit-retry" @click="$emit('retry')">{{ t('common.retry') }}</BaseButton>
       </BaseCallout>
 
-      <div v-if="totalPages > 1 && !error" class="tg-audit__bar">
+      <div v-if="!error && (!loading || events.length)" class="tg-audit__bar">
         <span class="tg-audit__summary">
-          {{ t('telegramCenter.audit.totalResults', { total }) }} · {{ t('telegramCenter.audit.pageInfo', { page, totalPages }) }}
+          {{ t('telegramCenter.audit.totalResults', { total }) }} · {{ panelTimeZone }}
+          <span v-if="totalPages > 1"> · {{ t('telegramCenter.audit.pageInfo', { page, totalPages }) }}</span>
         </span>
-        <div class="tg-audit__pager">
+        <div v-if="totalPages > 1" class="tg-audit__pager">
           <BaseButton
             size="sm"
             variant="ghost"
@@ -86,7 +99,7 @@
       </div>
 
       <SkeletonList v-if="loading && !events.length" :count="3" />
-      <div v-else-if="!error && events.length" class="tg-audit__list">
+      <div v-else-if="!error && events.length" class="tg-audit__list" :aria-busy="loading">
         <details
           v-for="item in events"
           :key="item.id || `${item.created_at}-${item.action}-${item.target_id}`"
@@ -101,11 +114,13 @@
                 {{ auditResultLabel(item.result, t) }}
               </template>
             </span>
-            <time :datetime="item.created_at">{{ formatTelegramDateTime(item.created_at, locale) }}</time>
+            <time :datetime="item.created_at">{{ formatTelegramDateTime(item.created_at) }}</time>
             <span class="i-ph-caret-down" aria-hidden="true"></span>
           </summary>
-          <code>{{ [item.action, item.actor_id, item.error_class].filter(Boolean).join(' · ') }}</code>
-          <span v-if="item.metadata">{{ summarizeAuditMetadata(item.metadata) }}</span>
+          <div class="tg-audit__details">
+            <code>{{ telegramDiagnostic([item.action, item.actor_id, item.error_class].filter(Boolean).join(' · ')) }}</code>
+            <span v-if="item.metadata">{{ summarizeAuditMetadata(item.metadata) }}</span>
+          </div>
         </details>
       </div>
       <p v-else-if="!error" class="tg-audit__empty" role="status">{{ t('telegramCenter.audit.empty') }}</p>
@@ -114,7 +129,8 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { panelTimeZone } from '../../utils/panelDateTime'
 import { TELEGRAM_AUDIT_ACTIONS } from '../../api/telegram'
 import {
   BaseButton,
@@ -131,7 +147,8 @@ import {
   auditResultLabel,
   auditResultTone,
   formatTelegramDateTime,
-  summarizeAuditMetadata
+  summarizeAuditMetadata,
+  telegramDiagnostic
 } from './telegramModel'
 
 const props = defineProps({
@@ -145,9 +162,12 @@ const props = defineProps({
   filters: { type: Object, required: true }
 })
 
-const emit = defineEmits(['update:filters', 'search', 'page', 'reset'])
+const emit = defineEmits(['search', 'page', 'reset', 'retry'])
 
-const { locale, t } = useI18n()
+const { t } = useI18n()
+// Only a submitted keyword participates in paging and retries.
+const keyword = ref(props.filters.q || '')
+watch(() => props.filters, filters => { keyword.value = filters.q || '' })
 
 const botMap = computed(() => {
   const map = new Map()
@@ -202,19 +222,25 @@ const filterFields = computed(() => [
   { key: 'result', options: resultOptions.value, label: t('telegramCenter.audit.resultLabel'), testId: 'result-select' },
   { key: 'timeRange', options: timePresetOptions.value, label: t('telegramCenter.audit.timeRangeLabel'), testId: 'time-presets' }
 ])
-const appliedLabels = computed(() => filterFields.value
+const appliedFilters = computed(() => filterFields.value
   .filter(({ key }) => props.filters[key])
-  .map(({ key, options }) => options.find(option => option.value === props.filters[key])?.label || props.filters[key])
+  .map(({ key, options }) => ({
+    key,
+    label: options.find(option => option.value === props.filters[key])?.label || props.filters[key]
+  }))
 )
 
 function updateFilter(key, value) {
-  const next = { ...props.filters, [key]: value }
-  emit('update:filters', next)
-  if (key !== 'q' || !value) emit('search', next)
+  if (key === 'q') {
+    keyword.value = value
+    if (!value && props.filters.q) submitSearch()
+    return
+  }
+  emit('search', { ...props.filters, q: keyword.value.trim(), [key]: value })
 }
 
 function submitSearch() {
-  emit('search', { ...props.filters })
+  emit('search', { ...props.filters, q: keyword.value.trim() })
 }
 </script>
 
@@ -261,6 +287,29 @@ function submitSearch() {
 
 .tg-audit__bar,
 .tg-audit__chosen { justify-content: space-between; }
+.tg-audit__tags { display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; }
+.tg-audit__tags button {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tg-audit__tags button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.tg-audit__tags button span { flex-shrink: 0; }
+.tg-audit__list[aria-busy="true"] { opacity: 0.6; }
+.tg-audit__details {
+  background: var(--color-bg-subtle);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+}
 .tg-audit__row summary {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 7em 13em auto;
@@ -283,7 +332,7 @@ function submitSearch() {
 .tg-audit__row time { justify-self: end; font-variant-numeric: tabular-nums; }
 [data-tone="danger"] { color: var(--color-danger-text); }
 [data-tone="warning"] { color: var(--color-warning-text); }
-[data-tone="success"] { color: var(--color-text-muted); }
+[data-tone="success"] { color: var(--color-success-text); }
 
 @container telegram (max-width: 705px) {
   .tg-audit__filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -295,6 +344,10 @@ function submitSearch() {
 }
 
 @container telegram (max-width: 480px) {
+  .tg-audit__row summary { gap: var(--space-1) var(--space-2); }
+  .tg-audit__row-meta { grid-column: 1 / 4; }
+  .tg-audit__row time { grid-column: 1 / 4; grid-row: 3; justify-self: start; }
+  .tg-audit__row summary > :last-child { grid-row: 1; }
   .tg-search { gap: var(--space-1); }
   .tg-search > .btn { padding-inline: var(--space-2); }
 }

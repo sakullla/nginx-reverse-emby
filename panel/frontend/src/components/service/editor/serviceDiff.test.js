@@ -51,6 +51,38 @@ describe('serviceDiff', () => {
     expect(JSON.stringify(rows)).not.toMatch(/private|secret/)
   })
 
+  it('shows the listener scope on the correct side of a change and keeps IPv6 ports unambiguous', () => {
+    const local = {
+      kind: 'port',
+      entry: { protocol: 'tcp_udp', listen_host: '::1', listen_port: 8080, listen_port_end: 8085 },
+      backends: [{ host: '[2001:db8::8]', port: 443 }]
+    }
+    const shared = {
+      kind: 'port',
+      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 9000 },
+      backends: [{ host: '::1', port: 80 }]
+    }
+    const diff = computeServiceDiff(local, shared)
+    expect(diff.requiresConfirm).toBe(true)
+    setLocale('zh-CN', { persist: false })
+    const [entry, backend] = buildHumanReadableChanges(diff, { t })
+    expect(entry).toMatchObject({
+      label: '服务入口',
+      beforeText: 'TCP+UDP [::1]:8080-8085 · 仅入口节点',
+      afterText: 'TCP 0.0.0.0:9000',
+      highRisk: true
+    })
+    expect(backend).toMatchObject({ beforeText: '[2001:db8::8]:443', afterText: '[::1]:80' })
+
+    setLocale('en-US', { persist: false })
+    const [reverse] = buildHumanReadableChanges(computeServiceDiff(shared, local), { t })
+    expect(reverse).toMatchObject({
+      label: 'Service Entry',
+      beforeText: 'TCP 0.0.0.0:9000',
+      afterText: 'TCP+UDP [::1]:8080-8085 · Entry node only'
+    })
+  })
+
   it('classifies metadata-only edits, non-address entry tweaks, public address changes, and entry node moves accurately', () => {
     const before = baseWebInput()
 

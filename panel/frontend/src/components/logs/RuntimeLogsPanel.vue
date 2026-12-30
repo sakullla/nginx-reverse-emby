@@ -32,6 +32,17 @@
             @update:model-value="handleAgentChange"
           />
         </div>
+        <div v-if="sourceOptions.length > 1" class="logs-filter-field">
+          <span class="logs-field__label">{{ t('logs.sourceLabel') }}</span>
+          <BaseSelect
+            :model-value="selectedSource"
+            :options="sourceOptions"
+            :aria-label="t('logs.sourceLabel')"
+            :teleport="false"
+            data-testid="runtime-filter-source"
+            @update:model-value="selectSource"
+          />
+        </div>
         <LogFilterChoices
           :label="t('logs.levelLabel')"
           :model-value="runtimeFilter.level"
@@ -120,9 +131,12 @@
     </BaseCallout>
 
     <LogSummary
+      compact
+      :updated-at="updatedAt"
       :show-node="nodePicker"
       :node="detailAgentName"
       :total="runtimeEntries.length"
+      :matched="selectedSource ? filteredRuntimeEntries.length : null"
       :active="runtimeFilter.level === 'error' || runtimeFilter.level === 'warn'"
       :auto-refresh="autoRefresh"
       @pick-node="openNodePicker"
@@ -222,10 +236,22 @@
               >{{ (entry.level || 'info').toUpperCase() }}</span>
             </td>
             <td class="logs-mono logs-source-cell logs-ellipsis" :title="entry.source || ''">
-              {{ entry.source || '—' }}
+              <button
+                v-if="entry.source"
+                type="button"
+                class="logs-source-filter"
+                :aria-pressed="entry.source === selectedSource"
+                :title="entry.source === selectedSource ? t('logs.resetModule') : t('logs.sourceOnly', { name: entry.source })"
+                data-testid="runtime-source-filter"
+                @click.stop="selectSource(entry.source === selectedSource ? '' : entry.source)"
+              >
+                <span class="logs-ellipsis"><LogMatch :value="entry.source" :query="runtimeFilter.q" /></span>
+                <span class="i-ph-funnel-simple" aria-hidden="true"></span>
+              </button>
+              <span v-else>—</span>
             </td>
             <td class="logs-message-cell">
-              <span class="logs-mono logs-message-text">{{ entry.message || '—' }}</span>
+              <span class="logs-mono logs-message-text"><LogMatch :value="entry.message || '—'" :query="runtimeFilter.q" /></span>
             </td>
           </tr>
         </tbody>
@@ -234,7 +260,7 @@
 
     <LogPagination
       kind="runtime"
-      :total="runtimeEntries.length"
+      :total="filteredRuntimeEntries.length"
       :page="runtimePage"
       :page-size="runtimePageSize"
       :busy="runtimeLoading"
@@ -247,6 +273,7 @@
       v-model="localDrawerOpen"
       kind="runtime"
       :entry="localDrawerEntry"
+      :keyword="runtimeFilter.q"
       :index="localDrawerIndex"
       :total="pagedRuntimeEntries.length"
       :agent-name="detailAgentName"
@@ -257,7 +284,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useLogView } from './useLogView.js'
 import LogTimeFilter from './LogTimeFilter.vue'
 import LogFilterChoices from './LogFilterChoices.vue'
 import LogPagination from './LogPagination.vue'
@@ -265,6 +293,7 @@ import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
+import LogMatch from './LogMatch.vue'
 import LogSummary from './LogSummary.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
@@ -279,7 +308,6 @@ import {
   shouldInspectRow,
   logTimeLabel,
   logFilterChip,
-  resolveTimeWindow,
   LOG_WINDOW_LIMIT,
   runtimeLevelTone,
   safeApiFn
@@ -298,6 +326,8 @@ async function openNodePicker() {
 }
 
 const props = defineProps({
+  savedView: { type: Object, default: null },
+  initialTime: { type: Object, default: () => ({}) },
   resolving: Boolean,
   agents: { type: Array, default: () => [] },
   agentsError: { type: String, default: '' },
@@ -315,18 +345,18 @@ const emit = defineEmits(['update:agentId', 'retry-agents', 'inspect', 'poll-pau
 
 let runtimeRequestSeq = 0
 
-const runtimeFilter = reactive({
-  level: '',
-  timeRange: '',
-  since: '',
-  until: '',
-  q: ''
+const {
+  filter: runtimeFilter,
+  page: runtimePage,
+  pageSize: runtimePageSize,
+  originalTime, timeWindow, captureView
+} = useLogView(props, {
+  level: ''
 })
 
 const runtimeEntries = ref([])
+const selectedSource = ref(props.savedView?.source || '')
 const runtimeTruncated = ref(false)
-const runtimePage = ref(1)
-const runtimePageSize = ref(50)
 const runtimeLoading = ref(false)
 const runtimeError = ref('')
 const runtimeOfflineNotice = ref('')
@@ -339,6 +369,7 @@ const effectiveRuntimeError = computed(() => runtimeError.value || props.agentsE
 
 const hasRuntimeFilters = computed(() =>
   Boolean(
+    selectedSource.value ||
     runtimeFilter.level ||
     runtimeFilter.timeRange ||
     (runtimeFilter.timeRange === 'custom' && (runtimeFilter.since || runtimeFilter.until)) ||
@@ -361,10 +392,30 @@ const runtimeLevelPills = computed(() => [
   { key: 'debug', value: 'debug', label: t('logs.levelDebug') }
 ])
 
-const runtimeTotalPages = computed(() => Math.max(1, Math.ceil(runtimeEntries.value.length / runtimePageSize.value)))
+const sourceOptions = computed(() => {
+  const sources = new Map()
+  for (const { source } of runtimeEntries.value) {
+    if (source) sources.set(source, (sources.get(source) || 0) + 1)
+  }
+  if (selectedSource.value && !sources.has(selectedSource.value)) sources.set(selectedSource.value, 0)
+  return [
+    { value: '', label: t('logs.allModules') },
+    ...[...sources].sort((a, b) => b[1] - a[1]).map(([value, count]) => ({ value, label: value + ' · ' + count }))
+  ]
+})
+const filteredRuntimeEntries = computed(() => selectedSource.value
+  ? runtimeEntries.value.filter((entry) => entry.source === selectedSource.value)
+  : runtimeEntries.value)
+
+function selectSource(source) {
+  selectedSource.value = source || ''
+  runtimePage.value = 1
+}
+
+const runtimeTotalPages = computed(() => Math.max(1, Math.ceil(filteredRuntimeEntries.value.length / runtimePageSize.value)))
 const pagedRuntimeEntries = computed(() => {
   const start = (runtimePage.value - 1) * runtimePageSize.value
-  return runtimeEntries.value.slice(start, start + runtimePageSize.value)
+  return filteredRuntimeEntries.value.slice(start, start + runtimePageSize.value)
 })
 
 const runtimeErrorCount = computed(() =>
@@ -451,6 +502,9 @@ function selectRuntimeTimeRange(timeRange, since = '', until = '') {
 
 const runtimeChips = computed(() => {
   const chips = []
+  if (selectedSource.value) {
+    chips.push(logFilterChip(t, 'source', t('logs.colSource'), selectedSource.value))
+  }
   if (runtimeFilter.level) {
     const pill = runtimeLevelPills.value.find((item) => item.value === runtimeFilter.level)
     chips.push(logFilterChip(t, 'level', t('logs.levelLabel'), pill?.label || runtimeFilter.level))
@@ -485,7 +539,8 @@ function handleRuntimeSearch(value) {
 }
 
 function removeRuntimeChip(key) {
-  if (key === 'level') selectRuntimeLevel('')
+  if (key === 'source') selectSource('')
+  else if (key === 'level') selectRuntimeLevel('')
   else if (key === 'time') selectRuntimeTimeRange('')
 }
 
@@ -495,6 +550,7 @@ function handleRuntimePageSizeChange(val) {
 }
 
 function resetRuntimeFilters() {
+  selectSource('')
   runtimeFilter.level = ''
   runtimeFilter.timeRange = ''
   runtimeFilter.since = ''
@@ -520,6 +576,7 @@ function retryOffline() {
   loadRuntimeLogs({ retry: true })
 }
 
+const updatedAt = ref(0)
 let lastQuery = ''
 async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
   if (fromPoll && (searchTimer !== null || props.resolving)) return
@@ -528,9 +585,10 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
   // Previous results are only useful while refreshing the same target and filters.
   const query = JSON.stringify([props.agentId, runtimeFilter])
   if (query !== lastQuery) {
+    updatedAt.value = 0
     runtimeEntries.value = []
     runtimeTruncated.value = false
-    runtimePage.value = 1
+    if (lastQuery) runtimePage.value = 1
     lastQuery = query
   }
   runtimeLoading.value = true
@@ -538,6 +596,7 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
   runtimeOfflineNotice.value = ''
 
   if (!props.agentId) {
+    updatedAt.value = 0
     runtimeEntries.value = []
     runtimeTruncated.value = false
     runtimeLoading.value = false
@@ -547,6 +606,7 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
 
   const selected = selectedAgent.value
   if (!retry && selected && !isAgentReachable(selected)) {
+    updatedAt.value = 0
     runtimeEntries.value = []
     runtimeTruncated.value = false
     runtimeOfflineNotice.value = t('logs.errorAgentOfflineRuntime', { name: selected.name || selected.id })
@@ -557,6 +617,7 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
 
   const fetchRuntimeFn = safeApiFn(logsApi, 'fetchAgentRuntimeLogs')
   if (!fetchRuntimeFn) {
+    updatedAt.value = 0
     runtimeEntries.value = []
     runtimeTruncated.value = false
     runtimeLoading.value = false
@@ -564,7 +625,7 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
   }
 
   try {
-    const { since, until } = resolveTimeWindow(runtimeFilter)
+    const { since, until } = timeWindow()
     const res = await fetchRuntimeFn(props.agentId, {
       level: runtimeFilter.level,
       q: String(runtimeFilter.q || '').trim(),
@@ -573,6 +634,7 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
       limit: LOG_WINDOW_LIMIT
     })
     if (seq !== runtimeRequestSeq) return
+    updatedAt.value = Date.now()
     runtimeEntries.value = Array.isArray(res?.entries) ? res.entries : []
     runtimeTruncated.value = Boolean(res?.truncated)
     if (runtimePage.value > runtimeTotalPages.value) runtimePage.value = runtimeTotalPages.value
@@ -595,6 +657,7 @@ watch(
   () => props.agentId,
   (nextId, prevId) => {
     if (nextId !== prevId) {
+      if (prevId) selectSource('')
       localDrawerOpen.value = false
       loadRuntimeLogs()
     }
@@ -613,6 +676,9 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
+  originalTime,
+  keyword: computed(() => runtimeFilter.q.trim()),
+  captureView: () => ({ ...captureView(), source: selectedSource.value }),
   pollBlocked: computed(() => toolbar.value?.isOpen),
   refresh: loadRuntimeLogs,
   resetFilters: resetRuntimeFilters,

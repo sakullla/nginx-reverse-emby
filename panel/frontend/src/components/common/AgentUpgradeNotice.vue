@@ -2,11 +2,12 @@
   <div
     class="agent-upgrade-notice"
     role="status"
-    :title="detail || undefined"
+    :class="{ 'agent-upgrade-notice--compact': compact }"
+    :title="detail || (compact ? resolvedMessage : undefined)"
     :data-testid="bannerTestid"
   >
     <span class="agent-upgrade-notice__icon i-ph-arrow-circle-up" aria-hidden="true"></span>
-    <span class="agent-upgrade-notice__text">
+    <span :class="compact ? 'visually-hidden' : 'agent-upgrade-notice__text'">
       {{ resolvedMessage }}
     </span>
     <span
@@ -53,12 +54,13 @@ import { computed, useId } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
 
-// Shared thin single-line notice for nodes that need an agent upgrade.
+// Upgrade notices wrap in narrow columns so the impact remains readable.
 // Used on both ServicesListPage (links to /agents?upgrade=1) and AgentsPage
 // (opens AgentUpgradeGuideModal directly) so upgrade prompts share one
 // consistent visual and interaction grammar across the console.
 const props = defineProps({
   count: { type: Number, default: 0 },
+  compact: Boolean,
   message: { type: String, default: '' },
   detail: { type: String, default: '' },
   actionLabel: { type: String, default: '' },
@@ -76,7 +78,10 @@ const emit = defineEmits(['action', 'dismiss'])
 const { t } = useI18n()
 const detailId = `agent-upgrade-notice-detail-${useId()}`
 
-const resolvedMessage = computed(() => props.message || t('agents.upgrade.bannerTitle', { count: props.count }))
+const resolvedMessage = computed(() => props.message || t(
+  props.count === 1 ? 'agents.upgrade.bannerOne' : 'agents.upgrade.bannerTitle',
+  { count: props.count }
+))
 const resolvedActionLabel = computed(() => props.actionLabel || t('agents.upgrade.openGuide'))
 const resolvedDismissLabel = computed(() => props.dismissLabel || t('agents.upgrade.dismissNotice'))
 </script>
@@ -91,7 +96,7 @@ const resolvedDismissLabel = computed(() => props.dismissLabel || t('agents.upgr
   padding: 2px var(--space-1-5) 2px var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--color-warning-soft);
-  color: var(--color-text-primary);
+  color: var(--color-warning-text);
   font-size: var(--text-sm);
 }
 
@@ -105,9 +110,8 @@ const resolvedDismissLabel = computed(() => props.dismissLabel || t('agents.upgr
 .agent-upgrade-notice__text {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
 .agent-upgrade-notice__action {
@@ -118,7 +122,7 @@ const resolvedDismissLabel = computed(() => props.dismissLabel || t('agents.upgr
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
   text-underline-offset: 3px;
@@ -157,13 +161,42 @@ const resolvedDismissLabel = computed(() => props.dismissLabel || t('agents.upgr
 @media (max-width: 640px) {
   .agent-upgrade-notice {
     min-height: 2.25rem;
-    padding-left: var(--space-2-5);
+    padding: var(--space-1-5) var(--space-1) var(--space-1-5) var(--space-2-5);
     gap: var(--space-1-5);
+    font-size: var(--text-xs);
   }
 
-  .agent-upgrade-notice__close {
-    width: 2rem;
-    height: 2rem;
+  .agent-upgrade-notice__action {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.25rem;
+    max-width: 30%;
+    overflow-wrap: anywhere;
+    text-align: start;
   }
+  .agent-upgrade-notice__close {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+}
+
+.agent-upgrade-notice--compact {
+  gap: var(--space-1);
+  padding: 0 var(--space-1) 0 var(--space-2);
+  font-size: var(--text-xs);
+  min-height: 2.25rem;
+}
+
+.agent-upgrade-notice--compact .agent-upgrade-notice__action {
+  display: inline-flex;
+  align-items: center;
+  padding-block: 0;
+  max-width: none;
+  min-height: 2.25rem;
+}
+
+.agent-upgrade-notice--compact .agent-upgrade-notice__close {
+  width: 2.25rem;
+  height: 2.25rem;
 }
 </style>

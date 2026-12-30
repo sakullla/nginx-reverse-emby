@@ -1,4 +1,7 @@
 <script setup>
+import { computed, nextTick, ref, useId } from 'vue'
+import { packagePermissionChanges } from '../../utils/pluginPermissions.js'
+import BaseCallout from '../base/BaseCallout.vue'
 import { useI18n } from '../../i18n'
 import BaseButton from '../base/BaseButton.vue'
 import PluginPackageSummary from './PluginPackageSummary.vue'
@@ -6,7 +9,7 @@ import PluginPermissionList from './PluginPermissionList.vue'
 import PluginRiskNotices from './PluginRiskNotices.vue'
 
 const { t } = useI18n()
-defineProps({
+const props = defineProps({
   detail: { type: Object, required: true },
   source: { type: Object, required: true },
   prepared: { type: Boolean, default: false },
@@ -19,17 +22,38 @@ defineProps({
   inModal: { type: Boolean, default: false }
 })
 defineEmits(['inspect'])
+
+const technical = ref(null)
+const technicalId = useId()
+const changes = computed(() => props.isUpgrade && props.prepared ? packagePermissionChanges(props.detail) : null)
+
+async function reviewChanges() {
+  if (!technical.value) return
+  technical.value.open = true
+  await nextTick()
+  const target = technical.value?.querySelector('.package-summary__changes')
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView?.({ block: 'center' })
+}
 </script>
 
 <template>
-  <div class="package-review">
+  <div class="package-review" :class="{ 'package-review--page': !inModal }">
     <div v-if="purpose || isUpgrade" class="package-review__intro">
       <p v-if="purpose" class="package-review__description">{{ purpose }}</p>
-      <p v-if="isUpgrade" data-test="marketplace-upgrade-notice">{{ t('plugins.marketplace.detail.upgradeNotice') }}</p>
+      <p v-if="isUpgrade" class="package-review__update" data-test="marketplace-upgrade-notice">
+        <span class="i-ph-arrow-circle-up" aria-hidden="true"></span>
+        {{ t('plugins.marketplace.detail.upgradeNotice') }}
+      </p>
     </div>
     <section class="permission-review" :aria-busy="loading">
       <div class="permission-review__head">
-        <h3>{{ t('plugins.marketplace.detail.permissionsTitle') }}</h3>
+        <component :is="inModal ? 'h3' : 'h2'" class="permission-review__title">
+          <span class="i-ph-shield-check" aria-hidden="true"></span>
+          {{ prepared && permissions.length
+            ? t('plugins.packageSummary.permissionCount', { count: permissions.length })
+            : t('plugins.marketplace.detail.permissionsTitle') }}
+        </component>
         <BaseButton
           v-if="!prepared"
           variant="secondary"
@@ -42,12 +66,26 @@ defineEmits(['inspect'])
           {{ loading ? t('plugins.marketplace.detail.permissionsInspecting') : t('plugins.marketplace.detail.permissionsInspectBtn') }}
         </BaseButton>
       </div>
-      <p v-if="error" role="alert">{{ error }}</p>
+      <BaseCallout v-if="error" tone="danger" live compact>{{ error }}</BaseCallout>
       <p v-else-if="!prepared">{{ t('plugins.marketplace.detail.permissionsUnprepared') }}</p>
       <p v-else-if="!permissions.length">{{ t('plugins.marketplace.detail.permissionsNone') }}</p>
       <PluginPermissionList v-else :permissions="permissions" />
+      <div v-if="isUpgrade && prepared && !error" class="permission-review__comparison">
+        <p v-if="!changes">{{ t('plugins.packageSummary.permissionDiffUnavailable') }}</p>
+        <p v-else-if="!changes.added.length && !changes.removed.length">{{ t('plugins.marketplace.confirm.permissionDiffUnchanged') }}</p>
+        <button
+          v-else
+          type="button"
+          :aria-controls="technicalId"
+          data-test="marketplace-permission-compare"
+          @click="reviewChanges"
+        >
+          {{ t('plugins.packageSummary.compareChanges', { added: changes.added.length, removed: changes.removed.length }) }}
+          <span class="i-ph-arrow-down" aria-hidden="true"></span>
+        </button>
+      </div>
     </section>
-    <details class="marketplace-technical">
+    <details :id="technicalId" ref="technical" class="marketplace-technical">
       <summary>
         {{ t('plugins.marketplace.detail.technicalSummary') }}
         <span class="i-ph-caret-down" aria-hidden="true"></span>
@@ -87,11 +125,49 @@ defineEmits(['inspect'])
 }
 
 .package-review p,
-.package-review h3 {
+.package-review .permission-review__title {
   margin: 0;
 }
 
-.package-review [role="alert"] { color: var(--color-danger); }
+.package-review--page {
+  background: var(--color-bg-surface);
+  padding: clamp(var(--space-4), 2.25cqi, var(--space-6));
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.package-review__update {
+  display: flex;
+  gap: var(--space-1-5);
+  color: var(--color-primary);
+}
+.package-review__update span { flex: none; margin-top: 0.25em; }
+.permission-review {
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+.permission-review__comparison {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border-subtle);
+}
+.permission-review__comparison button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: none;
+  border: none;
+  padding: var(--space-1) 0;
+  min-height: 2rem;
+  color: var(--color-primary);
+  cursor: pointer;
+  font: inherit;
+  font-weight: var(--font-medium);
+  text-align: start;
+}
+.permission-review__comparison button:hover { text-decoration: underline; }
+.permission-review__comparison button span { flex: none; }
 
 .permission-review__head,
 .marketplace-technical summary {
@@ -103,10 +179,18 @@ defineEmits(['inspect'])
 }
 
 .permission-review__head { flex-wrap: wrap; }
-.permission-review__head h3 { font-weight: var(--font-semibold); font-size: var(--text-sm); }
+.permission-review__head .permission-review__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-weight: var(--font-semibold);
+  font-size: var(--text-sm);
+}
+.permission-review__head .permission-review__title span { font-size: 1.125rem; color: var(--color-primary); }
 
 .marketplace-technical {
   border-top: 1px solid var(--color-border-subtle);
+  scroll-margin-block: 6rem;
 }
 
 .marketplace-technical summary {

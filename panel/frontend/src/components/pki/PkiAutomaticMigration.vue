@@ -7,7 +7,7 @@
     :description="migration && !migration.enabled ? t('infra.pki.autoMigrationDesc') : ''"
   >
     <template #actions>
-      <BaseButton v-if="!migration" variant="secondary" @click="refresh">{{ t('infra.common.retry') }}</BaseButton>
+      <BaseButton v-if="!migration || loadError" variant="secondary" @click="refresh">{{ t('infra.common.retry') }}</BaseButton>
       <BaseButton v-else-if="!migration.enabled" :loading="busy" :disabled="busy" @click="enable">
         {{ t('infra.pki.autoMigrationEnableBtn') }}
       </BaseButton>
@@ -23,10 +23,14 @@
         <strong v-if="!strictActive">{{ phaseLabel(migration.phase) }}</strong>
         <span>{{ t('infra.pki.autoMigrationReadyCount', { ready: migration.ready, required: migration.required }) }}</span>
       </div>
+      <div v-if="progress != null" class="migration-meter" aria-hidden="true">
+        <span :style="{ width: progress + '%' }" :class="{ 'is-ready': progress === 100 }"></span>
+      </div>
       <ul v-if="migration.blockers?.length" class="migration-blockers" :aria-label="t('infra.pki.autoMigrationBlockersAria')">
         <li v-for="(blocker, index) in migration.blockers" :key="index">
           <div>
             <strong :title="blocker.agent_id || undefined">
+              <span class="i-ph-warning-circle-fill" aria-hidden="true"></span>
               {{ agentDisplayName(blocker.agent_id) || kindLabel(blocker.kind) || t('infra.pki.autoMigrationControlPlane') }}
             </strong>
             <span v-if="blocker.resource" class="migration-detail">{{ blocker.resource }}</span>
@@ -47,6 +51,7 @@ import BaseButton from '../base/BaseButton.vue'
 import SectionCard from '../base/SectionCard.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
 import { api } from '../../api/client'
+import { formatPanelDateTime } from '../../utils/panelDateTime.js'
 import { useI18n } from '../../i18n/index.js'
 
 defineProps({
@@ -54,9 +59,14 @@ defineProps({
 })
 
 const emit = defineEmits(['attention'])
-const { locale, t } = useI18n()
+const { t } = useI18n()
 
 const migration = ref(null)
+const progress = computed(() => {
+  const { ready, required } = migration.value || {}
+  if (!Number.isFinite(ready) || !Number.isFinite(required) || required <= 0) return null
+  return Math.max(0, Math.min(100, ready / required * 100))
+})
 // Live readiness can return to applying_strict after the irreversible commit.
 const strictActive = computed(() => {
   const status = migration.value
@@ -103,7 +113,7 @@ function reasonLabel(code) {
 function proofTime(value) {
   if (!value || value.startsWith('0001-')) return ''
   const time = new Date(value)
-  return Number.isNaN(time.getTime()) ? '' : time.toLocaleString(locale.value)
+  return Number.isNaN(time.getTime()) ? '' : formatPanelDateTime(time)
 }
 
 function scheduleRefresh() {
@@ -164,10 +174,21 @@ onUnmounted(() => {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
   color: var(--color-text-primary);
 }
 
+.migration-meter {
+  width: 100%;
+  margin-block: var(--space-2) var(--space-3);
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-meter-track);
+}
+.migration-meter span { display: block; height: 100%; background: var(--color-primary); border-radius: inherit; }
+.migration-meter span.is-ready { background: var(--color-success-solid); }
 .migration-progress span {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
@@ -192,6 +213,8 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 
+.migration-blockers strong span { vertical-align: -0.15em; margin-right: var(--space-1); color: var(--color-warning-text); }
+.migration-blockers time { margin-left: auto; color: var(--color-text-secondary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .migration-detail {
   margin-inline-start: 6px;
   font-family: var(--font-mono);

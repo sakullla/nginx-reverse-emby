@@ -47,6 +47,7 @@ vi.mock('../hooks/useCertificates', () => ({
   useCertificatesList: (options) => (lastListOptions = options, {
     data: { value: certsPageData },
     isLoading: listState.isLoading,
+    isPlaceholderData: listState.isPlaceholderData,
     isError: listState.isError,
     error: listState.error,
     isFetching: listState.isFetching,
@@ -114,6 +115,7 @@ function mountPage() {
           props: ['show', 'title', 'message', 'name', 'confirmText', 'loading', 'error'],
           emits: ['confirm', 'cancel'],
           template: `<div v-if="show" class="delete-stub">
+            <slot />
             <span class="delete-stub__error">{{ error }}</span>
             <button class="delete-stub__confirm" @click="$emit('confirm')">confirm</button>
           </div>`
@@ -128,6 +130,7 @@ function mountPage() {
 beforeEach(() => {
   listState = {
     isLoading: ref(false),
+    isPlaceholderData: ref(false),
     isError: ref(false),
     error: ref(null),
     isFetching: ref(false),
@@ -417,6 +420,39 @@ describe('CertsPage toolbar & boundary states', () => {
     expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1' } })
   })
 
+  it('combines shortcuts with a shared sort, resetting pagination without dropping node scope', async () => {
+    route.query = { agentId: '1', page: '3', sort: 'domain', tags: 'edge' }
+    certsPageData.total = 61
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(lastListOptions.page.value).toBe(3)
+    expect(lastListOptions.filters.value.sort).toBe('domain')
+    await wrapper.get('[data-testid="certs-quick-expiring"]').trigger('click')
+    await wrapper.get('[data-testid="certs-quick-status"]').trigger('click')
+    wrapper.findComponent({ name: 'InfraListShortcuts' }).vm.$emit('update:sort', 'not_after')
+    await flushPromises()
+    expect(lastListOptions.page.value).toBe(1)
+    expect(lastListOptions.filters.value).toMatchObject({ tags: ['edge'], expiringWithinDays: 30, sort: 'not_after' })
+    expect(route.query).toEqual({ agentId: '1', tags: 'edge', status: 'error', expiring: 'true', sort: 'not_after' })
+    await wrapper.get('[data-testid="certs-quick-status"]').trigger('click')
+    await flushPromises()
+    expect(lastListOptions.status.value).toBe('')
+    expect(route.query.expiring).toBe('true')
+  })
+
+  it('blocks stale placeholder actions while changing pages and then restores them', async () => {
+    listState.isPlaceholderData.value = true
+    certsPageData = { total: 1, items: [{ id: 7, domain: 'example.com', agent_id: 1 }] }
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="bulk-stub"]').exists()).toBe(false)
+    expect(wrapper.find('.cert-table-stub,.cert-card-stub').exists()).toBe(false)
+    listState.isPlaceholderData.value = false
+    await flushPromises()
+    expect(wrapper.find('[data-testid="bulk-stub"]').exists()).toBe(true)
+    expect(wrapper.find('.cert-table-stub,.cert-card-stub').exists()).toBe(true)
+  })
+
   it('sends the expiring filter to the server so total and pages follow it, and clears cleanly', async () => {
     route.query = { agentId: '1', expiring: 'true' }
     certsPageData = { items: [], total: 0, page: 1, page_size: 20 }
@@ -631,6 +667,39 @@ describe('CertsPage bulk actions', () => {
       page: 1,
       page_size: 20
     }
+  })
+
+  it('separates uploaded certificate sync, skips issuing rows, and excludes the system CA from deletion', async () => {
+    const base = certsPageData.items[1]
+    certsPageData.items = [
+      certsPageData.items[0],
+      { ...base, certificate_type: 'uploaded' },
+      { ...base, id: 103, usage: 'relay_ca', domain: '__relay-ca.internal' },
+      { ...base, id: 104, status: 'issuing', domain: 'busy.example.com' },
+      { ...base, id: 105, enabled: false, domain: 'paused.example.com', used_by_services: [{ id: 9, name: 'Example service' }] }
+    ]
+    certsPageData.total = 5
+    const wrapper = mountPage()
+    await flushPromises()
+    const action = name => wrapper.get('[data-bulk-action="' + name + '"]')
+    await wrapper.get('[data-testid="bulk-stub"]').trigger('click')
+    await action('select-all').trigger('click')
+    await action('issue').trigger('click')
+    await flushPromises()
+    expect(apiIssueCertificate.mock.calls).toEqual([['edge-1', 101]])
+    await action('sync').trigger('click')
+    await flushPromises()
+    expect(apiIssueCertificate.mock.calls).toEqual([['edge-1', 101], ['edge-1', 102]])
+    expect(action('issue').element.disabled).toBe(true)
+    await action('delete').trigger('click')
+    const preview = wrapper.get('[data-testid="resource-delete-preview"]')
+    expect(preview.text()).toContain('busy.example.com')
+    expect(preview.text()).toContain('Example service')
+    expect(preview.text()).not.toContain('__relay-ca.internal')
+    await wrapper.get('.delete-stub__confirm').trigger('click')
+    await flushPromises()
+    expect(apiDeleteCertificate.mock.calls).toEqual([['edge-1', 104], ['edge-1', 105]])
+    expect(action('delete').element.disabled).toBe(true)
   })
 
   it('supports bulk issue/renew and reports partial failure while keeping failed items selected', async () => {
@@ -936,6 +1005,18 @@ describe('CertTable compact rows', () => {
       'cert-status__fill--success',
       'cert-status__fill--danger'
     ])
+  })
+
+  it('keeps short-lived validity on the common scale and refreshes the renewal state as time passes', async () => {
+    const now = Date.parse('2026-01-01T08:00:00Z')
+    const cert = { ...certs[0], last_issue_at: new Date(now).toISOString(), not_after: '2026-01-08T08:00:00Z' }
+    const wrapper = mount(CertTable, { props: { certificates: [cert], now } })
+    mountedWrappers.push(wrapper)
+    expect(parseFloat(wrapper.get('.cert-status__fill').element.style.width)).toBeLessThan(10)
+    expect(wrapper.findComponent({ name: 'BaseActionMenu' }).props('items')[0].id).toBe('issue')
+    await wrapper.setProps({ now: Date.parse(cert.not_after) })
+    expect(wrapper.get('.status-pill').text()).toContain('已过期')
+    expect(wrapper.get('.cert-status__fill').element.style.width).toBe('0%')
   })
 
   it('reads state and remaining validity as one status', () => {

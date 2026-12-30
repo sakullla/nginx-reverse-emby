@@ -2,6 +2,7 @@
   <div
     ref="rootRef"
     class="base-select"
+    :aria-owns="open && teleport ? listId : undefined"
     :class="{
       'base-select--open': open,
       'base-select--disabled': disabled,
@@ -18,7 +19,7 @@
       :disabled="disabled"
       :data-name="name || undefined"
       :data-value="normalizedModelValue"
-      :aria-label="ariaLabel || undefined"
+      :aria-label="triggerLabel"
       :aria-invalid="invalid ? 'true' : undefined"
       :aria-describedby="ariaDescribedby || undefined"
       aria-haspopup="listbox"
@@ -157,6 +158,14 @@ const selectedIndex = computed(() => props.options.findIndex(isSelected))
 const selectedLabel = computed(() => {
   const hit = props.options[selectedIndex.value]
   return formatLabel(hit ? hit.label : props.placeholder)
+})
+
+// An explicit label must also announce the current choice when the list is closed.
+const triggerLabel = computed(() => {
+  if (!props.ariaLabel) return undefined
+  const label = formatLabel(props.ariaLabel)
+  const value = selectedLabel.value
+  return value && !label.includes(value) ? [label, value].join(' · ') : label
 })
 
 function findFirstEnabledIndex() {

@@ -83,6 +83,9 @@
           :data-status="statusOf(source).tone"
           @open="openSource(source)"
         >
+          <template #leading>
+            <span :class="source.purpose === 'plugin' ? 'i-ph-package' : 'i-ph-git-fork'" aria-hidden="true"></span>
+          </template>
           <template #title>
             <button
               type="button"
@@ -92,12 +95,16 @@
               @click="openSource(source)"
             >{{ sourceDisplayName(source) }}</button>
           </template>
-          <template v-if="!isOfficial(source) || statusOf(source).tone !== 'current'" #badges>
+          <template #badges>
             <span v-if="!isOfficial(source)" class="repository-card__risk">{{ sourceKindLabel(source) }}</span>
-            <span v-if="statusOf(source).tone !== 'current'" class="repository-card__state">{{ statusOf(source).label }}</span>
+            <span v-if="source.ref_name" class="repository-card__ref" :title="source.ref_name">
+              <span :class="source.ref_kind === 'tag' ? 'i-ph-tag' : 'i-ph-git-branch'" aria-hidden="true"></span>
+              <span>{{ source.ref_name }}</span>
+            </span>
           </template>
           <template #subtitle>
-            <span class="repository-card__url" :title="sanitizePluginText(source.url)">{{ sanitizePluginText(source.url) }}</span>
+            <span v-if="source.url" class="repository-card__url" :title="source.url"><span class="repository-card__scheme">{{ source.url.slice(0, 8) }}</span>{{ source.url.slice(8) }}</span>
+            <span v-else class="repository-card__error">{{ t('plugins.repositories.addressHidden') }}</span>
             <span
               v-if="source.last_error"
               class="repository-card__error"
@@ -106,6 +113,12 @@
             >
               {{ t('plugins.repositories.refreshFailedPrefix', { error: sanitizePluginText(source.last_error) }) }}
             </span>
+          </template>
+          <template #meta>
+            <BaseBadge :tone="repositoryStatusBadgeTone(statusOf(source))" dot>{{ statusOf(source).label }}</BaseBadge>
+            <time v-if="source.last_completed_at" :datetime="source.last_completed_at" :title="t('plugins.repositories.lastCompleted') + ' · ' + formatPanelDateTime(source.last_completed_at)">
+              {{ formatPanelDateTime(source.last_completed_at).slice(0, 16) }}
+            </time>
           </template>
           <template #actions>
             <BaseButton
@@ -197,7 +210,10 @@ import FilterToolbar from '../base/FilterToolbar.vue'
 import ResourceList from '../base/ResourceList.vue'
 import ResourceRow from '../base/ResourceRow.vue'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
-import { repositorySourceStatus } from '../../utils/pluginSourceStatus'
+import BaseBadge from '../base/BaseBadge.vue'
+import { repositoryDisplayURL } from './repositorySourceForm'
+import { formatPanelDateTime } from '../../utils/panelDateTime'
+import { repositoryStatusBadgeTone, repositorySourceStatus } from '../../utils/pluginSourceStatus'
 import { messageStore } from '../../stores/messages'
 
 const { t, locale } = useI18n()
@@ -236,40 +252,61 @@ const failedOnly = ref(false)
 const submitError = ref('')
 const deleteError = ref('')
 const refreshing = reactive(new Set())
+const refreshErrors = reactive(new Map())
 let loadToken = 0
 
-const selectedSource = computed(() => sources.value.find(source => source.id === selectedId.value) || null)
+const sourceRows = computed(() => sources.value.map(source => ({
+  ...source,
+  url: repositoryDisplayURL(source.url),
+  name: sanitizePluginText(source.name),
+  last_error: refreshErrors.get(source.id) || sanitizePluginText(source.last_error)
+})))
+const selectedSource = computed(() => sourceRows.value.find(source => source.id === selectedId.value) || null)
 const hasAnyRefreshing = computed(() => refreshing.size > 0)
 const refreshingSelected = computed(() => isRefreshing(selectedSource.value?.id))
-const failedCount = computed(() => sources.value.filter(isFailed).length)
-const visibleSources = computed(() => {
+const matchingSources = computed(() => {
   const needle = searchQuery.value.trim().toLowerCase()
-  return sources.value.filter(source => {
-    if (failedOnly.value && !isFailed(source)) return false
-    return !needle || [
-      sourceDisplayName(source),
-      source.id,
-      source.url,
-      source.ref_name,
-      purposeLabel(source.purpose),
-      sourceKindLabel(source)
-    ].join(' ').toLowerCase().includes(needle)
-  })
+  if (!needle) return sourceRows.value
+  return sourceRows.value.filter(source => [
+    sourceDisplayName(source),
+    source.id,
+    source.url,
+    source.ref_name,
+    source.current_resolved_oid,
+    source.signer_key_id,
+    source.last_error,
+    purposeLabel(source.purpose),
+    sourceKindLabel(source)
+  ].join(' ').toLowerCase().includes(needle))
+})
+const failedSources = computed(() => matchingSources.value.filter(isFailed))
+const visibleSources = computed(() => failedOnly.value ? failedSources.value : matchingSources.value)
+const hasFailures = computed(() => sourceRows.value.some(isFailed))
+const stateOptions = computed(() => hasFailures.value ? [
+  { value: 'all', label: t('plugins.common.all'), count: matchingSources.value.length },
+  { value: 'failed', label: t('plugins.repositories.failedState'), count: failedSources.value.length, testId: 'repository-filter-failed' }
+] : [])
+const moreItems = computed(() => {
+  const disabled = refreshingAll.value || hasAnyRefreshing.value || saving.value
+  const items = [{
+    id: 'refresh-all',
+    label: refreshingAll.value ? t('plugins.repositories.refreshingAll') : t('plugins.repositories.refreshAll'),
+    icon: 'i-ph-arrow-clockwise',
+    disabled
+  }]
+  if (failedSources.value.length) {
+    items.push({
+      id: 'refresh-failed',
+      label: t('plugins.repositories.refreshFailedOnly', { count: failedSources.value.length }),
+      icon: 'i-ph-arrow-counter-clockwise',
+      disabled
+    })
+  }
+  return items
 })
 
-const stateOptions = computed(() => failedCount.value ? [
-  { value: 'all', label: t('plugins.common.all'), count: sources.value.length },
-  { value: 'failed', label: t('plugins.repositories.failedState'), count: failedCount.value, testId: 'repository-filter-failed' }
-] : [])
-const moreItems = computed(() => [{
-  id: 'refresh-all',
-  label: refreshingAll.value ? t('plugins.repositories.refreshingAll') : t('plugins.repositories.refreshAll'),
-  icon: 'i-ph-arrow-clockwise',
-  disabled: refreshingAll.value || hasAnyRefreshing.value || saving.value
-}])
-
-watch(failedCount, count => {
-  if (!count) failedOnly.value = false
+watch(hasFailures, value => {
+  if (!value) failedOnly.value = false
 })
 
 watchEffect(() => {
@@ -300,6 +337,7 @@ function resetSearch() {
 
 function resetTransientState() {
   loadToken++
+  refreshErrors.clear()
   resetSearch()
   selectedId.value = ''
   inspectVisible.value = false
@@ -317,6 +355,10 @@ async function loadSources() {
   try {
     const nextSources = await fetchRepositorySources()
     if (token !== loadToken) return
+    const ids = new Set(nextSources.map(source => source.id))
+    for (const id of refreshErrors.keys()) {
+      if (!ids.has(id)) refreshErrors.delete(id)
+    }
     sources.value = nextSources
     loadError.value = ''
     // Refresh the records without undoing a later selection or reopening a closed detail.
@@ -438,6 +480,7 @@ async function saveSource(payload) {
     const source = updating
       ? await updateRepositorySource(editingSource.value.id, { ...payload, config_revision: editingSource.value.config_revision })
       : await createRepositorySource(payload)
+    if (updating) refreshErrors.delete(editingSource.value.id)
     closeForm()
     if (!updating) resetSearch()
     await loadSources()
@@ -460,11 +503,14 @@ async function refreshOne(source) {
   refreshing.add(id)
   try {
     await refreshRepositorySource(id)
+    refreshErrors.delete(id)
     await loadSources()
     messageStore.success(t('plugins.repositories.toast.refreshed'))
     emit('updated')
   } catch (cause) {
-    messageStore.error(sanitizePluginText(cause?.message || t('plugins.repositories.toast.refreshFailed')))
+    const message = sanitizePluginText(cause?.message || t('plugins.repositories.toast.refreshFailed'))
+    refreshErrors.set(id, message)
+    messageStore.error(message)
   } finally {
     refreshing.delete(id)
   }
@@ -474,9 +520,11 @@ async function refreshSelected() {
   if (selectedSource.value) await refreshOne(selectedSource.value)
 }
 
-async function refreshAll() {
+async function refreshAll(action = 'refresh-all') {
   if (refreshingAll.value || hasAnyRefreshing.value || saving.value || !sources.value.length) return
-  const targets = [...sources.value]
+  const retryFailed = action === 'refresh-failed'
+  const targets = retryFailed ? failedSources.value : [...sources.value]
+  if (!targets.length) return
   refreshingAll.value = true
   for (const source of targets) {
     if (source?.id) refreshing.add(source.id)
@@ -485,11 +533,21 @@ async function refreshAll() {
     const results = await Promise.allSettled(
       targets.map((source) => refreshRepositorySource(source.id))
     )
+    results.forEach((result, index) => {
+      const id = targets[index].id
+      if (result.status === 'rejected') {
+        refreshErrors.set(id, sanitizePluginText(result.reason?.message || t('plugins.repositories.toast.refreshFailed')))
+      } else {
+        refreshErrors.delete(id)
+      }
+    })
     const failed = results.filter((item) => item.status === 'rejected')
     const succeededCount = results.length - failed.length
     await loadSources()
     if (failed.length === 0) {
-      messageStore.success(t('plugins.repositories.toast.refreshedAll'))
+      messageStore.success(retryFailed
+        ? t('plugins.repositories.retriedFailed', { count: targets.length })
+        : t('plugins.repositories.toast.refreshedAll'))
     } else if (succeededCount > 0) {
       messageStore.warning(t('plugins.repositories.toast.refreshedPartial', { succeeded: succeededCount, failed: failed.length }))
     } else {
@@ -512,6 +570,7 @@ async function removeSelected() {
   saving.value = true
   try {
     await deleteRepositorySource(id)
+    refreshErrors.delete(id)
     confirmingDelete.value = false
     selectedId.value = ''
     inspectVisible.value = false
@@ -563,17 +622,40 @@ defineExpose({
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
+  container: repositories / inline-size;
 }
 
-.repository-catalog :deep(.resource-row) { min-width: 0; padding-block: var(--space-3-5); }
+.repository-catalog :deep(.resource-row) {
+  --row-leading-size: 2.5rem;
+  display: grid;
+  grid-template-columns: var(--row-leading-size) minmax(0, 1fr) minmax(11rem, 22%) max-content;
+  min-width: 0;
+  padding-block: var(--space-3-5);
+}
+
+.repository-catalog :deep(.resource-row__leading) {
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: 1.375rem;
+  border-radius: var(--radius-lg);
+}
 .repository-catalog :deep(.resource-row__main) { gap: var(--space-1); }
 .repository-catalog :deep(.resource-row__title-line),
-.repository-catalog :deep(.resource-row__badges) { gap: 0 var(--space-2); }
+.repository-catalog :deep(.resource-row__badges) { gap: var(--space-1) var(--space-2); flex-wrap: wrap; }
 .repository-catalog :deep(.resource-row__subtitle) { display: grid; gap: var(--space-1); }
-
+.repository-catalog :deep(.resource-row__meta) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-items: flex-start;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.repository-catalog :deep(.resource-row__meta time) { color: var(--color-text-secondary); }
 .repository-card__name {
   display: block;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -597,10 +679,58 @@ defineExpose({
   color: var(--color-text-secondary);
 }
 
-.repository-card__state, .repository-card__risk { font-size: var(--text-xs); line-height: 1.5; }
-.repository-card__risk,
-.repository-card[data-status="pending"] .repository-card__state { color: var(--color-warning); }
-.repository-card__error,
-.repository-card[data-status="error"] .repository-card__state { color: var(--color-danger); }
+.repository-card__ref {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 14rem;
+  color: var(--color-text-secondary);
+  font: var(--text-xs)/1.5 var(--font-mono);
+}
+.repository-card__ref > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.repository-card__ref > span:first-child { flex-shrink: 0; font-size: 0.9375rem; }
+.repository-card__risk { font-size: var(--text-xs); line-height: 1.5; color: var(--color-warning-text); }
+.repository-card__error { color: var(--color-danger-text); }
 .repository-card__refresh { min-width: var(--control-height-md); padding-inline: var(--space-2); font-size: 1.125rem; }
+.repository-card[data-status="error"] .repository-card__refresh {
+  color: var(--color-primary);
+  border: 1px solid var(--color-border-control);
+}
+@container repositories (max-width: 650px) {
+  .repository-catalog :deep(.resource-row) {
+    --row-leading-size: 2.125rem;
+    grid-template-columns: var(--row-leading-size) minmax(0, 1fr) max-content;
+    gap: var(--space-2);
+    align-items: start;
+  }
+  .repository-card__scheme { display: none; }
+  .repository-card__url, .repository-card__error {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .repository-catalog :deep(.resource-row__actions) { grid-row: 1; grid-column: 3; }
+  .repository-catalog :deep(.resource-row__meta) {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    margin-left: 0;
+    max-width: 100%;
+  }
+}
+@container repositories (max-width: 320px) {
+  .repository-catalog :deep(.resource-row) { grid-template-columns: minmax(0, 1fr) max-content; }
+  .repository-catalog :deep(.resource-row__leading) { display: none; }
+  .repository-catalog :deep(.resource-row__actions) { grid-column: 2; }
+  .repository-catalog :deep(.resource-row__meta) { grid-column: 1 / -1; }
+}
 </style>

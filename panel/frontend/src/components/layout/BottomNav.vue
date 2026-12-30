@@ -43,6 +43,7 @@
           @keydown="handleSheetKeydown"
         >
           <header
+            role="presentation"
             class="more-sheet__header"
             @touchstart.passive="startSwipe"
             @touchend.passive="finishSwipe"
@@ -338,6 +339,40 @@ onMounted(() => {
   }
 }
 
+/* Use the space in the header without moving keyboard focus or remounting
+   the open drawer during rotation. Keep the same four navigation actions. */
+@media (568px <= width < 1024px) and (max-height: 480px) {
+  .bottom-nav {
+    --nav-brand-space: 6rem;
+    position: absolute;
+    top: env(safe-area-inset-top, 0px);
+    left: calc(max(var(--content-gutter), env(safe-area-inset-left)) + var(--nav-brand-space));
+    right: calc(max(var(--space-2), env(safe-area-inset-right)) + 9rem);
+    z-index: calc(var(--z-fixed) + 2);
+    margin: 0 auto;
+    height: var(--header-height);
+    max-width: 34rem;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+  }
+  .nav-item {
+    flex-direction: row;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    padding: 0 var(--space-1);
+  }
+  .nav-item__label { min-width: 0; }
+  .nav-item__icon { width: 1.625rem; flex-shrink: 0; }
+  .nav-item__icon :deep(.nav-icon-glyph) { width: 1.125rem; height: 1.125rem; }
+}
+
+@media (568px <= width < 768px) and (max-height: 480px) {
+  .bottom-nav { --nav-brand-space: 2.5rem; }
+  .nav-item { font-size: var(--text-xs); padding-inline: 0; }
+}
+
 /* ---------- More drawer (bottom sheet) ---------- */
 .more-sheet-backdrop {
   position: fixed;
@@ -347,6 +382,8 @@ onMounted(() => {
   align-items: flex-end;
   justify-content: center;
   background: var(--color-overlay);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
 .more-sheet {
@@ -416,20 +453,27 @@ onMounted(() => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-2) var(--space-4) var(--space-5);
+  padding: var(--space-2) max(var(--space-4), env(safe-area-inset-right)) var(--space-5) max(var(--space-4), env(safe-area-inset-left));
   scroll-padding-block: var(--space-3);
 }
 
 .more-sheet__group + .more-sheet__group {
-  margin-top: var(--space-3-5);
+  margin-top: var(--space-4);
 }
 
 .more-sheet__group-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--space-2-5);
   margin: 0 0 var(--space-2);
   padding: 0 var(--space-1);
+}
+
+.more-sheet__group-head::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: var(--color-border-subtle);
 }
 
 .more-sheet__group-title {
@@ -448,9 +492,10 @@ onMounted(() => {
   list-style: none;
 }
 
-.more-sheet__list--apps,
-.more-sheet__list:has(> :only-child) {
-  grid-template-columns: minmax(0, 1fr);
+.more-sheet__list--apps { grid-template-columns: minmax(0, 1fr); }
+.more-sheet__list > :only-child { grid-column: 1 / -1; }
+@media (max-width: 639px) {
+  .more-sheet__list > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 
 .more-sheet__item {
@@ -458,17 +503,21 @@ onMounted(() => {
   align-items: center;
   gap: var(--space-2-5);
   height: 100%;
-  min-height: 2.875rem;
+  min-height: 3rem;
   padding: var(--space-2) var(--space-3);
   box-sizing: border-box;
-  border-radius: var(--radius-control);
-  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  background: var(--color-bg-surface);
   font-size: var(--text-base);
   line-height: 1.35;
   font-weight: var(--font-medium);
   text-decoration: none;
   transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
+
+.more-sheet__item :deep(.nav-icon-glyph) { color: var(--color-text-secondary); }
 
 .more-sheet__item:hover {
   background: var(--color-bg-hover);
@@ -490,9 +539,9 @@ onMounted(() => {
 
 .more-sheet__item--active,
 .more-sheet__item--active:hover {
-  background: var(--color-sidebar-active-bg);
-  box-shadow: var(--shadow-sidebar-active);
-  color: var(--color-sidebar-active-text, var(--color-text-primary));
+  border-color: var(--color-primary-200);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
   font-weight: var(--font-semibold);
 }
 
@@ -503,10 +552,11 @@ onMounted(() => {
 .more-sheet__item--active::after {
   content: '';
   width: 6px;
-  height: 6px;
+  height: 10px;
   flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--color-primary);
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translateY(-1px);
 }
 
 @media (max-width: 359px) {
@@ -518,6 +568,7 @@ onMounted(() => {
 }
 
 @media (min-width: 640px) {
+  .more-sheet__list--apps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .more-sheet__list:not(.more-sheet__list--apps):has(> :nth-child(3)) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

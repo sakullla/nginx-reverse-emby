@@ -1,5 +1,6 @@
 <template>
   <div class="relay-services" data-testid="relay-service-refs">
+    <span v-if="!row.owner" class="relay-services__manual">{{ t('infra.relay.filterOwnershipManual') }}</span>
     <RouterLink
       v-if="row.owner"
       :to="`/services/${row.owner.id}`"
@@ -7,7 +8,10 @@
       :title="t('infra.relay.managedByTitle', { name: ownerName })"
       :data-testid="card ? 'relay-managed-badge' : 'relay-table-managed-badge'"
       @click.stop
-    >{{ t('infra.relay.managedByBadge', { name: ownerName }) }}</RouterLink>
+    >
+      <span class="i-ph-stack" aria-hidden="true"></span>
+      {{ t('infra.relay.managedByBadge', { name: ownerName }) }}
+    </RouterLink>
     <ServiceRefLinks
       v-if="row.services.length"
       :services="row.services"
@@ -37,15 +41,20 @@ const ownerName = computed(() => formatServiceDisplayName(props.row.owner, t))
 <style scoped>
 .relay-services {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 
+.relay-services__manual {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.relay-services__owner > span { vertical-align: -0.15em; font-size: 1rem; }
 .relay-services__owner {
   color: var(--color-primary);
   text-decoration: none;

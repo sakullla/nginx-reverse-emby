@@ -19,7 +19,7 @@ import { computed } from 'vue'
 import { useI18n } from '../../i18n'
 
 // Opens the technical details below a list row. It sits right after the row
-// title and shows on hover, on keyboard focus, while open and on touch.
+// title and remains visible on all input devices.
 const props = defineProps({
   open: { type: Boolean, default: false },
   controls: { type: String, required: true },
@@ -52,7 +52,4 @@ const label = computed(() => t(props.open ? 'infra.common.hideReferences' : 'inf
 .row-details-toggle:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .row-details-toggle--open span { transform: rotate(180deg); }
 
-@media (hover: hover) {
-  .resource-row:not(:hover, :focus-within) .row-details-toggle:not(.row-details-toggle--open) { opacity: 0; }
-}
 </style>

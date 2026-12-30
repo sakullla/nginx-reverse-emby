@@ -5,10 +5,15 @@
         <span v-if="row.state" class="visually-hidden">{{ row.state }} · </span>{{ row.label }}
       </StatusPill>
       <span v-if="row.validity" class="cert-status__validity" :data-tone="row.validityTone">{{ row.validity }}</span>
+      <time v-if="row.expiryDay" class="cert-status__date" :datetime="row.cert.not_after">
+        {{ t('infra.certs.expireDate', { date: row.expiryDay }) }}
+      </time>
+      <span v-else-if="row.status === 'active'" class="cert-status__date">{{ t('infra.certs.noExpiry') }}</span>
     </span>
     <span
       v-if="row.expiryProgress !== null && row.expiryProgress !== undefined"
       class="cert-status__track"
+      :title="t('infra.certs.expiryScale')"
       aria-hidden="true"
     >
       <span
@@ -40,8 +45,9 @@ const progressTone = computed(() => {
 
 <style scoped>
 .cert-status {
-  display: inline-grid;
-  gap: 5px;
+  display: grid;
+  width: 100%;
+  gap: var(--space-1-5);
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -50,10 +56,11 @@ const progressTone = computed(() => {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
 }
 
+.cert-status__date { font-size: var(--text-xs); color: var(--color-text-secondary); }
 .cert-status__validity {
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
@@ -67,8 +74,8 @@ const progressTone = computed(() => {
 
 .cert-status__track {
   display: block;
-  width: min(100%, 8.25rem);
-  height: 5px;
+  width: min(100%, 14rem);
+  height: 4px;
   border-radius: var(--radius-full);
   background: var(--color-meter-track);
   overflow: hidden;

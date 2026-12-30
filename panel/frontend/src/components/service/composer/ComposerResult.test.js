@@ -54,6 +54,7 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
     expect(state()).toBe('done')
     await wrapper.setProps({ liveService: { ...current, certificate: null } })
     expect(state()).toBe('pending')
+    expect(wrapper.get('[data-testid="wizard-next-steps"]').text()).toContain('尚未收到证书状态')
     expect(wrapper.find('[data-testid="wizard-open-entry"]').exists()).toBe(false)
     await wrapper.setProps({ liveService: { ...current, nodes: [{ ...current.nodes[0], required_revision: 3 }] } })
     expect(state()).toBe('pending')
@@ -61,6 +62,27 @@ describe('ComposerResult live progress timeline & inline remediation', () => {
     await wrapper.setProps({ liveService: { ...current, nodes: [{ ...current.nodes[0], online: false }] } })
     expect(state()).toBe('failed')
     expect(wrapper.get('[data-testid="composer-step-nodes"]').attributes('data-step-state')).toBe('blocked')
+  })
+
+  it('switches verification and troubleshooting to the listener scope on refresh', async () => {
+    const service = {
+      id: 12, kind: 'port', status: 'active', entry_agent_id: 'local',
+      entry: { protocol: 'tcp', listen_port: 8088, listen_host: '::1' },
+      remediations: [{ id: 'copy_firewall_command', command: 'sudo ufw allow 8088/tcp' }]
+    }
+    const wrapper = mount(ComposerResult, {
+      props: { result: { service }, agents: [{ id: 'local', public_host: 'entry.example.org' }] }
+    })
+    mounted.push(wrapper)
+    await wrapper.get('[data-testid="composer-troubleshoot-toggle"]').trigger('click')
+    expect(wrapper.text()).toContain('[::1]:8088')
+    expect(wrapper.get('[data-testid="composer-checklist-verify"]').text()).toContain('回环地址')
+    expect(wrapper.text()).not.toContain('安全组')
+    expect(wrapper.find('[data-testid="composer-result-firewall"]').exists()).toBe(false)
+    await wrapper.setProps({ liveService: { ...service, entry: { ...service.entry, listen_host: '::' } } })
+    expect(wrapper.text()).toContain('entry.example.org:8088')
+    expect(wrapper.get('[data-testid="composer-result-firewall"]').text()).toContain('8088/tcp')
+    expect(wrapper.text()).not.toContain('回环地址')
   })
 
   it('explains the limits of a port probe and how to verify both protocols', async () => {

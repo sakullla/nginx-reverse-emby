@@ -1,3 +1,5 @@
+import { redactText } from './redactText.js'
+
 /**
  * Shared presentation helpers for installed plugins, marketplace packages,
  * plugin detail pages, and repository sources.
@@ -5,6 +7,20 @@
  * All UnoCSS Phosphor icon classes are written as complete static string
  * literals so UnoCSS statically extracts them into the bundle.
  */
+
+export function pluginLoadError(cause, fallback, t) {
+  const raw = redactText(cause?.message || '').trim()
+  if (/status code 5\d\d|network error|failed to fetch|\b502\b/i.test(raw)) {
+    return t('plugins.common.serviceUnavailable')
+  }
+  return raw || fallback || t('plugins.common.loadFailed')
+}
+
+export function formatVersionTag(version) {
+  const text = String(version || '').trim()
+  if (!text || text === '—') return ''
+  return /^v/i.test(text) ? text : `v${text}`
+}
 
 const ICON_MAP = {
   http: { icon: 'i-ph-globe-simple', tone: 'primary' },
@@ -83,41 +99,26 @@ export function pluginCategory(item) {
   return 'other'
 }
 
-/**
- * Return a static Phosphor icon class and semantic tone for a plugin.
- */
-export function pluginVisual(item) {
-  const { caps, hintText } = collectTokens(item)
+// Hosting and capability are separate. A DNS provider can run on the
+// control plane and still belongs in a search for network plugins.
+export function pluginCatalogCategory(item) {
   const category = pluginCategory(item)
-  if (category === 'security') return ICON_MAP.security
-  if (category === 'http') return ICON_MAP.http
+  if (category === 'security' || category === 'http') return category
+  const { caps, hintText } = collectTokens(item)
   if (
-    caps.some((cap) => cap.includes('dns') || cap.includes('net') || cap.includes('proxy'))
-    || /\b(dns|cloudflare|cdn|proxy|tunnel|accel)\b|加速|解析/.test(hintText)
-  ) {
-    return ICON_MAP.network
-  }
-  if (category === 'control') return ICON_MAP.control
-  return ICON_MAP.default
+    caps.some(cap => /(?:^|[.:-])(?:dns|ddns|net|network|proxy)(?:[.:-]|$)/.test(cap))
+    || /\b(ddns|dns|cloudflare|cdn|proxy|tunnel|accel)\b|加速|解析/.test(hintText)
+  ) return 'network'
+  return category
 }
 
-/**
- * Return a concise localized category badge label for a marketplace package,
- * or '' if the package has no distinctive category metadata.
- */
+export function pluginVisual(item) {
+  return ICON_MAP[pluginCatalogCategory(item)] || ICON_MAP.default
+}
+
 export function pluginCategoryLabel(item, t) {
-  const category = pluginCategory(item)
-  if (category === 'http') return t('plugins.marketplace.categories.http')
-  if (category === 'security') return t('plugins.marketplace.categories.security')
-  if (category === 'control') return t('plugins.marketplace.categories.control')
-  const { caps, hintText } = collectTokens(item)
-  if (
-    caps.some((cap) => cap.includes('dns'))
-    || /\b(dns|cloudflare)\b|解析/.test(hintText)
-  ) {
-    return t('plugins.marketplace.categories.network')
-  }
-  return ''
+  const category = pluginCatalogCategory(item)
+  return category === 'other' ? '' : t('plugins.marketplace.categories.' + category)
 }
 
 /**
@@ -147,4 +148,22 @@ export function repositoryRowRiskLabel(source, t) {
   if (normalized === 'unofficial_source_supply_chain_risk') return t('plugins.repositories.riskLabels.review')
   if (normalized === 'review') return t('plugins.repositories.riskLabels.review')
   return raw
+}
+
+export function publishedEntryHref(rawURL) {
+  const raw = String(rawURL || '').trim()
+  if (!raw || /[\s\\]/.test(raw) || raw.startsWith('/') || redactText(raw) !== raw || raw.includes('[REDACTED]')) return ''
+  const href = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw
+  if (!/^https?:\/\/[^/]/i.test(href) || (!/^https?:\/\//i.test(raw) && /^[\w+.-]+:\/\//.test(raw))) return ''
+  try {
+    const url = new URL(href)
+    return url.username || url.password ? '' : href
+  } catch {
+    return ''
+  }
+}
+
+export function publishedEntryLabel(rawURL) {
+  const href = publishedEntryHref(rawURL)
+  return href ? new URL(href).host : ''
 }

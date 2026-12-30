@@ -10,7 +10,8 @@
       'svc-row--deleting': service.status === 'deleting'
     }"
     :data-testid="`service-row-${service.id}`"
-    @click="onRowClick"
+    @mousedown.shift="onRangeMouseDown"
+    @click="onItemClick"
   >
     <label v-if="selectable" class="svc-row__select">
       <input
@@ -19,11 +20,12 @@
         :checked="selected"
         :aria-label="t('ui.table.selectRow', { name: displayName })"
         data-testid="resource-row-select"
-        @change="$emit('toggle-select', service.id)"
+        @click="rememberSelectionModifier"
+        @change="toggleCheckbox"
       />
     </label>
 
-    <!-- Name + access address, problems. Tags and copy appear on hover or focus. -->
+    <!-- Name + access address, problems. The copy action stays available on touchscreens. -->
     <div class="svc-row__main">
       <div class="svc-row__title-line">
         <RouterLink class="svc-row__name" :to="detailRoute" :title="displayName" data-testid="resource-row-title">{{ displayName }}</RouterLink>
@@ -63,7 +65,9 @@
                 <span
                   :class="segment.tone !== 'neutral' ? `svc-row__backend--${segment.tone}` : undefined"
                   :data-tone="segment.tone !== 'neutral' ? segment.tone : undefined"
-                >{{ segment.text }}</span>
+                >
+                  <template v-for="(part, idx) in breakableUrl(segment.text)" :key="idx"><wbr v-if="idx" />{{ part }}</template>
+                </span>
               </template>
             </span>
           </span>
@@ -75,15 +79,12 @@
           >
             <span class="svc-row__cell-label">{{ t('serviceCenter.fields.entryNode') }}</span>
             <span class="svc-row__via">{{ t('serviceCenter.list.via') }}</span>
-            <button
-              v-if="service.entry_agent_id"
-              type="button"
-              class="svc-row__node-name svc-row__node-btn"
-              :title="nodesTitle"
-              data-testid="service-row-node-filter"
-              @click="$emit('select-node', service.entry_agent_id)"
-            >{{ nodesText }}</button>
-            <span v-else class="svc-row__node-name">{{ nodesText }}</span>
+            <ServiceRouteNodes
+              :service="service"
+              :agents="entryAgents"
+              @select-node="$emit('select-node', $event)"
+              @select-via="$emit('select-via', $event)"
+            />
             <span v-if="pathBadge.relay" class="svc-row__path" data-testid="service-row-path">{{ pathBadge.label }}</span>
           </span>
         </div>
@@ -91,14 +92,13 @@
         <!-- Cycle traffic -->
         <span v-if="trafficStatsEnabled" class="svc-row__cell svc-row__traffic" :class="{ 'svc-row__traffic--empty': !traffic }" data-testid="service-row-traffic">
           <span class="svc-row__cell-label">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
-          <button
-            v-if="traffic"
-            type="button"
-            class="svc-row__traffic-btn"
+          <ServiceTrafficValue
+            :traffic="traffic"
+            :peak="trafficPeak"
             :title="trafficTitle"
-            @click="$emit('open-traffic', service)"
-          >{{ formatBytes(traffic.usedBytes) }}</button>
-          <span v-else class="visually-hidden">{{ t('serviceCenter.traffic.noData') }}</span>
+            :name="displayName"
+            @open="$emit('open-traffic', service)"
+          />
         </span>
       </div>
     </div>
@@ -138,12 +138,15 @@
 </template>
 
 <script setup>
+import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseMenu, BaseSwitch } from '../../base'
 import { formatBytes } from '../../../utils/trafficStats.js'
+import ServiceRouteNodes from './ServiceRouteNodes.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import ServiceEntryAddress from './ServiceEntryAddress.vue'
+import ServiceTrafficValue from './ServiceTrafficValue.vue'
 import ServiceNotices from './ServiceNotices.vue'
 import ServiceTagList from './ServiceTagList.vue'
 import { serviceListItemEvents, serviceListItemProps, useServiceListItem } from './useServiceListItem.js'
@@ -155,35 +158,9 @@ const props = defineProps({
 const emit = defineEmits(serviceListItemEvents)
 const {
   t, detailRoute, displayName, pathBadge, backendSegments, backendTitle, notices, traffic,
-  showRouteInfo, routeNotable, nodesText, nodesTitle, trafficTitle, menuItems, handleMenuSelect
+  showRouteInfo, routeNotable, trafficTitle, menuItems, handleMenuSelect,
+  onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
 } = useServiceListItem(props, emit)
-
-const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="menu"], [role="switch"], .base-switch, .svc-row__actions'
-
-function isInteractiveTarget(event) {
-  if (typeof event.composedPath === 'function') {
-    for (const node of event.composedPath()) {
-      if (node === event.currentTarget) break
-      if (node instanceof Element && node.matches(INTERACTIVE)) return true
-    }
-  }
-  return event.target instanceof Element && (
-    !event.target.isConnected || Boolean(event.target.closest(INTERACTIVE))
-  )
-}
-
-function onRowClick(event) {
-  if (props.selectable || event.defaultPrevented) return
-  if (event.button && event.button !== 0) return
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-  if (isInteractiveTarget(event)) return
-  const selection = window.getSelection?.()
-  if (selection && !selection.isCollapsed && (
-    event.currentTarget?.contains?.(selection.anchorNode) ||
-    event.currentTarget?.contains?.(selection.focusNode)
-  )) return
-  emit('open', props.service)
-}
 
 const factsOpen = ref(false)
 const factsLabel = computed(() => {
@@ -206,7 +183,7 @@ const factsLabel = computed(() => {
   box-sizing: border-box;
   min-height: 3rem;
   min-width: 0;
-  padding: var(--space-1) var(--resource-row-px, var(--space-4));
+  padding-inline: var(--resource-row-px, var(--space-4));
   border-bottom: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
   line-height: 1.125rem;
@@ -217,7 +194,7 @@ const factsLabel = computed(() => {
     box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.svc-row--clickable { cursor: pointer; }
+.svc-row--clickable, .svc-row--selectable { cursor: pointer; }
 .svc-row--selectable { grid-template-columns: var(--svc-selection) var(--svc-cols); }
 .svc-row:last-child {
   border-bottom: 0;
@@ -270,13 +247,13 @@ const factsLabel = computed(() => {
   gap: var(--space-1-5);
 }
 
+.svc-row__main { position: relative; }
 .svc-row__title-line { position: relative; }
 .svc-row__title-line:has(.resource-tags--expanded) { flex-wrap: wrap; }
 .svc-row__title-line :deep(.resource-tags--expanded) { flex-basis: 100%; }
 .svc-row__title-line :deep(.resource-tags) { flex-shrink: 2; }
 
 .svc-row__name,
-.svc-row__node-name,
 .svc-row__mono {
   min-width: 0;
   text-overflow: ellipsis;
@@ -285,29 +262,28 @@ const factsLabel = computed(() => {
 }
 
 .svc-row__name {
+  min-width: 1.5rem;
+  line-height: 1.5rem;
   color: var(--color-text-primary);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: var(--font-semibold);
   text-decoration: none;
   border-radius: var(--radius-xs);
 }
 
-.svc-row__name:hover,
-.svc-row__node-btn:hover,
-.svc-row__traffic-btn:hover {
+.svc-row__name:hover {
   color: var(--color-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.svc-row__status :deep(.status-pill) {
+.svc-row__status :deep(.svc-status), .svc-row__status :deep(.status-pill) {
+  min-width: 0;
   max-width: 100%;
 }
 
 .svc-row__status :deep(.status-pill__dot::after) { display: none; }
 
-.svc-row__node-btn,
-.svc-row__traffic-btn,
 .svc-row__more {
   border: 0;
   background: transparent;
@@ -351,7 +327,8 @@ const factsLabel = computed(() => {
 }
 
 .svc-row__node {
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
   color: var(--color-text-tertiary);
 }
 
@@ -381,13 +358,6 @@ const factsLabel = computed(() => {
   white-space: nowrap;
   flex-shrink: 0;
 }
-.svc-row__traffic-btn {
-  color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-weight: var(--font-medium);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 
 .svc-row__actions {
   display: flex;
@@ -405,8 +375,8 @@ const factsLabel = computed(() => {
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-muted);
-  font-size: 0.9375rem;
+  color: var(--color-text-secondary);
+  font-size: 1.0625rem;
   cursor: pointer;
   transition:
     opacity var(--duration-fast) var(--ease-default),
@@ -450,12 +420,26 @@ const factsLabel = computed(() => {
 }
 
 @container svc-list (width > 38rem) {
-  .svc-row__node--usual { display: none; }
+  .svc-row__node--usual,
+  .svc-row__node:has(.svc-row__path) .svc-row__via { display: none; }
+  .svc-row__mono {
+    display: -webkit-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.3;
+  }
+}
+
+@container svc-list (38rem < width < 49rem) {
+  .svc-row__inspect { display: none; }
+  .svc-row__via { display: none; }
 }
 
 /* On phones the headline carries service state, and the next line pairs the
    access address with cycle use. The disclosure reveals backend, entry node,
-   tags and the copy button. */
+   tags and extended addresses. */
 @container svc-list (max-width: 38rem) {
   .svc-row {
     --svc-mobile: [start] minmax(0, 1fr) [state] auto [actions] auto;
@@ -472,6 +456,7 @@ const factsLabel = computed(() => {
   .svc-row__main, .svc-row__title-line { display: contents; }
   .svc-row__select { grid-column: check; grid-row: 1; }
   .svc-row__status { grid-column: state; grid-row: 1; max-width: 6.5rem; }
+  .svc-row__status :deep(.status-pill__label) { white-space: normal; }
   .svc-row__actions { grid-column: actions; grid-row: 1; gap: var(--space-1); }
   .svc-row__inspect { width: 2rem; height: 2rem; color: var(--color-text-tertiary); }
   .svc-row__actions :deep(.base-menu__trigger) { width: 2.125rem; min-height: 2.125rem; }
@@ -479,6 +464,9 @@ const factsLabel = computed(() => {
     grid-column: start;
     grid-row: 1;
     justify-self: start;
+    display: flex;
+    align-items: center;
+    min-height: 2.125rem;
     font-size: var(--text-base);
     line-height: 1.25rem;
     white-space: normal;
@@ -486,7 +474,6 @@ const factsLabel = computed(() => {
   }
 
   .svc-row :deep(.entry-address) { grid-column: start / actions; grid-row: 2; }
-  .svc-row:not(:has(.svc-row__facts--open)) :deep(.entry-address__copy) { display: none; }
   .svc-row__more {
     grid-column: actions;
     grid-row: 2;
@@ -495,8 +482,8 @@ const factsLabel = computed(() => {
     justify-content: flex-end;
     justify-self: end;
     gap: var(--space-1);
-    min-width: 2.25rem;
-    min-height: 2.25rem;
+    min-width: 2.5rem;
+    min-height: 2.5rem;
     color: var(--color-text-secondary);
     font-size: var(--text-xs);
     white-space: nowrap;
@@ -505,8 +492,7 @@ const factsLabel = computed(() => {
   .svc-row__more:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--color-primary); }
   .svc-row__more > span:last-child { font-size: 0.9375rem; }
   .svc-row:has(.svc-row__facts--open) :deep(.entry-address__text) {
-    overflow-wrap: anywhere;
-    white-space: normal;
+    -webkit-line-clamp: unset;
   }
   .svc-row :deep(.svc-notices) { grid-column: start / -1; grid-row: 3; }
 
@@ -541,8 +527,13 @@ const factsLabel = computed(() => {
     color: var(--color-text-tertiary);
   }
   .svc-row__via, .svc-row__traffic--empty { display: none; }
-  .svc-row__node-name, .svc-row__mono { white-space: normal; overflow-wrap: anywhere; }
-  .svc-row__node-btn, .svc-row__traffic-btn { color: var(--color-primary); }
+  .svc-row__mono { white-space: normal; overflow-wrap: anywhere; }
+}
+
+@media (568px <= width < 1024px) and (max-height: 480px) {
+  @container svc-list (max-width: 38rem) {
+    .svc-row { padding-block: var(--space-1-5); }
+  }
 }
 
 @container svc-list (max-width: 22rem) {
@@ -550,27 +541,43 @@ const factsLabel = computed(() => {
   .svc-row__name { font-size: var(--text-sm); }
   .svc-row__actions { gap: var(--space-1); }
   .svc-row__inspect { display: none; }
-  .svc-row__status { max-width: 5rem; }
+  .svc-row__status { max-width: 6.25rem; }
+  .svc-row__more > span:not(:last-child) { display: none; }
+  .svc-row :deep(.entry-address) {
+    grid-column: 1 / -1;
+    padding-inline-end: 2.5rem;
+  }
   .svc-row__details .svc-row__cell { flex-wrap: wrap; }
   .svc-row__cell-label { width: 100%; }
 }
 
-/* Tags and the copy button wait for hover, a tap or keyboard focus. They leave
-   the line entirely, so names and addresses keep the full width, but stay
-   available to assistive technology. The quick-inspect icon stays quietly
-   discoverable at all times and rises to full contrast on hover/focus/active. */
+@container svc-list (38rem < width < 60rem) {
+  .svc-row__main {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: var(--space-1-5);
+    align-items: center;
+  }
+  .svc-row__title-line { grid-column: 2; }
+  .svc-row :deep(.svc-notices) { grid-column: 1 / -1; }
+  .svc-row__name { font-size: var(--text-sm); }
+}
+
+@container svc-list (width >= 60rem) {
+  .svc-row__main {
+    --svc-protocol-width: 3.125rem;
+    padding-inline-start: calc(var(--svc-protocol-width) + var(--space-2-5));
+  }
+}
+
 @container svc-list (width > 38rem) {
-  .svc-row:not(:hover, :focus-within) :deep(:is(.resource-tags:not(.resource-tags--expanded), .entry-address__copy)) {
+  .svc-row:not(:hover, :focus-within) :deep(.resource-tags:not(.resource-tags--expanded)) {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     pointer-events: none;
-  }
-  .svc-row:not(:hover, :focus-within) :deep(.entry-address__link .i-ph-arrow-square-out) { display: none; }
-  .svc-row:not(:hover, :focus-within, .svc-row--inspected) .svc-row__inspect {
-    opacity: 0.56;
   }
 }
 </style>

@@ -15,6 +15,20 @@
       </template>
     </FilterToolbar>
 
+    <div v-if="!filters.result && (matchingCount || failedOnly)" class="audit-panel__results">
+      <span role="status">{{ t('ui.pagination.count', { count: total }) }}</span>
+      <button
+        type="button"
+        :aria-pressed="failedOnly"
+        :title="t('infra.pki.auditOnlyErrors')"
+        data-test="event-failures"
+        @click="emit('update:failedOnly', !failedOnly)"
+      >
+        <span class="i-ph-warning-circle" aria-hidden="true"></span>
+        {{ t('infra.pki.auditFailures') }} · {{ failedCount }}
+      </button>
+    </div>
+
     <ErrorState
       v-if="error"
       :title="t('infra.pki.auditLoadFailed')"
@@ -30,12 +44,11 @@
           <summary>
             <span class="audit-row__event">
               <strong>{{ eventTypeLabel(event.type) }}</strong>
-              <span v-if="succeeded(event)" class="visually-hidden">{{ eventResultLabel(event.result) }}</span>
-              <PkiStatusBadge v-else :status="event.result" :label="eventResultLabel(event.result)" />
+              <PkiStatusBadge :status="event.result" :label="eventResultLabel(event.result)" />
             </span>
             <span class="audit-row__object">{{ event.object_label || event.object_type_label || '—' }}</span>
             <span class="audit-row__source">{{ sourceLabel(event.source) }}<template v-if="event.operator_id"> · {{ event.operator_id }}</template></span>
-            <time class="audit-row__time">{{ formatDate(event.occurred_at) }}</time>
+            <time class="audit-row__time" :datetime="event.occurred_at">{{ formatDate(event.occurred_at) }}</time>
             <span class="i-ph-caret-down" aria-hidden="true"></span>
           </summary>
           <dl>
@@ -45,10 +58,19 @@
             </template>
             <template v-if="event.object_id">
               <dt>{{ event.object_type_label || t('infra.pki.relatedObjectFallback') }} ID</dt>
-              <dd><code>{{ event.object_id }}</code></dd>
+              <dd>
+                <code>{{ event.object_id }}</code>
+                <button v-if="event.relatedIdentity" type="button" data-test="event-open-identity" @click="emit('inspect', event.relatedIdentity)">
+                  {{ t('infra.certs.details') }}
+                  <span class="i-ph-arrow-right" aria-hidden="true"></span>
+                </button>
+              </dd>
             </template>
             <dt>{{ t('infra.pki.auditSectionTitle') }} ID</dt>
-            <dd><code>{{ event.id }}</code></dd>
+            <dd>
+              <code>{{ event.id }}</code>
+              <CopyButton :value="event.id" :label="t('infra.pki.copyEvent')" />
+            </dd>
           </dl>
         </details>
       </li>
@@ -79,6 +101,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import CopyButton from '../common/CopyButton.vue'
 import BaseButton from '../base/BaseButton.vue'
 import EmptyState from '../base/EmptyState.vue'
 import ErrorState from '../base/ErrorState.vue'
@@ -91,6 +114,9 @@ import PkiStatusBadge from './PkiStatusBadge.vue'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
+  failedOnly: Boolean,
+  failedCount: { type: Number, default: 0 },
+  matchingCount: { type: Number, default: 0 },
   events: { type: Array, default: () => [] },
   identities: { type: Array, default: () => [] },
   filters: { type: Object, required: true },
@@ -108,13 +134,8 @@ const props = defineProps({
   reasonLabel: { type: Function, required: true }
 })
 
-const emit = defineEmits(['search', 'update:query', 'update:page', 'update:filters'])
+const emit = defineEmits(['search', 'inspect', 'update:failedOnly', 'update:query', 'update:page', 'update:filters'])
 const { locale, t } = useI18n()
-
-// Only an outcome other than success needs a mark in the list.
-function succeeded(event) {
-  return ['success', 'succeeded'].includes(String(event.result || '').toLowerCase())
-}
 
 function options(key, label) {
   const values = new Set([...props.choices[key], props.filters[key]])
@@ -133,13 +154,14 @@ const fields = computed(() => {
 })
 
 const chips = computed(() => buildFilterChips(fields.value, props.filters, filterPunctuation(locale.value)))
-const filtered = computed(() => Boolean(props.query.trim() || chips.value.length))
+const filtered = computed(() => Boolean(props.failedOnly || props.query.trim() || chips.value.length))
 
 function update({ key, value }) {
   emit('update:filters', { ...props.filters, [key]: value })
 }
 
 function clearFilters() {
+  emit('update:failedOnly', false)
   if (chips.value.length) emit('update:filters', { type: '', identity_id: '', source: '', result: '' })
 }
 
@@ -157,19 +179,61 @@ function reset() {
   min-width: 0;
 }
 
+.audit-panel__results {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+.audit-panel__results button,
+.audit-list dd button:not(.copy-button) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: none;
+  border: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--color-primary);
+  font: inherit;
+  cursor: pointer;
+  min-height: 2rem;
+}
+.audit-panel__results button {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-medium);
+}
+.audit-panel__results button span { color: var(--color-danger-text); font-size: 1rem; }
+.audit-panel__results button[aria-pressed=true] { background: var(--color-danger-subtle); color: var(--color-danger-text); border-color: currentColor; }
+.audit-panel__results button:hover, .audit-list dd button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .audit-list {
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.audit-list li { padding-inline: var(--space-4); }
+.audit-list summary:focus-visible, .audit-panel__results button:focus-visible, .audit-list dd button:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
 .audit-list li + li { border-top: 1px solid var(--color-border-subtle); }
 .audit-list summary {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1fr) auto 1rem;
   gap: var(--space-3);
   align-items: center;
-  min-height: 3.25rem;
+  min-height: 3.875rem;
   padding-block: var(--space-2);
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
@@ -182,19 +246,23 @@ function reset() {
 .audit-list summary::-webkit-details-marker { display: none; }
 .audit-list summary strong { color: var(--color-text-primary); font-weight: var(--font-semibold); }
 .audit-list details[open] .i-ph-caret-down { transform: rotate(180deg); }
-.audit-row__event { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); min-width: 0; }
+.audit-row__event { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
 .audit-row__source { color: var(--color-text-muted); font-size: var(--text-xs); }
 .audit-row__time { font-size: var(--text-xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 .audit-list dl {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: fit-content(35%) minmax(0, 1fr);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  align-items: baseline;
   gap: var(--space-2) var(--space-4);
   margin: 0 0 var(--space-4);
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
 }
 
-.audit-list dd { color: var(--color-text-primary); margin: 0; overflow-wrap: anywhere; }
+.audit-list dd { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--space-1-5); color: var(--color-text-primary); margin: 0; overflow-wrap: anywhere; }
 .audit-list code { font-size: var(--text-xs); }
 
 @media (max-width: 800px) {
@@ -208,6 +276,7 @@ function reset() {
   .audit-row__object { grid-area: 2 / 1 / auto / -1; }
   .audit-row__time { grid-area: 3 / 2 / auto / 4; justify-self: end; }
   .audit-row__source { grid-area: 3 / 1; font-size: var(--text-xs); }
-  .audit-list dl { grid-template-columns: fit-content(38%) minmax(0, 1fr); gap: var(--space-2); }
+  .audit-list dl { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .audit-list dd + dt { margin-top: var(--space-1-5); }
 }
 </style>

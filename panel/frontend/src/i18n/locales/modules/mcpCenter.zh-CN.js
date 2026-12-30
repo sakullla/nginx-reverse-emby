@@ -21,6 +21,21 @@ export default {
       checkFailed: '连接检查失败：请核对 HTTPS、Origin 来源、Bearer 凭据及反代路径。'
     },
     hero: {
+      filterLabel: '按凭据筛选客户端',
+      all: '全部客户端',
+      writing: '可变更',
+      expiring: '7 天内到期',
+      unlimited: '永不过期',
+      clearFilters: '清空筛选',
+      endpoint: '接入地址',
+      reload: '刷新客户端和服务状态',
+      pauseTitle: '关闭 MCP 服务？',
+      pauseMessage: '目前有 {count} 个客户端凭据尚未过期或撤销。关闭后，所有客户端会暂停访问，现有凭据仍会保留。',
+      pause: '关闭服务',
+      activeHint: '服务已关闭，{count} 个未过期且未撤销的客户端已暂停访问。',
+      retryNodes: '重试获取节点名称',
+      nodeError: '部分节点名称未能加载',
+      openService: '在新标签页查看服务 #{id}',
       title: 'MCP 服务',
       subtitle: '开启后，AI 客户端可以通过独立凭据管理服务。',
       enabled: '已启用',
@@ -77,6 +92,8 @@ export default {
       copyId: '复制 {name} 的 ID'
     },
     wizard: {
+      placeholderOnly: '将示例中的占位符替换为专用凭据。',
+      sessionOnly: '仅在当前终端会话生效，请从同一个终端启动客户端。',
       verifyExisting: '验证凭据',
       versions: '服务端支持的协议版本 · {versions}',
       tokenHint: '仅发送到本站 /mcp，提交后立即清空输入。',
@@ -145,6 +162,9 @@ export default {
       }
     },
     catalog: {
+      viewClient: '查看可用工具',
+      filterBy: '按工具类别筛选',
+      countOps: '{count} 项',
       title: '可用工具与提示词',
       description: '查看当前控制面开放的 MCP 工具、所需权限与影响级别，并可直接复制常用运维提示词。',
       searchPlaceholder: '搜索工具、用途或权限',
@@ -290,6 +310,17 @@ export default {
       confirmRevokeMessage: '该客户端将立即失去访问权限，凭据无法恢复。'
     },
     grant: {
+      review: '核对本次授权',
+      actionsCount: '{count} 项操作',
+      noTargets: '还未选择资源',
+      noDeadline: '请设置到期时间',
+      scopeSummary: '服务 {services} · 节点 {nodes}',
+      serviceScope: '服务 {count}',
+      nodeScope: '节点 {count}',
+      previewTimezone: '{time} 到期（{timezone}）',
+      groupMissing: '另有 {count} 个节点',
+      requiredNodes: '查看所需节点',
+      loadProblem: '未能完整加载{label}列表。请重试后再保存。',
       managed: 'AI 托管',
       managedIncludes: '服务运维和以下全站操作',
       selectServiceActions: '全选服务权限（{count}）',
@@ -381,6 +412,13 @@ export default {
       savedBtn: '已保存，清除并关闭'
     },
     audit: {
+      traceBy: '查看关联记录',
+      traceAria: '查看关联记录，{label} {id}',
+      remove: '取消筛选「{label}」',
+      localInput: '使用本地时间（{zone}）',
+      panelZone: '记录时间 · {zone}',
+      fromTime: '从 {time} 开始',
+      toTime: '截至 {time}',
       title: '调用审计记录',
       filters: '筛选',
       disabledNote: 'MCP 已关闭，仍可查看历史记录。',

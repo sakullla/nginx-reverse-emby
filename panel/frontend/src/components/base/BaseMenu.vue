@@ -44,7 +44,8 @@
             tabindex="-1"
             @click.stop="choose(item)"
           >
-            <span v-if="item.icon" class="base-menu__icon" aria-hidden="true">{{ item.icon }}</span>
+            <span v-if="item.iconClass" class="base-menu__icon" :class="item.iconClass" aria-hidden="true"></span>
+            <span v-else-if="item.icon" class="base-menu__icon" aria-hidden="true">{{ item.icon }}</span>
             <span class="base-menu__text">
               <span class="base-menu__label">{{ item.label }}</span>
               <span v-if="item.description" class="base-menu__description">{{ item.description }}</span>
@@ -222,6 +223,15 @@ defineExpose({ open: openMenu, close: closeMenu })
 .base-menu__item:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.base-menu__icon {
+  flex-shrink: 0;
+  font-size: var(--text-base);
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .base-menu__item { min-height: 2.75rem; }
 }
 
 .base-menu__text {

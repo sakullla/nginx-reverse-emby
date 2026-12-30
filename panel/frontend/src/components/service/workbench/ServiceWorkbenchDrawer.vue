@@ -73,8 +73,8 @@
 import { usePageDraftGuard } from '../../../composables/usePageDraftGuard'
 import { useServiceDraftPreview } from './useServiceDraftPreview'
 import { isUncertainPublish } from './publishError'
-import { computed, getCurrentInstance, inject, nextTick, ref, watch } from 'vue'
-import * as VueRouter from 'vue-router'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useOptionalRouter } from '../../../composables/useOptionalRouter'
 import { BaseDrawer, ConfirmDialog } from '../../base'
 import ServiceWorkbenchForm from './ServiceWorkbenchForm.vue'
 import ComposerResult from '../composer/ComposerResult.vue'
@@ -115,24 +115,7 @@ import { protectionError } from '../editor/serviceChanges'
 
 const { t, isEnglish: en } = useI18n()
 
-function resolveOptionalRouter() {
-  try {
-    if (VueRouter && Object.prototype.hasOwnProperty.call(VueRouter, 'routerKey') && VueRouter.routerKey) {
-      const injected = inject(VueRouter.routerKey, null)
-      if (injected) return injected
-      return getCurrentInstance()?.appContext?.config?.globalProperties?.$router || null
-    }
-    if (typeof VueRouter?.useRouter === 'function') {
-      const resolved = VueRouter.useRouter()
-      if (resolved) return resolved
-    }
-  } catch {
-    // Ignore outside Vue Router
-  }
-  return getCurrentInstance()?.appContext?.config?.globalProperties?.$router || null
-}
-
-const router = resolveOptionalRouter()
+const router = useOptionalRouter()
 
 const egressProfilesQuery = useEgressProfiles()
 const { previewData, previewLoading, previewFailed, schedulePreview, finalPreview, resetPreview } = useServiceDraftPreview()
@@ -401,5 +384,6 @@ function handleCreateAnother() {
   overrideCreateAgain.value = true
   phase.value = 'form'
   sessionCounter.value += 1
+  nextTick(() => formRef.value?.focusStart?.())
 }
 </script>

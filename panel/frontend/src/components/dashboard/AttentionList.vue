@@ -1,5 +1,4 @@
 <template>
-  <!-- Nothing to do: crisp calibrated neutral status strip. -->
   <div v-if="clear" class="attention-clear" data-testid="attention-clear" role="status">
     <span class="attention-clear__dot" aria-hidden="true"></span>
     <div class="attention-clear__copy">
@@ -12,9 +11,10 @@
     </RouterLink>
   </div>
 
-  <section v-else class="attention-list" data-testid="attention-list" :aria-labelledby="headingId">
+  <section v-else ref="list" class="attention-list" data-testid="attention-list" :aria-labelledby="headingId">
     <header class="attention-list__header">
       <div class="attention-list__heading">
+        <span class="i-ph-list-checks attention-list__icon" aria-hidden="true"></span>
         <h2 :id="headingId">{{ t('overview.attentionList.title') }}</h2>
         <span
           v-if="items.length"
@@ -64,9 +64,9 @@
           class="attention-row__dot"
           :class="`attention-row__dot--${item.severity}`"
           aria-hidden="true"
-        ></span>
+        ><span :class="issueIcons[item.key] || 'i-ph-warning-circle'"></span></span>
         <div class="attention-row__text">
-          <!-- The link covers the whole row; the node micro-tags sit above it. -->
+          <!-- The row link extends behind the separate node shortcuts. -->
           <RouterLink
             :to="item.to"
             class="attention-row__title attention-row__link tabular-nums"
@@ -95,6 +95,7 @@
         </div>
         <span class="attention-row__cta" data-testid="attention-row-cta" aria-hidden="true">
           {{ t(`overview.attentionList.items.${item.key}.cta`) }}
+          <span class="i-ph-caret-right"></span>
         </span>
       </li>
     </ul>
@@ -122,7 +123,7 @@
 </template>
 
 <script setup>
-import { computed, useId } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
 import BaseButton from '../base/BaseButton.vue'
@@ -144,6 +145,25 @@ const emit = defineEmits(['retry', 'retry-nodes'])
 const { t } = useI18n()
 const headingId = `attention-${useId()}`
 const MAX_NODES = 3
+const list = ref(null)
+const issueIcons = {
+  services: 'i-ph-warning-circle-duotone',
+  offline: 'i-ph-plugs-duotone',
+  blocked: 'i-ph-prohibit-duotone',
+  sync: 'i-ph-arrows-clockwise-bold',
+  upgrade: 'i-ph-arrow-circle-up-duotone',
+  certs: 'i-ph-shield-warning-duotone'
+}
+
+function focusFirst() {
+  const first = list.value?.querySelector('.attention-row__link')
+  if (!first) return
+  first.focus({ preventScroll: true })
+  list.value.scrollIntoView?.({ block: 'nearest' })
+  first.scrollIntoView?.({ block: 'nearest' })
+}
+
+defineExpose({ focusFirst })
 
 const clear = computed(() =>
   !props.items.length && !props.loading && !props.error && !props.nodesError && !props.noNodes
@@ -244,6 +264,7 @@ function hiddenNodes(item) {
   box-shadow: var(--shadow-surface);
   box-sizing: border-box;
   container-type: inline-size;
+  overflow: clip;
 }
 
 .attention-list__header {
@@ -252,7 +273,7 @@ function hiddenNodes(item) {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 1.75rem;
+  min-height: 2.25rem;
 }
 
 .attention-list__heading {
@@ -262,10 +283,16 @@ function hiddenNodes(item) {
   min-width: 0;
 }
 
+.attention-list__icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--color-text-tertiary);
+}
+
 .attention-list h2 {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   font-weight: var(--font-semibold);
   letter-spacing: var(--tracking-tight);
   line-height: var(--leading-tight);
@@ -278,11 +305,10 @@ function hiddenNodes(item) {
   min-width: 1.25rem;
   height: 1.25rem;
   padding: 0 var(--space-1-5);
-  border-radius: var(--radius-xs);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
   font-weight: var(--font-semibold);
-  border: 1px solid transparent;
+  box-sizing: border-box;
 }
 
 .attention-list__count--danger {
@@ -336,6 +362,8 @@ function hiddenNodes(item) {
   align-items: center;
   gap: var(--space-2-5);
   padding: var(--space-2) var(--space-4);
+  min-height: 2.875rem;
+  box-sizing: border-box;
   transition: background-color var(--duration-fast) var(--ease-default);
 }
 
@@ -343,33 +371,40 @@ function hiddenNodes(item) {
   border-top: 1px solid var(--color-border-subtle);
 }
 
+.attention-row--interactive {
+  padding-block: var(--space-1-5);
+}
+
 .attention-row--interactive:is(:hover, :focus-within) {
   background: var(--color-bg-hover);
 }
 
 .attention-row__dot {
-  width: 7px;
-  height: 7px;
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
-  border-radius: var(--radius-full);
-  background: var(--color-text-muted);
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-control);
+  color: var(--color-text-muted);
 }
 
-.attention-row__dot--danger { background: var(--color-danger-solid); }
-.attention-row__dot--warning { background: var(--color-warning-solid); }
+.attention-row__dot > span { width: 1.25rem; height: 1.25rem; }
+.attention-row__dot--danger { color: var(--color-danger-text); background: var(--color-danger-50); }
+.attention-row__dot--warning { color: var(--color-warning-text); background: var(--color-warning-50); }
 
 .attention-row__text {
   display: grid;
   flex: 1;
   min-width: 0;
-  gap: 0.25rem;
+  gap: 0.125rem;
   overflow-wrap: anywhere;
 }
 
 .attention-row__title {
   min-width: 0;
   color: var(--color-text-primary);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: var(--font-medium);
   text-decoration: none;
   line-height: 1.35;
@@ -379,13 +414,19 @@ function hiddenNodes(item) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-2);
+  gap: 0 var(--space-2);
 }
 
 .attention-row__detail {
   color: var(--color-text-muted);
-  font-size: 0.71875rem;
+  font-size: var(--text-xs);
   line-height: 1.35;
+}
+
+.attention-row__link {
+  display: flex;
+  align-items: center;
+  min-height: 1.5rem;
 }
 
 .attention-row__link::after {
@@ -404,78 +445,49 @@ function hiddenNodes(item) {
 .attention-row__nodes {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--space-0-5) var(--space-2);
   min-width: 0;
 }
 
-/* Precision monospace node micro-tags sitting above the full-row link. */
 .attention-row__node {
   position: relative;
   z-index: 1;
-  display: inline-flex;
-  align-items: center;
+  min-width: 1.5rem;
   max-width: 100%;
-  min-height: 1.25rem;
-  padding: 0 var(--space-1-5);
   overflow: hidden;
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  line-height: 1.3;
-  text-decoration: none;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.5rem;
+  text-decoration: underline dotted var(--color-border-strong);
+  text-underline-offset: 3px;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
 }
 
-.attention-row__node--more {
-  background: transparent;
-  border-style: dashed;
-  color: var(--color-text-muted);
-}
-
-.attention-row__node:hover {
-  background: var(--color-primary-subtle);
-  border-color: var(--color-primary-200);
-  color: var(--color-primary);
-}
-
-.attention-row__node:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
+.attention-row__node--more { color: var(--color-text-muted); }
+.attention-row__node:hover { color: var(--color-primary); text-decoration: underline; }
+.attention-row__node:focus-visible { border-radius: var(--radius-xs); }
 
 .attention-row__cta {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: var(--space-1);
   flex-shrink: 0;
-  min-height: 1.625rem;
-  padding: 0 var(--space-2-5);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
+  min-height: var(--control-height-sm);
+  color: var(--color-primary);
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
   white-space: nowrap;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
 }
 
-.attention-row--interactive:is(:hover, :focus-within) .attention-row__cta {
-  border-color: var(--color-border-strong);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-primary);
+.attention-row__cta > span {
+  width: 0.875rem;
+  height: 0.875rem;
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.attention-row--interactive:is(:hover, :focus-within) .attention-row__cta > span {
+  transform: translateX(2px);
 }
 
 .attention-list__loading { display: grid; gap: var(--space-2); }
@@ -501,12 +513,22 @@ function hiddenNodes(item) {
 @media (max-width: 640px) {
   .attention-list { padding: var(--space-3-5); }
   .attention-list__rows { margin-inline: calc(-1 * var(--space-3-5)); }
-  .attention-row { padding: var(--space-2-5) var(--space-3-5); }
+  .attention-row { padding: var(--space-2-5) var(--space-3-5); gap: var(--space-2); }
+  .attention-row__title { font-size: var(--text-sm); }
+  .attention-row__cta { font-size: var(--text-xs); }
+  .attention-row__dot { width: 1.75rem; height: 1.75rem; }
   .attention-clear { padding: var(--space-3) var(--space-3-5); }
   .attention-callout { flex-wrap: wrap; }
 }
 
+@container (max-width: 316px) {
+  .attention-list__icon { display: none; }
+  .attention-list__heading { gap: var(--space-1); }
+  .attention-list__header h2 { font-size: var(--text-base); }
+  .attention-list__header .attention-list__alerts-link { padding-inline: 0; }
+}
+
 @media (pointer: coarse) {
-  .attention-row__node { min-height: 1.625rem; padding-inline: var(--space-2); }
+  .attention-row__node { line-height: 2rem; }
 }
 </style>

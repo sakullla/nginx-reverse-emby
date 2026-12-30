@@ -8,9 +8,12 @@
       data-testid="mcp-client-details"
       @click="expanded = !expanded"
     >
+      <span class="client-icon" :class="{ 'client-icon--inactive': inactive }" aria-hidden="true">
+        <span :class="inactive ? 'i-ph-keyhole' : canWrite ? 'i-ph-key-duotone' : 'i-ph-shield-check-duotone'"></span>
+      </span>
       <span class="client-identity">
         <bdi>{{ client.name || client.id }}</bdi>
-        <span :class="expanded ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
+        <code v-if="showId && client.name">{{ client.id }}</code>
       </span>
       <span class="client-meta">
         <template v-if="inactive">
@@ -18,10 +21,16 @@
           <span>{{ t('mcpCenter.clients.lastUsed') }} · {{ lastUsed }}</span>
         </template>
         <template v-else>
-          <span :class="{ warning: canWrite }">{{ permissions }}</span>
+          <span class="client-rights" :class="{ warning: canWrite }">{{ permissions }}</span>
           <span>{{ scopeSummary }}</span>
-          <span :class="{ warning: expiring }">{{ expiryHint }}</span>
         </template>
+      </span>
+      <span v-if="!inactive" class="client-expiry" :class="{ warning: expiring }" :title="expiryTime">
+        <span :class="client.expires_at ? 'i-ph-clock' : 'i-ph-infinity'" aria-hidden="true"></span>
+        {{ expiryHint }}
+      </span>
+      <span class="client-chevron" aria-hidden="true">
+        <span :class="expanded ? 'i-ph-caret-up' : 'i-ph-caret-down'"></span>
       </span>
     </button>
     <div v-if="expanded" :id="detailId" class="client-panel">
@@ -33,15 +42,19 @@
           data-testid="mcp-client-audit"
           @click="$emit('audit', client.id)"
         >
+          <span class="i-ph-clock-counter-clockwise" aria-hidden="true"></span>
           {{ t('mcpCenter.clients.auditBtn') }}
         </BaseButton>
         <BaseButton v-if="!inactive && client.resource_scope" size="sm" variant="ghost" :disabled="busy" data-testid="mcp-restrict" @click="$emit('restrict', client)">
+          <span class="i-ph-shield" aria-hidden="true"></span>
           {{ t('mcpCenter.clients.restrictBtn') }}
         </BaseButton>
         <BaseButton v-if="!inactive && client.resource_scope" size="sm" variant="ghost" :disabled="busy || !secure" data-testid="mcp-rotate" @click="$emit('rotate', client)">
+          <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
           {{ t('mcpCenter.clients.rotateBtn') }}
         </BaseButton>
         <BaseButton v-if="!inactive" size="sm" variant="ghost" class="revoke" :disabled="busy" data-testid="mcp-revoke" @click="$emit('revoke', client)">
+          <span class="i-ph-prohibit" aria-hidden="true"></span>
           {{ t('mcpCenter.clients.revokeBtn') }}
         </BaseButton>
       </div>
@@ -51,8 +64,23 @@
           <dd><CopyField :value="client.id" :label="t('mcpCenter.clients.id')" inline /></dd>
         </div>
         <div class="client-permissions">
-          <dt>{{ t('mcpCenter.clients.effectiveActions') }}</dt>
-          <dd>{{ actionList || t('mcpCenter.clients.noEffectiveActions') }}</dd>
+          <dt>
+            {{ t('mcpCenter.clients.effectiveActions') }}
+            <button
+              v-if="hasCatalog && effectiveActions.length"
+              type="button"
+              class="client-tools"
+              data-testid="mcp-client-tools"
+              @click="$emit('tools', client.id)"
+            >
+              {{ t('mcpCenter.catalog.viewClient') }}
+              <span class="i-ph-arrow-right" aria-hidden="true"></span>
+            </button>
+          </dt>
+          <dd v-if="actionList.length" class="client-action-list">
+            <span v-for="action in actionList" :key="action">{{ action }}</span>
+          </dd>
+          <dd v-else>{{ t('mcpCenter.clients.noEffectiveActions') }}</dd>
         </div>
         <div v-if="!inactive">
           <dt>{{ t('mcpCenter.clients.lastUsed') }}</dt>
@@ -60,7 +88,7 @@
         </div>
         <div>
           <dt>{{ t('mcpCenter.clients.expires') }}</dt>
-          <dd :title="client.expires_at">{{ client.expires_at ? formatDate(client.expires_at) : t('mcpCenter.clients.neverExpires') }}</dd>
+          <dd :title="client.expires_at">{{ expiryTime }}</dd>
         </div>
         <div v-if="client.issuer_id">
           <dt>{{ t('mcpCenter.clients.issuer') }}</dt>
@@ -78,17 +106,45 @@
           <dd>{{ t('mcpCenter.grant.all') }}</dd>
         </div>
         <div v-for="key in restrictedScopes" :key="key" class="client-scope">
-          <dt>{{ t('mcpCenter.scope.' + key + '.label') }}</dt>
+          <dt>{{ t('mcpCenter.scope.' + key + '.label') }} · {{ client[key].length }}</dt>
           <dd v-if="key === 'agent_ids'" :aria-busy="loadingNodes">
             <span v-if="loadingNodes">{{ t('mcpCenter.grant.loadingOptions') }}</span>
             <template v-else>
+              <span v-if="nodeError" class="client-node-error" role="status">
+                {{ t('mcpCenter.hero.nodeError') }}
+                <BaseButton size="sm" variant="ghost" data-testid="mcp-node-retry" @click="nodeRevision++">
+                  {{ t('mcpCenter.hero.retryNodes') }}
+                </BaseButton>
+              </span>
               <span v-for="node in nodes" :key="node.id" class="client-node">
                 <bdi>{{ node.label }}</bdi>
                 <CopyButton :value="node.id" :label="t('mcpCenter.scope.copyId', { name: node.label })" />
               </span>
             </template>
           </dd>
-          <dd v-else>{{ client[key].join(', ') }}</dd>
+          <dd v-else class="client-services">
+            <a
+              v-for="id in visibleServiceIds"
+              :key="id"
+              :href="'/services/' + encodeURIComponent(id)"
+              target="_blank"
+              rel="noopener noreferrer"
+              :aria-label="t('mcpCenter.hero.openService', { id })"
+              :title="t('mcpCenter.hero.openService', { id })"
+            >
+              #{{ id }} <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+            </a>
+            <BaseButton
+              v-if="client.service_ids.length > SCOPE_PREVIEW"
+              size="sm"
+              variant="ghost"
+              :aria-expanded="showServices"
+              data-testid="mcp-client-service-toggle"
+              @click="showServices = !showServices"
+            >
+              {{ t(showServices ? 'mcpCenter.clients.toggleScopeHide' : 'mcpCenter.clients.toggleScopeShow') }}
+            </BaseButton>
+          </dd>
         </div>
       </dl>
     </div>
@@ -101,19 +157,22 @@ import { fetchAgentOptions } from '../../api'
 import { BaseButton, CopyField } from '../base'
 import CopyButton from '../common/CopyButton.vue'
 import { useI18n } from '../../i18n'
+import { panelTimeZone, formatPanelDateTime } from '../../utils/panelDateTime'
 import { indexNodeNames } from './nodeNames'
-import { ACTION_KEYS, OPS_ACTIONS, SERVICE_ACTIONS, NON_WRITE_ACTIONS, READ_ONLY_ACTIONS, SCOPE_KEYS, isInactiveClient } from '../settings/mcpModel'
+import { ACTION_KEYS, OPS_ACTIONS, SERVICE_ACTIONS, NON_WRITE_ACTIONS, READ_ONLY_ACTIONS, SCOPE_KEYS, activeClientActions, isExpiringClient, isInactiveClient } from '../settings/mcpModel'
 
 const props = defineProps({
   client: { type: Object, required: true },
+  showId: Boolean,
+  hasCatalog: Boolean,
   globalEnabled: Boolean,
   secure: Boolean,
   busy: Boolean,
   now: { type: Number, required: true }
 })
-defineEmits(['audit', 'restrict', 'rotate', 'revoke'])
+defineEmits(['tools', 'audit', 'restrict', 'rotate', 'revoke'])
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const detailId = useId()
 const expanded = ref(false)
 const expiresAt = computed(() => Date.parse(props.client.expires_at))
@@ -123,10 +182,7 @@ const status = computed(() => {
   return props.globalEnabled ? 'enabled' : 'paused'
 })
 const inactive = computed(() => status.value === 'revoked' || status.value === 'expired')
-const effectiveActions = computed(() => {
-  if (status.value !== 'enabled') return []
-  return Array.isArray(props.client.effective_actions) ? props.client.effective_actions : []
-})
+const effectiveActions = computed(() => activeClientActions(props.client, props.now, props.globalEnabled))
 const canWrite = computed(() => effectiveActions.value.some(key => !NON_WRITE_ACTIONS.has(key)))
 const permissions = computed(() => {
   const actions = effectiveActions.value
@@ -141,13 +197,22 @@ const permissions = computed(() => {
 
 const actionList = computed(() => effectiveActions.value.map(key =>
   ACTION_KEYS.includes(key) ? t('mcpCenter.actions.' + key) : key
-).join(locale.value === 'zh-CN' ? '、' : ', '))
+))
 
 const restrictedScopes = computed(() => SCOPE_KEYS.filter(key => Array.isArray(props.client[key]) && props.client[key].length))
+const SCOPE_PREVIEW = 8
+const showServices = ref(false)
+const visibleServiceIds = computed(() => {
+  const ids = props.client.service_ids || []
+  return showServices.value ? ids : ids.slice(0, SCOPE_PREVIEW)
+})
 const nodeIds = computed(() => expanded.value ? props.client.agent_ids || [] : [])
 const loadingNodes = ref(false)
 const nodeOptions = shallowRef([])
-watch(nodeIds, async (ids, _, onCleanup) => {
+const nodeError = ref(false)
+const nodeRevision = ref(0)
+watch([nodeIds, nodeRevision], async ([ids], _, onCleanup) => {
+  nodeError.value = false
   let cancelled = false
   onCleanup(() => { cancelled = true })
   nodeOptions.value = []
@@ -160,7 +225,7 @@ watch(nodeIds, async (ids, _, onCleanup) => {
       const page = await fetchAgentOptions({ ids: batch, pageSize: batch.length })
       options.push(...page.items)
     } catch {
-      // Keep other batches visible if some names cannot be resolved.
+      if (!cancelled) nodeError.value = true
     }
     if (cancelled) return
   }
@@ -182,7 +247,8 @@ const scopeSummary = computed(() => {
 
 const lastUsed = computed(() => props.client.last_used_at ? formatDate(props.client.last_used_at) : t('mcpCenter.clients.neverUsed'))
 const remaining = computed(() => expiresAt.value - props.now)
-const expiring = computed(() => remaining.value <= 7 * 86400000)
+const expiring = computed(() => isExpiringClient(props.client, props.now))
+const expiryTime = computed(() => props.client.expires_at ? formatDate(props.client.expires_at) : t('mcpCenter.clients.neverExpires'))
 const expiryHint = computed(() => {
   if (!props.client.expires_at) return t('mcpCenter.clients.neverExpires')
   if (!Number.isFinite(remaining.value)) return '—'
@@ -194,7 +260,7 @@ const expiryHint = computed(() => {
 
 function formatDate(value) {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString(locale.value, { dateStyle: 'short', timeStyle: 'short' })
+  return Number.isNaN(date.getTime()) ? '—' : formatPanelDateTime(date) + ' · ' + panelTimeZone.value
 }
 </script>
 
@@ -209,7 +275,11 @@ function formatDate(value) {
 
 .client-summary {
   display: grid;
-  gap: var(--space-1);
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'icon title expiry arrow' 'icon meta expiry arrow';
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
   padding: 0;
   border: none;
   background: none;
@@ -219,29 +289,74 @@ function formatDate(value) {
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.client-identity, .client-meta, .client-actions {
+.client-icon {
+  grid-area: icon;
+  display: grid;
+  place-items: center;
+  width: 2.375rem;
+  height: 2.375rem;
+  font-size: 1.25rem;
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+  border-radius: var(--radius-lg);
+}
+.client-icon--inactive { color: var(--color-text-muted); background: var(--color-bg-subtle); }
+.client-identity, .client-meta, .client-actions, .client-expiry, .client-chevron, .client-services {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 var(--space-3);
+  gap: var(--space-1) var(--space-3);
 }
 .client-identity {
-  flex-wrap: nowrap;
-  gap: var(--space-2);
+  grid-area: title;
+  gap: var(--space-1) var(--space-2);
   font-weight: var(--font-semibold);
   font-size: var(--text-base);
 }
-.client-summary:hover .client-identity { color: var(--color-primary); }
-.client-identity span, .client-meta, dt {
+.client-identity code { font: var(--text-xs)/1.4 var(--font-mono); }
+.client-summary:hover .client-identity, .client-summary:hover .client-chevron { color: var(--color-primary); }
+.client-identity code, .client-meta, .client-expiry, .client-chevron, dt {
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
-.client-identity span { flex: none; }
-.warning { color: var(--color-warning-text); }
-.client-meta { line-height: 1.65; }
-.client-actions { gap: var(--space-2); margin-inline-start: calc(-1 * var(--space-1)); }
-.client-actions .btn { padding-inline: var(--space-1); }
-.client-actions .revoke { color: var(--color-danger-text); }
+.client-chevron { grid-area: arrow; padding: var(--space-1); }
+.client-expiry { grid-area: expiry; gap: var(--space-1); font-variant-numeric: tabular-nums; }
+.client-expiry [aria-hidden] { font-size: 1rem; }
+.client-meta { grid-area: meta; line-height: 1.6; }
+.warning, .client-node-error { color: var(--color-warning-text); }
+.client-node-error { display: block; }
+.client-rights.warning {
+  padding-inline: var(--space-1-5);
+  background: var(--color-warning-soft);
+  border-radius: var(--radius-sm);
+  font-weight: var(--font-medium);
+}
+.client-panel {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+.client-actions {
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border-default);
+}
+.client-actions .btn { padding-inline: var(--space-2); }
+.client-actions .revoke { color: var(--color-danger-text); margin-inline-start: auto; }
+.client-services { gap: var(--space-1) var(--space-2); }
+.client-services a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 2rem;
+  padding-inline: var(--space-1);
+  font: var(--text-sm)/1.4 var(--font-mono);
+  color: var(--color-primary);
+  text-decoration: none;
+}
+.client-services a:hover { text-decoration: underline; }
 .client-details {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -252,16 +367,44 @@ function formatDate(value) {
 }
 
 dd { margin: 0; }
+.client-permissions dt { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.client-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.client-tools:hover { text-decoration: underline; }
+.client-action-list { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); }
+.client-action-list span { min-width: 0; }
 .client-scope dd {
   max-height: 10rem;
   overflow: auto;
 }
 .client-node { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; margin-inline-end: var(--space-3); }
 
-@container mcp (max-width: 425px) {
+@container mcp (max-width: 600px) {
+  .client-summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'title arrow' 'meta arrow' 'expiry arrow';
+    column-gap: var(--space-2);
+  }
+  .client-icon { display: none; }
+  .client-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .client-actions .btn { margin: 0; font-size: var(--text-xs); padding-inline: var(--space-1); }
+  .client-panel { padding: var(--space-3); }
   .client-key, .client-permissions, .client-scope { grid-column: 1 / -1; }
 }
-@container mcp (max-width: 306px) {
+@container mcp (max-width: 370px) {
   .client-details { grid-template-columns: minmax(0, 1fr); }
+  .client-actions .btn span { display: none; }
 }
 </style>

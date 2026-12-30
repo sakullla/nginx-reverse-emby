@@ -1,3 +1,4 @@
+import { redactText } from '../../utils/redactText.js'
 import {
   ALERT_CHANNEL_TYPES,
   ALERT_DELIVERY_EVENT_TYPES,
@@ -128,6 +129,25 @@ export function normalizeViewMode(raw) {
   return val === 'rules' || val === 'channels' || val === 'deliveries' ? val : ''
 }
 
+// Only structured filters are shareable. Free text can contain a private
+// destination or a fragment of an upstream error.
+export function normalizeDeliveryFilters(query = {}) {
+  const read = key => {
+    const raw = query[key]
+    return String((Array.isArray(raw) ? raw[0] : raw) || '').trim()
+  }
+  const status = read('status')
+  const channel = read('channel_id')
+  const event = read('event_type')
+  const range = read('range')
+  return {
+    status: ['sent', 'failed', 'suppressed'].includes(status) ? status : '',
+    channel_id: /^[\w.-]{1,128}$/.test(channel) ? channel : '',
+    event_type: event === 'alert.test' || ALERT_DELIVERY_EVENT_TYPES.some(item => item.id === event) ? event : '',
+    range: TIME_RANGE_PRESETS.some(item => item.value === range) ? range : ''
+  }
+}
+
 export function channelTypeIcon(type) {
   return CHANNEL_TYPE_ICONS[type] || 'i-ph-bell'
 }
@@ -164,12 +184,36 @@ export function deliveryTitle(item, t) {
   const name = deliveryNodeName(item)
   if (name) return eventLabel(item.event_type, t) + ': ' + name
   if (name === '' && item.target_id) return eventLabel(item.event_type, t)
-  return item.title || eventLabel(item.event_type, t)
+  return redactDeliveryText(item.title) || eventLabel(item.event_type, t)
+}
+
+// Delivery errors can contain a complete webhook endpoint (including a
+// path token or a signing key in the query). Only expose its origin.
+export function redactDeliveryText(value) {
+  const text = String(value ?? '').replace(/https?:\/\/[^\s<>"']+/gi, raw => {
+    try {
+      const url = new URL(raw)
+      return url.origin + (url.pathname !== '/' || url.search || url.hash ? '/…' : '')
+    } catch {
+      return '[REDACTED]'
+    }
+  })
+  return redactText(text)
+}
+
+export function deliveryAdvice(error, t) {
+  if (/\b(401|403|unauthorized|forbidden)\b/i.test(error)) return t('settings.alerts.deliveryAuth')
+  if (/\b(429|too many requests)\b/i.test(error)) return t('settings.alerts.deliveryLimit')
+  if (/no such host|ENOTFOUND|EAI_AGAIN/i.test(error)) return t('settings.alerts.deliveryDns')
+  if (/timed? ?out|deadline exceeded|超时/i.test(error)) return t('settings.alerts.deliveryTimeout')
+  if (/(?:HTTP(?:\/[\d.]+)?|status(?: code)?)[:\s]+5\d\d\b/i.test(error)) return t('settings.alerts.deliveryUpstream')
+  return ''
 }
 
 // Older summaries used "name (id)" for heartbeats and the bare ID for quotas.
 // Replace complete IDs only, preserving e.g. "localhost" when the ID is "local".
-export function deliveryMessage(item, text) {
+export function deliveryMessage(item, raw) {
+  const text = redactDeliveryText(raw)
   const name = deliveryNodeName(item)
   const id = item?.target_id
   if (name === null || !id || !text) return text || ''
@@ -192,13 +236,13 @@ export function eventDescription(eventType, t) {
 export function deliveryStatusTone(status) {
   if (status === 'sent') return 'success'
   if (status === 'suppressed') return 'warning'
-  return 'danger'
+  return status === 'failed' ? 'danger' : 'neutral'
 }
 
 export function deliveryStatusLabel(status, t) {
   if (status === 'sent') return t('common.succeeded')
   if (status === 'suppressed') return t('settings.alerts.statusSuppressed')
-  return t('common.failed')
+  return status === 'failed' ? t('common.failed') : t('settings.alerts.deliveryUnknown')
 }
 
 export function formatCooldown(seconds, t) {
@@ -1010,13 +1054,14 @@ export function buildRuleNaturalSummary(ruleOrForm, { t = (key) => key, channels
   }
 
   const severity = t(`settings.alerts.severity.${ALERT_RULE_SEVERITIES.includes(ruleOrForm?.severity) ? ruleOrForm.severity : 'warning'}`)
-  const channelMap = new Map((channels || []).map((ch) => [ch.id, ch.name]))
+  const channelMap = new Map((channels || []).map((ch) => [ch.id, ch]))
   const selectedChannels = (ruleOrForm?.channel_ids || [])
-    .map((id) => channelMap.get(id) || id)
+    .filter(id => channelMap.get(id)?.enabled !== false)
+    .map((id) => channelMap.get(id)?.name || id)
     .filter(Boolean)
   const channelsText = selectedChannels.length
     ? selectedChannels.join(', ')
-    : t('settings.alerts.rules.naturalNoChannel')
+    : t(ruleOrForm?.channel_ids?.length ? 'settings.alerts.rules.noEnabledChannel' : 'settings.alerts.rules.naturalNoChannel')
 
   const extras = [formatCooldown(ruleOrForm?.cooldown_seconds ?? 300, t)]
   if (supportsRecoveryTrigger(trigger)) {

@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePluginUIRoutesLoader } from '../../components/plugins/pluginUIRoutesCache.js'
 import { fetchPluginDetail, fetchPlugins } from '../../api/plugins'
 import { useI18n } from '../../i18n/index.js'
+import { formatVersionTag, publishedEntryHref, publishedEntryLabel } from '../../utils/pluginPresentation'
 import { sanitizePluginText } from '../../api/pluginSecurity'
 import { filterPluginDetailForActor, useAccessControl } from '../../context/useAccessControl'
 import BaseButton from '../../components/base/BaseButton.vue'
@@ -17,11 +18,10 @@ import ResourceRow from '../../components/base/ResourceRow.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
+import { executionState, executionTone, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus.js'
 import { usePluginListView } from '../../components/plugins/pluginListView.js'
-import { useListFilterUrl } from '../../composables/useListFilterUrl'
-import { pluginVisual } from '../../utils/pluginPresentation.js'
-
-const PAGE_SIZE = 20
+import { CATALOG_PAGE_SIZE as PAGE_SIZE, useCatalogFilters } from '../../components/plugins/useCatalogFilters.js'
+import PluginMark from '../../components/plugins/PluginMark.vue'
 
 const { t } = useI18n()
 const rawRoute = useRoute()
@@ -44,19 +44,22 @@ const taskStatusOptions = computed(() => [
   { value: 'unpublished', label: t('plugins.list.statuses.unpublished') },
   { value: 'available', label: t('plugins.list.statuses.available') },
   { value: 'disabled', label: t('plugins.list.statuses.disabled') },
-  { value: 'abnormal', label: t('plugins.list.statuses.abnormal') }
+  { value: 'abnormal', label: t('plugins.list.statuses.abnormal') },
+  { value: 'upgrading', label: t('plugins.detail.taskStates.upgrading') },
+  { value: 'pending', label: t('plugins.list.pending') }
 ])
 
-const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
+const { urlFilters, setUrlFilter, page, catalogRef, changePage, paginate } = useCatalogFilters({
   route,
   router: urlRouter,
   schema: {
     q: { key: 'q', type: 'string', baseline: '' },
+    sort: { key: 'sort', type: 'enum', values: ['default', 'attention', 'name', 'nodes'], baseline: 'default' },
     scope: { key: 'scope', type: 'enum', values: ['all', 'attention', 'updates'], baseline: 'all' },
     status: {
       key: 'status',
       type: 'enum',
-      values: ['undeployed', 'unpublished', 'available', 'disabled', 'abnormal'],
+      values: ['undeployed', 'unpublished', 'available', 'disabled', 'abnormal', 'upgrading', 'pending'],
       baseline: ''
     }
   }
@@ -72,17 +75,32 @@ const taskFilter = computed({
   set: (value) => setUrlFilter('status', value, { immediate: true })
 })
 
+const sortOptions = computed(() => [
+  { value: 'default', label: t('plugins.marketplace.sorts.default') },
+  { value: 'attention', label: t('plugins.list.sortIssues') },
+  { value: 'name', label: t('plugins.marketplace.sorts.name') },
+  { value: 'nodes', label: t('plugins.list.sortNodes') }
+])
+const sortBy = computed({
+  get: () => urlFilters.sort,
+  set: value => setUrlFilter('sort', value, { immediate: true })
+})
+
 const loading = ref(true)
 const refreshing = ref(false)
 const error = ref('')
 const plugins = ref([])
 const uiRoutes = ref([])
 const loadPluginUIRoutes = usePluginUIRoutesLoader()
-const detailFailureCount = ref(0)
+const failedDetails = computed(() => plugins.value.filter(item => item.detail_load_error))
+const retrying = ref(false)
 const scope = computed(() => urlFilters.scope || 'all')
-const catalogRef = ref(null)
-const page = ref(1)
 let loadSequence = 0
+
+function removeChip(key) {
+  if (key === 'sort') sortBy.value = 'default'
+  else setTaskFilter('')
+}
 
 function setTaskFilter(value) {
   taskFilter.value = value
@@ -90,14 +108,9 @@ function setTaskFilter(value) {
 
 function clearFilters() {
   setUrlFilter('q', '')
+  setUrlFilter('sort', 'default')
   setUrlFilter('status', '')
   setUrlFilter('scope', 'all', { immediate: true })
-  page.value = 1
-}
-
-function changePage(value) {
-  page.value = value
-  catalogRef.value?.scrollIntoView?.({ block: 'start' })
 }
 
 function hasListSummary(item) {
@@ -151,7 +164,7 @@ function normalizeSummaryItem(item) {
   return {
     plugin_id: pluginID,
     name: String(summary.name || item?.name || pluginID).trim() || pluginID,
-    description: String(summary.description || '').trim(),
+    description: sanitizePluginText(summary.description).trim(),
     version: String(item?.active_version || item?.version || '').trim() || '—',
     active_source_id: String(item?.active_source_id || '').trim(),
     active_source_kind: String(item?.active_source_kind || '').trim(),
@@ -184,10 +197,9 @@ function normalizeDetailItem(detail) {
   const targetAgents = new Set()
   const abnormalAgents = new Set()
   let anonymousAbnormalCount = 0
-  for (const status of statuses) {
+  for (const status of uniqueAgentStatuses(statuses)) {
     const agentID = String(status?.agent_id || '').trim()
-    const state = String(status?.runtime_state || status?.current_state || '').trim().toLowerCase()
-    const isAbnormal = status?.available === false || ['failed', 'degraded', 'crashed'].includes(state)
+    const isAbnormal = executionTone(executionState(status)) === 'danger'
     if (agentID) {
       targetAgents.add(agentID)
       if (isAbnormal) abnormalAgents.add(agentID)
@@ -221,7 +233,7 @@ function normalizeDetailItem(detail) {
   return {
     plugin_id: pluginID,
     name: String(manifest.name || pluginID).trim() || pluginID,
-    description: String(manifest.description || '').trim(),
+    description: sanitizePluginText(manifest.description).trim(),
     version: String(pkg.version || plugin.active_version || plugin.version || '').trim() || '—',
     active_source_id: String(plugin.active_source_id || '').trim(),
     active_source_kind: String(plugin.active_source_kind || '').trim(),
@@ -255,17 +267,12 @@ function isDisabled(item) {
 function pluginTaskStatus(item) {
   if (item.detail_load_error) return 'abnormal'
   if (isUpgrading(item)) return 'upgrading'
+  if (item.pending_operation_id) return 'pending'
   if (item.instance_count <= 0) return 'undeployed'
   if (isDisabled(item)) return 'disabled'
-  // Pending publish only applies when the installed package declares an HTTP backend.
+  if (item.abnormal_agent_count > 0 || item.current_lifecycle === 'degraded') return 'abnormal'
   if (item.has_http_backend && item.published_entry_count <= 0) return 'unpublished'
-  if (
-    (item.has_http_backend && item.published_entry_count > 0 && item.accessible_entry_count <= 0)
-    || item.abnormal_agent_count > 0
-    || item.current_lifecycle === 'degraded'
-  ) {
-    return 'abnormal'
-  }
+  if (item.has_http_backend && item.accessible_entry_count <= 0) return 'abnormal'
   return 'available'
 }
 
@@ -278,31 +285,8 @@ function taskStatusLabel(status) {
 function taskStatusTone(status) {
   if (status === 'available') return 'success'
   if (status === 'abnormal') return 'danger'
-  if (status === 'unpublished') return 'warning'
+  if (['undeployed', 'unpublished', 'pending', 'upgrading'].includes(status)) return 'warning'
   return 'neutral'
-}
-
-function publishedEntryHref(rawURL) {
-  const raw = String(rawURL || '').trim()
-  if (!raw) return ''
-  return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
-}
-
-function publishedEntryLabel(rawURL) {
-  const href = publishedEntryHref(rawURL)
-  if (!href) return ''
-  try {
-    const parsed = new URL(href)
-    return parsed.host || href.replace(/^https?:\/\//i, '')
-  } catch {
-    return href.replace(/^https?:\/\//i, '')
-  }
-}
-
-function formatVersionTag(version) {
-  const text = String(version || '').trim()
-  if (!text || text === '—') return ''
-  return /^v/i.test(text) ? text : `v${text}`
 }
 
 function quickActionLabel(item) {
@@ -335,11 +319,16 @@ function itemNote(item) {
   if (item.instance_count > 0 && item.abnormal_agent_count > 0) {
     return t('plugins.list.abnormalNodes', { count: item.abnormal_agent_count })
   }
+  if (pluginTaskStatus(item) === 'abnormal' && item.has_http_backend && item.published_entry_count && !item.accessible_entry_count) {
+    return t('plugins.list.entryUnavailable')
+  }
+  if (item.first_published_url && !publishedEntryHref(item.first_published_url)) return t('plugins.list.missingAddress')
   return ''
 }
 
-function showsDescription(item) {
-  return pluginTaskStatus(item) === 'available' && Boolean(item.description)
+function nodeStatusLink(item, issues = false) {
+  const query = issues ? '?tab=nodes&scope=all&state=issues' : '?tab=nodes&scope=all'
+  return '/plugins/' + encodeURIComponent(item.plugin_id) + query
 }
 
 function actionHref(item) {
@@ -384,13 +373,17 @@ const taskStatusOptionsWithCounts = computed(() => {
     unpublished: 0,
     available: 0,
     disabled: 0,
-    abnormal: 0
+    abnormal: 0,
+    upgrading: 0,
+    pending: 0
   }
   for (const item of list) {
     const status = pluginTaskStatus(item)
     if (Object.hasOwn(counts, status)) counts[status] += 1
   }
-  return taskStatusOptions.value.map((option) => ({
+  return taskStatusOptions.value.filter(option =>
+    !['upgrading', 'pending'].includes(option.value) || counts[option.value] || taskFilter.value === option.value
+  ).map((option) => ({
     ...option,
     count: option.value ? (counts[option.value] || 0) : list.length
   }))
@@ -414,33 +407,73 @@ const summaryOptions = computed(() => {
   ]
 })
 
-const filterChips = computed(() => taskFilter.value
-  ? [{ key: 'status', label: t('plugins.list.statusChip', { label: taskStatusLabel(taskFilter.value) }) }]
-  : []
-)
-
-const filteredPlugins = computed(() => statusMatches.value.filter(matchesScope))
-
-const pagedPlugins = computed(() => {
-  const start = (page.value - 1) * PAGE_SIZE
-  return filteredPlugins.value.slice(start, start + PAGE_SIZE)
+const filterChips = computed(() => {
+  const chips = []
+  if (taskFilter.value) chips.push({ key: 'status', label: t('plugins.list.statusChip', { label: taskStatusLabel(taskFilter.value) }) })
+  if (sortBy.value !== 'default') {
+    const option = sortOptions.value.find(option => option.value === sortBy.value)
+    if (option) chips.push({ key: 'sort', label: t('plugins.list.sortChip', { label: option.label }) })
+  }
+  return chips
 })
 
-watch([searchQuery, taskFilter, scope], () => {
-  page.value = 1
+const filteredPlugins = computed(() => {
+  const items = statusMatches.value.filter(matchesScope)
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })
+  if (sortBy.value === 'name') return items.sort(byName)
+  if (sortBy.value === 'nodes') return items.sort((a, b) => b.target_agent_count - a.target_agent_count || byName(a, b))
+  if (sortBy.value === 'attention') {
+    const rank = item => {
+      if (pluginTaskStatus(item) === 'abnormal') return 0
+      if (needsAttention(item)) return 1
+      return canUpgrade(item) ? 2 : 3
+    }
+    return items.sort((a, b) => rank(a) - rank(b) || byName(a, b))
+  }
+  return items
 })
 
-watch(() => filteredPlugins.value.length, (total) => {
-  const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  if (page.value > maxPage) page.value = maxPage
-})
+const pagedPlugins = paginate(filteredPlugins, () => loading.value || Boolean(error.value))
 
 onMounted(() => {
   void load()
 })
 
+onBeforeUnmount(() => {
+  loadSequence += 1
+})
+
+// Older servers omit the list summary. Failed lookups can be retried in place
+// without reloading the catalog or showing data outside the current actor's groups.
+async function resolveDetails(items) {
+  const results = await Promise.allSettled(items.map(item => fetchPluginDetail(item.plugin_id)))
+  return results.map((result, index) => {
+    if (result.status === 'rejected') {
+      const item = items[index]
+      return item.detail_load_error ? item : normalizeDetailItem(fallbackPluginDetail(item))
+    }
+    const visible = filterPluginDetailForActor(result.value, actor.value)
+    return visible ? normalizeDetailItem(visible) : null
+  })
+}
+
+async function retryDetails() {
+  if (loading.value || refreshing.value || retrying.value || !failedDetails.value.length) return
+  const seq = loadSequence
+  const failed = failedDetails.value
+  retrying.value = true
+  try {
+    const details = await resolveDetails(failed)
+    if (seq !== loadSequence) return
+    const replacements = new Map(failed.map((item, index) => [item.plugin_id, details[index]]))
+    plugins.value = plugins.value.map(item => item.detail_load_error ? replacements.get(item.plugin_id) : item).filter(Boolean)
+  } finally {
+    if (seq === loadSequence) retrying.value = false
+  }
+}
+
 async function load({ silent = false } = {}) {
-  if (silent && (loading.value || refreshing.value)) return
+  if (silent && (loading.value || refreshing.value || retrying.value)) return
   const seq = ++loadSequence
   if (silent) {
     refreshing.value = true
@@ -448,7 +481,6 @@ async function load({ silent = false } = {}) {
     loading.value = true
   }
   error.value = ''
-  let failures = 0
   try {
     if (!actor.value) await refreshActor()
     const summaries = await fetchPlugins()
@@ -463,23 +495,13 @@ async function load({ silent = false } = {}) {
       }
     }
     if (legacyIndices.length) {
-      const details = await Promise.allSettled(
-        legacyIndices.map((index) => fetchPluginDetail(summaries[index].plugin_id))
-      )
-      details.forEach((result, offset) => {
-        const index = legacyIndices[offset]
-        if (result.status === 'fulfilled') {
-          const visible = filterPluginDetailForActor(result.value, actor.value)
-          items[index] = visible ? normalizeDetailItem(visible) : null
-        } else {
-          failures += 1
-          items[index] = normalizeDetailItem(fallbackPluginDetail(summaries[index]))
-        }
+      const details = await resolveDetails(legacyIndices.map(index => summaries[index]))
+      legacyIndices.forEach((index, offset) => {
+        items[index] = details[offset]
       })
     }
     if (seq !== loadSequence) return
     plugins.value = items.filter(Boolean)
-    detailFailureCount.value = failures
     // Shared with the Sidebar's cached query: no duplicate request.
     loadPluginUIRoutes().then((routes) => {
       if (seq === loadSequence) uiRoutes.value = routes
@@ -542,7 +564,7 @@ function openDetail(item) {
           class="catalog-refresh"
           data-test="plugins-refresh"
           :loading="refreshing"
-          :disabled="loading"
+          :disabled="loading || retrying"
           :title="t('plugins.common.refresh')"
           :aria-label="t('plugins.common.refresh')"
           @click="refresh"
@@ -565,9 +587,10 @@ function openDetail(item) {
         :segment-label="t('plugins.list.summary.aria')"
         :chips="filterChips"
         :filter-title="t('plugins.list.filtersTitle')"
+        :filter-count="taskFilter ? 1 : 0"
         @update:search="searchQuery = $event"
         @update:segment="setUrlFilter('scope', $event, { immediate: true })"
-        @remove-chip="setTaskFilter('')"
+        @remove-chip="removeChip"
         @clear-all="clearFilters"
       >
         <template #filters>
@@ -588,12 +611,17 @@ function openDetail(item) {
           </div>
         </template>
         <template #more>
-          <ListMoreMenu v-model:view="view" />
+          <ListMoreMenu v-model:view="view" v-model:sort="sortBy" :sort-options="sortOptions" />
         </template>
       </FilterToolbar>
 
-      <BaseCallout v-if="!loading && detailFailureCount" tone="warning" compact live>
-        {{ t('plugins.list.detailFailureWarning', { count: detailFailureCount }) }}
+      <BaseCallout v-if="!loading && failedDetails.length" tone="warning" compact live>
+        {{ t('plugins.list.detailFailureWarning', { count: failedDetails.length }) }}
+        <template #actions>
+          <BaseButton size="sm" variant="secondary" data-test="plugins-retry-details" :loading="retrying" :disabled="refreshing" @click="retryDetails">
+            {{ t('plugins.list.retryUnavailable') }}
+          </BaseButton>
+        </template>
       </BaseCallout>
 
       <ErrorState
@@ -645,7 +673,7 @@ function openDetail(item) {
           :flush="view === 'card'"
           :aria-label="t('plugins.list.tableAria')"
           :data-test="view === 'list' ? 'installed-plugins-table' : undefined"
-          :aria-busy="refreshing"
+          :aria-busy="refreshing || retrying"
         >
           <ResourceRow
             v-for="item in pagedPlugins"
@@ -654,11 +682,12 @@ function openDetail(item) {
             clickable
             tabindex="-1"
             :muted="pluginTaskStatus(item) === 'disabled'"
+            :class="{ 'resource-row--published': publishedEntryHref(item.first_published_url) }"
             :data-test="view === 'list' ? 'plugin-row' : 'plugin-card'"
             @open="openDetail(item)"
           >
             <template #leading>
-              <span class="catalog-icon" :class="pluginVisual(item).icon" :data-tone="pluginVisual(item).tone"></span>
+              <PluginMark :item="item" />
             </template>
             <template #title>
               <RouterLink
@@ -689,25 +718,49 @@ function openDetail(item) {
                 @click.stop
               >{{ t('plugins.common.updateTo', { version: formatVersionTag(item.available_update.version) }) }}</RouterLink>
             </template>
-            <template #subtitle>
-              <p class="catalog-facts" :class="{ 'visually-hidden': showsDescription(item) }">
+            <template v-if="itemNote(item) || item.description" #subtitle>
+              <RouterLink
+                v-if="itemNote(item)"
+                class="catalog-issue"
+                :to="item.abnormal_agent_count ? nodeStatusLink(item, true) : actionHref(item)"
+                data-test="plugin-item-note"
+              >{{ itemNote(item) }}</RouterLink>
+              <p v-else class="catalog-description" :title="item.description">{{ item.description }}</p>
+            </template>
+            <template #meta>
+              <p class="catalog-facts">
                 <span
                   :data-tone="taskStatusTone(pluginTaskStatus(item))"
-                  :data-test="`plugin-task-status-${pluginTaskStatus(item)}`"
+                  :data-test="'plugin-task-status-' + pluginTaskStatus(item)"
                 >{{ taskStatusLabel(pluginTaskStatus(item)) }}</span>
-                <span v-if="itemNote(item)" data-test="plugin-item-note">{{ itemNote(item) }}</span>
               </p>
-              <p v-if="showsDescription(item)" class="catalog-description">{{ item.description }}</p>
+              <div v-if="!item.detail_load_error && (item.target_agent_count || item.published_entry_count)" class="catalog-facts">
+                <RouterLink
+                  v-if="item.target_agent_count"
+                  :to="nodeStatusLink(item)"
+                  :aria-label="[t('plugins.list.targets', { count: item.target_agent_count }), t('plugins.list.goToNodes', { name: item.name })].join(' · ')"
+                  data-test="plugin-nodes"
+                >
+                  <span class="i-ph-hard-drives" aria-hidden="true"></span>
+                  {{ t('plugins.list.targets', { count: item.target_agent_count }) }}
+                </RouterLink>
+                <RouterLink
+                  v-if="item.published_entry_count"
+                  :to="'/plugins/' + encodeURIComponent(item.plugin_id)"
+                  :aria-label="[t('plugins.list.routes', { available: item.accessible_entry_count, total: item.published_entry_count }), t('plugins.list.seeEntry', { name: item.name })].join(' · ')"
+                  data-test="plugin-endpoints"
+                >{{ t('plugins.list.routes', { available: item.accessible_entry_count, total: item.published_entry_count }) }}</RouterLink>
+              </div>
             </template>
             <template #actions>
               <a
-                v-if="item.first_published_url"
+                v-if="publishedEntryHref(item.first_published_url)"
                 class="catalog-entry"
                 :href="publishedEntryHref(item.first_published_url)"
                 target="_blank"
                 rel="noopener noreferrer"
                 data-test="plugin-open-entry"
-                :title="publishedEntryHref(item.first_published_url)"
+                :title="publishedEntryLabel(item.first_published_url)"
               >
                 <span>{{ publishedEntryLabel(item.first_published_url) }}</span>
                 <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
@@ -719,6 +772,7 @@ function openDetail(item) {
                 v-else
                 class="btn btn--ghost btn--sm plugin-quick-action"
                 :to="actionHref(item)"
+                :aria-label="quickActionLabel(item) + ' · ' + item.name"
                 data-test="plugin-quick-action"
               >{{ quickActionLabel(item) }}</RouterLink>
             </template>
@@ -730,6 +784,7 @@ function openDetail(item) {
           :page="page"
           :page-size="PAGE_SIZE"
           :total="filteredPlugins.length"
+          test-prefix="plugins"
           @update:page="changePage"
         />
       </template>
@@ -770,8 +825,17 @@ function openDetail(item) {
   border-color: var(--color-primary);
   color: var(--color-primary);
 }
-.catalog-plugins:not(.catalog-grid) :deep(.resource-row__actions) { min-width: min(8rem, 24cqi); }
-@container plugin-page (max-width: 40rem) {
-  .catalog-plugins:not(.catalog-grid) :deep(.resource-row__actions) { min-width: 0; }
+.catalog-facts a, .catalog-issue {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.catalog-issue { color: var(--color-danger-text); white-space: normal; }
+.catalog-facts a:hover, .catalog-issue:hover { color: var(--color-primary); text-decoration: underline; }
+@media (pointer: coarse) {
+  .catalog-facts a { min-height: 1.875rem; }
 }
 </style>

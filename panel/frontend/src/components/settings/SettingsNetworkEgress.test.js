@@ -291,6 +291,44 @@ describe('SettingsNetworkEgress list pattern', () => {
     expect(names()).toHaveLength(2)
   })
 
+  it('filters and pages a large list, resetting the page when the user changes protocol or search', async () => {
+    egressState.data.value = Array.from({ length: 45 }, (_, index) => ({
+      id: index + 1, type: index % 2 ? 'socks' : 'direct', name: 'Exit ' + (index + 1)
+    }))
+    const wrapper = mountEgress()
+    const rows = () => wrapper.findAll('[data-testid="egress-card"]')
+    expect(rows()).toHaveLength(20)
+    await wrapper.get('[data-testid="egress-next-page"]').trigger('click')
+    expect(rows()[0].text()).toContain('Exit 21')
+    await wrapper.get('[data-testid="egress-quick-socks"]').trigger('click')
+    expect(rows()[0].text()).toContain('Exit 2')
+    await wrapper.get('[data-testid="egress-next-page"]').trigger('click')
+    expect(rows()).toHaveLength(2)
+    await wrapper.get('[data-testid="egress-quick-direct"]').trigger('click')
+    expect(rows()[0].text()).toContain('Exit 1')
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('#id=1')
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0].text()).toContain('Exit 1')
+  })
+
+  it('sanitizes pasted proxy URLs and hides credentials inside descriptions, delete previews and errors', async () => {
+    const raw = 'socks5://demo:secret@host:8888/hidden?token=hidden'
+    egressState.data.value = [{ id: 4, name: 'Team', type: 'socks', description: 'Use ' + raw, proxy_url: raw }]
+    const wrapper = mountEgress()
+    const field = wrapper.get('[data-testid="filter-toolbar-search"]')
+    await field.setValue(raw)
+    await flushPromises()
+    expect(field.element.value).toBe('socks5://host:8888')
+    expect(wrapper.get('[data-testid="egress-card"]').text()).not.toContain('secret')
+    egressState.deleteMutate.mockImplementationOnce((_id, options) => options?.onError?.(new Error('Cannot use ' + raw)))
+    await chooseRowAction(wrapper, 'delete')
+    document.body.querySelector('.delete-dialog__btn--confirm').click()
+    await flushPromises()
+    const text = document.body.querySelector('.delete-dialog').textContent
+    expect(text).toContain('socks5://host:8888')
+    for (const part of ['demo', 'secret', 'hidden']) expect(text).not.toContain(part)
+  })
+
   it('counts each status segment within the current search', async () => {
     const wrapper = mountEgress()
     await flushPromises()

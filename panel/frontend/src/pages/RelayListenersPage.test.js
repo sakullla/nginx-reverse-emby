@@ -46,6 +46,7 @@ vi.mock('../hooks/useRelayListeners', () => ({
   useRelayListenersList: (options) => (lastListOptions = options, {
     data: { value: listenersPageData },
     isLoading: listState.isLoading,
+    isPlaceholderData: listState.isPlaceholderData,
     isError: listState.isError,
     error: listState.error,
     isFetching: listState.isFetching,
@@ -136,6 +137,7 @@ function mountPage() {
 beforeEach(() => {
   listState = {
     isLoading: ref(false),
+    isPlaceholderData: ref(false),
     isError: ref(false),
     error: ref(null),
     isFetching: ref(false),
@@ -247,6 +249,47 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     finish()
     await flushPromises()
     expect(updateListenerMutate).toHaveBeenCalledWith({ id: 1, enabled: false, agentId: '1' })
+  })
+
+  it('round trips the page and sorting through the URL and resets to the first page on quick filters', async () => {
+    route.query = { ...route.query, page: '3', sort: 'listen_port', service_id: '8' }
+    listenersPageData = { items: [{ id: 41, name: 'relay-41', enabled: true }], total: 48 }
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(lastListOptions.page.value).toBe(3)
+    expect(lastListOptions.filters.value.sort).toBe('listen_port')
+    await wrapper.get('[data-testid="relay-quick-sync"]').trigger('click')
+    await flushPromises()
+    expect(lastListOptions.page.value).toBe(1)
+    expect(lastListOptions.filters.value.sync).toBe('pending')
+    expect(route.query).toEqual({ service_id: '8', agentId: '1', sort: 'listen_port', sync: 'pending' })
+    await wrapper.get('[data-testid="relay-quick-ownership"]').trigger('click')
+    await wrapper.get('[data-testid="relay-quick-sync"]').trigger('click')
+    await wrapper.get('[data-testid="relay-quick-enabled"]').trigger('click')
+    await flushPromises()
+    expect(lastListOptions.filters.value).toMatchObject({ ownership: 'managed', sync: undefined })
+    expect(lastListOptions.enabledFilter.value).toBe(false)
+    wrapper.findComponent({ name: 'ListPagination' }).vm.$emit('update:page', 2)
+    await flushPromises()
+    expect(route.query.page).toBe('2')
+    wrapper.findComponent({ name: 'InfraListShortcuts' }).vm.$emit('update:sort', 'name')
+    await flushPromises()
+    expect(route.query.page).toBeUndefined()
+    expect(lastListOptions.filters.value.sort).toBe('name')
+  })
+
+  it('hides old page actions during a page change and recovers an out of range page', async () => {
+    route.query = { page: '8' }
+    listState.isPlaceholderData.value = true
+    listenersPageData = { items: [{ id: 45, name: 'previous', enabled: true }], total: 45 }
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(lastListOptions.page.value).toBe(8)
+    expect(wrapper.find('.relay-table-stub').exists()).toBe(false)
+    listState.isPlaceholderData.value = false
+    await flushPromises()
+    expect(lastListOptions.page.value).toBe(3)
+    expect(wrapper.find('.relay-table-stub').exists()).toBe(true)
   })
 
   it('shows ErrorState when the list fails with no data and retries via refetch', async () => {

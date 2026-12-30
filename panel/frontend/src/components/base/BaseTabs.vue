@@ -1,5 +1,5 @@
 <template>
-  <div class="base-tabs" :class="{ 'base-tabs--page': pageNavigation }" role="tablist" :aria-label="ariaLabel || undefined">
+  <div ref="barRef" class="base-tabs" :class="{ 'base-tabs--page': pageNavigation }" role="tablist" :aria-label="ariaLabel || undefined">
     <button
       v-for="(tab, index) in tabs"
       :key="tab.id"
@@ -11,7 +11,7 @@
         'base-tabs__tab--disabled': Boolean(tab.disabled),
       }"
       :aria-selected="modelValue === tab.id"
-      :aria-controls="modelValue === tab.id ? `tab-panel-${tab.id}` : undefined"
+      :aria-controls="modelValue === tab.id ? tab.panelId || `tab-panel-${tab.id}` : undefined"
       :tabindex="tab.disabled ? -1 : (tab.id === focusableTabId ? 0 : -1)"
       :disabled="Boolean(tab.disabled)"
       :data-test="tab.dataTest || undefined"
@@ -21,6 +21,7 @@
       @click="selectTab(tab)"
       @keydown="handleKeydown($event, index)"
     >
+      <span v-if="tab.iconClass" class="base-tabs__icon" :class="tab.iconClass" aria-hidden="true"></span>
       <span class="base-tabs__label" :class="{ 'base-tabs__label--long': tab.shortLabel }">{{ tab.label }}</span>
       <span v-if="tab.shortLabel" class="base-tabs__short" aria-hidden="true">{{ tab.shortLabel }}</span>
       <span
@@ -35,7 +36,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUpdate, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onMounted, ref, watch } from 'vue'
 
 const BADGE_TONES = new Set(['neutral', 'primary', 'success', 'warning', 'danger'])
 
@@ -61,6 +62,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const tabRefs = ref([])
+const barRef = ref(null)
 
 onBeforeUpdate(() => {
   tabRefs.value = []
@@ -78,6 +80,30 @@ const focusableTabId = computed(() => {
   const firstEnabled = props.tabs.find((tab) => !tab.disabled)
   return firstEnabled ? firstEnabled.id : ''
 })
+
+// Deep links and keyboard shortcuts can activate a tab outside the visible
+// strip. Move the strip only, leaving the document's scroll position intact.
+function revealActiveTab() {
+  const bar = barRef.value
+  if (!bar || bar.scrollWidth <= bar.clientWidth) return
+  const tab = tabRefs.value[props.tabs.findIndex(tab => tab.id === focusableTabId.value)]
+  if (!tab) return
+  const bounds = bar.getBoundingClientRect()
+  const rect = tab.getBoundingClientRect()
+  if (rect.right > bounds.right) bar.scrollLeft += rect.right - bounds.right
+  else if (rect.left < bounds.left) bar.scrollLeft -= bounds.left - rect.left
+}
+
+let resizeObserver
+onMounted(() => {
+  revealActiveTab()
+  if (typeof ResizeObserver === 'function') {
+    resizeObserver = new ResizeObserver(revealActiveTab)
+    resizeObserver.observe(barRef.value)
+  }
+})
+onBeforeUnmount(() => resizeObserver?.disconnect())
+watch([focusableTabId, () => props.tabs.map(tab => [tab.label, tab.badge].join(' ')).join('|')], revealActiveTab, { flush: 'post' })
 
 // A shortcut deep in a long panel can change the active tab. Keep the
 // heading in place on short pages and reveal the start of a new panel
@@ -98,6 +124,13 @@ watch(() => props.modelValue, async (id, previous) => {
   const height = bar.offsetHeight
   if (offset < height || offset > bounds.height - 80) {
     content.scrollBy?.({ top: offset - height - 12, behavior: 'instant' })
+  } else if (content.scrollTop > 0 && bar.getBoundingClientRect().top > bounds.top + 1) {
+    // When a shorter page clamps the old scroll offset, avoid leaving the
+    // title row or its actions cut in half above the tab bar.
+    const heading = bar.previousElementSibling
+    if (heading?.matches('.page-header') && heading.getBoundingClientRect().top < bounds.top) {
+      content.scrollBy?.({ top: heading.getBoundingClientRect().top - bounds.top - 12, behavior: 'instant' })
+    }
   }
 })
 
@@ -215,6 +248,15 @@ function handleKeydown(event, currentIndex) {
 .base-tabs__tab:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: -3px;
+}
+
+.base-tabs__icon {
+  flex-shrink: 0;
+  font-size: var(--text-base);
+}
+
+@media (max-width: 640px) {
+  .base-tabs .base-tabs__icon { display: none; }
 }
 
 .base-tabs__label {

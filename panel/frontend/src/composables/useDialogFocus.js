@@ -35,6 +35,15 @@ export function trapTab(event, root) {
   }
 }
 
+export function restoreDialogOpener(opener) {
+  if (!(opener instanceof HTMLElement)) return
+  // A responsive shell may have relocated the trigger to a different toolbar.
+  const target = !opener.isConnected && opener.id && opener.getAttribute('aria-haspopup') === 'dialog'
+    ? document.getElementById(opener.id)
+    : opener
+  if (target?.isConnected) target.focus({ preventScroll: true })
+}
+
 export function useDialogFocus({ name, open, panel, initialFocus, onEscape }) {
   const { depth, register, unregister, isTopModal } = useModalStack(name)
   const viewport = useOverlayViewport(open)
@@ -71,9 +80,7 @@ export function useDialogFocus({ name, open, panel, initialFocus, onEscape }) {
       document.removeEventListener('keydown', onKeydown)
       const restore = isTopModal()
       unregister()
-      if (restore && opener instanceof HTMLElement && opener.isConnected) {
-        opener.focus({ preventScroll: true })
-      }
+      if (restore) restoreDialogOpener(opener)
     })
   }, { immediate: true })
 

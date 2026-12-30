@@ -49,6 +49,19 @@ export function getAgentStatus(agent) {
   return 'online'
 }
 
+// A successful (or failed) attempt on a previous revision does not tell
+// us whether the latest desired revision has been applied.
+export function agentSyncState(agent) {
+  const status = String(agent?.last_apply_status || '').trim()
+  const desired = normalizeRevision(agent?.desired_revision)
+  const current = normalizeRevision(agent?.current_revision)
+  const last = normalizeRevision(agent?.last_apply_revision, current)
+  const failure = status === 'failed' || status === 'error'
+  if (desired > current && (!failure || last < desired)) return 'pending'
+  if (failure && !agentApplyFailed(agent)) return 'success'
+  return status
+}
+
 function normalizeRevision(value, fallback = 0) {
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback

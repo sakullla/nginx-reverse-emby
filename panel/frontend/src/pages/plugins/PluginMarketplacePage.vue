@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '../../components/base/BaseButton.vue'
 import BaseCallout from '../../components/base/BaseCallout.vue'
@@ -16,17 +16,16 @@ import PluginMarketplaceInspectModal from '../../components/plugins/PluginMarket
 import PluginRepositoriesModal from '../../components/plugins/PluginRepositoriesModal.vue'
 import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
 import { usePluginListView } from '../../components/plugins/pluginListView.js'
-import { useListFilterUrl } from '../../composables/useListFilterUrl'
+import { CATALOG_PAGE_SIZE as PAGE_SIZE, useCatalogFilters } from '../../components/plugins/useCatalogFilters.js'
+import PluginMark from '../../components/plugins/PluginMark.vue'
 import { useMarketplaceCatalog } from '../../composables/useMarketplaceCatalog'
 import { useI18n } from '../../i18n/index.js'
 import {
+  formatVersionTag,
   packageSizeBytes,
-  pluginCategory,
-  pluginCategoryLabel,
-  pluginVisual
+  pluginCatalogCategory,
+  pluginCategoryLabel
 } from '../../utils/pluginPresentation.js'
-
-const PAGE_SIZE = 20
 
 const { t } = useI18n()
 const route = useRoute()
@@ -41,14 +40,14 @@ const urlRouter = {
   }
 }
 
-const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
+const { urlFilters, setUrlFilter, page, catalogRef, changePage, paginate } = useCatalogFilters({
   route,
   router: urlRouter,
   schema: {
     q: { key: 'q', type: 'string', baseline: '' },
     status: { key: 'status', type: 'enum', values: ['all', 'installed', 'updates'], baseline: 'all' },
     source: { key: 'source', type: 'string', baseline: 'all' },
-    category: { key: 'category', type: 'enum', values: ['all', 'http', 'security', 'control', 'other'], baseline: 'all' },
+    category: { key: 'category', type: 'enum', values: ['all', 'http', 'security', 'control', 'network', 'other'], baseline: 'all' },
     sort: { key: 'sort', type: 'enum', values: ['default', 'updates', 'name', 'size'], baseline: 'default' }
   }
 })
@@ -78,13 +77,7 @@ const sortBy = computed({
   set: (value) => setUrlFilter('sort', value, { immediate: true })
 })
 
-const page = ref(1)
-const catalogRef = ref(null)
 
-function changePage(value) {
-  page.value = value
-  catalogRef.value?.scrollIntoView?.({ block: 'start' })
-}
 const repoModalOpen = ref(false)
 const inspectVisible = ref(false)
 
@@ -116,6 +109,8 @@ const {
   isSelected,
   installedStatus,
   installedStatusCode,
+  statusTone,
+  versionComparisonLabel,
   cardActionLabel,
   tableActionClass,
   pluginTitle,
@@ -223,7 +218,7 @@ function matchesStatus(item) {
 }
 
 function matchesCategory(item) {
-  return categoryFilter.value === 'all' || pluginCategory(item) === categoryFilter.value
+  return categoryFilter.value === 'all' || pluginCatalogCategory(item) === categoryFilter.value
 }
 
 const statusFilterOptions = computed(() => {
@@ -248,9 +243,9 @@ const statusFilterOptions = computed(() => {
 
 const categoryOptions = computed(() => {
   const list = sourceAndQueryFilteredPackages.value.filter(matchesStatus)
-  const counts = { all: list.length, http: 0, security: 0, control: 0, other: 0 }
+  const counts = { all: list.length, http: 0, security: 0, control: 0, network: 0, other: 0 }
   for (const item of list) {
-    const cat = pluginCategory(item)
+    const cat = pluginCatalogCategory(item)
     if (Object.hasOwn(counts, cat)) counts[cat] += 1
   }
   return [
@@ -258,6 +253,7 @@ const categoryOptions = computed(() => {
     { value: 'http', label: t('plugins.marketplace.categories.http'), count: counts.http },
     { value: 'security', label: t('plugins.marketplace.categories.security'), count: counts.security },
     { value: 'control', label: t('plugins.marketplace.categories.control'), count: counts.control },
+    { value: 'network', label: t('plugins.marketplace.categories.network'), count: counts.network },
     { value: 'other', label: t('plugins.marketplace.categories.other'), count: counts.other }
   ]
 })
@@ -291,19 +287,7 @@ const filteredPackages = computed(() => {
   return copy
 })
 
-const pagedPackages = computed(() => {
-  const start = (page.value - 1) * PAGE_SIZE
-  return filteredPackages.value.slice(start, start + PAGE_SIZE)
-})
-
-watch([query, statusFilter, sourceFilter, categoryFilter, sortBy], () => {
-  page.value = 1
-})
-
-watch(() => filteredPackages.value.length, (total) => {
-  const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  if (page.value > maxPage) page.value = maxPage
-})
+const pagedPackages = paginate(filteredPackages, () => catalogLoading.value || loading.value || Boolean(error.value))
 
 function clearFilters() {
   setUrlFilter('q', '')
@@ -311,7 +295,6 @@ function clearFilters() {
   setUrlFilter('source', 'all')
   setUrlFilter('category', 'all')
   setUrlFilter('sort', 'default', { immediate: true })
-  page.value = 1
 }
 
 const sourceChipLabel = computed(() => {
@@ -352,16 +335,9 @@ function removeChip(key) {
   else if (key === 'sort') sortBy.value = 'default'
 }
 
-function formatVersionTag(version) {
-  const text = String(version || '').trim()
-  if (!text || text === '—') return ''
-  return /^v/i.test(text) ? text : `v${text}`
-}
-
 function hasMarks(item) {
   return Boolean(formatVersionTag(item?.plugin?.version))
     || item.source.kind !== 'official'
-    || ['pending', 'upgrade'].includes(installedStatusCode(item))
 }
 
 function onInspectPermissions() {
@@ -399,7 +375,7 @@ function onRepositoriesUpdated() {
   <div class="plugin-marketplace-page plugin-catalog-page">
     <PluginCenterChrome domain="marketplace" :title="t('plugins.marketplace.title')">
       <template #actions>
-        <span class="catalog-sync visually-hidden" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
+        <span class="catalog-sync" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
         <BaseButton
           variant="ghost"
           class="catalog-refresh"
@@ -411,6 +387,7 @@ function onRepositoriesUpdated() {
           @click="refreshCatalog"
         >
           <span v-if="!catalogRefreshing" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+          <span class="catalog-refresh-label">{{ t('plugins.marketplace.updateCatalog') }}</span>
         </BaseButton>
       </template>
     </PluginCenterChrome>
@@ -558,7 +535,7 @@ function onRepositoriesUpdated() {
               @open="openMarketplaceInspect(item)"
             >
               <template #leading>
-                <span class="catalog-icon" :class="pluginVisual(item).icon" :data-tone="pluginVisual(item).tone"></span>
+                <PluginMark :item="item" />
               </template>
               <template #title>
                 <button
@@ -575,7 +552,7 @@ function onRepositoriesUpdated() {
                   v-if="formatVersionTag(item.plugin?.version)"
                   class="catalog-version"
                   data-test="marketplace-package-version"
-                >{{ formatVersionTag(item.plugin?.version) }}</span>
+                >{{ versionComparisonLabel(item) }}</span>
                 <span
                   v-if="item.source.kind !== 'official'"
                   class="catalog-mark"
@@ -583,15 +560,18 @@ function onRepositoriesUpdated() {
                   :title="sourceName(item.source) || undefined"
                   data-test="marketplace-unofficial-source"
                 >{{ sourceKindLabel(item.source.kind) }}</span>
-                <span
-                  v-if="['pending', 'upgrade'].includes(installedStatusCode(item))"
-                  class="catalog-mark"
-                  :data-tone="installedStatusCode(item) === 'pending' ? 'warning' : 'primary'"
-                  :data-test="`marketplace-status-${installedStatusCode(item)}`"
-                >{{ installedStatus(item) }}</span>
               </template>
               <template v-if="pluginBlurb(item)" #subtitle>
-                <p class="catalog-description">{{ pluginBlurb(item) }}</p>
+                <p class="catalog-description" :title="pluginBlurb(item)">{{ pluginBlurb(item) }}</p>
+              </template>
+              <template #meta>
+                <p class="catalog-facts">
+                  <span
+                    :data-tone="statusTone(item)"
+                    :data-test="'marketplace-status-' + installedStatusCode(item)"
+                  >{{ installedStatus(item) }}</span>
+                </p>
+                <span class="marketplace-category">{{ pluginCategoryLabel(item, t) || t('plugins.marketplace.categories.other') }}</span>
               </template>
               <template #actions>
                 <button
@@ -613,6 +593,7 @@ function onRepositoriesUpdated() {
             :page="page"
             :page-size="PAGE_SIZE"
             :total="filteredPackages.length"
+            test-prefix="marketplace"
             @update:page="changePage"
           />
         </template>
@@ -631,6 +612,7 @@ function onRepositoriesUpdated() {
       :package-size="selected ? packageSizeLabel(selected) : ''"
       :detail-href="selected ? marketplaceDetailHref(selected) : ''"
       :status="selected ? installedStatus(selected) : ''"
+      :tone="selected ? statusTone(selected) : 'neutral'"
       :category="selected ? pluginCategoryLabel(selected, t) : ''"
       :error="actionError"
       :source-label="sourceKindLabel(source.kind)"
@@ -661,6 +643,19 @@ function onRepositoriesUpdated() {
   gap: var(--space-3);
 }
 
+.catalog-sync {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.catalog-refresh-label { font-size: var(--text-sm); }
+.marketplace-category { font-size: var(--text-xs); color: var(--color-text-secondary); }
+@media (max-width: 680px) {
+  .catalog-sync { display: none; }
+}
+@media (max-width: 380px) {
+  .catalog-refresh-label { display: none; }
+}
 .marketplace-source-filter {
   display: grid;
   gap: var(--space-1-5);

@@ -70,6 +70,11 @@ export function useUpdateAgent({ silent = false } = {}) {
         for (const key of ['name', 'tags', 'outbound_proxy_url', 'download_relay_listener_id']) {
           if (Object.hasOwn(payload, key) && Object.hasOwn(saved, key)) changes[key] = saved[key]
         }
+        if (Object.hasOwn(payload, 'ddns_config')) {
+          for (const key of ['ddns_config', 'ddns_domain', 'ddns_status']) {
+            if (Object.hasOwn(saved, key)) changes[key] = saved[key]
+          }
+        }
         if (Object.hasOwn(payload, 'desired_version')) {
           for (const key of ['desired_revision', 'desired_version', 'desired_package_sha256', 'package_sync_status']) {
             if (Object.hasOwn(saved, key)) changes[key] = saved[key]

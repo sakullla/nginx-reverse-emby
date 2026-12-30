@@ -37,15 +37,11 @@
       @open="selectable ? $emit('select', row.cert) : $emit('edit', row.cert)"
     >
       <template #title>
-        <span class="cert-list__title" :title="row.cert.domain">{{ row.cert.domain || `#${row.cert.id}` }}</span>
-        <span
-          v-if="row.usageText"
-          class="cert-list__kind"
-          :data-cert-kind="row.category"
-          data-testid="cert-row-kind"
-        >{{ row.usageText }}</span>
+        <span class="cert-list__title" :title="row.cert.domain">
+          <template v-for="(part, i) in row.nameParts" :key="i">{{ part }}<wbr v-if="i + 1 < row.nameParts.length" /></template>
+        </span>
         <CopyButton
-          v-if="!selectable"
+          v-if="!selectable && row.cert.domain"
           :value="row.cert.domain"
           :label="t('infra.certs.copyDomainLabel')"
           :success-message="t('infra.certs.copyDomainSuccess')"
@@ -59,28 +55,34 @@
           @toggle="toggleDetails(row.cert)"
         />
       </template>
-      <template v-if="row.problem" #subtitle>
-        <CertProblem :row="row" :readonly="selectable" data-testid="cert-row-problem" @retry="$emit('issue', row.cert)" @replace="$emit('edit', row.cert)" />
-      </template>
-
       <template #status>
         <CertStatus :row="row" />
       </template>
 
       <template #meta>
         <div class="cert-list__origin">
-          <span v-if="!agent || row.sourceText" class="cert-list__sub">
-            <AgentBadge v-if="!agent" :item="row.cert" plain />
-            <span v-if="!agent && row.sourceText" class="cert-list__sep" aria-hidden="true">·</span>
+          <span v-if="!agent" class="cert-list__node">
+            <span class="i-ph-hard-drives" aria-hidden="true"></span>
+            <AgentBadge :item="row.cert" plain />
+          </span>
+          <span class="cert-list__sub">
+            <CertificateKind :row="row" data-testid="cert-row-kind" />
             <span v-if="row.sourceText" class="cert-list__source" data-testid="cert-row-source">{{ row.sourceText }}</span>
           </span>
-          <span v-else class="cert-list__muted" aria-hidden="true">—</span>
         </div>
-        <div class="cert-list__services">
+        <CertProblem
+          v-if="row.problem"
+          class="cert-list__problem"
+          :row="row"
+          :readonly="selectable"
+          data-testid="cert-row-problem"
+          @retry="$emit('issue', row.cert)"
+          @replace="$emit('edit', row.cert)"
+        />
+        <div class="cert-list__services" :class="{ 'is-empty': !row.services.length }">
           <ServiceRefLinks v-if="row.services.length" :services="row.services" :max-visible="2" compact />
           <template v-else>
-            <span class="cert-list__muted" aria-hidden="true">—</span>
-            <span class="visually-hidden">{{ t('infra.certs.noLinkedServices') }}</span>
+            <span class="cert-list__muted">{{ row.showUsage ? t('infra.certs.noLinkedServices') : '—' }}</span>
           </template>
         </div>
         <div
@@ -94,8 +96,17 @@
             <span v-if="row.expiry">{{ t('infra.certs.expiresAtLabel', { time: row.expiry.dateLabel }) }}</span>
             <span v-if="row.issued">{{ t('infra.certs.issuedAtLabel', { time: row.issued }) }}</span>
           </span>
-          <span>#{{ row.cert.id }}</span>
+          <span class="cert-list__id">
+            <span>{{ t('infra.certs.idLabel') }} #{{ row.cert.id }}</span>
+            <CopyButton
+              v-if="!selectable"
+              :value="String(row.cert.id)"
+              :label="t('infra.certs.idLabel')"
+              data-testid="cert-id-copy"
+            />
+          </span>
           <span v-if="row.meta">{{ row.meta }}</span>
+          <span v-if="!row.canDelete">{{ t('infra.certs.protectedHint') }}</span>
           <ResourceTags v-if="row.tags.length && !selectable" :tags="row.tags" card @select="$emit('select-tag', $event)" />
         </div>
       </template>
@@ -121,6 +132,7 @@ import ResourceRow from '../base/ResourceRow.vue'
 import AgentBadge from '../common/AgentBadge.vue'
 import CopyButton from '../common/CopyButton.vue'
 import ResourceTags from '../common/ResourceTags.vue'
+import CertificateKind from './CertificateKind.vue'
 import CertProblem from './CertProblem.vue'
 import CertStatus from './CertStatus.vue'
 import RowDetailsToggle from './RowDetailsToggle.vue'
@@ -129,6 +141,7 @@ import { presentCertificate } from './certificatePresentation'
 
 const props = defineProps({
   certificates: { type: Array, default: () => [] },
+  now: { type: Number, default: undefined },
   agent: { type: Object, default: null },
   selectable: { type: Boolean, default: false },
   selectedKeys: { type: [Object, Array], default: () => new Set() },
@@ -136,9 +149,9 @@ const props = defineProps({
   indeterminate: { type: Boolean, default: false }
 })
 const emit = defineEmits(['edit', 'delete', 'issue', 'select', 'select-all', 'select-tag'])
-const { locale, t } = useI18n()
+const { t } = useI18n()
 
-const rows = computed(() => props.certificates.map(cert => presentCertificate(cert, locale.value, t)))
+const rows = computed(() => props.certificates.map(cert => presentCertificate(cert, t, props.now)))
 
 function itemKey(cert) {
   return `${cert?.agent_id ?? ''}:${cert?.id ?? ''}`
@@ -162,11 +175,9 @@ function onMenuSelect(cert, item) {
 </script>
 
 <style scoped>
-/* Min track sum (37.25rem) + gaps (4rem normal / 5rem selectable + 1rem check) + row padding (2rem) + border (0.125rem)
-   = 43.375rem normal / 45.375rem selectable <= 48rem @container collapse breakpoint. */
 .cert-list {
   container: certificates / inline-size;
-  --columns: minmax(11rem, 1.55fr) minmax(8rem, 1fr) minmax(8.5rem, 1fr) minmax(7.5rem, 1.05fr) 2.25rem;
+  --columns: minmax(12rem, 1.5fr) minmax(8rem, 0.98fr) minmax(9.5rem, 1.15fr) minmax(7rem, 0.98fr) 2.25rem;
 }
 
 .cert-list__head,
@@ -182,22 +193,25 @@ function onMenuSelect(cert, item) {
 .cert-list :deep(.resource-row) {
   grid-template-areas:
     'main origin status services actions'
+    'problem problem problem problem problem'
     'facts facts facts facts facts';
-  min-height: 3.5rem;
-  padding-block: var(--space-2-5);
+  min-height: 4.25rem;
+  padding-block: var(--space-3);
 }
 
 .cert-list :deep(.resource-row--selectable) {
   grid-template-columns: 1rem var(--columns);
   grid-template-areas:
     'check main origin status services actions'
+    '. problem problem problem problem problem'
     '. facts facts facts facts facts';
 }
 
 .cert-list :deep(.resource-row__select) { grid-area: check; }
-.cert-list :deep(.resource-row__main) { grid-area: main; }
-.cert-list :deep(.resource-row__title-line) { flex-wrap: nowrap; gap: var(--space-1); }
-.cert-list :deep(.resource-row__subtitle) { display: grid; white-space: normal; overflow: visible; }
+.cert-list :deep(.resource-row__main) { grid-area: main; grid-template-columns: minmax(0, 1fr); }
+.cert-list :deep(.resource-row__title-line) { flex-wrap: nowrap; gap: var(--space-1); align-items: center; }
+.cert-list :deep(.row-details-toggle) { color: var(--color-text-secondary); font-size: var(--text-sm); }
+.cert-list :deep(.resource-row--clickable:hover .cert-list__title) { color: var(--color-primary); }
 .cert-list :deep(.resource-row__status) { grid-area: status; justify-content: flex-start; }
 .cert-list :deep(.resource-row__actions) { grid-area: actions; }
 .cert-list :deep(.resource-row__meta) { display: contents; }
@@ -220,9 +234,9 @@ function onMenuSelect(cert, item) {
 .cert-list__title {
   min-width: 0;
   margin-right: var(--space-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-wrap: balance;
   color: var(--color-text-primary);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -230,48 +244,31 @@ function onMenuSelect(cert, item) {
   letter-spacing: -0.01em;
 }
 
-.cert-list__kind {
-  display: inline-flex;
+.cert-list__origin,
+.cert-list__sub,
+.cert-list__node,
+.cert-list__id {
+  display: flex;
   align-items: center;
-  padding: 0 0.4375rem;
-  height: 1.25rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.cert-list__origin {
-  grid-area: origin;
-  min-width: 0;
-}
-
-.cert-list__sub {
-  display: inline-flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
   min-width: 0;
-  color: var(--color-text-secondary);
+  gap: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
+  color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
-
-.cert-list__sep {
-  color: var(--color-text-muted);
+.cert-list__origin { grid-area: origin; align-items: flex-start; flex-direction: column; }
+.cert-list__node { gap: var(--space-1); flex-wrap: nowrap; font-weight: var(--font-medium); }
+.cert-list__node > :first-child { flex-shrink: 0; }
+.cert-list__source { color: var(--color-text-tertiary); }
+.cert-list__problem {
+  grid-area: problem;
+  margin-top: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  padding: var(--space-1-5) var(--space-2-5);
+  font-size: var(--text-xs);
 }
-
-.cert-list__source {
-  color: var(--color-text-tertiary);
-}
-
 .cert-list__muted {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
@@ -290,8 +287,11 @@ function onMenuSelect(cert, item) {
   align-items: center;
   gap: var(--space-1) var(--space-4);
   min-width: 0;
-  padding-top: var(--space-2);
-  color: var(--color-text-tertiary);
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -308,9 +308,13 @@ function onMenuSelect(cert, item) {
   .cert-list :deep(.resource-row:not(:hover, :focus-within) :is(.cert-list__copy, .cert-problem__copy)) { opacity: 0; }
 }
 
-/* Without hover the copy buttons come with the opened details, not on every row. */
-@media (hover: none) {
-  .cert-list :deep(.resource-row:not(.cert-list__row--open) :is(.cert-list__copy, .cert-problem__copy)) { display: none; }
+@media (pointer: coarse) {
+  .cert-list :deep(.row-details-toggle),
+  .cert-list :deep(.cert-list__copy) {
+    height: 2.25rem;
+    width: 2rem;
+    flex-shrink: 0;
+  }
 }
 
 @container certificates (max-width: 48rem) {
@@ -323,6 +327,7 @@ function onMenuSelect(cert, item) {
       'origin origin'
       'status status'
       'services services'
+      'problem problem'
       'facts facts';
     gap: 0 var(--space-2);
     align-items: start;
@@ -334,11 +339,32 @@ function onMenuSelect(cert, item) {
       '. origin'
       '. status'
       '. services'
+      '. problem'
       '. facts';
   }
-  .cert-list__origin { padding-top: 2px; }
-  .cert-list :deep(.resource-row__status) { padding-block: var(--space-1); }
-  .cert-list :deep(.resource-row__actions) { margin-top: -4px; }
-  .cert-list__title { white-space: normal; overflow-wrap: anywhere; }
+  .cert-list__origin { flex-direction: row; align-items: center; column-gap: var(--space-3); }
+  .cert-list__title { flex: 1; }
+  .cert-list__services.is-empty { display: none; }
+  .cert-list__services:not(.is-empty) { margin-top: var(--space-2); }
+  .cert-list :deep(.resource-row__title-line) { min-height: 2rem; }
+  .cert-list :deep(.resource-row__select) { margin-top: var(--space-1); }
+  .cert-list :deep(.resource-row__status) { padding-top: var(--space-2); }
+  .cert-list :deep(.cert-status__row) { justify-content: space-between; }
+  .cert-list :deep(.cert-status__track) { width: 100%; }
+  .cert-list :deep(.resource-row__actions) { margin-top: -2px; }
+  .cert-list :deep(.resource-row__meta) { margin: 0; }
+}
+@container certificates (29rem <= width <= 48rem) {
+  .cert-list :deep(.resource-row:not(.resource-row--selectable)) {
+    grid-template-columns: minmax(0, 1fr) minmax(9.5rem, 36%) auto;
+    grid-template-areas:
+      'main status actions'
+      'origin status actions'
+      'services services services'
+      'problem problem problem'
+      'facts facts facts';
+    align-items: center;
+  }
+  .cert-list :deep(.resource-row__status) { padding-top: 0; }
 }
 </style>

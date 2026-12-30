@@ -307,6 +307,18 @@ describe('SettingsDataMgmt', () => {
     expect(button.element.disabled).toBe(false)
   })
 
+  it('selects nonempty resources, including alert rules, without downloading automatically', async () => {
+    apiMocks.fetchBackupResourceCounts.mockResolvedValueOnce({ counts: { agents: 2, alert_rules: 3, services: 0 } })
+    const wrapper = mount(SettingsDataMgmt)
+    await flushPromises()
+    await wrapper.get('[data-testid="backup-select-nonempty"]').trigger('click')
+    const selected = wrapper.findAll('[data-resource] input').filter(row => row.element.checked)
+    expect(selected.map(row => row.element.value)).toEqual(['agents', 'alert_rules'])
+    expect(wrapper.get('#panel-export').text()).toContain('共 5 条记录')
+    expect(apiMocks.exportBackupSelective).not.toHaveBeenCalled()
+    expect(apiMocks.exportBackup).not.toHaveBeenCalled()
+  })
+
   it('keeps export available when counts fail, and can reload counts without changing selection', async () => {
     apiMocks.fetchBackupResourceCounts.mockRejectedValueOnce(new Error('unavailable'))
     const wrapper = mount(SettingsDataMgmt)
@@ -414,6 +426,40 @@ describe('SettingsDataMgmt', () => {
     expect(wrapper.get('[data-testid="backup-selected-file"]').text()).toBe('archive.tgz')
   })
 
+  it('lets a user recheck a fully skipped archive without attempting a restore', async () => {
+    const skipped = {
+      ok: true, summary: { imported: { services: 0 }, skipped_conflict: { services: 2 } },
+      report: { skipped_conflict: [
+        { kind: 'service', reason: 'service conflict: listen tcp:127.0.0.1:8080 conflicts with service #31' },
+        { kind: 'service', reason: 'service conflict: frontend_url conflicts with existing service #92' }
+      ] }
+    }
+    apiMocks.importBackupPreview.mockResolvedValueOnce(skipped)
+    const wrapper = mount(SettingsDataMgmt)
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="backup-confirm-btn"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="import-preview"]').text()).toContain('冲突')
+    await wrapper.get('[data-testid="backup-review-skips"]').trigger('click')
+    await flushPromises()
+    const details = wrapper.get('[data-testid="backup-import-details"]')
+    expect(details.text()).toContain('服务 #31 已占用 TCP 127.0.0.1:8080')
+    expect(details.text()).toContain('服务 #92 已使用此入口地址')
+    setLocale('en-US', { persist: false })
+    await flushPromises()
+    expect(details.text()).toContain('Service #31 already uses TCP 127.0.0.1:8080')
+    await wrapper.get('[data-testid="backup-recheck-btn"]').trigger('click')
+    await flushPromises()
+    expect(apiMocks.importBackupPreview).toHaveBeenCalledTimes(2)
+    expect(apiMocks.importBackupPreview.mock.calls[1][0]).toBe(apiMocks.importBackupPreview.mock.calls[0][0])
+    expect(apiMocks.importBackup).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="backup-confirm-btn"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="backup-cancel-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="backup-selected-file"]').exists()).toBe(false)
+  })
+
   it('retains the file for another preview if the server response does not confirm a restore', async () => {
     apiMocks.importBackupPreview.mockResolvedValueOnce({ ok: true })
     apiMocks.importBackup.mockResolvedValueOnce({})
@@ -453,6 +499,40 @@ describe('SettingsDataMgmt', () => {
     expect(wrapper.get('[data-testid="backup-import-details"]').text()).toContain('agent already exists')
     await expand(wrapper, 'import-preview-conversion')
     expect(wrapper.text()).not.toContain('sensitive-raw-field')
+    expect(apiMocks.importBackup).not.toHaveBeenCalled()
+  })
+
+  it('lets the user inspect and search every skipped alert without importing or exposing private data', async () => {
+    const data = createV1ImportPayload()
+    data.summary.imported.alert_rules = 2
+    data.summary.skipped_conflict.alert_rules = 61
+    data.report.skipped_conflict = Array.from({ length: 61 }, (_, index) => ({
+      key: 'rule-' + index, kind: 'alert_rule',
+      reason: index === 0 ? 'alert rule name already exists' : 'Name taken. token=private-string'
+    }))
+    apiMocks.importBackupPreview.mockResolvedValueOnce(data)
+    const wrapper = mount(SettingsDataMgmt)
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-preview-resource="alert_rules"]').text()).toContain('冲突 61')
+    await wrapper.get('[data-testid="backup-review-skips"]').trigger('click')
+    await flushPromises()
+    const details = wrapper.get('[data-testid="backup-import-details"]')
+    expect(details.get('[data-testid="backup-skipped-only"]').element.checked).toBe(true)
+    expect(details.text()).not.toContain('rule-60')
+    await details.get('[data-testid="backup-more-details"]').trigger('click')
+    expect(details.text()).toContain('rule-60')
+    const search = details.get('[data-testid="backup-report-search"]')
+    await search.setValue('同名告警')
+    expect(details.findAll('li')).toHaveLength(1)
+    expect(details.text()).toContain('rule-0')
+    await search.setValue('RULE-60')
+    expect(details.findAll('li')).toHaveLength(1)
+    expect(details.text()).not.toContain('private-string')
+    await search.setValue('private-string')
+    expect(details.findAll('li')).toHaveLength(0)
     expect(apiMocks.importBackup).not.toHaveBeenCalled()
   })
 

@@ -1,3 +1,4 @@
+import { safeChangeText } from './safeChangeText.js'
 import { locale } from '../i18n/index.js'
 
 function isEn() {
@@ -21,7 +22,7 @@ const KIND_LABELS_EN = {
  * 不新增探测行为，仅消费 task.result.summary / relay_paths / backends / samples。
  */
 export function buildDiagnosticConclusion(input = {}) {
-  const taskError = String(input.error || '').trim()
+  const taskError = safeChangeText(input.error)
   if (taskError) return taskErrorConclusion(taskError)
 
   const result = input.result || null
@@ -105,7 +106,7 @@ function relayFailureDetail(paths) {
     const label = ids.length
       ? ids.map(id => en ? `Relay #${id}` : `中继器 #${id}`).join(' → ')
       : (en ? `Path ${index + 1}` : `路径 ${index + 1}`)
-    const error = String(path?.error || '').trim()
+    const error = safeChangeText(path?.error)
     return error ? (en ? `${label} (${error})` : `${label}（${error}）`) : label
   })
   if (en) {
@@ -158,8 +159,8 @@ function backendFailureDetail(backends, result) {
 
 function backendLabel(backend) {
   const en = isEn()
-  const name = String(backend?.backend || '').trim()
-  const address = String(backend?.address || '').trim()
+  const name = safeChangeText(backend?.backend)
+  const address = safeChangeText(backend?.address)
   if (!name) return address || (en ? 'Unknown backend' : '未知后端')
   if (!address || name.includes(address)) return name
   return en ? `${name} (${address})` : `${name}（${address}）`
@@ -266,7 +267,7 @@ function failedSampleErrors(result) {
   const errors = []
   for (const sample of result?.samples || []) {
     if (!sample || sample.success) continue
-    const message = String(sample.error || '').trim()
+    const message = safeChangeText(sample.error)
     if (!message || errors.includes(message)) continue
     errors.push(message)
     if (errors.length >= 2) break

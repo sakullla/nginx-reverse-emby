@@ -4,6 +4,7 @@
     :title="drawerTitle"
     :subtitle="t('settings.alerts.rules.drawerSubtitle')"
     size="lg"
+    mobile-full
     :before-close="guard.guardBeforeClose"
     :prevent-close="saving"
     data-testid="alert-rule-drawer"
@@ -27,19 +28,26 @@
       </BaseCallout>
 
       <!-- Live Natural Language Preview -->
-      <div class="rule-preview" role="status" aria-live="polite" data-testid="rule-natural-preview">
+      <div ref="preview" tabindex="-1" class="rule-preview" role="status" aria-live="polite" data-testid="rule-natural-preview">
         <div class="rule-preview__label">
           <span class="i-ph-sparkle" aria-hidden="true"></span>
           <span>{{ t('settings.alerts.rules.previewLabel') }}</span>
         </div>
+        <p v-if="!form.enabled" class="rule-preview__paused">{{ t('settings.alerts.rules.draftNotSending') }}</p>
         <p class="rule-preview__text">{{ naturalSummary }}</p>
       </div>
 
       <!-- One-click Scenario Templates (create mode) -->
       <section v-if="!isEditing && !cloningFrom" class="rule-section" data-testid="rule-templates-section">
         <div class="rule-section__head">
-          <h4>{{ t('settings.alerts.rules.templatesTitle') }}</h4>
-          <p>{{ t('settings.alerts.rules.templatesHint') }}</p>
+          <div class="rule-section__actions">
+            <h4>{{ t('settings.alerts.rules.templatesTitle') }}</h4>
+            <button v-if="canUndo" type="button" class="template-undo" data-testid="rule-template-undo" @click="undoTemplate">
+              <span class="i-ph-arrow-counter-clockwise" aria-hidden="true"></span>
+              {{ t('settings.alerts.rules.undoTemplate') }}
+            </button>
+          </div>
+          <p>{{ t(canUndo ? 'settings.alerts.rules.templateApplied' : 'settings.alerts.rules.templatesHint') }}</p>
         </div>
         <div class="rule-template-pills">
           <button
@@ -50,6 +58,7 @@
             :class="{ 'template-pill--active': activeTemplateId === tpl.id }"
             data-testid="rule-drawer-template"
             :data-template-id="tpl.id"
+            :aria-pressed="activeTemplateId === tpl.id"
             @click="selectTemplate(tpl.id)"
           >
             <span :class="tpl.icon" aria-hidden="true"></span>
@@ -322,61 +331,23 @@
           {{ t('settings.alerts.rules.scopeAllHint') }}
         </p>
 
-        <div v-else-if="form.scope.mode === 'nodes'" class="scope-picker" data-testid="rule-scope-nodes">
-          <input
-            v-model="nodeSearch"
-            type="search"
-            class="scope-picker__search"
-            :placeholder="t('settings.alerts.rules.scopeNodesSearchPlaceholder')"
-          />
-          <p v-if="loadingNodes" class="scope-hint">{{ t('settings.alerts.rules.scopeNodesLoading') }}</p>
-          <p v-else-if="!filteredNodeOptions.length" class="scope-hint">{{ t('settings.alerts.rules.scopeNodesEmpty') }}</p>
-          <div v-else class="scope-checklist">
-            <label
-              v-for="node in filteredNodeOptions"
-              :key="node.id"
-              class="scope-check-item"
-              :class="{ 'scope-check-item--checked': form.scope.node_ids.includes(node.id) }"
-            >
-              <input
-                type="checkbox"
-                :value="node.id"
-                :checked="form.scope.node_ids.includes(node.id)"
-                @change="toggleNodeId(node.id)"
-              />
-              <span class="scope-check-item__name">{{ node.name || node.id }}</span>
-              <span class="scope-check-item__sub">{{ node.id }}</span>
-            </label>
-          </div>
-        </div>
-
-        <div v-else-if="form.scope.mode === 'services'" class="scope-picker" data-testid="rule-scope-services">
-          <input
-            v-model="serviceSearch"
-            type="search"
-            class="scope-picker__search"
-            :placeholder="t('settings.alerts.rules.scopeServicesSearchPlaceholder')"
-          />
-          <p v-if="loadingServices" class="scope-hint">{{ t('settings.alerts.rules.scopeServicesLoading') }}</p>
-          <p v-else-if="!filteredServiceOptions.length" class="scope-hint">{{ t('settings.alerts.rules.scopeServicesEmpty') }}</p>
-          <div v-else class="scope-checklist">
-            <label
-              v-for="svc in filteredServiceOptions"
-              :key="svc.id"
-              class="scope-check-item"
-              :class="{ 'scope-check-item--checked': form.scope.service_ids.includes(svc.id) }"
-            >
-              <input
-                type="checkbox"
-                :value="svc.id"
-                :checked="form.scope.service_ids.includes(svc.id)"
-                @change="toggleServiceId(svc.id)"
-              />
-              <span class="scope-check-item__name">{{ svc.name || `#${svc.id}` }}</span>
-              <span class="scope-check-item__sub">#{{ svc.id }}</span>
-            </label>
-          </div>
-        </div>
+        <AlertScopePicker
+          v-else-if="form.scope.mode === 'nodes'"
+          key="nodes"
+          v-model="form.scope.node_ids"
+          nodes
+          :names="nodeMap"
+          @loaded="rememberNames(nodeMap, $event)"
+          @update:model-value="clearServerError"
+        />
+        <AlertScopePicker
+          v-else-if="form.scope.mode === 'services'"
+          key="services"
+          v-model="form.scope.service_ids"
+          :names="serviceMap"
+          @loaded="rememberNames(serviceMap, $event)"
+          @update:model-value="clearServerError"
+        />
 
         <div v-else-if="form.scope.mode === 'tags'" data-testid="rule-scope-tags">
           <BaseField
@@ -393,9 +364,22 @@
       </section>
 
       <!-- Section 3: Notification Channels -->
-      <section class="rule-section">
+      <section ref="channelSection" class="rule-section" tabindex="-1">
         <div class="rule-section__head">
-          <h4>{{ t('settings.alerts.rules.sectionChannels') }}</h4>
+          <div class="rule-section__actions">
+            <h4>{{ t('settings.alerts.rules.sectionChannels') }}</h4>
+            <BaseButton
+              v-if="channels.length"
+              size="sm"
+              variant="ghost"
+              data-testid="rule-drawer-add-channel-btn"
+              :disabled="saving"
+              @click="$emit('request-create-channel', isDirty)"
+            >
+              <span class="i-ph-plus" aria-hidden="true"></span>
+              {{ t('settings.alerts.rules.channelAdd') }}
+            </BaseButton>
+          </div>
           <p v-if="channels.length">{{ t('settings.alerts.rules.channelsHint') }}</p>
         </div>
 
@@ -408,8 +392,22 @@
           {{ t('settings.alerts.rules.prunedDeletedChannels', { count: prunedChannelIds.length, ids: prunedChannelIds.join(', ') }) }}
         </BaseCallout>
 
+        <BaseCallout v-if="channelError" tone="warning" compact>
+          {{ channelError }}
+          <template #actions>
+            <BaseButton size="sm" variant="secondary" :loading="loadingChannels" @click="$emit('retry-channels')">
+              {{ t('common.retry') }}
+            </BaseButton>
+          </template>
+        </BaseCallout>
+        <BaseCallout v-if="resumeDraft?.channelId && form.channel_ids.includes(resumeDraft.channelId)" tone="success" compact live>
+          {{ t('settings.alerts.rules.draftResumed') }}
+        </BaseCallout>
+        <p v-if="loadingChannels && !channels.length" class="scope-hint" role="status">
+          {{ t('settings.alerts.rules.channelsLoading') }}
+        </p>
         <BaseCallout
-          v-if="!channels.length"
+          v-else-if="!channels.length && !channelError"
           tone="warning"
           compact
           data-testid="rule-drawer-no-channels"
@@ -421,20 +419,21 @@
               size="sm"
               variant="primary"
               data-testid="rule-drawer-add-channel-btn"
-              @click="$emit('request-create-channel')"
+              :disabled="saving"
+              @click="$emit('request-create-channel', isDirty)"
             >
               {{ t('settings.alerts.rules.noChannelsCta') }}
             </BaseButton>
           </template>
         </BaseCallout>
 
-        <template v-else>
+        <template v-else-if="channels.length">
           <BaseCallout
-            v-if="allChannelsDisabled"
+            v-if="allChannelsDisabled || (form.channel_ids.length && !enabledRecipients && channelsReady)"
             tone="warning"
             compact
           >
-            {{ t('settings.alerts.rules.allChannelsDisabledHint') }}
+            {{ t(allChannelsDisabled ? 'settings.alerts.rules.allChannelsDisabledHint' : 'settings.alerts.rules.selectionUnavailable') }}
           </BaseCallout>
           <div class="channel-picker" data-testid="rule-channel-picker">
             <label
@@ -452,6 +451,7 @@
                 type="checkbox"
                 :value="ch.id"
                 :checked="form.channel_ids.includes(ch.id)"
+                :aria-invalid="Boolean(errors.channel_ids) || undefined"
                 @change="toggleChannelId(ch.id)"
               />
               <span class="channel-option__icon"><AlertChannelIcon :type="ch.type" /></span>
@@ -600,6 +600,18 @@
 
     <template #footer>
       <div class="rule-drawer-footer">
+        <button
+          type="button"
+          class="rule-review"
+          :class="{ 'rule-review--warning': !form.enabled || !enabledRecipients }"
+          :aria-label="t('settings.alerts.rules.reviewDraft') + ' · ' + reviewText"
+          :title="naturalSummary"
+          data-testid="rule-review"
+          @click="reviewRule"
+        >
+          <span class="i-ph-arrow-up" aria-hidden="true"></span>
+          {{ reviewText }}
+        </button>
         <BaseButton variant="ghost" :disabled="saving" @click="requestClose">
           {{ t('common.cancel') }}
         </BaseButton>
@@ -631,8 +643,10 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ALERT_RULE_TRIGGER_TYPES } from '../../api/alerts'
-import { fetchAgentOptions, fetchServicesPage } from '../../api'
-import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
+import AlertScopePicker from './AlertScopePicker.vue'
+import { useDirtySnapshot } from '../../composables/useUnsavedGuard'
+import { useOptionalRouter } from '../../composables/useOptionalRouter'
+import { usePageDraftGuard } from '../../composables/usePageDraftGuard'
 import { useI18n } from '../../i18n'
 import {
   BaseButton,
@@ -674,13 +688,16 @@ const props = defineProps({
   editingRule: { type: Object, default: null },
   cloningFrom: { type: Object, default: null },
   initialTemplate: { type: String, default: '' },
+  resumeDraft: { type: Object, default: null },
+  loadingChannels: Boolean,
+  channelError: { type: String, default: '' },
   channels: { type: Array, default: () => [] },
   channelsReady: { type: Boolean, default: true },
   saving: { type: Boolean, default: false },
   serverError: { type: String, default: '' }
 })
 
-const emit = defineEmits(['update:modelValue', 'submit', 'clear-error', 'request-create-channel'])
+const emit = defineEmits(['update:modelValue', 'submit', 'clear-error', 'request-create-channel', 'retry-channels'])
 
 const { t } = useI18n()
 const templates = ALERT_RULE_TEMPLATES
@@ -693,18 +710,29 @@ const advancedRef = ref(null)
 const advancedOpen = ref(false)
 const attempted = ref(false)
 const activeTemplateId = ref('')
+const templateUndo = ref(null)
+const canUndo = computed(() => templateUndo.value && templateUndo.value.applied === JSON.stringify(form))
 const prunedChannelIds = ref([])
 
-const nodeOptions = ref([])
-const loadingNodes = ref(false)
-const nodeSearch = ref('')
-const serviceOptions = ref([])
-const loadingServices = ref(false)
-const serviceSearch = ref('')
+const nodeMap = reactive(new Map())
+const serviceMap = reactive(new Map())
+const channelSection = ref(null)
+const preview = ref(null)
+
+function rememberNames(map, items) {
+  for (const item of items) {
+    if (item.name) map.set(item.id, item.name)
+  }
+}
 
 const form = reactive(createRuleFormState(null, { t }))
 const { isDirty, markClean } = useDirtySnapshot(() => JSON.stringify(form))
-const guard = useUnsavedGuard({ isDirty })
+const guard = usePageDraftGuard({
+  router: useOptionalRouter(),
+  isDirty: () => props.modelValue && isDirty.value,
+  saving: computed(() => props.modelValue && props.saving),
+  keepsDraft: (to, from) => to.path === from.path && to.query.tab === from.query.tab
+})
 
 const isEditing = computed(() => Boolean(props.editingRule?.id))
 const drawerTitle = computed(() => {
@@ -715,6 +743,14 @@ const drawerTitle = computed(() => {
 
 const isResource = computed(() => isResourceTrigger(form.trigger_type))
 const canRecover = computed(() => supportsRecoveryTrigger(form.trigger_type))
+const enabledRecipients = computed(() => props.channels.filter(ch => ch.enabled && form.channel_ids.includes(ch.id)).length)
+const reviewText = computed(() => {
+  if (!form.enabled) return t('settings.alerts.rules.rulePaused')
+  if (!props.channelsReady) return t('settings.alerts.rules.reviewDraft')
+  if (!enabledRecipients.value) return t('settings.alerts.rules.noEnabledChannel')
+  if (enabledRecipients.value === 1) return t('settings.alerts.rules.selectedOne')
+  return t('settings.alerts.rules.enabledRecipients', { count: enabledRecipients.value })
+})
 const allChannelsDisabled = computed(() =>
   props.channels.length > 0 && props.channels.every((ch) => !ch.enabled)
 )
@@ -736,7 +772,7 @@ const recoveryThresholdPreview = computed(() => {
 const triggerOptions = computed(() =>
   ALERT_RULE_TRIGGER_TYPES.map((item) => ({
     value: item.id,
-    label: `${item.category === 'resource' ? '⚡ ' : ''}${eventLabel(item.id, t)}`
+    label: eventLabel(item.id, t)
   }))
 )
 
@@ -778,27 +814,6 @@ const timezoneOptions = computed(() => {
   }))
 })
 
-const nodeMap = computed(() => new Map(nodeOptions.value.map((n) => [n.id, n.name || n.id])))
-const serviceMap = computed(() => new Map(serviceOptions.value.map((s) => [Number(s.id), s.name || `#${s.id}`])))
-
-const filteredNodeOptions = computed(() => {
-  const q = nodeSearch.value.trim().toLowerCase()
-  if (!q) return nodeOptions.value
-  return nodeOptions.value.filter((n) =>
-    String(n.name || '').toLowerCase().includes(q) || String(n.id || '').toLowerCase().includes(q)
-  )
-})
-
-const filteredServiceOptions = computed(() => {
-  const q = serviceSearch.value.trim().toLowerCase()
-  if (!q) return serviceOptions.value
-  return serviceOptions.value.filter((s) =>
-    String(s.name || '').toLowerCase().includes(q) ||
-    String(s.id || '').includes(q) ||
-    String(s.frontend_url || '').toLowerCase().includes(q)
-  )
-})
-
 const validation = computed(() => validateRuleForm(form, { t }))
 const errors = computed(() => (attempted.value ? validation.value : {}))
 
@@ -806,10 +821,15 @@ const naturalSummary = computed(() =>
   buildRuleNaturalSummary(form, {
     t,
     channels: props.channels,
-    nodeMap: nodeMap.value,
-    serviceMap: serviceMap.value
+    nodeMap,
+    serviceMap
   })
 )
+
+function reviewRule() {
+  preview.value?.scrollIntoView?.({ block: 'start' })
+  preview.value?.focus({ preventScroll: true })
+}
 
 function clearServerError() {
   if (props.serverError) emit('clear-error')
@@ -836,9 +856,10 @@ function pruneMissingChannelIds(ids) {
 }
 
 function resetForm() {
+  templateUndo.value = null
   attempted.value = false
-  nodeSearch.value = ''
-  serviceSearch.value = ''
+  nodeMap.clear()
+  serviceMap.clear()
   const source = props.editingRule || props.cloningFrom || null
   const isClone = Boolean(!props.editingRule && props.cloningFrom)
   const tplId = !source ? (props.initialTemplate || '') : ''
@@ -869,50 +890,22 @@ function resetForm() {
   nextTick(() => markClean())
 }
 
-async function ensureNodeOptions() {
-  if (loadingNodes.value || nodeOptions.value.length) return
-  loadingNodes.value = true
-  try {
-    const res = await fetchAgentOptions({ pageSize: 100 })
-    nodeOptions.value = Array.isArray(res?.items) ? res.items : []
-  } catch {
-    nodeOptions.value = []
-  } finally {
-    loadingNodes.value = false
-  }
-}
-
-async function ensureServiceOptions() {
-  if (loadingServices.value || serviceOptions.value.length) return
-  loadingServices.value = true
-  try {
-    const res = await fetchServicesPage({ pageSize: 100 })
-    serviceOptions.value = Array.isArray(res?.items) ? res.items : []
-  } catch {
-    serviceOptions.value = []
-  } finally {
-    loadingServices.value = false
-  }
-}
-
 watch(
   () => props.modelValue,
   (open) => {
     if (!open) return
-    resetForm()
-    if (form.scope.mode === 'nodes') ensureNodeOptions()
-    if (form.scope.mode === 'services') ensureServiceOptions()
+    guard.reset()
+    // The component stays mounted while a channel is created, so the
+    // original form, advanced options and dirty baseline remain intact.
+    if (!props.resumeDraft) {
+      resetForm()
+      return
+    }
+    const added = props.resumeDraft.channelId
+    if (added && !form.channel_ids.includes(added)) form.channel_ids.push(added)
+    nextTick(() => channelSection.value?.scrollIntoView?.({ block: 'center' }))
   },
   { immediate: true }
-)
-
-watch(
-  () => form.scope.mode,
-  (mode) => {
-    if (!props.modelValue) return
-    if (mode === 'nodes') ensureNodeOptions()
-    if (mode === 'services') ensureServiceOptions()
-  }
 )
 
 // Keep form.channel_ids synced when channels finish loading or change while drawer is open.
@@ -932,15 +925,30 @@ watch(
     }
     if (!isEditing.value && !props.cloningFrom && prunedChannelIds.value.length === 0 && form.channel_ids.length === 0 && nextChannels.length) {
       const first = nextChannels.find((ch) => ch.enabled) || nextChannels[0]
-      if (first?.id) form.channel_ids = [first.id]
+      if (first?.id && !isDirty.value) {
+        form.channel_ids = [first.id]
+        markClean()
+      }
     }
   }
 )
 
 function selectTemplate(tplId) {
   clearServerError()
+  const before = JSON.stringify(form)
+  const previousId = activeTemplateId.value
   activeTemplateId.value = tplId
   applyRuleTemplate(form, tplId, { t })
+  const applied = JSON.stringify(form)
+  if (before !== applied) templateUndo.value = { before, previousId, applied }
+}
+
+function undoTemplate() {
+  if (!canUndo.value) return
+  clearServerError()
+  activeTemplateId.value = templateUndo.value.previousId
+  Object.assign(form, JSON.parse(templateUndo.value.before))
+  templateUndo.value = null
 }
 
 function handleTriggerChange(nextTrigger) {
@@ -958,21 +966,6 @@ function handleTriggerChange(nextTrigger) {
     if (!form.condition.threshold_percent) form.condition.threshold_percent = 80
   }
   form.notify_recovery = supportsRecoveryTrigger(nextTrigger)
-}
-
-function toggleNodeId(id) {
-  clearServerError()
-  const idx = form.scope.node_ids.indexOf(id)
-  if (idx >= 0) form.scope.node_ids.splice(idx, 1)
-  else form.scope.node_ids.push(id)
-}
-
-function toggleServiceId(id) {
-  clearServerError()
-  const numId = Number(id)
-  const idx = form.scope.service_ids.indexOf(numId)
-  if (idx >= 0) form.scope.service_ids.splice(idx, 1)
-  else form.scope.service_ids.push(numId)
 }
 
 function toggleChannelId(id) {
@@ -1016,7 +1009,11 @@ async function handleSubmit() {
       if (advancedRef.value) advancedRef.value.open = true
     }
     await nextTick()
-    focusInvalidField(formRef.value)
+    const field = await focusInvalidField(formRef.value)
+    if (!field && errors.value.channel_ids) {
+      channelSection.value?.scrollIntoView?.({ block: 'center' })
+      channelSection.value?.focus({ preventScroll: true })
+    }
     return
   }
   emit('submit', payload)
@@ -1048,6 +1045,11 @@ async function handleSubmit() {
   color: var(--color-primary);
 }
 
+.rule-preview__paused {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-warning-text);
+}
 .rule-preview__text {
   margin: 0;
   font-size: var(--text-sm);
@@ -1081,6 +1083,19 @@ async function handleSubmit() {
   color: var(--color-text-tertiary);
 }
 
+.template-undo {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  padding: var(--space-1);
+}
+.template-undo:hover { text-decoration: underline; }
 .rule-template-pills {
   display: flex;
   flex-wrap: wrap;
@@ -1117,8 +1132,10 @@ async function handleSubmit() {
   color: var(--color-primary);
 }
 
+.rule-grid-2 :deep(.base-select) { width: 100%; }
 .rule-grid-2 {
   display: grid;
+  align-items: start;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
@@ -1131,6 +1148,7 @@ async function handleSubmit() {
 
 .condition-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   padding: var(--space-3);
   border-radius: var(--radius-md);
@@ -1161,6 +1179,8 @@ async function handleSubmit() {
 
 .preset-input-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-2);
 }
 
@@ -1193,65 +1213,6 @@ async function handleSubmit() {
   border-color: var(--color-primary);
   color: var(--color-primary);
   font-weight: var(--font-medium);
-}
-
-.scope-picker {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.scope-picker__search {
-  min-height: var(--control-height-sm);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font: inherit;
-  font-size: var(--text-sm);
-}
-
-.scope-checklist {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-  max-height: 12rem;
-  overflow-y: auto;
-  padding: 2px;
-}
-
-.scope-check-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  cursor: pointer;
-  font-size: var(--text-xs);
-  min-width: 0;
-}
-
-.scope-check-item--checked {
-  border-color: var(--color-primary);
-  background: var(--color-primary-subtle);
-}
-
-.scope-check-item__name {
-  font-weight: var(--font-medium);
-  color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.scope-check-item__sub {
-  margin-inline-start: auto;
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  flex-shrink: 0;
 }
 
 .channel-picker {
@@ -1383,6 +1344,30 @@ async function handleSubmit() {
   color: var(--color-text-secondary);
 }
 
+.rule-section__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.rule-review {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline-end: auto;
+  padding: var(--space-1) 0;
+  font: inherit;
+  font-size: var(--text-xs);
+  border: 0;
+  color: var(--color-primary);
+  background: transparent;
+  cursor: pointer;
+  text-align: start;
+}
+.rule-review:hover { text-decoration: underline; }
+.rule-review--warning { color: var(--color-warning-text); }
+.rule-review > span { flex-shrink: 0; }
 .rule-drawer-footer {
   display: flex;
   align-items: center;
@@ -1391,10 +1376,16 @@ async function handleSubmit() {
   width: 100%;
 }
 
+@media (pointer: coarse) {
+  .quick-chip, .template-pill, .template-undo { min-height: 2.25rem; }
+}
+@media (max-width: 540px) {
+  .rule-drawer-footer { flex-wrap: wrap; gap: var(--space-1); }
+  .rule-review { flex-basis: 100%; min-height: 2rem; }
+}
 @media (max-width: 640px) {
   .rule-grid-2,
   .rule-grid-3,
-  .scope-checklist,
   .channel-picker {
     grid-template-columns: minmax(0, 1fr);
   }

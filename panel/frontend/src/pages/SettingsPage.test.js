@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -259,6 +257,26 @@ describe('SettingsPage', () => {
     expect(document.documentElement.dataset.theme).toBe('dark')
     const selected = wrapper.get('[data-testid="pref-dashboard.trafficView"] [aria-checked="true"]')
     expect(selected.text()).toContain('By Service')
+    wrapper.unmount()
+  })
+
+  it('resets only appearance and retains the dashboard view and language', async () => {
+    const Host = defineComponent({
+      setup() {
+        return () => h(ThemeProvider, null, { default: () => h(SettingsGeneral) })
+      }
+    })
+    const wrapper = mount(Host)
+    await wrapper.get('[data-testid="pref-dashboard.trafficView"] [data-value="rules"]').trigger('click')
+    await wrapper.get('[data-testid="settings-lang-en-US"]').trigger('click')
+    await wrapper.get('[data-testid="theme-mode-dark"]').trigger('click')
+    await wrapper.get('[data-testid="accent-option-violet"]').trigger('click')
+    await wrapper.get('[data-testid="reset-appearance"]').trigger('click')
+    await flushPromises()
+    expect(localStorage.getItem('theme')).toBe('system')
+    expect(localStorage.getItem('theme_accent')).toBe('blue')
+    expect(wrapper.get('[data-testid="settings-lang-en-US"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.get('[data-testid="pref-dashboard.trafficView"] [data-value="rules"]').attributes('aria-checked')).toBe('true')
     wrapper.unmount()
   })
 
@@ -1708,19 +1726,11 @@ describe('SettingsPage', () => {
     enWrapper.unmount()
   })
 
-  it('uses precision solid nav indicator without pastel washes or gradient overrides and renders zero Chinese leaks in en-US', async () => {
-    const settingsPageSource = readFileSync(resolve(process.cwd(), 'src/pages/SettingsPage.vue'), 'utf8')
-    expect(settingsPageSource).not.toContain('--gradient-brand')
-    expect(settingsPageSource).not.toContain('color-mix(in srgb, var(--color-bg-surface)')
-
-    const settingsNavSource = readFileSync(resolve(process.cwd(), 'src/components/settings/SettingsNav.vue'), 'utf8')
-    expect(settingsNavSource).toContain('--color-sidebar-active-bg')
-    expect(settingsNavSource).toContain('--color-nav-indicator')
-    expect(settingsNavSource).not.toContain('--gradient-brand')
-
+  it('identifies the current settings section and renders zero Chinese leaks in en-US', async () => {
     setLocale('en-US', { persist: false })
     const { wrapper } = await mountSettingsPage('/settings?tab=preferences')
     await flushPromises()
+    expect(wrapper.get('.settings-nav [aria-current="page"]').attributes('data-testid')).toBe('settings-nav-preferences')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
     wrapper.unmount()
   })

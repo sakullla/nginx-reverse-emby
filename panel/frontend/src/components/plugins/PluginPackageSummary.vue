@@ -1,14 +1,19 @@
 <script setup>
-import { repositoryRowRiskLabel } from '../../utils/pluginPresentation.js'
+import { computed } from 'vue'
+import { packagePermissionChanges } from '../../utils/pluginPermissions.js'
+import PluginPackageOrigin from './PluginPackageOrigin.vue'
+import CopyField from '../base/CopyField.vue'
 import PluginPermissionList from './PluginPermissionList.vue'
 import { useI18n } from '../../i18n'
 
 const { t } = useI18n()
 
-defineProps({
+const props = defineProps({
   detail: { type: Object, required: true },
   source: { type: Object, default: () => ({}) }
 })
+
+const changes = computed(() => packagePermissionChanges(props.detail))
 
 function bytes(value) {
   if (value == null || !Number.isFinite(Number(value))) return '—'
@@ -29,11 +34,6 @@ function artifactLabel(artifact) {
 
 <template>
   <section class="package-summary" :aria-label="t('plugins.packageSummary.aria')">
-    <div class="package-summary__digest">
-      <span>{{ t('plugins.packageSummary.sha256') }}</span>
-      <code>{{ detail.digest || '—' }}</code>
-    </div>
-
     <div class="package-summary__groups">
       <section class="package-summary__group">
         <h3>{{ t('plugins.packageSummary.runtimeTitle') }}</h3>
@@ -42,16 +42,6 @@ function artifactLabel(artifact) {
           <div><dt>{{ t('plugins.packageSummary.abi') }}</dt><dd>{{ detail.runtime?.abi || '—' }}</dd></div>
           <div><dt>{{ t('plugins.packageSummary.hostScope') }}</dt><dd>{{ detail.runtime?.host_scope || '—' }}</dd></div>
           <div><dt>{{ t('plugins.packageSummary.compatibility') }}</dt><dd>host {{ detail.manifest?.compatibility?.host || '—' }} / agent {{ detail.manifest?.compatibility?.agent || '—' }}</dd></div>
-        </dl>
-      </section>
-
-      <section class="package-summary__group">
-        <h3>{{ t('plugins.packageSummary.signatureTitle') }}</h3>
-        <dl class="package-summary__facts">
-          <div><dt>{{ t('plugins.packageSummary.sourceRisk') }}</dt><dd>{{ repositoryRowRiskLabel(source, t) || t('plugins.common.officialSource') }}</dd></div>
-          <div><dt>{{ t('plugins.packageSummary.signatureAlgo') }}</dt><dd>{{ detail.signature?.algorithm || '—' }}</dd></div>
-          <div><dt>{{ t('plugins.packageSummary.signatureKeyId') }}</dt><dd>{{ detail.signature?.key_id || '—' }}</dd></div>
-          <div v-if="source.signer_fingerprint"><dt>{{ t('plugins.packageSummary.signerFingerprint') }}</dt><dd>{{ source.signer_fingerprint }}</dd></div>
         </dl>
       </section>
 
@@ -66,6 +56,11 @@ function artifactLabel(artifact) {
       </section>
     </div>
 
+    <section class="package-summary__section">
+      <h3>{{ t('plugins.packageSummary.signatureTitle') }}</h3>
+      <PluginPackageOrigin :source="source" :detail="detail" />
+    </section>
+
     <div class="package-summary__section">
       <h3>{{ t('plugins.packageSummary.artifactsTitle') }}</h3>
       <p v-if="!(detail.artifacts || []).length" class="package-summary__empty">{{ t('plugins.packageSummary.artifactsEmpty') }}</p>
@@ -74,19 +69,20 @@ function artifactLabel(artifact) {
           <span>{{ artifactLabel(artifact) }}<template v-if="artifact.mode"> · {{ artifact.mode }}</template></span>
           <small><template v-if="artifact.path">{{ artifact.path }} · </template>{{ bytes(artifact.size) }}</small>
         </div>
-        <code>{{ artifact.sha256 }}</code>
+        <CopyField v-if="artifact.sha256" wrap inline :value="artifact.sha256" :label="artifactLabel(artifact) + ' SHA-256'" />
       </div>
     </div>
 
-    <div class="package-summary__section">
+    <section class="package-summary__section package-summary__changes" tabindex="-1" :aria-label="t('plugins.packageSummary.permissionDiffTitle')">
       <h3>{{ t('plugins.packageSummary.permissionDiffTitle') }}</h3>
       <p v-if="detail.catalog_only">{{ t('plugins.packageSummary.permissionDiffPending') }}</p>
-      <p v-else-if="!(detail.permission_diff?.added || []).length && !(detail.permission_diff?.removed || []).length">{{ t('plugins.packageSummary.permissionDiffNone') }}</p>
+      <p v-else-if="!changes">{{ t('plugins.packageSummary.permissionDiffUnavailable') }}</p>
+      <p v-else-if="!changes.added.length && !changes.removed.length">{{ t('plugins.packageSummary.permissionDiffNone') }}</p>
       <div v-else class="package-summary__permissions">
-        <PluginPermissionList v-if="detail.permission_diff?.added?.length" :permissions="detail.permission_diff.added" change="added" />
-        <PluginPermissionList v-if="detail.permission_diff?.removed?.length" :permissions="detail.permission_diff.removed" change="removed" />
+        <PluginPermissionList v-if="changes.added.length" :permissions="changes.added" change="added" />
+        <PluginPermissionList v-if="changes.removed.length" :permissions="changes.removed" change="removed" />
       </div>
-    </div>
+    </section>
   </section>
 </template>
 
@@ -104,7 +100,6 @@ function artifactLabel(artifact) {
   align-items: start;
 }
 
-.package-summary__digest,
 .package-summary__section,
 .artifact-row,
 .package-summary__permissions,
@@ -123,8 +118,7 @@ function artifactLabel(artifact) {
   gap: 0 var(--space-2);
 }
 
-.package-summary h3,
-.package-summary__digest span {
+.package-summary h3 {
   margin: 0;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
@@ -134,7 +128,11 @@ function artifactLabel(artifact) {
 .package-summary h3 + dl { margin-top: var(--space-2); }
 .package-summary p, .package-summary dd { margin: 0; }
 .package-summary dd { color: var(--color-text-primary); }
-.package-summary code { font-family: var(--font-mono); font-size: var(--text-xs); user-select: all; }
+.package-summary__section { padding-top: var(--space-4); border-top: 1px solid var(--color-border-subtle); }
+.package-summary__changes { scroll-margin-block: 6rem; }
+.package-summary__changes:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 4px; border-radius: var(--radius-md); }
+.package-summary__group { background: var(--color-bg-subtle); border-radius: var(--radius-md); padding: var(--space-3); }
+.artifact-row + .artifact-row { border-top: 1px dashed var(--color-border-subtle); padding-top: var(--space-2); }
 .artifact-row { gap: var(--space-1); }
 .artifact-row__meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: baseline; }
 .artifact-row__meta small { font-size: var(--text-xs); }

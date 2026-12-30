@@ -16,7 +16,7 @@
     <div v-else class="empty-state-icon" aria-hidden="true">
       <slot name="icon">{{ icon }}</slot>
     </div>
-    <h3 class="empty-state-title">{{ title || t('ui.empty.title') }}</h3>
+    <h2 class="empty-state-title">{{ title || t('ui.empty.title') }}</h2>
     <p v-if="resolvedDescription" class="empty-state-description">{{ resolvedDescription }}</p>
     <div v-if="$slots.action || learnMoreHref" class="empty-state-action">
       <slot name="action" />

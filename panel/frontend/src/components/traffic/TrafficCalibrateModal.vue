@@ -45,8 +45,13 @@
             class="traffic-calibrate-modal__unit"
           />
         </div>
-        <span :id="`${inputId}-hint`" class="traffic-calibrate-modal__field-hint" :role="invalid || error ? 'alert' : undefined">
-          {{ invalid ? t('agents.detail.traffic.invalidCalibration') : error || t('agents.trafficTools.calibrate.fieldHint') }}
+        <span
+          :id="`${inputId}-hint`"
+          class="traffic-calibrate-modal__field-hint"
+          :class="{ 'is-warning': previewBytes === 0 }"
+          :role="invalid || error ? 'alert' : 'status'"
+        >
+          {{ hint }}
         </span>
       </div>
 
@@ -66,7 +71,7 @@ import BaseSelect from '../base/BaseSelect.vue'
 import { formatBytes } from '../../utils/trafficStats.js'
 import { useI18n } from '../../i18n/index.js'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const inputId = `traffic-calibrate-input-${useId()}`
 
 const unitOptions = [
@@ -93,6 +98,15 @@ const inputValue = ref('')
 const inputUnit = ref('GiB')
 const input = ref(null)
 const invalid = ref(false)
+const previewBytes = computed(() => parseInputToBytes(inputValue.value, inputUnit.value))
+const hint = computed(() => {
+  if (invalid.value) return t('agents.detail.traffic.invalidCalibration')
+  if (props.error) return props.error
+  const bytes = previewBytes.value
+  if (!Number.isSafeInteger(bytes)) return t('agents.trafficTools.calibrate.fieldHint')
+  if (!bytes) return t('agents.trafficTools.calibrate.zeroWarning')
+  return t('agents.trafficTools.calibrate.preview', { value: formatBytes(bytes), bytes: bytes.toLocaleString(locale.value) })
+})
 
 watch([inputValue, inputUnit], () => { invalid.value = false })
 watch([() => props.visible, () => props.agentId], () => {
@@ -120,7 +134,7 @@ function onCancel() {
 
 function onConfirm() {
   if (props.saving) return
-  const bytes = parseInputToBytes(inputValue.value, inputUnit.value)
+  const bytes = previewBytes.value
   if (!Number.isSafeInteger(bytes) || bytes < 0) {
     invalid.value = true
     input.value?.focus()
@@ -138,7 +152,9 @@ function parseInputToBytes(value, unit) {
     const parsedUnit = normalizeUnit(match[2] || unit)
     const factors = { B: 1, KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3, TiB: 1024 ** 4 }
     const factor = factors[parsedUnit] || factors[unit] || 1
-    return Math.round(num * factor)
+    const bytes = Math.round(num * factor)
+    // A positive fraction of a byte must never turn into a reset.
+    return bytes === 0 && /[1-9]/.test(match[1]) ? undefined : bytes
   }
   return undefined
 }
@@ -168,6 +184,7 @@ function normalizeUnit(u) {
 .traffic-calibrate-modal__input { flex: 1; min-width: 0; }
 .traffic-calibrate-modal__unit { width: 6.5rem; flex-shrink: 0; }
 .traffic-calibrate-modal__field-hint { color: var(--color-text-tertiary); font-size: var(--text-xs); }
+.traffic-calibrate-modal__field-hint.is-warning { color: var(--color-warning-text); }
 .traffic-calibrate-modal__field-hint[role="alert"] { color: var(--color-danger-text); }
 .traffic-calibrate-modal__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 </style>

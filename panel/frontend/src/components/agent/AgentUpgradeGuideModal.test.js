@@ -125,6 +125,27 @@ describe('AgentUpgradeGuideModal', () => {
     wrapper.unmount()
   })
 
+  it('scopes the command to matching platforms and preserves a manual choice on refresh', async () => {
+    const agents = [
+      { id: 'a', name: 'Lab', platform: 'linux/arm64' },
+      { id: 'b', name: 'Office', platform: 'windows-amd64', desired_version: 'v1.0' }
+    ]
+    const wrapper = mountModal({ agents })
+    const note = () => wrapper.get('[data-testid="upgrade-command-scope"]').text()
+    expect(note()).toContain('Lab')
+    expect(note()).not.toContain('Office')
+    expect(wrapper.find('[data-testid="upgrade-check-lock"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="agent-upgrade-guide-platform-windows"]').trigger('click')
+    expect(note()).toContain('Office')
+    await wrapper.setProps({ agents: [agents[0]] })
+    expect(note()).toContain('请核对')
+    expect(wrapper.get('.copy-field__value').text()).toContain('-Upgrade')
+    await wrapper.setProps({ modelValue: false })
+    await wrapper.setProps({ modelValue: true })
+    expect(wrapper.get('.copy-field__value').text()).toContain('repair-systemd')
+    wrapper.unmount()
+  })
+
   it('explains that restarting after upgrade automatically clears the config gate', () => {
     const wrapper = mountModal()
     const subtitle = wrapper.get('.modal-subtitle').text()

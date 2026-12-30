@@ -4,6 +4,7 @@ import { api, isDev, sleep } from './_shared.js'
 function cloneEgressProfile(profile = {}) {
   return {
     ...profile,
+    proxy_url: String(profile.proxy_url || '').replace(/^([^:/]+:\/\/[^/?#@]*?):[^/?#@]*@/, '$1:xxxxx@'),
     id: Number(profile.id),
     enabled: profile.enabled !== false,
     revision: Number(profile.revision) || 0

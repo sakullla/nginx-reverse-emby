@@ -250,6 +250,7 @@ export async function fetchBackupResourceCounts() {
       counts: normalizeBackupCounts({
         agents: 3,
         services: 16,
+        alert_rules: 4,
         relay_listeners: 2,
         certificates: 5,
         version_policies: 1

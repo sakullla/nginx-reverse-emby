@@ -301,8 +301,8 @@
 </template>
 
 <script setup>
-import { computed, getCurrentInstance, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as VueRouter from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useOptionalRouter } from '../../composables/useOptionalRouter'
 import {
   enablePlugin,
   fetchPluginCapabilitiesStatus,
@@ -358,24 +358,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'navigate'])
 
-function resolveOptionalRouter() {
-  try {
-    if (VueRouter && Object.prototype.hasOwnProperty.call(VueRouter, 'routerKey') && VueRouter.routerKey) {
-      const injected = inject(VueRouter.routerKey, null)
-      if (injected) return injected
-      return getCurrentInstance()?.appContext?.config?.globalProperties?.$router || null
-    }
-    if (typeof VueRouter?.useRouter === 'function') {
-      const resolved = VueRouter.useRouter()
-      if (resolved) return resolved
-    }
-  } catch {
-    // Ignore when rendered outside Vue Router or inside partial vue-router mocks.
-  }
-  return getCurrentInstance()?.appContext?.config?.globalProperties?.$router || null
-}
-
-const router = resolveOptionalRouter()
+const router = useOptionalRouter()
 
 const loading = ref(false)
 const loadError = ref('')

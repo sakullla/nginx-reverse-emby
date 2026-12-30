@@ -40,121 +40,23 @@
       data-testid="workbench-core-section"
       :aria-label="t('serviceWizard.workbench.requiredAria')"
     >
-      <div v-if="mode === 'create'" class="svc-wb__selector-tiers">
-        <div class="svc-wb__tier" data-testid="workbench-kind-tier">
-          <span class="svc-wb__tier-label">{{ t('serviceWizard.typeStep.kindAria') }}</span>
-          <BaseSegmented
-            class="svc-wb__kind"
-            :model-value="draft.kind"
-            :options="kindOptions"
-            :aria-label="t('serviceWizard.typeStep.kindAria')"
-            data-testid="workbench-kind-group"
-            @update:model-value="selectKind"
-          />
-        </div>
-
-        <div
-          v-if="showTopPresets && draft.kind === 'web'"
-          class="svc-wb__tier svc-wb__top-presets"
-          data-testid="workbench-web-presets"
-        >
-          <div class="svc-wb__tier-head" data-testid="workbench-preset-tier">
-            <span class="svc-wb__tier-label">{{ t('serviceWizard.workbench.quickPresetsTitle') }}</span>
-            <span class="svc-wb__tier-hint">{{ t('serviceWizard.workbench.quickPresetsHint') }}</span>
-          </div>
-          <div class="svc-wb__preset-cards" role="group" :aria-label="t('serviceWizard.workbench.presetLabel')">
-            <button
-              v-for="tpl in webScenePresets"
-              :key="tpl.id"
-              type="button"
-              class="svc-wb__preset-card"
-              :data-preset-tone="webPresetTone(tpl.id)"
-              :aria-pressed="selectedTemplate === tpl.id"
-              :title="t(`serviceWizard.typeStep.templates.${tpl.id}.desc`)"
-              :data-testid="`wizard-template-${tpl.id}`"
-              @click="selectWebPreset(tpl.id)"
-            >
-              <span class="svc-wb__preset-icon-tray" aria-hidden="true">
-                <span class="svc-wb__preset-icon" :class="webPresetIcon(tpl.id)"></span>
-              </span>
-              <span class="svc-wb__preset-copy">
-                <span class="svc-wb__preset-title">{{ t(`serviceWizard.typeStep.templates.${tpl.id}.title`) }}</span>
-                <span class="svc-wb__preset-desc">{{ t(`serviceWizard.typeStep.templates.${tpl.id}.desc`) }}</span>
-              </span>
-              <span v-if="selectedTemplate === tpl.id" class="svc-wb__preset-check" aria-hidden="true">
-                <span class="i-ph-check-bold"></span>
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div
-          v-else-if="showTopPresets && draft.kind === 'port' && ((draft.listen_mode === 'tcp' && !draft.port_range_enabled) || portPreset === 'portProxy')"
-          class="svc-wb__tier svc-wb__top-presets"
-          data-testid="workbench-quick-ports"
-        >
-          <div class="svc-wb__tier-head" data-testid="workbench-preset-tier">
-            <span class="svc-wb__tier-label">{{ t('serviceWizard.workbench.quickPresetsTitle') }}</span>
-            <span class="svc-wb__tier-hint">{{ t('serviceWizard.workbench.quickPresetsHint') }}</span>
-          </div>
-          <div class="svc-wb__preset-cards svc-wb__preset-cards--ports" role="group" :aria-label="t('serviceWizard.workbench.quickPortsLabel')">
-            <button
-              v-for="preset in PORT_QUICK_PRESETS"
-              :key="preset.id"
-              type="button"
-              class="svc-wb__preset-card"
-              :data-preset-tone="portPresetTone(preset.id)"
-              :aria-pressed="portPreset === preset.id"
-              :title="t('serviceWizard.workbench.portPresetApplied', { name: t(preset.labelKey), entry: preset.listen_port, target: preset.backend_port })"
-              :data-testid="`quick-port-${preset.id}`"
-              @click="handlePortQuickPreset(preset.id)"
-            >
-              <span class="svc-wb__preset-icon-tray" aria-hidden="true">
-                <span class="svc-wb__preset-icon" :class="portPresetIcon(preset.id)"></span>
-              </span>
-              <span class="svc-wb__preset-copy">
-                <span class="svc-wb__preset-title">{{ t(preset.labelKey) }}</span>
-                <span class="svc-wb__preset-desc svc-wb__preset-desc--mono">:{{ preset.listen_port }} → :{{ preset.backend_port }}</span>
-              </span>
-              <span v-if="portPreset === preset.id" class="svc-wb__preset-check" aria-hidden="true">
-                <span class="i-ph-check-bold"></span>
-              </span>
-            </button>
-            <button
-              type="button"
-              class="svc-wb__preset-card"
-              data-preset-tone="proxy"
-              :aria-pressed="portPreset === 'portProxy'"
-              :title="t('serviceWizard.typeStep.templates.portProxy.desc')"
-              data-testid="quick-port-portProxy"
-              @click="handlePortProxyPreset"
-            >
-              <span class="svc-wb__preset-icon-tray" aria-hidden="true">
-                <span class="svc-wb__preset-icon i-ph-shield-check"></span>
-              </span>
-              <span class="svc-wb__preset-copy">
-                <span class="svc-wb__preset-title">{{ t('serviceWizard.workbench.quickPorts.proxy') }}</span>
-                <span class="svc-wb__preset-desc">{{ t('serviceWizard.typeStep.templates.portProxy.desc') }}</span>
-              </span>
-              <span v-if="portPreset === 'portProxy'" class="svc-wb__preset-check" aria-hidden="true">
-                <span class="i-ph-check-bold"></span>
-              </span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <ServicePresetSummary
-        v-if="linkedPresetLabel"
-        :label="linkedPresetLabel"
-        :effects="activePresetPills"
-        @clear="clearLinkedPreset"
+      <ServiceTypePicker
+        v-if="mode === 'create'"
+        :kind="draft.kind"
+        :show-presets="showTopPresets && (draft.kind === 'web' || (draft.listen_mode === 'tcp' && !draft.port_range_enabled) || portPreset === 'portProxy')"
+        :selected="draft.kind === 'web' ? selectedTemplate : portPreset"
+        @select-kind="selectKind"
+        @select-web="selectWebPreset"
+        @select-port="handlePortQuickPreset"
+        @select-proxy="handlePortProxyPreset"
       />
+
       <ServicePresetSummary
-        v-else-if="showTopPresets && activePresetPills.length"
-        :label="t('serviceWizard.workbench.presetConfiguresTitle')"
+        v-if="corePresetLabel"
+        :key="corePresetLabel"
+        :label="corePresetLabel"
         :effects="activePresetPills"
-        @clear="resetActivePreset"
+        @clear="clearCorePreset"
       />
 
       <!-- WEB -->
@@ -290,40 +192,15 @@
       </BaseCallout>
     </section>
 
-    <div
-      class="svc-wb__path-summary"
-      :aria-label="t('serviceWizard.workbench.pathSummary.label')"
-      data-testid="workbench-path-summary"
-    >
-      <span class="svc-wb__path-label">
-        <span class="svc-wb__path-icon i-ph-flow-arrow" aria-hidden="true" />
-        <span>{{ t('serviceWizard.workbench.pathSummary.title') }}</span>
-      </span>
-      <ol class="svc-wb__path-steps">
-        <li
-          v-for="(step, idx) in livePathSteps"
-          :key="step.key"
-          class="svc-wb__path-step"
-          :data-path-step="step.key"
-        >
-          <span v-if="idx > 0" class="svc-wb__path-arrow" aria-hidden="true">
-            <span class="i-ph-arrow-right"></span>
-          </span>
-          <span
-            class="svc-wb__path-token"
-            :class="{
-              'svc-wb__path-token--mono': step.mono,
-              'svc-wb__path-token--placeholder': step.placeholder,
-              'svc-wb__path-token--tag': step.tag
-            }"
-            :data-step-tone="step.tone || 'neutral'"
-            :title="step.text"
-          >
-            <span v-if="step.icon" class="svc-wb__path-step-icon" :class="step.icon" aria-hidden="true"></span>
-            <span class="svc-wb__path-token-text">{{ step.text }}</span>
-          </span>
-        </li>
-      </ol>
+    <div class="svc-wb__review" :inert="loading">
+      <ServicePathPreview :steps="livePathSteps" @locate="jumpToField" />
+      <ServicePreflightPanel
+        :draft="draft"
+        :input="candidateInput"
+        :entry-agent="entryMachine"
+        @locate="jumpToField"
+        @checked="revealPreflightResult"
+      />
     </div>
 
     <div class="svc-wb__advanced-head">
@@ -337,7 +214,7 @@
         :aria-expanded="showExtras"
         :aria-controls="extraId"
         data-testid="workbench-advanced-toggle"
-        @click="extrasOpen = !extrasOpen"
+        @click="toggleExtras"
       >
         <span :id="advancedHeadingId" class="svc-wb__more-copy">{{ t('serviceWizard.guide.options') }}</span>
         <span v-if="!showExtras && hasAdvancedErrors" class="svc-wb__advanced-error">{{ t('workbench.hasErrors') }}</span>
@@ -359,7 +236,7 @@
       </button>
     </div>
 
-    <div v-show="showExtras" :id="extraId" class="svc-wb__extras" :inert="loading">
+    <div v-show="showExtras" :id="extraId" ref="extrasBody" class="svc-wb__extras" :inert="loading">
       <div
         v-if="mode === 'create' || showCrossNodeSwitch"
         class="svc-wb__basics"
@@ -384,7 +261,7 @@
               </button>
             </div>
             <ServicePresetSummary
-              v-if="activePresetPills.length && !linkedPresetLabel"
+              v-if="activePresetPills.length && !corePresetLabel"
               :label="t('serviceWizard.workbench.presetConfiguresTitle')"
               :effects="activePresetPills"
               @clear="resetActivePreset"
@@ -411,7 +288,7 @@
                   :data-testid="`quick-port-${preset.id}`"
                   @click="handlePortQuickPreset(preset.id)"
                 >
-                  {{ t(preset.labelKey) }}
+                  {{ t(preset.labelKey) }} ({{ preset.backend_port }})
                 </button>
               </div>
             </div>
@@ -633,15 +510,6 @@
       </section>
     </div>
 
-    <!-- On-demand preflight: backend reachability, DNS check & OS-aware firewall reminder -->
-    <ServicePreflightPanel
-      :inert="loading"
-      :draft="draft"
-      :input="candidateInput"
-      :entry-agent="entryMachine"
-      @locate="jumpToField"
-    />
-
     <!-- Sticky footer wrapper: keeps expandable diff tray visible above actions regardless of scroll position -->
     <div
       v-if="!hideFooter"
@@ -823,6 +691,7 @@
       :checking="checking"
       :check-error="checkError"
       :check-field="checkField"
+      :check-service-id="checkServiceId"
       @retry="retryCheck++"
       @fix-field="fixCheckedField"
       :conflict="conflictRows"
@@ -842,7 +711,7 @@
 <script setup>
 import { RouterLink } from 'vue-router'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId, watch } from 'vue'
-import { BaseButton, BaseCallout, BaseInput, BaseSegmented, WorkbenchSection } from '../../base'
+import { BaseButton, BaseCallout, BaseInput, WorkbenchSection } from '../../base'
 import {
   ServiceBackendsField,
   ServiceBasicAuthField,
@@ -892,6 +761,11 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { prefetchAgentOptions } from '../../../hooks/useAgentOptions'
 import { useAuthState } from '../../../context/useAuthState'
 import { getViewportBounds } from '../../../composables/useOverlayViewport'
+import ServiceTypePicker from './ServiceTypePicker.vue'
+import ServicePathPreview from './ServicePathPreview.vue'
+import { serviceBackendLabel } from '../list/servicePresenter.js'
+import { isLoopbackHost, normalizedHost } from '../serviceHosts.js'
+import { describeServiceIssue } from '../serviceBackendMessages.js'
 import ServicePresetSummary from './ServicePresetSummary.vue'
 import ServicePreflightPanel from './ServicePreflightPanel.vue'
 import ServiceConfirmSaveModal from './ServiceConfirmSaveModal.vue'
@@ -994,6 +868,7 @@ const baselineService = ref(null)
 const confirmedPlan = ref(null)
 const checkError = ref('')
 const checkField = ref('')
+const checkServiceId = ref('')
 const retryCheck = ref(0)
 const checking = ref(false)
 const conflictRows = ref(null)
@@ -1014,6 +889,7 @@ let webTag = ''
 let portTag = ''
 const extrasOpen = ref(false)
 const extrasTrigger = ref(null)
+const extrasBody = ref(null)
 const extraId = useId()
 const showExtras = computed(() => props.mode !== 'create' || extrasOpen.value)
 const showTopPresets = computed(() => props.mode === 'create' && !String(props.initialTemplate || '').trim())
@@ -1041,38 +917,6 @@ const baselineSnapshot = ref('')
 const entryDefaultApplied = ref(false)
 
 const webScenePresets = getWebScenePresets()
-
-function webPresetIcon(id) {
-  return {
-    webEmby: 'i-ph-film-strip',
-    webNas: 'i-ph-hard-drives',
-    webSite: 'i-ph-globe-simple'
-  }[id] || 'i-ph-sparkle'
-}
-
-function webPresetTone(id) {
-  return {
-    webEmby: 'udp',
-    webNas: 'http',
-    webSite: 'https'
-  }[id] || 'primary'
-}
-
-function portPresetIcon(id) {
-  return {
-    portSsh: 'i-ph-terminal-window',
-    portGameTcp: 'i-ph-game-controller',
-    portDatabase: 'i-ph-database'
-  }[id] || 'i-ph-plugs-connected'
-}
-
-function portPresetTone(id) {
-  return {
-    portSsh: 'tcp',
-    portGameTcp: 'https',
-    portDatabase: 'quic'
-  }[id] || 'tcp'
-}
 
 const nameTestId = computed(() => (props.mode === 'edit' ? 'editor-service-name-input' : 'wizard-service-name-input'))
 const autoNamePreview = computed(() => {
@@ -1180,7 +1024,7 @@ function initDraft() {
     if (props.initialTemplate && WIZARD_TEMPLATES.some((item) => item.id === props.initialTemplate)) {
       const beforePreset = JSON.parse(takeSnapshot())
       applyWizardTemplate(draft, props.initialTemplate)
-      if (PORT_QUICK_PRESETS.some(item => item.id === props.initialTemplate)) {
+      if (props.initialTemplate === 'portProxy' || PORT_QUICK_PRESETS.some(item => item.id === props.initialTemplate)) {
         portBefore = beforePreset
         portPreset.value = props.initialTemplate
         linkedPreset.value = props.initialTemplate
@@ -1344,6 +1188,36 @@ async function revealFocusedField() {
   if (bottom > limit - 8) container.scrollTop += bottom - limit + 16
 }
 
+async function toggleExtras() {
+  extrasOpen.value = !extrasOpen.value
+  if (!extrasOpen.value) return
+  await nextTick()
+  if (extrasOpen.value) revealBelow(extrasTrigger.value, extrasBody.value)
+}
+
+function revealPreflightResult(result) {
+  revealBelow(result.closest('.preflight'), result)
+}
+
+// Reveal the first controls or results above sticky actions, without moving
+// keyboard focus or pushing the trigger off screen.
+function revealBelow(anchor, result) {
+  const container = scrollerOf(result)
+  if (!container || !anchor || result.closest('[inert]')) return
+  const scroller = container.getBoundingClientRect()
+  const viewport = getViewportBounds()
+  const footer = footerRef.value?.getBoundingClientRect().top ?? viewport.bottom
+  const limit = Math.min(footer, scroller.bottom, viewport.bottom) - 12
+  const box = result.getBoundingClientRect()
+  const start = Math.max(viewport.top, scroller.top)
+  const room = anchor.getBoundingClientRect().top - start - 12
+  const delta = Math.min(box.bottom, box.top + 140) - limit
+  if (room > 0 && delta > 0) {
+    pressed = null
+    container.scrollTop += Math.min(room, delta)
+  }
+}
+
 function onFormKeydown(event) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || event.altKey) return
   if (props.hideFooter || confirmModalOpen.value || !(event.metaKey || event.ctrlKey)) return
@@ -1498,12 +1372,6 @@ function selectKind(kind) {
   draft.kind = normalized
 }
 
-const kindOptions = computed(() => ['web', 'port'].map((kind) => ({
-  value: kind,
-  label: t(`serviceWizard.typeStep.${kind}Title`),
-  testId: `wizard-kind-${kind}`
-})))
-
 // Another access mode adds or removes fields above the cards; keep the cards
 // where they are on screen.
 watch(() => [draft.listen_mode, draft.port_range_enabled], () => {
@@ -1540,18 +1408,27 @@ const activePresetPills = computed(() => {
   return keys.map((key) => t(`serviceWizard.workbench.presetPills.${key}`))
 })
 
-const linkedPresetLabel = computed(() => {
-  if (!linkedPreset.value) return ''
-  const name = draft.kind === 'web'
-    ? selectedTemplate.value && t(`serviceWizard.typeStep.templates.${selectedTemplate.value}.title`)
-    : portPreset.value && t(PORT_QUICK_PRESETS.find((item) => item.id === portPreset.value).labelKey)
+const corePresetLabel = computed(() => {
+  if (!linkedPreset.value && !(showTopPresets.value && activePresetPills.value.length)) return ''
+  let name = ''
+  if (draft.kind === 'web' && selectedTemplate.value) {
+    name = t(`serviceWizard.typeStep.templates.${selectedTemplate.value}.title`)
+  } else if (draft.kind === 'port' && portPreset.value) {
+    const quick = PORT_QUICK_PRESETS.find(item => item.id === portPreset.value)
+    name = t(quick?.labelKey || 'serviceWizard.workbench.quickPorts.proxy')
+  }
   return name ? t('serviceWizard.workbench.presetActive', { name }) : ''
 })
 
-function clearLinkedPreset() {
+async function clearCorePreset() {
+  const id = draft.kind === 'web' ? `wizard-template-${selectedTemplate.value}` : `quick-port-${portPreset.value}`
   if (draft.kind === 'web') resetActivePreset()
   else clearPortPreset()
   linkedPreset.value = ''
+  await nextTick()
+  const core = rootRef.value?.querySelector('[data-workbench-section="core"]')
+  const target = core?.querySelector(`[data-testid="${id}"]`) || core?.querySelector('input:not([disabled])')
+  target?.focus({ preventScroll: true })
 }
 
 function clearPortPreset() {
@@ -1651,8 +1528,7 @@ const shownCheck = shallowRef(null)
 const checkIssues = computed(() => {
   if (shownCheck.value?.valid !== false) return []
   return (shownCheck.value.errors || []).map((error) => ({
-    field: error.field || '',
-    message: safeChangeText(error.message),
+    ...describeServiceIssue(error, t),
     label: requiredFieldLabel(error.field)
   }))
 })
@@ -1720,6 +1596,8 @@ function requiredFieldLabel(field) {
     'entry.listen_port_end': 'serviceWizard.composer.missing.listenPortEnd',
     'entry.sni_hosts': 'serviceWizard.composer.missing.sniHosts',
     'entry.protocol': 'serviceFields.portEntry.protocolLabel',
+    'entry.proxy_entry_auth.username': 'serviceWizard.composer.missing.proxyUsername',
+    'entry.proxy_entry_auth.password': 'serviceFields.portEntry.proxyAuthPassword',
     entry_agent_id: 'serviceWizard.composer.missing.entryNode',
     service_agent_id: 'serviceWizard.backendStep.serviceNodeLabel',
     name: 'serviceWizard.entryStep.nameLabel'
@@ -1828,7 +1706,7 @@ watch(
   () => props.errors,
   (nextErrors) => {
     const issues = Object.entries(nextErrors || {}).filter(([, message]) => message)
-    if (issues.length) holdIssues(issues.map(([field, message]) => ({ field, message })))
+    if (issues.length) holdIssues(issues.map(([field, message]) => describeServiceIssue({ field, message }, t)))
     const firstField = expandErrorSections(nextErrors)
     if (firstField) {
       jumpToField(firstField)
@@ -1907,7 +1785,7 @@ const livePathSteps = computed(() => {
         key: 'entry',
         icon: entryIcon,
         tone: entryTone,
-        text: `${proto} :${rawPort}${rangeEnd}${modeSuffix}`,
+        text: `${proto} ${normalizedHost(draft.listen_host)}:${rawPort}${rangeEnd}${modeSuffix}`,
         mono: true
       })
     } else {
@@ -1935,16 +1813,14 @@ const livePathSteps = computed(() => {
       tone: 'relay',
       text: hopCount > 0
         ? t('serviceWizard.workbench.pathSummary.customRelayHops', { count: hopCount })
-        : t('serviceWizard.workbench.pathSummary.customRelay'),
-      tag: true
+        : t('serviceWizard.workbench.pathSummary.customRelay')
     })
   } else if (hasCrossNode || draft.path_mode === 'relay') {
     steps.push({
       key: 'relay',
       icon: 'i-ph-arrows-left-right',
       tone: 'relay',
-      text: t('serviceWizard.workbench.pathSummary.relay'),
-      tag: true
+      text: t('serviceWizard.workbench.pathSummary.relay')
     })
   }
 
@@ -1980,7 +1856,7 @@ const livePathSteps = computed(() => {
       .map((item) => {
         const host = String(item?.host || '').trim()
         const port = String(item?.port ?? '').trim()
-        if (host && port) return `${host}:${port}`
+        if (host && port) return serviceBackendLabel({ host, port }, t)
         if (host) return host
         if (port) return `:${port}`
         return ''
@@ -1997,28 +1873,35 @@ const livePathSteps = computed(() => {
     }
   }
 
-  return steps
+  const editable = {
+    entry: isWeb ? 'entry.frontend_url' : 'entry.listen_port',
+    'entry-node': isSingleNodeEnv.value ? '' : 'entry_agent_id',
+    'service-node': 'service_agent_id',
+    target: isWeb || draft.listen_mode !== 'proxy' ? 'backends' : ''
+  }
+  return steps.map(step => ({ ...step, field: editable[step.key] }))
 })
 
 const createSummary = computed(() => {
   if (props.mode === 'edit') return []
   const items = []
   const isWeb = draft.kind === 'web'
+  const listenHost = !isWeb && normalizedHost(draft.listen_host)
   const rangeEnd = draft.port_range_enabled && draft.listen_port_end ? '-' + draft.listen_port_end : ''
   const access = isWeb
     ? safeChangeText(composeFrontendUrl(draft.frontend_protocol, draft.frontend_host))
-    : [formatServiceProtocol(draft.protocol), String(draft.listen_port || '') + rangeEnd].join(' ')
+    : [formatServiceProtocol(draft.protocol), (listenHost ? listenHost + ':' : '') + String(draft.listen_port || '') + rangeEnd].join(' ')
   const backends = candidateInput.value.backends || []
-  const first = backends[0]
-  if (first) {
-    const address = first.plugin_provider
-      ? [first.plugin_provider.provider_id, first.plugin_provider.instance_id].join(' · ')
-      : (safeChangeText(first.url) || [first.host, first.port].join(':'))
-    const target = backends.length > 1 ? t('serviceCenter.common.multipleBackends', { first: address, count: backends.length }) : address
+  if (backends.length) {
+    const targets = backends.map(backend => serviceBackendLabel(backend, t))
+    const target = targets.length > 1
+      ? t('serviceCenter.common.multipleBackends', { first: targets[0], count: targets.length })
+      : targets[0]
     items.push({
       key: 'mapping',
       label: t('serviceWizard.guide.confirmLabel'),
-      value: t(isWeb ? 'serviceWizard.guide.confirmWeb' : 'serviceWizard.guide.confirmPort', { access, target })
+      value: t(isWeb ? 'serviceWizard.guide.confirmWeb' : 'serviceWizard.guide.confirmPort', { access, target }),
+      targets
     })
   } else {
     items.push({ key: 'address', label: t('serviceCenter.fields.entryAddress'), value: access, mono: true })
@@ -2031,11 +1914,14 @@ const createSummary = computed(() => {
     items.push({
       key: 'scope',
       label: t('serviceWizard.guide.listenScope'),
-      value: draft.listen_host === '0.0.0.0' ? t('serviceWizard.guide.allInterfaces') : draft.listen_host
+      value: isLoopbackHost(draft.listen_host)
+        ? t('serviceCenter.guide.loopbackHint')
+        : draft.listen_host === '0.0.0.0' ? t('serviceWizard.guide.allInterfaces') : draft.listen_host
     })
     if (draft.listen_mode === 'proxy') {
       items.push({
         key: 'auth',
+        warning: !draft.proxy_entry_auth.enabled,
         label: t('serviceWizard.guide.auth'),
         value: t(draft.proxy_entry_auth.enabled ? 'serviceWizard.guide.password' : 'serviceWizard.guide.noAuth')
       })
@@ -2054,6 +1940,7 @@ const createSummary = computed(() => {
     items.push({
       key: 'certificate',
       label: t('serviceWizard.workbench.confirmPreviewCert'),
+      warning: draft.frontend_protocol === 'http://',
       value: t(draft.frontend_protocol === 'https://' ? 'serviceWizard.guide.autoHttps' : 'serviceWizard.guide.httpWarning')
     })
   }
@@ -2072,7 +1959,7 @@ const createSummary = computed(() => {
     items.push({
       key: 'advanced',
       label: t('serviceFields.editor.advancedTitle'),
-      value: changedGroups.map((group) => `${group.title} (${group.count})`).join('、')
+      value: changedGroups.map((group) => `${group.title} (${group.count})`).join(en.value ? ', ' : '、')
     })
   }
   return items
@@ -2200,6 +2087,7 @@ watch([confirmModalOpen, candidateInput, () => draft.cutover_mode, retryCheck], 
   const seq = ++checkSeq
   checkError.value = ''
   checkField.value = ''
+  checkServiceId.value = ''
   checking.value = false
   conflictRows.value = null
   latest.value = null
@@ -2216,8 +2104,12 @@ watch([confirmModalOpen, candidateInput, () => draft.cutover_mode, retryCheck], 
       : props.confirmPreview ? await props.confirmPreview(candidateInput.value) : props.preview
     if (seq !== checkSeq) return
     if (result?.valid === false || (edit && !result?.plan_token)) {
-      checkField.value = result?.errors?.[0]?.field || ''
-      checkError.value = safeChangeText(result?.errors?.[0]?.message) || protectionError(null, en.value)
+      const issues = (result?.errors || []).map(error => describeServiceIssue(error, t))
+      const first = issues[0]
+      checkField.value = first?.field || ''
+      checkServiceId.value = first?.serviceId || ''
+      checkError.value = first?.message || protectionError(null, en.value)
+      if (issues.length) holdIssues(issues)
       return
     }
     confirmedPlan.value = result
@@ -2268,6 +2160,13 @@ function handlePrimarySubmit() {
   confirmModalOpen.value = true
 }
 
+function focusStart() {
+  const root = rootRef.value
+  const scroller = scrollerOf(root)
+  if (scroller) scroller.scrollTop = 0
+  root?.querySelector('.service-type-picker [aria-checked="true"]')?.focus({ preventScroll: true })
+}
+
 function toggleChanges() {
   changesOpen.value = !changesOpen.value
 }
@@ -2290,6 +2189,7 @@ defineExpose({
   resetDraft,
   submit: handlePrimarySubmit,
   confirm: handleConfirm,
+  focusStart,
   jumpToField
 })
 </script>
@@ -2306,13 +2206,43 @@ defineExpose({
   overflow-anchor: none;
 }
 
-/* One readable column; wider lines only add distance. */
-.svc-wb--page {
-  max-width: 48rem;
+.svc-wb__review {
+  display: contents;
+}
+
+/* Keep route checks beside the draft on wide create and edit pages. */
+@container workbench-page (width >= 59rem) {
+  .svc-wb--page {
+    grid-template-columns: minmax(0, 1fr) clamp(17rem, 30%, 22rem);
+    column-gap: var(--space-6);
+    align-items: start;
+  }
+
+  .svc-wb--page > * {
+    grid-column: 1;
+  }
+
+  .svc-wb--page :is(.svc-wb__core, .svc-wb__extras) {
+    container: publisher / inline-size;
+  }
+
+  .svc-wb--page .svc-wb__review {
+    display: grid;
+    gap: var(--space-4);
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    position: sticky;
+    top: calc(var(--detail-tab-height, 0px) + var(--space-4));
+    min-width: 0;
+  }
+
+  .svc-wb--page .svc-wb__footer-wrap {
+    grid-column: 1 / -1;
+  }
 }
 
 /* Keep optional settings within reach before check results grow. */
-.svc-wb--create > .preflight,
+.svc-wb--create .svc-wb__review > .preflight,
 .svc-wb:not(.svc-wb--create) > .svc-wb__advanced-head,
 .svc-wb:not(.svc-wb--create) > .svc-wb__extras,
 .svc-wb > .svc-wb__footer-wrap {
@@ -2346,225 +2276,6 @@ defineExpose({
   display: grid;
   gap: var(--space-4);
   min-width: 0;
-}
-
-.svc-wb__selector-tiers {
-  display: grid;
-  gap: var(--space-3-5);
-  min-width: 0;
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.svc-wb__tier {
-  display: grid;
-  gap: var(--space-1-5);
-  justify-items: start;
-  min-width: 0;
-}
-
-.svc-wb__tier-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-}
-
-.svc-wb__tier-label {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.02em;
-}
-
-.svc-wb__tier-hint {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.svc-wb__kind {
-  justify-self: start;
-  flex-shrink: 0;
-}
-
-.svc-wb__top-presets {
-  width: 100%;
-  min-width: 0;
-}
-
-.svc-wb__path-summary {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-3-5);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  min-width: 0;
-}
-
-.svc-wb--in-drawer .svc-wb__path-summary {
-  padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.svc-wb__path-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-}
-
-.svc-wb__path-icon {
-  flex-shrink: 0;
-  color: var(--color-primary);
-  font-size: 0.9375rem;
-}
-
-.svc-wb__path-steps {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  min-width: 0;
-}
-
-.svc-wb__path-step {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  max-width: 100%;
-}
-
-.svc-wb__path-arrow {
-  display: inline-flex;
-  align-items: center;
-  color: var(--color-primary-300);
-  font-size: 0.8125rem;
-  flex-shrink: 0;
-  user-select: none;
-}
-
-.svc-wb__path-token {
-  --step-bg: var(--color-bg-surface);
-  --step-border: var(--color-border-default);
-  --step-color: var(--color-text-primary);
-  --step-icon: var(--color-text-tertiary);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  max-width: 100%;
-  padding: 0.25rem var(--space-2-5);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--step-border);
-  background: var(--step-bg);
-  color: var(--step-color);
-  font-weight: var(--font-semibold);
-  box-shadow: var(--shadow-xs);
-  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
-}
-
-.svc-wb__path-token[data-step-tone="https"] {
-  --step-bg: var(--color-proto-https-bg);
-  --step-border: var(--color-proto-https-border);
-  --step-color: var(--color-proto-https-text);
-  --step-icon: var(--color-proto-https-text);
-}
-.svc-wb__path-token[data-step-tone="http"] {
-  --step-bg: var(--color-proto-http-bg);
-  --step-border: var(--color-proto-http-border);
-  --step-color: var(--color-proto-http-text);
-  --step-icon: var(--color-proto-http-text);
-}
-.svc-wb__path-token[data-step-tone="tcp"] {
-  --step-bg: var(--color-proto-tcp-bg);
-  --step-border: var(--color-proto-tcp-border);
-  --step-color: var(--color-proto-tcp-text);
-  --step-icon: var(--color-proto-tcp-text);
-}
-.svc-wb__path-token[data-step-tone="udp"] {
-  --step-bg: var(--color-proto-udp-bg);
-  --step-border: var(--color-proto-udp-border);
-  --step-color: var(--color-proto-udp-text);
-  --step-icon: var(--color-proto-udp-text);
-}
-.svc-wb__path-token[data-step-tone="sni"] {
-  --step-bg: var(--color-proto-sni-bg);
-  --step-border: var(--color-proto-sni-border);
-  --step-color: var(--color-proto-sni-text);
-  --step-icon: var(--color-proto-sni-text);
-}
-.svc-wb__path-token[data-step-tone="proxy"] {
-  --step-bg: var(--color-proto-proxy-bg);
-  --step-border: var(--color-proto-proxy-border);
-  --step-color: var(--color-proto-proxy-text);
-  --step-icon: var(--color-proto-proxy-text);
-}
-.svc-wb__path-token[data-step-tone="primary"] {
-  --step-bg: var(--color-bg-surface);
-  --step-border: var(--color-primary-200);
-  --step-color: var(--color-text-primary);
-  --step-icon: var(--color-primary);
-}
-.svc-wb__path-token[data-step-tone="relay"] {
-  --step-bg: var(--color-proto-relay-bg);
-  --step-border: var(--color-proto-relay-border);
-  --step-color: var(--color-proto-relay-text);
-  --step-icon: var(--color-proto-relay-text);
-}
-.svc-wb__path-token[data-step-tone="info"] {
-  --step-bg: var(--color-bg-surface);
-  --step-border: var(--color-border-default);
-  --step-color: var(--color-text-primary);
-  --step-icon: var(--color-info-text);
-}
-.svc-wb__path-token[data-step-tone="success"] {
-  --step-bg: var(--color-bg-surface);
-  --step-border: var(--color-border-default);
-  --step-color: var(--color-text-primary);
-  --step-icon: var(--color-success-solid);
-}
-
-.svc-wb__path-step-icon {
-  font-size: 0.8125rem;
-  color: var(--step-icon);
-  flex-shrink: 0;
-}
-
-.svc-wb__path-token-text {
-  min-width: 0;
-  overflow-wrap: break-word;
-}
-
-.svc-wb__path-token--mono {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.svc-wb__path-token--placeholder {
-  border-style: dashed;
-  background: var(--color-bg-surface);
-  border-color: var(--color-border-strong);
-  color: var(--color-text-muted);
-  font-weight: var(--font-normal);
-  box-shadow: none;
-}
-
-.svc-wb__path-token--tag {
-  font-weight: var(--font-semibold);
 }
 
 /* Settings a first-time publisher rarely needs, above the option groups. */
@@ -2688,161 +2399,6 @@ defineExpose({
   grid-column: 1 / -1;
 }
 
-.svc-wb__preset-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: var(--space-2);
-  width: 100%;
-  min-width: 0;
-}
-
-.svc-wb__preset-cards--ports {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
-}
-
-.svc-wb__preset-card {
-  --preset-bg: var(--color-bg-subtle);
-  --preset-border: var(--color-border-default);
-  --preset-color: var(--color-text-secondary);
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2-5);
-  min-width: 0;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
-  color: var(--color-text-primary);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.svc-wb__preset-card[data-preset-tone="https"] {
-  --preset-bg: var(--color-proto-https-bg);
-  --preset-border: var(--color-proto-https-border);
-  --preset-color: var(--color-proto-https-text);
-}
-.svc-wb__preset-card[data-preset-tone="http"] {
-  --preset-bg: var(--color-proto-http-bg);
-  --preset-border: var(--color-proto-http-border);
-  --preset-color: var(--color-proto-http-text);
-}
-.svc-wb__preset-card[data-preset-tone="tcp"] {
-  --preset-bg: var(--color-proto-tcp-bg);
-  --preset-border: var(--color-proto-tcp-border);
-  --preset-color: var(--color-proto-tcp-text);
-}
-.svc-wb__preset-card[data-preset-tone="udp"] {
-  --preset-bg: var(--color-proto-udp-bg);
-  --preset-border: var(--color-proto-udp-border);
-  --preset-color: var(--color-proto-udp-text);
-}
-.svc-wb__preset-card[data-preset-tone="quic"] {
-  --preset-bg: var(--color-proto-quic-bg);
-  --preset-border: var(--color-proto-quic-border);
-  --preset-color: var(--color-proto-quic-text);
-}
-.svc-wb__preset-card[data-preset-tone="proxy"] {
-  --preset-bg: var(--color-proto-proxy-bg);
-  --preset-border: var(--color-proto-proxy-border);
-  --preset-color: var(--color-proto-proxy-text);
-}
-
-.svc-wb__preset-card:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-bg-hover);
-  box-shadow: var(--shadow-surface-hover);
-}
-
-.svc-wb__preset-card[aria-pressed="true"] {
-  border-color: var(--color-primary);
-  background: var(--color-bg-surface);
-  box-shadow: 0 0 0 1px var(--color-primary), var(--shadow-xs);
-}
-
-.svc-wb__preset-card[aria-pressed="true"] .svc-wb__preset-icon-tray {
-  border-color: var(--color-primary-200);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.svc-wb__preset-card:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.svc-wb__preset-icon-tray {
-  display: inline-grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--preset-border);
-  background: var(--preset-bg);
-  color: var(--preset-color);
-  flex-shrink: 0;
-}
-
-.svc-wb__preset-icon-tray .svc-wb__preset-icon {
-  font-size: 1rem;
-  color: inherit;
-}
-
-.svc-wb__preset-copy {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.svc-wb__preset-title {
-  padding-inline-end: 1.375rem;
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  line-height: 1.3;
-}
-
-.svc-wb__preset-card[aria-pressed="true"] .svc-wb__preset-title {
-  color: var(--color-primary);
-}
-
-.svc-wb__preset-desc {
-  font-size: 0.6875rem;
-  color: var(--color-text-tertiary);
-  line-height: 1.35;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.svc-wb__preset-desc--mono {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.svc-wb__preset-card .svc-wb__preset-check {
-  position: absolute;
-  top: var(--space-2);
-  inset-inline-end: var(--space-2);
-  display: inline-grid;
-  place-items: center;
-  width: 1.125rem;
-  height: 1.125rem;
-  border-radius: var(--radius-full);
-  background: var(--color-button-bg);
-  color: var(--color-button-ink);
-  font-size: 0.625rem;
-}
-
 .svc-wb__preset-chips {
   display: flex;
   align-items: center;
@@ -2902,6 +2458,10 @@ defineExpose({
 
 @container publisher (max-width: 32rem) {
   .svc-wb__core { gap: var(--space-3); }
+
+  /* A vertical path preview can push the next editing control behind
+     the sticky footer. Keep it with the checks after the form on phones. */
+  .svc-wb--create .svc-wb__review > .svc-wb__path-summary { order: 1; }
 }
 
 /* Entry/service node: plain fields in the required block, no tinted box. */
@@ -2979,6 +2539,7 @@ defineExpose({
 }
 
 .svc-wb--page .svc-wb__footer-wrap {
+  /* The shell scroller includes its padding inside the sticky boundary. */
   bottom: calc(-1 * var(--content-inset-bottom, 0px));
   margin-inline: calc(-1 * var(--section-pad, 0px));
   margin-bottom: calc(-1 * var(--section-pad, 0px));
@@ -3081,6 +2642,8 @@ defineExpose({
 .svc-wb__check {
   display: grid;
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .svc-wb__check > * {
@@ -3114,6 +2677,9 @@ defineExpose({
 }
 
 .svc-wb__status {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
 }
@@ -3181,6 +2747,7 @@ defineExpose({
 
 .svc-wb__missing {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-1-5);
@@ -3192,6 +2759,8 @@ defineExpose({
 }
 
 .svc-wb__missing-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-sm);
@@ -3243,12 +2812,6 @@ span.svc-wb__missing-chip--danger { cursor: default; }
 }
 
 @media (max-width: 640px) {
-  .svc-wb--page .svc-wb__footer-wrap,
-  .svc-wb--page .svc-wb__footer-wrap--dirty {
-    position: static;
-    box-shadow: none;
-  }
-
   .svc-wb .svc-wb__footer {
     gap: var(--space-1);
   }

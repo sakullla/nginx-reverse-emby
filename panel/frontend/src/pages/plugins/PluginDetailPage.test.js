@@ -1844,6 +1844,60 @@ describe('PluginDetailPage', () => {
     expect(localOnly.get('[data-test="plugin-tab-overview"]').attributes('aria-selected')).toBe('true')
   })
 
+  it('opens issues across visible instances and takes the affected node into its own logs', async () => {
+    mocks.routeQuery = { tab: 'nodes', scope: 'all', state: 'issues' }
+    const wrapper = await mountPage(makeDetail({
+      instances: [
+        makeInstance({ id: 'waf-a', targets: ['edge-a'] }),
+        makeInstance({ id: 'waf-b', targets: ['edge-b'], bindings: [] })
+      ],
+      agent_statuses: [
+        { instance_id: 'waf-a', agent_id: 'edge-a', runtime_state: 'active' },
+        { instance_id: 'waf-b', agent_id: 'edge-b', runtime_state: 'failed', runtime_error_code: 'CONFIG_INVALID' }
+      ]
+    }))
+    expect(wrapper.get('[data-test="plugin-agent-execution-status"]').text()).toContain('Edge B')
+    expect(wrapper.findAll('[data-test="plugin-agent-execution-status"]')).toHaveLength(1)
+    expect(mocks.fetchPluginLogs).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="plugin-agent-logs"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchPluginLogs).toHaveBeenCalledWith('official.waf', 'waf-b', expect.objectContaining({ agentID: 'edge-b' }))
+    expect(mocks.replace).toHaveBeenLastCalledWith({ query: { tab: 'logs' } })
+    expect(wrapper.get('[data-testid="filter-chip-agent"]').text()).toContain('Edge B')
+    await wrapper.get('[data-test="plugin-logs-instance-tabs"] button:first-child').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.waf', 'waf-a', expect.objectContaining({ agentID: '' }))
+  })
+
+  it('retains the overview when history cannot load and retries without losing the selected instance', async () => {
+    mocks.fetchPluginOperations.mockRejectedValueOnce(new Error('temporary error'))
+    const wrapper = await mountPage(publishedHTTPDetail())
+    expect(wrapper.get('[data-test="plugin-published-entry"]').text()).toContain('https://media.example.com')
+    await wrapper.get('[data-test="plugin-partial-error"] button').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchPluginOperations).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="plugin-partial-error"]').exists()).toBe(false)
+    await wrapper.get('[data-test="plugin-view-targets"]').trigger('click')
+    expect(mocks.replace).toHaveBeenLastCalledWith({ query: { tab: 'nodes' } })
+  })
+
+  it('resolves a node beyond the first options page and searches its status without refetching', async () => {
+    const targets = Array.from({ length: 201 }, (_, i) => 'node-' + i)
+    mocks.listFleet.mockResolvedValue(targets.map((id, i) => ({ id, name: 'Site ' + i, status: 'online' })))
+    const wrapper = await mountPage(makeDetail({
+      instances: [makeInstance({ targets, bindings: [] })],
+      agent_statuses: targets.map(agent_id => ({ instance_id: 'waf-a', agent_id, runtime_state: 'active' }))
+    }))
+    const nodes = await openTab(wrapper, 'nodes')
+    expect(nodes.findAll('[data-test="plugin-agent-execution-status"]')).toHaveLength(20)
+    const calls = mocks.listFleet.mock.calls.length
+    await nodes.get('[data-testid="filter-toolbar-search"]').setValue('Site 200')
+    expect(nodes.findAll('[data-test="plugin-agent-execution-status"]')).toHaveLength(1)
+    expect(nodes.get('.agent-status__name').text()).toBe('Site 200')
+    expect(mocks.listFleet).toHaveBeenCalledTimes(calls)
+  })
+
   it('filters agent execution statuses by selected instance by default and lets users switch to all instances', async () => {
     const wrapper = await mountPage(makeDetail({
       instances: [
@@ -1879,6 +1933,14 @@ describe('PluginDetailPage', () => {
     await entries.get('[data-test="plugin-copy-entry"]').trigger('click')
     await flushPromises()
     expect(entries.find('textarea').exists()).toBe(false)
+  })
+
+  it('keeps credentials out of published entry actions and hidden copy text', async () => {
+    const wrapper = await mountPage(publishedHTTPDetail({ entry: { frontend_url: 'https://private-user@media.example.com' } }))
+    const item = wrapper.get('[data-test="plugin-published-entry"]')
+    expect(item.html()).not.toContain('private-user')
+    expect(item.find('a.plugin-http-entry__url').exists()).toBe(false)
+    expect(item.find('[data-test="plugin-copy-entry"]').exists()).toBe(false)
   })
 
   it('copies published HTTP entry URL and avoids legacy btn-* classes across workbench tabs', async () => {

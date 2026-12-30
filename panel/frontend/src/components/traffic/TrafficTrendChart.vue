@@ -6,12 +6,18 @@
     :style="hostStyle"
   >
     <div
-      v-if="asTable && hasData && !loading"
+      v-if="showTable && hasData && !loading"
       class="traffic-trend-chart__data"
+      :class="{ 'traffic-trend-chart__data--compact': series.length <= 4 }"
       tabindex="0"
       role="region"
       :aria-label="t('overview.traffic.table')"
     >
+      <div v-if="loadFailed && !asTable" class="traffic-trend-chart__failure" role="status">
+        <span class="i-ph-warning-circle" aria-hidden="true"></span>
+        {{ t('common.chartUnavailable') }}
+        <button type="button" @click="loadFailed = false">{{ t('common.retry') }}</button>
+      </div>
       <table>
         <thead>
           <tr>
@@ -22,8 +28,8 @@
         <tbody>
           <tr v-for="row in dataRows" :key="row.key">
             <th scope="row">{{ row.label }}</th>
-            <td v-for="(value, columnIndex) in row.values" :key="columnIndex" :title="value == null ? undefined : value + ' B'">
-              {{ formatChartBytes(value) || '—' }}
+            <td v-for="(cell, columnIndex) in row.values" :key="columnIndex" :title="cell.title">
+              {{ cell.amount }}<span v-if="cell.unit" class="traffic-trend-chart__unit">{{ ' ' + cell.unit }}</span>
             </td>
           </tr>
         </tbody>
@@ -37,6 +43,7 @@
       :series="series"
       :height="apexHeight"
       width="100%"
+      @load-error="loadFailed = true"
     />
     <div
       v-else
@@ -111,6 +118,8 @@ const props = defineProps({
 })
 
 const rootEl = ref(null)
+const loadFailed = ref(false)
+const showTable = computed(() => props.asTable || loadFailed.value)
 const canRender = ref(!props.deferUntilVisible || typeof IntersectionObserver !== 'function')
 let visibilityObserver
 let deferRenderHandle = null
@@ -268,14 +277,14 @@ const chartKey = computed(() => {
   const pointSignature = props.points.map((point) => [
     point?.bucket_start || '',
     point?.bucket_local_start || '',
-    Number(point?.accounted_bytes) || 0,
-    Number(point?.rx_bytes) || 0,
-    Number(point?.tx_bytes) || 0
+    point?.accounted_bytes ?? '',
+    point?.rx_bytes ?? '',
+    point?.tx_bytes ?? ''
   ].join(':')).join('|')
   const categorySignature = categorySeries.value.map((item) => {
     const pts = (item.points || []).map((point) => [
       point?.bucket_start || '',
-      Number(point?.accounted_bytes) || 0
+      point?.accounted_bytes ?? ''
     ].join(':')).join('|')
     return `${item.name || ''}=${pts}`
   }).join(';')
@@ -283,15 +292,16 @@ const chartKey = computed(() => {
     ? props.prevPoints.map((point) => [
       point?.bucket_start || '',
       point?.bucket_local_start || '',
-      Number(point?.accounted_bytes) || 0
+      point?.accounted_bytes ?? ''
     ].join(':')).join('|')
     : ''
   // apexHeight participates in the key so a post-mount height change remounts
   // the chart. vue3-apexcharts crashes ("null.destroy") when a prop update
   // reaches it before its async mount finishes — e.g. the ResizeObserver
   // reporting the modal host height right after open — leaving a blank chart.
-  // themeTick remounts the chart with the new theme colours (see above).
-  return `${themeTick.value}-${props.granularity}-${props.totalOnly}-${props.quotaBytes ?? ''}-${props.budgetBytes ?? ''}-${props.refreshKey}-${dataVersion.value}-${apexHeight.value}-${pointSignature}-${categorySignature}-${prevSignature}`
+  // Updating categorical ticks in place can also drop Apex's Y formatter.
+  // Remount only when the tick layout changes.
+  return `${themeTick.value}-${locale.value}-${isNarrow.value}-${tickIntervals.value}-${props.granularity}-${props.totalOnly}-${props.quotaBytes ?? ''}-${props.budgetBytes ?? ''}-${props.refreshKey}-${dataVersion.value}-${apexHeight.value}-${pointSignature}-${categorySignature}-${prevSignature}`
 })
 
 function localDateParts(value) {
@@ -369,15 +379,17 @@ function buildBucketMap(points) {
       entry = {
         bucket_start: key,
         bucket_local_start: String(point?.bucket_local_start || ''),
-        rx_bytes: 0,
-        tx_bytes: 0,
-        accounted_bytes: 0
+        rx_bytes: null,
+        tx_bytes: null,
+        accounted_bytes: null
       }
       map.set(key, entry)
     }
-    entry.rx_bytes += Number(point?.rx_bytes) || 0
-    entry.tx_bytes += Number(point?.tx_bytes) || 0
-    entry.accounted_bytes += Number(point?.accounted_bytes) || 0
+    for (const field of ['rx_bytes', 'tx_bytes', 'accounted_bytes']) {
+      const value = point[field]
+      if (value == null || value === '' || !Number.isFinite(Number(value))) continue
+      entry[field] = (entry[field] ?? 0) + Number(value)
+    }
   }
   return map
 }
@@ -391,7 +403,7 @@ function alignPrevSeries(bucketStarts, currentPoints, prevPoints) {
   if (!Array.isArray(currentPoints) || currentPoints.length === 0) {
     return []
   }
-  const values = Array.isArray(prevPoints) ? prevPoints.map((point) => Number(point?.accounted_bytes) || 0) : []
+  const values = Array.isArray(prevPoints) ? prevPoints.map(point => point?.accounted_bytes ?? null) : []
   return bucketStarts.map((_, index) => (index < values.length ? values[index] : null))
 }
 
@@ -436,7 +448,7 @@ const series = computed(() => {
     data: points.map((point) => point?.accounted_bytes ?? null)
   })
 
-  if (!props.totalOnly || props.asTable) {
+  if (!props.totalOnly || showTable.value) {
     datasets.push({ name: 'RX', data: points.map((point) => point?.rx_bytes ?? null) })
     datasets.push({ name: 'TX', data: points.map((point) => point?.tx_bytes ?? null) })
   }
@@ -468,19 +480,29 @@ const series = computed(() => {
 const dataRows = computed(() => labelSourcePoints.value.map((point, index) => ({
   key: bucketStarts.value[index],
   label: formatTrafficPeriod(point, props.granularity) || '—',
-  values: series.value.map(item => item.data[index])
+  values: series.value.map(item => {
+    const bytes = item.data[index]
+    const [amount, unit] = (formatChartBytes(bytes) || '—').split(' ')
+    return { amount, unit, title: bytes == null ? undefined : bytes + ' B' }
+  })
 })).reverse())
 
 // Apex measures categorical labels against every single data point. Space
 // the labels independently so the first and latest periods remain legible.
-const tickIndices = computed(() => {
+const isNarrow = computed(() => observedWidth.value > 0 && observedWidth.value < 430)
+const tickIntervals = computed(() => {
   const last = labels.value.length - 1
-  if (last <= 0) return new Set([0])
-  const narrow = observedWidth.value > 0 && observedWidth.value < 430
-  const room = Math.max(1, (observedWidth.value || 620) - (narrow ? 86 : 98))
+  if (last <= 0) return 0
+  const room = Math.max(1, (observedWidth.value || 620) - (isNarrow.value ? 86 : 98))
   const spacing = props.granularity === 'hour' ? 48 : 60
   const stride = Math.ceil(spacing * last / room)
-  const intervals = Math.max(1, Math.floor(last / stride))
+  return Math.max(1, Math.floor(last / stride))
+})
+
+const tickIndices = computed(() => {
+  const intervals = tickIntervals.value
+  if (!intervals) return new Set([0])
+  const last = labels.value.length - 1
   return new Set(Array.from({ length: intervals + 1 }, (_, i) => Math.round(i * last / intervals)))
 })
 
@@ -546,9 +568,15 @@ const chartSeriesStyles = computed(() => {
 })
 
 const chartOptions = computed(() => {
-  const narrow = observedWidth.value > 0 && observedWidth.value < 430
+  const narrow = isNarrow.value
   const ticks = tickIndices.value
   const yAxis = computeNiceByteAxis(maxSeriesValue.value, narrow ? 3 : 4)
+  // Keep whole binary-unit ticks, but avoid a completely empty interval
+  // above the line when rounding up to the nearest useful tick size.
+  if (yAxis.tickAmount > 3 && yAxis.max - yAxis.step > maxSeriesValue.value * 1.04) {
+    yAxis.tickAmount -= 1
+    yAxis.max -= yAxis.step
+  }
   return {
     chart: {
       type: 'area',
@@ -573,7 +601,7 @@ const chartOptions = computed(() => {
         shadeIntensity: 0,
         opacityFrom: chartSeriesStyles.value.map((style) => style.fillOpacity),
         opacityTo: chartSeriesStyles.value.map((style) => style.fillOpacityTo ?? 0),
-        stops: [0, 82, 100]
+        stops: [0, 100]
       }
     },
     dataLabels: { enabled: false },
@@ -609,7 +637,7 @@ const chartOptions = computed(() => {
         }
       },
       labels: {
-        style: { fontSize: '11px' },
+        style: { fontSize: narrow ? '11px' : '12px' },
         rotate: 0,
         trim: false,
         hideOverlappingLabels: false
@@ -622,22 +650,32 @@ const chartOptions = computed(() => {
       min: 0,
       ...(yAxis.max != null ? { max: yAxis.max, forceNiceScale: false } : {}),
       labels: {
-        style: { fontSize: '11px' },
+        style: { fontSize: narrow ? '11px' : '12px' },
         offsetX: narrow ? -2 : -5,
         formatter: formatAxisBytes
       }
     },
     grid: {
       borderColor: 'var(--color-border-subtle)',
-      strokeDashArray: 3,
-      padding: { top: 6, right: narrow ? 10 : 8, left: narrow ? 8 : 5, bottom: narrow ? 10 : 4 },
+      strokeDashArray: 4,
+      padding: { top: 0, right: 12, left: narrow ? 8 : 5, bottom: narrow ? 10 : 0 },
       xaxis: { lines: { show: false } },
       yaxis: { lines: { show: true } }
     },
     markers: {
       size: labels.value.length === 1 ? 5 : 0,
       strokeColors: tokenColor('--color-bg-surface', 'var(--color-bg-surface)'),
-      strokeWidth: 2,
+      strokeWidth: labels.value.length === 1 ? 2 : 0,
+      discrete: series.value.length === 1 && labels.value.length > 1
+        ? [{
+            seriesIndex: 0,
+            dataPointIndex: labels.value.length - 1,
+            size: 4,
+            strokeWidth: 2,
+            fillColor: chartSeriesStyles.value[0].color,
+            strokeColor: tokenColor('--color-bg-surface', 'var(--color-bg-surface)')
+          }]
+        : [],
       hover: { size: 5, sizeOffset: 2 }
     }
   }
@@ -722,7 +760,27 @@ const chartOptions = computed(() => {
   color: var(--color-text-muted);
 }
 
+.traffic-trend-chart__failure {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  color: var(--color-warning-text);
+  font-size: var(--text-xs);
+}
+
+.traffic-trend-chart__failure button {
+  margin-inline-start: auto;
+  color: var(--color-primary);
+  font: inherit;
+  border: 0;
+  background: none;
+  min-height: var(--control-height-sm);
+  cursor: pointer;
+}
+
 .traffic-trend-chart__data {
+  container: chart-data / inline-size;
   height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
@@ -757,4 +815,16 @@ const chartOptions = computed(() => {
 .traffic-trend-chart__data tbody th { background: var(--color-bg-surface); color: var(--color-text-secondary); }
 .traffic-trend-chart__data tbody tr:last-child :is(th, td) { border-bottom: 0; }
 .traffic-trend-chart__data tbody tr:hover :is(th, td) { background: var(--color-bg-hover); }
+
+@container chart-data (width < 27rem) {
+  .traffic-trend-chart__data :is(th, td) { padding: var(--space-2) var(--space-1); }
+  .traffic-trend-chart__data--compact table { table-layout: fixed; white-space: normal; overflow-wrap: anywhere; }
+  .traffic-trend-chart__data--compact tr > th:first-child { width: 7em; }
+}
+
+@container chart-data (width < 19rem) {
+  .traffic-trend-chart__data table { font-size: 0.6875rem; }
+  .traffic-trend-chart__data :is(th, td) { padding-inline: var(--space-1); }
+  .traffic-trend-chart__unit { display: block; color: var(--color-text-tertiary); }
+}
 </style>

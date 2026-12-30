@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import AlertRuleDrawer from './AlertRuleDrawer.vue'
+import { fetchAgentOptions, fetchServicesPage } from '../../api'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
 
@@ -297,4 +298,55 @@ describe('AlertRuleDrawer', () => {
     expect((wrapper.emitted('update:modelValue') || []).length).toBe(emitCountBefore)
     expect(wrapper.find('[data-test="alert-rule-unsaved-confirm"]').exists()).toBe(true)
   })
+})
+
+it('keeps the cross-page selection when searching, retrying or switching scope and ignores late responses', async () => {
+  wrapper = mount(AlertRuleDrawer, {
+    props: { modelValue: true, channels, initialTemplate: 'nodeResource' },
+    global: { stubs: { teleport: true } }
+  })
+  await flushPromises()
+  const by = id => wrapper.get('[data-testid="' + id + '"]')
+  const mode = value => by('rule-scope-mode').get('button[data-value="' + value + '"]').trigger('click')
+  const picker = () => by('rule-scope-nodes')
+  const search = async text => {
+    const input = picker().get('input[type="search"]')
+    await input.setValue(text)
+    await input.trigger('keydown.enter')
+    await flushPromises()
+  }
+  let complete
+  fetchAgentOptions
+    .mockResolvedValueOnce({ items: [{ id: 'a', name: 'One' }], total: 120 })
+    .mockResolvedValueOnce({ items: [{ id: 'b', name: 'Two' }], total: 120 })
+    .mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    .mockRejectedValueOnce(new Error('Disconnected'))
+    .mockResolvedValueOnce({ items: [{ id: 'c', name: 'Last node' }], total: 1 })
+  await mode('nodes')
+  await flushPromises()
+  await picker().get('input[type="checkbox"]').setValue(true)
+  await by('scope-next-page').trigger('click')
+  await flushPromises()
+  expect(fetchAgentOptions).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
+  await picker().get('input[type="checkbox"]').setValue(true)
+  await search('slow')
+  await search('last')
+  expect(fetchAgentOptions).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, q: 'last' }))
+  await picker().get('.base-callout button').trigger('click')
+  await flushPromises()
+  complete({ items: [{ id: 'late', name: 'Late' }], total: 1 })
+  await flushPromises()
+  expect(picker().text()).toContain('Last node')
+  await by('scope-selected-only').trigger('click')
+  expect(picker().text()).toContain('One')
+  expect(picker().text()).toContain('Two')
+  await picker().get('.scope-remove').trigger('click')
+  await mode('services')
+  await flushPromises()
+  expect(fetchServicesPage).toHaveBeenCalled()
+  await mode('nodes')
+  await flushPromises()
+  expect(by('rule-natural-preview').text()).toContain('Two')
+  await wrapper.get('form').trigger('submit')
+  expect(wrapper.emitted('submit')[0][0].scope).toEqual({ mode: 'nodes', node_ids: ['b'] })
 })

@@ -16,12 +16,6 @@
         @change="$emit('select', listener)"
       >
       <strong class="relay-card__name">{{ row.name }}</strong>
-      <span
-        v-if="row.transport"
-        class="relay-card__transport"
-        :data-transport="transportTone(row.transport)"
-        data-testid="relay-card-transport"
-      >{{ row.transport }}</span>
     </template>
     <template v-if="!selectable" #header-right>
       <BaseSwitch
@@ -39,22 +33,12 @@
       />
     </template>
 
-    <div v-if="!agent || !listener.enabled" class="relay-card__sub">
+    <div class="relay-card__sub">
+      <RelayTransport :transport="row.transport" data-testid="relay-card-transport" />
       <AgentBadge v-if="!agent" :item="listener" plain />
       <span v-if="!listener.enabled">{{ row.status }}</span>
     </div>
-
-    <div v-if="row.endpoint" class="relay-card__endpoint">
-      <code>{{ row.endpoint }}</code>
-      <CopyButton
-        class="relay-card__copy"
-        v-if="!selectable"
-        :value="row.endpoint"
-        :label="t('infra.relay.copyEndpointLabel')"
-        :success-message="t('infra.relay.copyEndpointSuccess')"
-        data-testid="relay-copy-endpoint"
-      />
-    </div>
+    <RelayEndpoint :row="row" :selectable="selectable" card />
 
     <RelayServiceLinks :row="row" card />
 
@@ -73,7 +57,7 @@
         <span class="i-ph-caret-down" aria-hidden="true"></span>
       </summary>
       <div class="relay-card__details">
-        <RelayFacts :row="row" />
+        <RelayFacts :row="row" :selectable="selectable" />
       </div>
       <ResourceTags v-if="row.tags.length && !selectable" :tags="row.tags" card @select="$emit('select-tag', $event)" />
     </details>
@@ -87,7 +71,8 @@ import BaseListCard from '../base/BaseListCard.vue'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
 import BaseSwitch from '../base/BaseSwitch.vue'
 import AgentBadge from '../common/AgentBadge.vue'
-import CopyButton from '../common/CopyButton.vue'
+import RelayEndpoint from './RelayEndpoint.vue'
+import RelayTransport from './RelayTransport.vue'
 import ResourceTags from '../common/ResourceTags.vue'
 import TrafficBar from '../traffic/TrafficBar.vue'
 import RelayFacts from './RelayFacts.vue'
@@ -112,18 +97,12 @@ const { t } = useI18n()
 const row = computed(() => presentListener(props.listener, t, props))
 const menuItems = computed(() => relayActions(t))
 const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.traffic))
-
-function transportTone(transport) {
-  const value = String(transport || '').toLowerCase()
-  if (value.includes('quic')) return 'quic'
-  if (value.includes('ws')) return 'wss'
-  if (value.includes('tls') || value.includes('tcp')) return 'tls'
-  return 'relay'
-}
 </script>
 
 <style scoped>
 .relay-card { min-width: 0; }
+.relay-card:has(.relay-card__more[open]) { border-color: var(--color-primary-300); }
+.relay-card__more summary:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--shadow-focus); }
 .relay-card--selected { box-shadow: 0 0 0 2px var(--color-primary); }
 .relay-card__select {
   width: 1rem;
@@ -141,27 +120,8 @@ function transportTone(transport) {
   overflow-wrap: anywhere;
 }
 
-.relay-card__transport {
-  display: inline-flex;
-  align-items: center;
-  height: 1.25rem;
-  padding: 0 0.4375rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
 .relay-card__sub,
-.relay-card__details,
-.relay-card__endpoint {
+.relay-card__details {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -171,38 +131,25 @@ function transportTone(transport) {
   line-height: 1.5;
 }
 
-.relay-card__sub { margin-top: calc(-1 * var(--space-1-5)); color: var(--color-text-muted); }
-.relay-card__more { min-width: 0; }
-
-@media (hover: hover) {
-  .relay-card:not(:hover, :focus-within) :deep(.relay-card__copy) { opacity: 0; }
-}
+.relay-card__sub { margin-top: calc(-1 * var(--space-1)); overflow-wrap: anywhere; }
+.relay-card__more { min-width: 0; border-top: 1px solid var(--color-border-subtle); padding-top: var(--space-1); }
 
 .relay-card__more summary {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  min-height: 2rem;
+  justify-content: space-between;
   gap: var(--space-1);
   list-style: none;
   cursor: pointer;
   font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 .relay-card__more summary::-webkit-details-marker { display: none; }
 .relay-card__more summary:hover { color: var(--color-primary); }
 .relay-card__more[open] .i-ph-caret-down { transform: rotate(180deg); }
 .relay-card__more .relay-card__details {
   margin-top: var(--space-2);
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
-.relay-card__endpoint {
-  flex-wrap: nowrap;
-  min-height: 2rem;
-  padding: var(--space-1) var(--space-2-5);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
-  gap: var(--space-1);
-  color: var(--color-text-primary);
-}
-.relay-card__endpoint code { font: var(--text-xs)/1.5 var(--font-mono); overflow-wrap: anywhere; }
 </style>

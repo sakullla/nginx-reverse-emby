@@ -1,6 +1,9 @@
 // Pure form draft model for Service creation wizard and Service advanced editor.
 // Converts between ServiceView (API) <-> editable draft <-> ServiceInput (POST/PUT).
 import { serviceInputFromView } from '../../../api/serviceModel'
+import { isLoopbackHost } from '../serviceHosts.js'
+
+export { isLoopbackHost }
 
 export const SECURITY_HEADER_PRESETS = Object.freeze({
   off: {
@@ -78,11 +81,6 @@ export function boolFromTristate(value) {
   if (value === 'on') return true
   if (value === 'off') return false
   return null
-}
-
-export function isLoopbackHost(raw) {
-  const host = text(raw).toLowerCase().replace(/^\[|\]$/g, '')
-  return host === 'localhost' || host === 'localhost.' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
 }
 
 // Used only for address hints and DNS suggestions in the service editor.

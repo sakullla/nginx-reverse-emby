@@ -13,20 +13,23 @@
         {{ label }}
         <span :class="open ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true" />
       </button>
-      <template v-else>
-        <span>{{ label }}</span>
-        <BaseButton variant="ghost" size="sm" data-testid="workbench-preset-reset" @click="$emit('clear')">
-          {{ t('serviceWizard.workbench.presetReset') }}
-        </BaseButton>
-      </template>
+      <span v-else class="preset-summary__name">{{ label }}</span>
+      <BaseButton
+        variant="ghost"
+        size="sm"
+        :aria-label="t('serviceWizard.workbench.presetReset')"
+        :title="t('serviceWizard.workbench.presetReset')"
+        data-testid="workbench-preset-reset"
+        @click="$emit('clear')"
+      >
+        <span class="i-ph-arrow-counter-clockwise" aria-hidden="true"></span>
+        <span class="preset-summary__reset-label">{{ t('serviceWizard.workbench.presetReset') }}</span>
+      </BaseButton>
     </div>
     <div v-if="effects.length" v-show="open" :id="panelId" class="preset-summary__details">
       <ul data-testid="workbench-preset-pills">
         <li v-for="effect in effects" :key="effect">{{ effect }}</li>
       </ul>
-      <BaseButton variant="ghost" size="sm" data-testid="workbench-preset-reset" @click="$emit('clear')">
-        {{ t('serviceWizard.workbench.presetReset') }}
-      </BaseButton>
     </div>
   </div>
 </template>
@@ -69,11 +72,21 @@ const panelId = useId()
   gap: var(--space-1-5) var(--space-2);
 }
 
+.preset-summary__row {
+  justify-content: space-between;
+}
+
+.preset-summary__name {
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
 .preset-summary__toggle {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  min-height: 1.625rem;
+  min-height: 2rem;
+  text-align: start;
   padding: 0;
   border: 0;
   background: transparent;
@@ -111,5 +124,9 @@ const panelId = useId()
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
   color: var(--color-text-secondary);
+}
+
+@container publisher (width < 18.5rem) {
+  .preset-summary__reset-label { display: none; }
 }
 </style>

@@ -121,8 +121,8 @@ const trendQuery = useTrafficTrend(sparkAgent, trendParams)
 const sparkPoints = computed(() => {
   const direction = summaryQuery.data.value?.policy?.direction || summaryQuery.data.value?.direction
   const points = normalizeTrafficTrendPoints(trendQuery.data.value, direction).slice(-SPARK_DAYS)
-  if (points.length < 2) return ''
-  const values = points.map((item) => Number(item.accounted_bytes) || 0)
+  if (points.length < 2 || points.some(point => point.accounted_bytes == null)) return ''
+  const values = points.map(point => point.accounted_bytes)
   const max = Math.max(1, ...values)
   const step = 100 / (values.length - 1)
   return values.map((value, index) => `${(index * step).toFixed(1)},${(22 - (value / max) * 20).toFixed(1)}`).join(' ')

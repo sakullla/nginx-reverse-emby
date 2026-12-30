@@ -29,6 +29,9 @@ export function parsePublicEndpoint(value) {
 
     const host = input.slice(1, closing).trim()
     const rest = input.slice(closing + 1).trim()
+    if (!host.includes(':')) {
+      return { publicHost: '', publicPort: null, isValid: false }
+    }
     if (!rest) {
       return {
         publicHost: host,
@@ -52,6 +55,9 @@ export function parsePublicEndpoint(value) {
     }
   }
 
+  if (/[\[\]]/.test(input)) {
+    return { publicHost: '', publicPort: null, isValid: false }
+  }
   const parts = input.split(':')
   if (parts.length === 1) {
     return {
@@ -127,4 +133,58 @@ export function normalizeBindHosts(value) {
 
 export function buildBindHostsText(bindHosts) {
   return normalizeBindHosts(bindHosts).join('\n')
+}
+
+export function isConcreteCertificateHost(value) {
+  const host = String(value || '').trim().replace(/^\[|\]$/g, '')
+  const ipv4 = parseIPv4CertificateHost(host)
+  if (ipv4) return ipv4 !== '0.0.0.0'
+  if (/^\d+(?:\.\d+){3}$/.test(host)) return false
+  if (host.includes(':')) {
+    if (!/^[\da-f:.]+$/i.test(host)) return false
+    try {
+      const parsed = new URL(`http://[${host}]/`)
+      return parsed.hostname !== '[::]'
+    } catch {
+      return false
+    }
+  }
+  const dnsHost = host.toLowerCase().replace(/\.$/, '')
+  if (!dnsHost || dnsHost.length > 253) return false
+  return dnsHost.split('.').every((label) => (
+    label.length > 0
+    && label.length <= 63
+    && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
+  ))
+}
+
+function parseIPv4CertificateHost(host) {
+  const labels = host.split('.')
+  if (labels.length !== 4 || labels.some((label) => !/^\d{1,3}$/.test(label))) return ''
+  const octets = labels.map(Number)
+  if (octets.some((octet) => octet > 255)) return ''
+  return octets.join('.')
+}
+
+// Never echo userinfo, paths or query strings in a paste suggestion. A URL
+// without an explicit port keeps the listener's own port.
+export function suggestPublicEndpoint(raw) {
+  const match = /^https?:\/\/([^/?#\s\\]+)(?:[/?#]|$)/i.exec(String(raw || '').trim())
+  if (!match || match[1].includes('@')) return ''
+  const { publicHost, publicPort, isValid } = parsePublicEndpoint(match[1])
+  if (!isValid || !isConcreteCertificateHost(publicHost)) return ''
+  return buildPublicEndpoint({ public_host: publicHost, public_port: publicPort })
+}
+
+// A wildcard bind already includes every concrete address of its family.
+// Keep the user's choice of interfaces until they explicitly remove a duplicate.
+export function redundantBindHost(hosts) {
+  const ipv4 = hosts.includes('0.0.0.0')
+  const ipv6 = hosts.includes('::')
+  if (!ipv4 && !ipv6) return null
+  for (const host of hosts) {
+    if (ipv4 && host !== '0.0.0.0' && parseIPv4CertificateHost(host)) return { wildcard: '0.0.0.0', host }
+    if (ipv6 && host.includes(':') && isConcreteCertificateHost(host)) return { wildcard: '::', host }
+  }
+  return null
 }

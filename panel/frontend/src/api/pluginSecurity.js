@@ -1,17 +1,11 @@
+import { redactText as sanitizePluginText } from '../utils/redactText.js'
 import { evaluateCondition, isEmptyValue, resolvePointer } from './pluginCondition'
 import { locale } from '../i18n/index.js'
 
 const REDACTED = '[REDACTED]'
 const sensitiveKey = /(?:^|[_-])(authorization|cookie|credential|password|private[_-]?key|secret|token|api[_-]?key|value)(?:$|[_-])/i
 
-export function sanitizePluginText(value) {
-  return String(value ?? '')
-    .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [REDACTED]')
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)[^\s/@]+@/gi, '$1[REDACTED]@')
-    .replace(/((?:["'])(?:authorization|cookie|credential|password|private[_-]?key|secret|token|api[_-]?key)(?:["'])\s*:\s*)(["'])(?:\\.|(?!\2)[^\\])*\2/gi, (_, prefix, quote) => `${prefix}${quote}${REDACTED}${quote}`)
-    .replace(/((?:authorization|cookie|credential|password|private[_-]?key|secret|token|api[_-]?key)\s*[:=]\s*)[^\s,;]+/gi, '$1[REDACTED]')
-    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, REDACTED)
-}
+export { sanitizePluginText }
 
 export function redactPluginData(value, key = '', depth = 0) {
   if (sensitiveKey.test(String(key))) return REDACTED

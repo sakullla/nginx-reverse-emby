@@ -186,15 +186,18 @@ describe('AgentsPage header, join and states', () => {
     createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   })
 
-  it('keeps the page header to the title and the join action', () => {
+  it('refreshes the current nodes from the header without starting enrollment', async () => {
     agentsData.value = [{ id: 'edge-1', name: 'Edge', status: 'online' }]
     const wrapper = mount(AgentsPage, {
       global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentJoinModal: true, AgentEditModal: true } }
     })
 
     const header = wrapper.get('.page-header')
-    expect(header.findAll('a, button').map((item) => item.attributes('data-testid'))).toEqual(['agents-join-btn'])
-    expect(header.find('.page-header__description').exists()).toBe(false)
+    expect(header.get('[data-testid="agents-join-btn"]').exists()).toBe(true)
+    await header.get('[data-testid="agents-refresh"]').trigger('click')
+    expect(refetchAgents).toHaveBeenCalledOnce()
+    expect(createPkiEnrollmentToken).not.toHaveBeenCalled()
+    expect(wrapper.findComponent({ name: 'AgentJoinModal' }).exists()).toBe(false)
   })
 
   it('opens and closes the shared join modal from the header', async () => {
@@ -341,6 +344,33 @@ describe('AgentsPage list UX', () => {
     expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('4 个节点 · 3 在线')
   })
 
+  it('filters by a status count and sorts matching nodes at the server', async () => {
+    agentsData.value = [
+      { id: 'eu', name: 'Paris', status: 'offline' },
+      { id: 'us', name: 'Seattle', status: 'online' }
+    ]
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentEditModal: true } }
+    })
+    const offline = wrapper.get('[data-testid="agents-status-offline"]')
+    const sort = key => wrapper.get('[data-testid="agents-sort-' + key + '"]').trigger('click')
+    await offline.trigger('click')
+    expect(offline.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[data-testid="agent-row-eu"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-row-us"]').exists()).toBe(false)
+    await sort('services')
+    expect(pageCalls.at(-1)).toMatchObject({ status: 'offline', sort: '-services_count' })
+    await sort('services')
+    expect(pageCalls.at(-1)).toMatchObject({ status: 'offline', sort: 'services_count' })
+    await sort('name')
+    expect(pageCalls.at(-1)).toMatchObject({ status: 'offline', sort: 'name' })
+    await offline.trigger('click')
+    expect(pageCalls.at(-1)).toMatchObject({ status: '', sort: 'name' })
+    expect(wrapper.find('[data-testid="agent-row-us"]').exists()).toBe(true)
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: expect.objectContaining({ sort: 'name', order: 'asc' }) })
+    wrapper.unmount()
+  })
+
   it('syncs the search term into the URL query and shows the filtered count', async () => {
     agentsData.value = [
       { id: 'edge-1', name: 'edge-1', status: 'online', last_seen_at: new Date().toISOString() },
@@ -444,6 +474,7 @@ describe('AgentsPage list UX', () => {
     await nextTick()
     expect(wrapper.findComponent({ name: 'AgentTable' }).props('agents')).toHaveLength(5)
     expect(pagination.props('page')).toBe(2)
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: expect.objectContaining({ page: '2' }) })
   })
 
   it('caps the monitor grid at the same page size', async () => {
@@ -825,6 +856,50 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
         last_seen_at: new Date().toISOString()
       }
     ])
+  })
+
+  it('limits upgrade previews and links to nodes matching the current search, mode and tag', async () => {
+    routeQuery = { search: 'legacy', mode: 'pull', tag: 'edge' }
+    const legacy = agentsData.value[1]
+    legacy.tags = ['edge']
+    agentsData.value.push(
+      { ...legacy, id: 'other', name: 'Paris' },
+      { ...legacy, id: 'master', name: 'US Legacy', mode: 'master' },
+      { ...legacy, id: 'core', name: 'JP Legacy', tags: ['core'] }
+    )
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentEditModal: true } }
+    })
+    await flushPromises()
+    const notice = wrapper.get('[data-testid="agents-upgrade-banner"]').text()
+    expect(notice).toContain('1 个节点需要升级')
+    expect(notice).toContain('HK Legacy')
+    expect(notice).not.toMatch(/Paris|US Legacy|JP Legacy/)
+    await wrapper.get('[data-testid="agents-upgrade-guide-btn"]').trigger('click')
+    const guide = wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()
+    expect(guide).toContain('HK Legacy')
+    expect(guide).not.toMatch(/Paris|US Legacy|JP Legacy/)
+    wrapper.unmount()
+  })
+
+  it('opens the entire filtered upgrade list when more than 100 nodes need an upgrade', async () => {
+    routeQuery = { upgrade: '1', page: '3', mode: 'pull', tag: 'edge', search: 'legacy', view: 'monitor' }
+    const legacy = agentsData.value[1]
+    agentsData.value = Array.from({ length: 114 }, (_, i) => ({
+      ...legacy, id: 'node-' + i, name: 'Legacy ' + i, tags: ['edge']
+    }))
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentEditModal: true } }
+    })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="agent-upgrade-guide-node"]')).toHaveLength(100)
+    await wrapper.get('[data-testid="upgrade-view-all"]').trigger('click')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({
+      query: { mode: 'pull', tag: 'edge', search: 'legacy', view: 'monitor', status: 'upgrade' }
+    })
+    expect(wrapper.getComponent({ name: 'AgentUpgradeGuideModal' }).props('modelValue')).toBe(false)
+    wrapper.unmount()
   })
 
   it('announces the node counts and links the needs_upgrade notice to the upgrade guide', async () => {

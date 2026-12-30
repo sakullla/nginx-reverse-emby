@@ -9,6 +9,8 @@ export default {
       system: '系统信息'
     },
     general: {
+      systemMode: '跟随系统',
+      resetAppearance: '重置外观',
       themeDesc: '浅色、深色或跟随系统',
       accentTitle: '强调色',
       accentDesc: '保持中性精密基底，仅作用于主操作、导航激活条、焦点环与图表主色',
@@ -16,7 +18,7 @@ export default {
       themeStudioDesc: '中性画布与卡片基底保持统一，强调色仅聚焦主操作、激活指示、焦点环与图表色板',
       languageDesc: '立即生效，保存在当前浏览器',
       behaviorDesc: '偏好仅保存在当前浏览器。',
-      trafficViewDesc: '流量趋势与 TOP 默认展示节点视角，或按服务视角',
+      trafficViewDesc: '流量趋势和排行榜默认按节点或按服务分组。',
       trafficViewRules: '按服务'
     },
     tokenConfig: {
@@ -27,6 +29,43 @@ export default {
       cleared: 'Token 已清除'
     },
     backup: {
+      reasons: {
+        conflicts: {
+          domain: '服务 #{id} 已使用此入口地址。',
+          redirect: '服务 #{id} 已占用端口 80，请检查 HTTPS 和跳转设置。',
+          port: '服务 #{id} 已占用 {address}。',
+          sni: '{address} 上的 SNI 路由与服务 #{id} 重叠。',
+          relayPort: '服务 #{id} 已占用中继端口 {address}。'
+        },
+        agentName: '已有同名节点',
+        agentId: '节点 ID 已存在',
+        local: '本地节点已映射到目标节点',
+        certMissing: '备份中缺少证书材料',
+        certDomain: '该域名已有证书',
+        certAgent: '证书引用的节点不存在',
+        relay: '中继监听已存在',
+        relayAgent: '中继监听引用的节点不存在',
+        relayCert: '未导入引用的证书',
+        relayCa: '未导入引用的受信任 CA 证书',
+        version: '版本策略已存在',
+        trafficPolicy: '流量策略引用的节点不存在',
+        trafficBaseline: '流量基线引用的节点不存在',
+        frontend: '入口地址已存在',
+        httpAgent: 'HTTP 规则引用的节点不存在',
+        l4Agent: '四层规则引用的节点不存在',
+        entryAgent: '入口节点不存在',
+        serviceAgent: '服务节点不存在',
+        egress: '未导入对应的出站配置',
+        relayReference: '引用的中继监听不可用',
+        alertId: '告警规则 ID 已存在',
+        alertName: '已有同名告警规则',
+        unmapped: '已保留至 options.legacy_unmapped',
+        missingTarget: '缺少目标节点',
+        host: '已自动推断备用公网地址',
+        cutover: '未恢复进行中的入口切换，仅导入服务的目标入口',
+      },
+      nonempty: '仅选有数据的项',
+      records: '共 {count} 条记录',
       title: '备份恢复',
       pkiBoundaryPrefix: '内部 PKI 需单独备份，配置备份不保存口令。',
       pkiBoundaryLink: '备份内部 PKI',
@@ -47,6 +86,7 @@ export default {
       exportSuccess: '配置已导出',
       exportFailed: '导出备份失败',
       resources: {
+        alert_rules: '告警规则',
         agents: '节点',
         services: '服务',
         http_rules: 'HTTP 规则（旧版）',
@@ -59,6 +99,7 @@ export default {
         traffic_baselines: '流量基线'
       },
       kinds: {
+        alert_rule: '告警规则',
         agent: '节点',
         service: '服务',
         web: '网站服务',
@@ -73,6 +114,17 @@ export default {
         traffic_baseline: '流量基线'
       },
       wizard: {
+        file: '选文件',
+        review: '预览',
+        results: '结果',
+        restoreFlow: '恢复进度',
+        reviewSkips: '核对跳过项',
+        onlySkipped: '只看跳过项',
+        searchReport: '搜索资源、名称或原因',
+        emptyDetails: '没有匹配的明细。',
+        showMore: '继续显示（剩余 {count} 项）',
+        origin: '来源版本',
+        noWrite: '预览不会写入配置',
         stepPreview: '确认恢复内容',
         stepReport: '恢复结果',
         dropPrompt: '选择或拖入备份文件',
@@ -88,6 +140,9 @@ export default {
         previewFailed: '预览失败',
         cancelBtn: '取消',
         importing: '恢复中…',
+        nothingToRestore: '此备份当前没有可新增的内容。现有配置保持不变。',
+        checkAgain: '重新预览',
+        useAnother: '更换文件',
         confirmImportBtn: '确认恢复',
         importFailed: '导入恢复失败',
         doneBtn: '完成'

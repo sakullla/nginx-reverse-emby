@@ -1,17 +1,9 @@
 <template>
   <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <!-- Routing glyph: one entry fanning out to upstream nodes. It sits on a
-         flat accent fill (--color-brand-bg); no gradient, no per-accent mark. -->
-    <g class="brand-mark__route">
-      <path
-        d="M7 16h6.5c2.2 0 3.3-1 4.4-3l1.2-2.2c1-1.8 2.1-2.8 4.4-2.8H25M13.5 16c2.2 0 3.3 1 4.4 3l1.2 2.2c1 1.8 2.1 2.8 4.4 2.8H25M13.5 16H25"
-        stroke="currentColor"
-        stroke-width="2.6"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-      <circle cx="7" cy="16" r="2.6" fill="currentColor" />
-    </g>
+    <!-- Two connected endpoints trace the N. -->
+    <path d="M6.5 23.5v-14a2 2 0 0 1 3.55-1.25l11.9 15.5a2 2 0 0 0 3.55-1.25v-14" stroke="currentColor" stroke-width="4" stroke-linejoin="round" />
+    <circle cx="6.5" cy="23.5" r="3.4" fill="currentColor" />
+    <circle cx="25.5" cy="8.5" r="3.4" fill="currentColor" />
   </svg>
 </template>
 

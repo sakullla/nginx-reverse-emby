@@ -56,6 +56,7 @@
         />
 
         <div v-else-if="!bots.length" class="tg-empty" data-testid="telegram-bots-empty">
+          <span class="tg-empty__icon" aria-hidden="true"><span class="i-ph-telegram-logo-duotone"></span></span>
           <p>{{ t('telegramCenter.bots.emptyDesc') }}</p>
           <div class="tg-empty__actions">
             <CommandSnippet command="/newbot" prompt="" compact />
@@ -68,9 +69,16 @@
             <span class="i-ph-plus-bold" aria-hidden="true"></span>
             {{ t('telegramCenter.bots.emptyCta') }}
           </BaseButton>
+          <p>{{ t('telegramCenter.bots.statusHint') }}</p>
         </div>
 
         <template v-else>
+          <SettingsListFilters
+            v-model="botFilter"
+            :options="filterOptions"
+            :label="t('telegramCenter.bots.filterLabel')"
+            data-testid="telegram-bot-filters"
+          />
           <BaseInput
             v-if="bots.length > 6 || search"
             v-model="search"
@@ -85,7 +93,7 @@
           </p>
           <p v-if="!visibleBots.length" class="tg-no-match">
             {{ t('telegramCenter.bots.noMatches') }}
-            <BaseButton size="sm" variant="ghost" @click="search = ''">{{ t('telegramCenter.audit.resetBtn') }}</BaseButton>
+            <BaseButton size="sm" variant="ghost" @click="resetBotFilters">{{ t('telegramCenter.audit.resetBtn') }}</BaseButton>
           </p>
           <ul v-else class="tg-bot-list" role="list">
             <TelegramBotCard
@@ -114,6 +122,7 @@
             data-testid="telegram-audit-toggle"
             @click="toggleAudit(!auditOpen)"
           >
+            <span class="i-ph-clock-counter-clockwise" aria-hidden="true"></span>
             {{ t('telegramCenter.audit.title') }}
             <span :class="auditOpen ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
           </button>
@@ -127,7 +136,7 @@
             :loading="loadingAudit"
             :error="auditError"
             :filters="auditFilters"
-            @update:filters="auditFilters = $event"
+            @retry="loadAudit(auditRequestedPage)"
             @search="searchAudit"
             @page="loadAudit"
             @reset="resetAudit"
@@ -260,7 +269,8 @@ import TelegramAuditPanel from '../telegram/TelegramAuditPanel.vue'
 import TelegramBindingsDrawer from '../telegram/TelegramBindingsDrawer.vue'
 import TelegramBotCard from '../telegram/TelegramBotCard.vue'
 import TelegramBotDrawer from '../telegram/TelegramBotDrawer.vue'
-import { computeAuditTimeBounds } from '../telegram/telegramModel'
+import { computeAuditTimeBounds, runtimeStateTone, telegramDiagnostic } from '../telegram/telegramModel'
+import SettingsListFilters from './SettingsListFilters.vue'
 import { useAccessControl } from '../../context/useAccessControl'
 import { useI18n } from '../../i18n'
 
@@ -273,12 +283,33 @@ const hasRouter = Boolean(getCurrentInstance()?.appContext.config.globalProperti
 const denied = ref(false)
 const bots = ref([])
 const search = ref('')
-const visibleBots = computed(() => {
+const botFilter = ref('all')
+const filters = [
+  { key: 'all', icon: 'i-ph-robot', match: () => true },
+  { key: 'pending', icon: 'i-ph-chats-circle', tone: 'warning', match: bot => bot.pending_pairings > 0 },
+  { key: 'issues', icon: 'i-ph-warning-circle', tone: 'danger',
+    match: bot => bot.enabled && (runtimeStateTone(bot) !== 'success' || bot.runtime?.last_error || bot.runtime?.diagnostic_hint) },
+  { key: 'disabled', icon: 'i-ph-power', match: bot => !bot.enabled }
+]
+const matchingBots = computed(() => {
   const term = search.value.trim().toLowerCase()
   if (!term) return bots.value
   return bots.value.filter(bot => [bot.name, bot.bot_display_name, bot.bot_username && '@' + bot.bot_username]
     .some(value => value?.toLowerCase().includes(term)))
 })
+const filterOptions = computed(() => filters.map(({ key, icon, tone, match }) => ({
+  key, icon, tone, label: t('telegramCenter.bots.' + key), count: matchingBots.value.filter(match).length
+})))
+const visibleBots = computed(() => {
+  const selected = filters.find(filter => filter.key === botFilter.value)
+  return matchingBots.value.filter(selected.match)
+})
+
+function resetBotFilters() {
+  search.value = ''
+  botFilter.value = 'all'
+}
+
 const loadingBots = ref(true)
 let botsSequence = 0
 let active = true
@@ -311,6 +342,7 @@ const auditSectionRef = ref(null)
 const auditEvents = ref([])
 const auditTotal = ref(0)
 const auditPage = ref(1)
+const auditRequestedPage = ref(1)
 const auditTotalPages = ref(1)
 const loadingAudit = ref(false)
 const auditError = ref('')
@@ -336,7 +368,7 @@ async function loadBots() {
       denied.value = true
       return
     }
-    botsError.value = err?.message || t('telegramCenter.bots.loadErrorTitle')
+    botsError.value = telegramDiagnostic(err?.message) || t('telegramCenter.bots.loadErrorTitle')
   } finally {
     if (request === botsSequence) loadingBots.value = false
   }
@@ -357,6 +389,7 @@ function toggleAudit(open) {
 async function loadAudit(nextPage = 1, overrideFilters = null) {
   if (denied.value || !auditOpen.value || !active) return
   const sequence = ++auditSequence
+  auditRequestedPage.value = nextPage
   loadingAudit.value = true
   auditError.value = ''
   try {
@@ -379,7 +412,7 @@ async function loadAudit(nextPage = 1, overrideFilters = null) {
     auditTotalPages.value = Math.max(1, res.total_pages)
   } catch (err) {
     if (auditSequence !== sequence) return
-    auditError.value = err?.message || t('telegramCenter.feedback.actionFailed')
+    auditError.value = telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed')
   } finally {
     if (auditSequence === sequence) loadingAudit.value = false
   }
@@ -452,14 +485,14 @@ async function submitBotForm(payload) {
       feedbackBanner.value = { ok: true, message: t('telegramCenter.feedback.updated', { name: payload.name }) }
     } else {
       const created = await createTelegramBot(payload)
-      search.value = ''
+      resetBotFilters()
       if (payload.enabled && created?.id) openBindings(created)
       feedbackBanner.value = { ok: true, message: t('telegramCenter.feedback.created', { name: payload.name }) }
     }
     showBotDrawer.value = false
     await loadAll()
   } catch (err) {
-    botDrawerError.value = err?.message || t('telegramCenter.feedback.actionFailed')
+    botDrawerError.value = telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed')
   } finally {
     savingBot.value = false
   }
@@ -480,7 +513,7 @@ async function handleToggleBot(bot) {
     }
     await loadBots()
   } catch (err) {
-    feedbackBanner.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+    feedbackBanner.value = { ok: false, message: telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed') }
   } finally {
     togglingBotIds.value.delete(bot.id)
   }
@@ -506,13 +539,13 @@ async function handleTestBot(bot) {
         ok: false,
         message: t('telegramCenter.feedback.testFailed', {
           name: bot.name,
-          error: result?.error || t('telegramCenter.feedback.actionFailed')
+          error: telegramDiagnostic(result?.error) || t('telegramCenter.feedback.actionFailed')
         })
       }
     }
     await loadBots()
   } catch (err) {
-    feedbackBanner.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+    feedbackBanner.value = { ok: false, message: telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed') }
   } finally {
     testingBotIds.value.delete(bot.id)
   }
@@ -530,7 +563,7 @@ async function handleSyncCommands(bot) {
     }
     await loadBots()
   } catch (err) {
-    feedbackBanner.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+    feedbackBanner.value = { ok: false, message: telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed') }
   } finally {
     syncingBotIds.value.delete(bot.id)
   }
@@ -571,7 +604,7 @@ async function executeDeleteBot(force = false) {
     if ((err?.status === 409 || err?.response?.status === 409 || err?.code === 'telegram_bot_in_use') && Array.isArray(conflictChannels) && conflictChannels.length > 0) {
       deleteInUseChannels.value = conflictChannels
     } else {
-      deleteError.value = err?.message || t('telegramCenter.feedback.actionFailed')
+      deleteError.value = telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed')
     }
   } finally {
     deleting.value = false
@@ -590,7 +623,7 @@ onMounted(async () => {
     }
   } catch (err) {
     loadingBots.value = false
-    botsError.value = err?.message || t('telegramCenter.bots.loadErrorTitle')
+    botsError.value = telegramDiagnostic(err?.message) || t('telegramCenter.bots.loadErrorTitle')
   }
 })
 onBeforeUnmount(() => {
@@ -634,6 +667,17 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.tg-empty__icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font-size: 1.625rem;
+}
+
 .tg-empty p {
   margin: 0;
   color: var(--color-text-secondary);
@@ -644,7 +688,6 @@ onBeforeUnmount(() => {
 .tg-audit-wrap { scroll-margin-top: 80px; min-width: 0; }
 .tg-audit-toggle {
   width: 100%;
-  justify-content: space-between;
   padding: var(--space-4) 0 var(--space-1);
   font: inherit;
   font-size: var(--text-sm);
@@ -656,6 +699,8 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.tg-audit-toggle > :first-child { font-size: 1.125rem; color: var(--color-text-secondary); }
+.tg-audit-toggle > :last-child { margin-inline-start: auto; }
 .tg-audit-toggle:hover { color: var(--color-primary); }
 .tg-audit-toggle[aria-expanded="true"] { margin-bottom: var(--space-3); }
 

@@ -413,7 +413,9 @@ export const steps = [
       await page.getByTestId('telegram-mode-webhook').click()
       await page.getByTestId('telegram-webhook-base-input').locator('input').fill('https://panel.example.com')
       await capture('telegram-bot-drawer')
-      await closeDialog()
+      await page.keyboard.press('Escape')
+      await page.locator('[data-test="telegram-unsaved-confirm"] [data-test="confirm-dialog-confirm"]').click()
+      await page.getByTestId('telegram-bot-drawer').waitFor({ state: 'hidden' })
 
       // Pairing wizard & authorized whitelist drawer
       await page.getByTestId('telegram-bot-bindings-btn').first().click()

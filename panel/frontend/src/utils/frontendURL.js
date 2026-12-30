@@ -1,33 +1,34 @@
-export function parseFrontendURL(value) {
+export function hasPrivateURLParts(value) {
   const raw = String(value || '').trim()
-  if (!raw) return { raw: '', href: '', https: true, host: '' }
-  const explicitHTTP = /^http:\/\//i.test(raw)
-  const explicitHTTPS = /^https:\/\//i.test(raw)
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`
+  const authority = raw.replace(/^https?:\/\//i, '').split(/[/?#]/, 1)[0]
+  return authority.includes('@') || raw.includes('#')
+}
+
+export function parseFrontendURL(value, useHTTPS) {
+  const raw = String(value || '').trim()
+  const https = useHTTPS == null ? !/^http:\/\//i.test(raw) : Boolean(useHTTPS)
+  const invalid = { raw, href: '', https, host: '' }
+  if (!raw || hasPrivateURLParts(raw) || /[\s\\]/.test(raw)) return invalid
+  const endpoint = raw.replace(/^https?:\/\//i, '')
+  if (/^[/?#]|^[a-z][a-z0-9+.-]*:\/\//i.test(endpoint) || /^https?:(?!\/\/)/i.test(raw)) return invalid
+
+  // Use the selected scheme before parsing. Otherwise URL() could strip a
+  // port that was the previous protocol's default, e.g. http://host:80.
   try {
-    const url = new URL(withScheme)
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      return { raw, href: '', https: !explicitHTTP, host: '' }
-    }
-    const path = `${url.pathname || ''}${url.search || ''}`
-    const suffix = path === '/' ? '' : path
-    const https = explicitHTTP ? false : explicitHTTPS ? true : url.protocol !== 'http:'
+    const url = new URL((https ? 'https://' : 'http://') + endpoint)
+    if (url.username || url.password || url.port === '0') return invalid
+    const path = url.pathname + url.search
     return {
       raw,
-      href: `${https ? 'https' : 'http'}://${url.host}${suffix}`,
+      href: url.origin + (path === '/' ? '' : path),
       https,
       host: url.host
     }
   } catch {
-    return { raw, href: '', https: !explicitHTTP, host: '' }
+    return invalid
   }
 }
 
 export function buildFrontendURL(value, https) {
-  const parsed = parseFrontendURL(value)
-  if (!parsed.host) return ''
-  const useHTTPS = https == null ? parsed.https : Boolean(https)
-  const separator = parsed.href.indexOf('/', parsed.href.indexOf('://') + 3)
-  const suffix = separator >= 0 ? parsed.href.slice(separator) : ''
-  return `${useHTTPS ? 'https' : 'http'}://${parsed.host}${suffix}`
+  return parseFrontendURL(value, https).href
 }

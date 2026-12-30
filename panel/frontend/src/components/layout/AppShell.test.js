@@ -37,14 +37,15 @@ function mountShell() {
             return () => slots.default({ Component })
           }
         }),
-        TopBar: { name: 'TopBar', props: ['scrolled'], emits: ['open-search'], template: '<header data-test="topbar" :data-scrolled="String(Boolean(scrolled))" />' },
+        TopBar: { name: 'TopBar', props: ['scrolled', 'helpOpen'], emits: ['open-search', 'open-help'], template: '<header data-test="topbar" :data-scrolled="String(Boolean(scrolled))" />' },
         Sidebar: { name: 'Sidebar', template: '<aside data-test="sidebar"><slot name="search" :collapsed="false" /><slot name="account" :collapsed="false" /></aside>' },
         ShellSearch: { name: 'ShellSearch', props: ['iconOnly'], emits: ['open-search'], template: '<button data-test="search" />' },
         AccountMenu: { name: 'AccountMenu', props: ['placement', 'compact'], template: '<div data-test="account" />' },
-        HelpEntry: { name: 'HelpEntry', template: '<div data-test="help" />' },
+        HelpEntry: { name: 'HelpEntry', props: ['open'], emits: ['open'], template: '<div data-test="help" />' },
+        ShellHelp: { name: 'ShellHelp', props: ['modelValue'], emits: ['update:modelValue'], template: '<div />' },
         ShellLocation: true,
         BottomNav: true,
-        GlobalSearch: { name: 'GlobalSearch', props: ['open'], emits: ['update:open', 'create-resource'], template: '<div />' },
+        GlobalSearch: { name: 'GlobalSearch', props: ['open'], emits: ['update:open', 'create-resource', 'open-help'], template: '<div />' },
         OperationTracker: true,
         OperationStatusList: { name: 'OperationStatusList', template: '<div data-test="global-operation-status-list" />' },
       },
@@ -130,6 +131,28 @@ describe('AppShell global OperationStatusList mounting', () => {
     w.findComponent({ name: 'ShellSearch' }).vm.$emit('open-search')
     await nextTick()
     expect(w.findComponent({ name: 'GlobalSearch' }).props('open')).toBe(true)
+  })
+
+  it('keeps the same help session across layout changes and accepts help requests from the palette', async () => {
+    vi.stubGlobal('innerWidth', 1280)
+    const shell = mountShell()
+    const help = () => shell.getComponent({ name: 'ShellHelp' })
+    const first = help().vm
+    shell.getComponent({ name: 'HelpEntry' }).vm.$emit('open')
+    await nextTick()
+    expect(help().props('modelValue')).toBe(true)
+    vi.stubGlobal('innerWidth', 800)
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(help().vm).toBe(first)
+    const top = shell.getComponent({ name: 'TopBar' })
+    expect(top.props('helpOpen')).toBe(true)
+    help().vm.$emit('update:modelValue', false)
+    await nextTick()
+    expect(top.props('helpOpen')).toBe(false)
+    shell.getComponent({ name: 'GlobalSearch' }).vm.$emit('open-help')
+    await nextTick()
+    expect(help().props('modelValue')).toBe(true)
   })
 
   it('passes scrolled state to the mobile TopBar as main content scrolls and resets on route change', async () => {

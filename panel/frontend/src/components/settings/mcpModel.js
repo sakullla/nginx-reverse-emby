@@ -1,3 +1,4 @@
+import { redactText } from '../../utils/redactText'
 import { t as i18nTranslate } from '../../i18n'
 import mcpCenterEn from '../../i18n/locales/modules/mcpCenter.en-US.js'
 import mcpCenterZh from '../../i18n/locales/modules/mcpCenter.zh-CN.js'
@@ -85,6 +86,10 @@ const AUDIT_DANGER_STATUSES = new Set([
   'unhealthy'
 ])
 
+export function mcpAuditText(value) {
+  return redactText(value).replace(/\bnre_mcp_[a-z0-9._-]+/gi, '[REDACTED]')
+}
+
 export function auditStatusLabel(status, translate = i18nTranslate) {
   const value = String(status || '').trim().toLowerCase()
   return AUDIT_STATUS_KEYS.includes(value) ? translate('mcpCenter.audit.statuses.' + value) : (value || '—')
@@ -121,6 +126,16 @@ export function isInactiveClient(client, now) {
   return Boolean(client.revoked_at || (client.expires_at && !(Date.parse(client.expires_at) > now)))
 }
 
+export function activeClientActions(client, now, globalEnabled) {
+  if (!globalEnabled || isInactiveClient(client, now)) return []
+  return Array.isArray(client.effective_actions) ? client.effective_actions : []
+}
+
+export function isExpiringClient(client, now) {
+  if (!client.expires_at || isInactiveClient(client, now)) return false
+  return Date.parse(client.expires_at) - now <= 7 * 86400000
+}
+
 // IDs disambiguate repeated client names without crowding every option.
 export function clientChoices(clients) {
   const counts = new Map()
@@ -141,6 +156,16 @@ export function localTime(iso) {
   const time = new Date(iso)
   if (Number.isNaN(time.getTime())) return ''
   return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+export function mcpInstant(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  // A datetime-local value in a missing DST hour must not silently advance.
+  const input = String(value)
+  if (!/(Z|[+-]\d\d:\d\d)$/i.test(input) && localTime(date) !== input.slice(0, 16)) return ''
+  return date.toISOString()
 }
 
 export function grantDraft(grant, allowed = SERVICE_ACTIONS) {
@@ -167,10 +192,7 @@ export function grantInput(draft) {
     requests_per_minute: Number(draft.requests_per_minute),
     max_diagnostics: Number(draft.max_diagnostics)
   }
-  if (draft.expires_at) {
-    const parsed = new Date(draft.expires_at)
-    if (!Number.isNaN(parsed.getTime())) result.expires_at = parsed.toISOString()
-  }
+  if (draft.expires_at) result.expires_at = mcpInstant(draft.expires_at)
   return result
 }
 
@@ -233,7 +255,7 @@ export function grantProblem(g, existingClient, customExpiry = false) {
   }
   if (g.service_ids.some(id => !Number.isSafeInteger(id) || id < 1)) return { field: 'service_ids', key: 'serviceIdsPositive' }
   if (g.service_ids.length && g.actions.includes('create')) return { field: 'actions', key: 'pinnedCreate' }
-  if ((customExpiry && !g.expires_at) || (g.expires_at && new Date(g.expires_at) <= new Date())) {
+  if ((customExpiry && !g.expires_at) || (g.expires_at != null && !(Date.parse(g.expires_at) > Date.now()))) {
     return { field: 'expiry', key: 'futureExpiry' }
   }
   for (const [field, limit, max] of [['rpm', g.requests_per_minute, 6000], ['diagnostics', g.max_diagnostics, 16]]) {

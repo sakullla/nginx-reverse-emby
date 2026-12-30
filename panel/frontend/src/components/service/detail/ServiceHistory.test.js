@@ -38,6 +38,50 @@ it('does not show recovery controls without restore access', async () => {
   expect(wrapper.find('details').exists()).toBe(false)
 })
 
+it('finds earlier records by their metadata, combines filters and clears search on a service change', async () => {
+  const items = Array.from({ length: 26 }, (_, index) => ({
+    version: 'v-' + index,
+    actor: index === 24 ? 'ops' : 'admin',
+    action: index === 24 ? 'service.metadata' : 'service.update',
+    changed_fields: index === 24 ? ['name', 'client_check'] : ['name'],
+    restorable: index > 1,
+    operation_id: 'change-' + index,
+    config: { name: 'private-draft' },
+    nodes: [{ agent_id: 'local', state: 'applied' }]
+  }))
+  fetchServiceHistory.mockResolvedValueOnce({ current_version: 'v-0', can_restore: true, items })
+  await start(true)
+  const timeline = () => wrapper.findAll('.history__entry')
+  const input = wrapper.get('[data-testid="history-search"] input')
+  expect(timeline()).toHaveLength(20)
+  await wrapper.get('[data-testid="history-more"]').trigger('click')
+  expect(timeline()).toHaveLength(26)
+  expect(document.activeElement).toBe(timeline()[20].element)
+  await input.setValue('OPS change-24')
+  expect(timeline()).toHaveLength(1)
+  expect(timeline()[0].text()).toContain('ops')
+  await input.setValue('修改服务信息 访问验证')
+  expect(timeline()).toHaveLength(1)
+  expect(timeline()[0].text()).toContain('ops')
+  await input.setValue('service.metadata client_check')
+  expect(timeline()).toHaveLength(1)
+  expect(timeline()[0].text()).toContain('ops')
+  await input.setValue('private-draft')
+  expect(timeline()).toHaveLength(0)
+  await wrapper.get('[data-testid="history-reset"]').trigger('click')
+  expect(document.activeElement).toBe(input.element)
+  expect(timeline()).toHaveLength(20)
+  await input.setValue('v-1')
+  await wrapper.get('[data-testid="history-filter"] [data-value="restorable"]').trigger('click')
+  expect(timeline()).toHaveLength(10)
+  expect(fetchServiceHistory).toHaveBeenCalledTimes(1)
+  expect(restoreService).not.toHaveBeenCalled()
+  await wrapper.setProps({ service: { id: 8, version: 'B', enabled: true } })
+  await flushPromises()
+  expect(wrapper.find('[data-testid="history-search"]').exists()).toBe(false)
+  expect(timeline()).toHaveLength(2)
+})
+
 it('distinguishes pausing from restoring and submits only the explicitly previewed pause', async () => {
   await start(true)
   restoreService.mockResolvedValueOnce({ valid: true, plan_token: 'pause', impact: { before: { enabled: true }, after: { enabled: false } } })

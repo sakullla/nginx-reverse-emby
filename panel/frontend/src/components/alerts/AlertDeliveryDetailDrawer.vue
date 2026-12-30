@@ -1,5 +1,6 @@
 <template>
   <BaseDrawer
+    ref="drawer"
     :model-value="Boolean(delivery)"
     :title="delivery ? t('settings.alerts.deliveryResult', { status: deliveryStatusLabel(delivery.status, t) }) : t('settings.alerts.detailDrawerTitle')"
     :subtitle="delivery ? formatDateTime(delivery.created_at, locale) : ''"
@@ -7,7 +8,26 @@
     data-testid="delivery-detail-drawer"
     @update:model-value="!$event && close()"
   >
+    <template #header-extra>
+      <DrawerNavigation
+        v-if="index >= 0 && items.length > 1"
+        :label="t('settings.alerts.deliveryNav')"
+        :index="index"
+        :total="items.length"
+        :disabled="busy"
+        test-prefix="delivery-detail"
+        @prev="inspect(index - 1)"
+        @next="inspect(index + 1)"
+      />
+    </template>
     <div v-if="delivery" :key="delivery.id" class="delivery-detail">
+      <div v-if="delivery.event_type || delivery.attempts != null" class="delivery-event">
+        <span v-if="delivery.event_type">
+          <span class="i-ph-bell" aria-hidden="true"></span>
+          {{ eventLabel(delivery.event_type, t) }}
+        </span>
+        <span v-if="delivery.attempts != null">{{ t('settings.alerts.detailAttempts') }} · {{ delivery.attempts }}</span>
+      </div>
       <h4 class="delivery-head">{{ title }}</h4>
       <p v-if="summary && summary !== title" class="delivery-summary">{{ summary }}</p>
 
@@ -24,7 +44,11 @@
           </BaseButton>
         </div>
         <pre>{{ errorText }}</pre>
+        <p v-if="advice">{{ advice }}</p>
       </section>
+      <p v-if="linkedChannel?.enabled === false && delivery.status === 'failed'" class="delivery-warning">
+        {{ t('settings.alerts.deliveryDisabled') }}
+      </p>
 
       <dl class="delivery-fields">
         <template v-if="delivery.rule_id || delivery.rule_name">
@@ -62,6 +86,17 @@
           <span v-else>{{ delivery.channel_name || delivery.channel_id }}</span>
           <span>{{ channelTypeLabel(delivery.channel_type, t) }}</span>
         </dd>
+        <template v-if="logLink">
+          <dt>{{ t('settings.alerts.detailNode') }}</dt>
+          <dd class="delivery-services">
+            <component
+              :is="hasRouter ? RouterLink : 'a'"
+              v-bind="hasRouter ? { to: logLink } : { href: logLink }"
+              data-testid="delivery-node-logs"
+              @click="close"
+            >{{ t('settings.alerts.deliveryNodeLogs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
+          </dd>
+        </template>
         <template v-if="delivery.affected_services?.length">
           <dt>{{ t('settings.alerts.affectedServicesLabel') }}</dt>
           <dd class="delivery-services" data-testid="delivery-affected-services">
@@ -89,10 +124,6 @@
           <template v-if="delivery.severity">
             <dt>{{ t('settings.alerts.detailSeverity') }}</dt>
             <dd>{{ severityLabel }}</dd>
-          </template>
-          <template v-if="delivery.attempts != null">
-            <dt>{{ t('settings.alerts.detailAttempts') }}</dt>
-            <dd>{{ delivery.attempts }}</dd>
           </template>
         </dl>
       </details>
@@ -138,6 +169,9 @@
 
     <template #footer>
       <div class="delivery-footer">
+        <p v-if="canRetry" class="delivery-note" :class="{ 'delivery-warning': muted }" data-testid="delivery-retry-note">
+          {{ t(muted ? 'settings.alerts.deliveryRetryMuted' : 'settings.alerts.deliveryRetryInfo') }}
+        </p>
         <p v-if="retryError" class="delivery-retry-error" role="alert">{{ retryError }}</p>
         <ManualCopy v-if="failedText" :text="failedText" />
         <BaseButton
@@ -149,7 +183,7 @@
           <span aria-live="polite">{{ detailState === 'copied' ? t('settings.alerts.copied') : t('settings.alerts.copyDetail') }}</span>
         </BaseButton>
         <BaseButton
-          v-if="delivery?.status === 'failed'"
+          v-if="canRetry"
           variant="primary"
           :loading="retrying"
           :disabled="busy"
@@ -165,15 +199,17 @@
 </template>
 
 <script setup>
-import { computed, inject } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { RouterLink, routerKey } from 'vue-router'
+import DrawerNavigation from '../common/DrawerNavigation.vue'
 import ManualCopy from '../common/ManualCopy.vue'
 import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { BaseButton, BaseDrawer } from '../base'
-import { deliveryServiceLink } from '../service/detail/serviceContext.js'
+import { deliveryServiceLink, serviceTimeContext } from '../service/detail/serviceContext.js'
 import { getTroubleshootingGuide } from '../../utils/troubleshooting'
 import {
   channelTypeLabel,
+  deliveryAdvice,
   deliveryMessage,
   deliveryNodeName,
   deliveryStatusLabel,
@@ -187,22 +223,32 @@ const props = defineProps({
   delivery: { type: Object, default: null },
   channels: { type: Array, default: () => [] },
   rules: { type: Array, default: () => [] },
+  items: { type: Array, default: () => [] },
+  muted: Boolean,
   retrying: Boolean,
   busy: Boolean,
   retryError: { type: String, default: '' }
 })
 
-const emit = defineEmits(['close', 'retry', 'edit-channel', 'edit-rule'])
+const emit = defineEmits(['close', 'inspect', 'retry', 'edit-channel', 'edit-rule'])
 
 const { locale, t } = useI18n()
 const injectedRouter = inject(routerKey, null)
 const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'function')
+
+const drawer = ref(null)
+const index = computed(() => props.delivery ? props.items.findIndex(item => item.id === props.delivery.id) : -1)
+
+function inspect(next) {
+  if (!props.busy && props.items[next]) emit('inspect', props.items[next])
+}
 
 const linkedChannel = computed(() => {
   if (!props.delivery?.channel_id) return null
   return props.channels.find((ch) => ch.id === props.delivery.channel_id) || null
 })
 
+const canRetry = computed(() => props.delivery?.status === 'failed' && linkedChannel.value?.enabled !== false)
 const linkedRule = computed(() => {
   if (!props.delivery?.rule_id) return null
   return props.rules.find((r) => r.id === props.delivery.rule_id) || null
@@ -224,10 +270,18 @@ function close() {
 }
 
 const nodeName = computed(() => deliveryNodeName(props.delivery))
+const logLink = computed(() => {
+  const item = props.delivery
+  if (!nodeName.value || !item?.target_id) return ''
+  const { since, until } = serviceTimeContext({ alert_at: item.first_seen_at || item.created_at })
+  if (!since || !until) return ''
+  return '/logs?' + new URLSearchParams({ tab: 'runtime', agent_id: item.target_id, since, until }).toString()
+})
 const target = computed(() => nodeName.value ?? props.delivery?.target_id)
 const title = computed(() => props.delivery ? deliveryTitle(props.delivery, t) : '')
 const summary = computed(() => deliveryMessage(props.delivery, props.delivery?.summary))
 const errorText = computed(() => deliveryMessage(props.delivery, props.delivery?.error_message))
+const advice = computed(() => deliveryAdvice(errorText.value, t))
 const detailText = computed(() => {
   const item = props.delivery
   if (!item) return ''
@@ -262,6 +316,12 @@ const failedText = computed(() => {
   return ''
 })
 
+watch(() => props.delivery, () => {
+  resetDetails()
+  resetError()
+  drawer.value?.resetBodyScroll?.()
+}, { flush: 'post' })
+
 function copyError() {
   resetDetails()
   copyDiagnostic()
@@ -284,6 +344,42 @@ function copyDetails() {
   overflow-wrap: anywhere;
 }
 
+.delivery-event, .delivery-event > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.delivery-event {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: calc(-1 * var(--space-2));
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+.delivery-error {
+  border: 1px solid var(--color-danger-border);
+  background: var(--color-danger-soft);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+.delivery-error p {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+.delivery-note, .delivery-warning {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.delivery-warning {
+  color: var(--color-warning-text);
+  background: var(--color-warning-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+}
 .delivery-head {
   margin: 0;
   font-size: var(--text-base);

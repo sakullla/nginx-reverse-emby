@@ -136,6 +136,14 @@ describe('runtime service references', () => {
     expect(preview.manifest.counts).toMatchObject({ http_rules: 2, l4_rules: 1, services: 0 })
   })
 
+  it('exports only alert rules and never treats an empty selection as a full archive', async () => {
+    requests.get.mockResolvedValueOnce({ data: new Blob(['x']), headers: {} })
+    await runtime.exportBackupSelective(['alert_rules', 'alert_rules'])
+    expect(requests.get.mock.calls[0][0]).toBe('/system/backup/export?include=alert_rules')
+    await expect(runtime.exportBackupSelective(['unknown'])).rejects.toThrow()
+    expect(requests.get).toHaveBeenCalledTimes(1)
+  })
+
   it('exports services instead of the rule-era selections', async () => {
     requests.get.mockResolvedValueOnce({ data: new Blob(['x']), headers: { 'content-disposition': 'attachment; filename="b.tar.gz"' } })
 

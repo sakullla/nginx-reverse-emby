@@ -7,7 +7,23 @@
     :aria-busy="isLoading || isRefetching ? 'true' : undefined"
   >
     <PageHeader :title="t('serviceShell.list.title')" compact>
+      <template v-if="showUpgradeNotice && !trulyEmpty && shortLandscape" #badge>
+        <AgentUpgradeNotice compact v-bind="upgradeNotice" @dismiss="dismissUpgradeNotice" />
+      </template>
       <template #actions>
+        <BaseButton
+          v-if="items.length"
+          class="services-list-page__bulk"
+          variant="secondary"
+          :disabled="batchBusy || resultsChanging"
+          :aria-pressed="bulkMode"
+          :title="bulkLabel"
+          data-testid="services-select"
+          @click="toggleBulkMode"
+        >
+          <span :class="bulkMode ? 'i-ph-x' : 'i-ph-checks'" aria-hidden="true"></span>
+          <span class="services-list-page__bulk-label">{{ bulkLabel }}</span>
+        </BaseButton>
         <BaseButton v-if="!trulyEmpty" variant="primary" class="services-list-page__create" data-testid="services-create" @click="openCreateWorkbench()">
           <span class="services-list-page__plus i-ph-plus-bold" aria-hidden="true"></span>
           {{ t('serviceShell.list.create') }}
@@ -15,17 +31,9 @@
       </template>
     </PageHeader>
 
-    <!-- Needs-upgrade notice: shared thin single-line notice, dismissible for this session -->
     <AgentUpgradeNotice
-      v-if="showUpgradeNotice && !trulyEmpty"
-      :count="upgradeCount"
-      :message="t('serviceCenter.list.upgradeNotice', { count: upgradeCount })"
-      :action-label="t('serviceCenter.needsUpgrade.viewGuide')"
-      :dismiss-label="t('serviceCenter.list.dismissNotice')"
-      to="/agents?upgrade=1"
-      banner-testid="services-upgrade-banner"
-      action-testid="services-upgrade-link"
-      dismiss-testid="services-upgrade-dismiss"
+      v-if="showUpgradeNotice && !trulyEmpty && !shortLandscape"
+      v-bind="upgradeNotice"
       @dismiss="dismissUpgradeNotice"
     />
 
@@ -336,6 +344,7 @@
             :single-node="singleNode"
             :default-agent-id="defaultAgentId"
             :traffic-stats-enabled="trafficStatsEnabled"
+            :traffic-peak="trafficPeak"
             :selectable="bulkMode"
             :selected="selectedIds.includes(service.id)"
             :inspected="inspectOpen && String(inspectServiceId) === String(service.id)"
@@ -353,6 +362,7 @@
             @delete="openSingleDelete"
             @select-tag="setQueryFilter('tag', $event)"
             @select-node="setQueryFilter('agent_id', $event)"
+            @select-via="setQueryFilter('via_agent_id', $event)"
             @open-traffic="goToTraffic"
           />
         </ResourceList>
@@ -374,12 +384,14 @@
           :single-node="singleNode"
           :default-agent-id="defaultAgentId"
           :traffic-stats-enabled="trafficStatsEnabled"
+          :traffic-peak="trafficPeak"
           :selectable="bulkMode"
           :selected="selectedIds.includes(service.id)"
           :inspected="inspectOpen && String(inspectServiceId) === String(service.id)"
           :toggling="togglingIds.has(service.id) || retryingIds.has(service.id)"
           :retrying="retryingIds.has(service.id)"
           :inert="resultsChanging || batchBusy || undefined"
+          @open="handleRowOpen"
           @inspect="openQuickInspect"
           @toggle-select="toggleSelectId"
           @toggle-enabled="handleToggleEnabled"
@@ -390,6 +402,7 @@
           @delete="openSingleDelete"
           @select-tag="setQueryFilter('tag', $event)"
           @select-node="setQueryFilter('agent_id', $event)"
+          @select-via="setQueryFilter('via_agent_id', $event)"
           @open-traffic="goToTraffic"
         />
       </div>
@@ -406,7 +419,11 @@
         @disable="runBatchAction('disable')"
         @delete="openBatchDelete()"
         @cancel="exitBulkMode"
-      />
+      >
+        <template #hint>
+          <span class="services-list-page__selection-hint">{{ t('serviceCenter.list.rangeHint') }}</span>
+        </template>
+      </BulkActionBar>
 
       <ListPagination
         class="services-list-page__pagination"
@@ -439,6 +456,10 @@
           :docked="isDesktopInspect"
           :service-id="inspectServiceId"
           :initial-service="inspectService"
+          :page-index="inspectIndex"
+          :page-length="items.length"
+          :paging-disabled="resultsChanging || batchBusy"
+          @step="stepInspector"
           :agents="entryAgents"
           :traffic-stats-enabled="trafficStatsEnabled"
           :toggling="Boolean(inspectService && (togglingIds.has(inspectService.id) || retryingIds.has(inspectService.id)))"
@@ -480,6 +501,7 @@ import ServiceActionPreview from '../../components/service/editor/ServiceActionP
 import { writeOptions, batchInput, serviceActionInput } from '../../components/service/editor/serviceChanges'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useMediaQuery } from '@vueuse/core'
 import {
   BaseButton,
   BaseCallout,
@@ -501,7 +523,7 @@ import ServiceCard from '../../components/service/list/ServiceCard.vue'
 import ServiceDeleteModal from '../../components/service/list/ServiceDeleteModal.vue'
 import ServiceListRow from '../../components/service/list/ServiceListRow.vue'
 import ServiceSavedViews from '../../components/service/list/ServiceSavedViews.vue'
-import { serviceCanDiagnose, serviceDisplayName } from '../../components/service/list/servicePresenter.js'
+import { serviceCanDiagnose, serviceDisplayName, servicePageTrafficPeak } from '../../components/service/list/servicePresenter.js'
 import { viewQueryFromRoute } from '../../components/service/list/savedViews.js'
 import ServiceStarters from '../../components/service/list/ServiceStarters.vue'
 import { useQuery } from '@tanstack/vue-query'
@@ -641,6 +663,7 @@ const singleNode = computed(() => fleet.singleNode.value === true)
 // Entering here is the normal case, so the list does not repeat the name.
 const defaultAgentId = computed(() => String(systemInfoQuery.data.value?.default_agent_id || 'local'))
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
+const trafficPeak = computed(() => trafficStatsEnabled.value ? servicePageTrafficPeak(items.value) : null)
 const upgradeCount = computed(() => fleet.upgradeTotal.value)
 
 const nodeLabels = computed(() => {
@@ -675,6 +698,20 @@ const showUpgradeNotice = computed(() => (
   upgradeCount.value > 0 && dismissedNotice.value !== String(upgradeCount.value)
 ))
 
+const shortLandscape = useMediaQuery('(min-width: 568px) and (max-width: 1023px) and (max-height: 480px)')
+const upgradeNotice = computed(() => ({
+  count: upgradeCount.value,
+  message: t('serviceCenter.list.upgradeNotice', { count: upgradeCount.value }),
+  actionLabel: shortLandscape.value
+    ? t('overview.attentionList.items.upgrade.title', { count: upgradeCount.value })
+    : t('serviceCenter.needsUpgrade.viewGuide'),
+  dismissLabel: t('serviceCenter.list.dismissNotice'),
+  to: '/agents?upgrade=1',
+  bannerTestid: 'services-upgrade-banner',
+  actionTestid: 'services-upgrade-link',
+  dismissTestid: 'services-upgrade-dismiss'
+}))
+
 function dismissUpgradeNotice() {
   dismissedNotice.value = String(upgradeCount.value)
   try {
@@ -697,8 +734,10 @@ const listStart = ref(null)
 const moreMenu = ref(null)
 const savedViews = ref(null)
 const bulkMode = ref(false)
+const bulkLabel = computed(() => t(bulkMode.value ? 'ui.listMore.exitBulk' : 'ui.listMore.bulk'))
 const actionPreview = ref(null)
 const selectedIds = ref([])
+let selectionAnchor = null
 const batchFailureNotice = ref(null)
 const batchReport = ref(null)
 const reviewingBatch = ref(false)
@@ -723,10 +762,36 @@ const inspectMounted = ref(false)
 const inspectOpen = ref(false)
 const inspectServiceId = ref('')
 const inspectInitialService = ref(null)
-const inspectService = computed(() => {
-  const id = String(inspectServiceId.value || '')
-  if (!id) return null
-  return items.value.find((item) => String(item.id) === id) || inspectInitialService.value
+const inspectIndex = computed(() => items.value.findIndex(item => String(item.id) === inspectServiceId.value))
+const inspectService = computed(() => items.value[inspectIndex.value] || inspectInitialService.value)
+
+function stepInspector(offset) {
+  if (resultsChanging.value || batchBusy.value || inspectIndex.value < 0) return
+  const next = items.value[inspectIndex.value + offset]
+  if (next) openQuickInspect(next)
+}
+
+function inspectedItem() {
+  return pageRef.value?.querySelector('.svc-row--inspected, .svc-card--inspected')
+}
+
+watch([inspectOpen, inspectServiceId, isDesktopInspect], ([open, , docked]) => {
+  if (open && docked) inspectedItem()?.scrollIntoView?.({ block: 'nearest' })
+}, { flush: 'post' })
+
+// A modal normally restores its opener. After paging, return to the service
+// being inspected now. In the dock, leave focus in other controls alone.
+watch(inspectOpen, async (open) => {
+  if (open) return
+  const item = inspectedItem()
+  const active = document.activeElement
+  if (!item || (isDesktopInspect.value && active !== document.body && !active?.closest('.quick-inspect-dock'))) return
+  await nextTick()
+  if (inspectOpen.value || workbenchOpen.value || hasOpenModal() || !item.isConnected) return
+  const trigger = item.querySelector('.svc-row__inspect, .svc-card__inspect')
+  const target = trigger?.getClientRects().length ? trigger : item.querySelector('a')
+  target?.focus({ preventScroll: true })
+  item.scrollIntoView?.({ block: 'nearest' })
 })
 
 async function openQuickInspect(service) {
@@ -798,7 +863,11 @@ function openCloneWorkbench(service) {
   openWorkbench({ mode: 'clone', service })
 }
 
-watch(items, (nextItems) => {
+watch(items, (nextItems, previousItems) => {
+  if (selectionAnchor !== null && (
+    nextItems.length !== previousItems.length ||
+    nextItems.some((item, index) => item.id !== previousItems[index].id)
+  )) selectionAnchor = null
   const valid = new Set(nextItems.map((item) => item.id))
   selectedIds.value = selectedIds.value.filter((id) => valid.has(id))
 })
@@ -808,6 +877,7 @@ watch(items, (nextItems) => {
 let selectionScope = 0
 watch([page, pageSize, kind, agentFilter, viaAgentFilter, statusFilter, tagFilter, qParam, sortKey], () => {
   selectionScope++
+  selectionAnchor = null
   selectedIds.value = []
   batchFailureNotice.value = null
 })
@@ -874,6 +944,7 @@ const trulyEmpty = computed(() => (
 watch(() => servicesQuery.isSuccess.value && !resultsChanging.value && !pageOutOfRange.value && !batchBusy.value && !items.value.length, (empty) => {
   if (!empty) return
   bulkMode.value = false
+  selectionAnchor = null
   selectedIds.value = []
   inspectOpen.value = false
 })
@@ -931,8 +1002,8 @@ const moreItems = computed(() => [
 ])
 
 const viewOptions = computed(() => [
-  { value: 'list', label: t('common.listView'), testId: 'services-view-list' },
-  { value: 'cards', label: t('common.cardView'), testId: 'services-view-cards' }
+  { value: 'list', label: t('common.listView'), title: t('common.listView'), iconClass: 'i-ph-list-bullets', testId: 'services-view-list' },
+  { value: 'cards', label: t('common.cardView'), title: t('common.cardView'), iconClass: 'i-ph-squares-four', testId: 'services-view-cards' }
 ])
 
 const statusOptions = computed(() => [
@@ -1157,11 +1228,24 @@ function toggleBulkMode() {
 
 function exitBulkMode() {
   bulkMode.value = false
+  selectionAnchor = null
   selectedIds.value = []
   batchFailureNotice.value = null
+  // Keep keyboard users at the same service when its checkbox disappears.
+  const focused = document.activeElement
+  if (pageRef.value?.contains(focused)) {
+    const name = focused.closest('.svc-row, .svc-card')?.querySelector('a')
+    nextTick(() => {
+      if (focused.isConnected || document.activeElement !== document.body) return
+      const fallback = pageRef.value?.querySelector('.services-list-page__bulk')
+      const target = name?.isConnected ? name : fallback
+      target?.focus()
+    })
+  }
 }
 
 function settleBatch(action, targets, result) {
+  selectionAnchor = null
   const submitted = new Map(targets.map(item => [item.id, item]))
   // A retry can cover only a subset of the current selection.
   const unrelated = selectedIds.value.filter(id => !submitted.has(id))
@@ -1203,7 +1287,7 @@ function onGlobalKeydown(event) {
   if (workbenchOpen.value || inspectOpen.value || Boolean(deleteTargets.value) || hasOpenModal()) return
   const target = event.target
   const tag = target?.tagName?.toLowerCase()
-  const isEditable = tag === 'input'
+  const isEditable = (tag === 'input' && target.type !== 'checkbox')
     || tag === 'textarea'
     || tag === 'select'
     || Boolean(target?.isContentEditable)
@@ -1238,7 +1322,7 @@ onMounted(() => {
   window.addEventListener('keydown', onSearchShortcut, true)
   window.addEventListener('keydown', onEscape)
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    desktopInspectMql = window.matchMedia('(min-width: 1200px)')
+    desktopInspectMql = window.matchMedia('(min-width: 1200px) and (min-height: 520px)')
     syncDesktopInspect()
     desktopInspectMql.addEventListener?.('change', syncDesktopInspect)
   }
@@ -1250,20 +1334,29 @@ onBeforeUnmount(() => {
   desktopInspectMql?.removeEventListener?.('change', syncDesktopInspect)
 })
 
-function toggleSelectId(id) {
-  if (batchBusy.value || resultsChanging.value) return
-  if (selectedIds.value.includes(id)) {
-    selectedIds.value = selectedIds.value.filter((item) => item !== id)
-  } else {
-    selectedIds.value = [...selectedIds.value, id]
+function toggleSelectId(id, extendRange = false) {
+  if (!bulkMode.value || batchBusy.value || resultsChanging.value) return
+  const pageIds = items.value.map(item => item.id)
+  const end = pageIds.indexOf(id)
+  if (end < 0) return
+  const start = extendRange ? pageIds.indexOf(selectionAnchor) : -1
+  const targets = start < 0 ? [id] : pageIds.slice(Math.min(start, end), Math.max(start, end) + 1)
+  const selected = new Set(selectedIds.value)
+  const remove = selected.has(id)
+  for (const target of targets) {
+    if (remove) selected.delete(target)
+    else selected.add(target)
   }
+  selectedIds.value = pageIds.filter(itemId => selected.has(itemId))
+  selectionAnchor = id
 }
 
 const allPageSelected = computed(() => items.value.length > 0 && items.value.every((item) => selectedIds.value.includes(item.id)))
 const somePageSelected = computed(() => items.value.some((item) => selectedIds.value.includes(item.id)))
 
 function toggleSelectAllPage() {
-  if (batchBusy.value || resultsChanging.value) return
+  if (!bulkMode.value || batchBusy.value || resultsChanging.value) return
+  selectionAnchor = null
   if (allPageSelected.value) {
     selectedIds.value = []
   } else {
@@ -1446,7 +1539,8 @@ async function confirmDelete() {
 }
 
 .services-list-page__workspace--inspecting {
-  grid-template-columns: minmax(0, 1fr) clamp(21rem, 29vw, 24rem);
+  grid-template-columns: minmax(0, 1fr) clamp(20.5rem, calc(42vw - 13rem), 24rem);
+  gap: var(--space-3);
 }
 
 .services-list-page__main {
@@ -1459,8 +1553,8 @@ async function confirmDelete() {
 /* The row layout responds to available width, including sidebar and inspector changes. */
 .services-list-page__list-wrap {
   --svc-selection: [check] 1.375rem;
-  --svc-gap: var(--space-4);
-  --svc-main-cols: minmax(0, 1.45fr) 6.25rem minmax(0, 1.2fr);
+  --svc-gap: var(--space-3-5);
+  --svc-main-cols: minmax(0, 1.77fr) 6.25rem minmax(0, 1fr);
   --svc-traffic-col: minmax(6.25rem, auto);
   --svc-actions-col: 7rem;
   --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
@@ -1508,9 +1602,7 @@ async function confirmDelete() {
   top: calc(-1 * var(--content-inset-top, 0px));
   z-index: 3;
   min-height: 2.125rem;
-  background: var(--color-glass-bg);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: var(--color-bg-subtle);
   border-bottom: 1px solid var(--color-border-default);
 }
 
@@ -1525,8 +1617,8 @@ async function confirmDelete() {
   box-sizing: border-box;
   min-width: 0;
   font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-tertiary);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-secondary);
 }
 
 .services-list-page__columns--selectable { grid-template-columns: var(--svc-selection) var(--svc-cols); }
@@ -1593,11 +1685,44 @@ async function confirmDelete() {
   white-space: nowrap;
 }
 
+@container svc-list (width >= 77rem) {
+  .services-list-page__list {
+    --svc-main-cols: minmax(0, 1.4fr) 7rem minmax(0, 1.2fr);
+    --svc-gap: var(--space-5);
+    --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
+  }
+  .services-list-page__list-wrap--no-traffic .services-list-page__list {
+    --svc-cols: var(--svc-main-cols) var(--svc-actions-col);
+  }
+}
+
 @container svc-list (38rem < width < 60rem) {
   .services-list-page__list {
     --svc-gap: var(--space-2-5);
-    --svc-main-cols: minmax(0, 1.35fr) 5.25rem minmax(0, 1fr);
+    --svc-main-cols: minmax(0, 1.55fr) 5.25rem minmax(0, 1fr);
     --svc-traffic-col: minmax(5.5rem, auto);
+    --svc-actions-col: 6.5rem;
+    --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
+  }
+
+  .services-list-page__list-wrap--no-traffic .services-list-page__list {
+    --svc-cols: var(--svc-main-cols) var(--svc-actions-col);
+  }
+}
+
+@container svc-list (38rem < width < 49rem) {
+  .services-list-page__list {
+    --svc-gap: var(--space-1-5);
+    --svc-main-cols: minmax(0, 1.38fr) 5.25rem minmax(0, 1fr);
+    --svc-actions-col: 4.625rem;
+  }
+}
+
+@container svc-list (60rem <= width < 66rem) {
+  .services-list-page__list {
+    --svc-gap: var(--space-2-5);
+    --svc-main-cols: minmax(0, 1.9fr) 5.5rem minmax(0, 1fr);
+    --svc-traffic-col: 5.625rem;
     --svc-actions-col: 6.5rem;
     --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
   }
@@ -1628,7 +1753,16 @@ async function confirmDelete() {
 .services-list-page__list-wrap:focus-visible,
 .services-list-page__grid:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 3px; }
 
+.services-list-page__selection-hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+@media (pointer: coarse), (max-width: 1023px) {
+  .services-list-page__selection-hint { display: none; }
+}
+
 .services-list-page--selecting {
+  --inspect-bottom: 5.5rem;
   padding-bottom: 4.5rem;
 }
 
@@ -1663,7 +1797,38 @@ async function confirmDelete() {
 }
 
 .services-list-page__view-switch :deep(.base-segmented__item) {
+  min-width: 2.125rem;
   padding-inline: var(--space-2);
+}
+
+.services-list-page__view-switch :deep(.base-segmented__label),
+.services-list-page__bulk-label {
+  overflow: hidden;
+}
+
+.services-list-page__bulk[aria-pressed="true"] {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+  border-color: var(--color-primary-200);
+}
+
+@container service-tools (max-width: 70rem) {
+  .services-list-page__view-switch :deep(.base-segmented__label) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+@container service-tools (min-width: 46.01rem) {
+  .services-list-page__toolbar :deep(.filter-toolbar__bar) { flex-wrap: nowrap; }
+  .services-list-page__toolbar :deep(.filter-toolbar__search) { max-width: none; }
+}
+
+@container service-tools (max-width: 60rem) {
+  .services-list-page__toolbar :deep(.filter-toolbar__segments .base-segmented__item) { padding-inline: var(--space-2); }
+  .services-list-page__toolbar :deep(.filter-toolbar__search-kbd) { display: none; }
 }
 
 /* Phones: search, filters, view switch and more on one line, categories on the next. */
@@ -1693,6 +1858,35 @@ async function confirmDelete() {
     margin-left: auto;
     gap: var(--space-1);
   }
+}
+
+@media (568px <= width < 1024px) and (max-height: 480px) {
+  .services-list-page { gap: var(--space-1-5); }
+  .services-list-page :deep(.page-header__title-row) { flex-wrap: wrap; }
+}
+
+@media (max-width: 480px), (568px <= width < 680px) and (max-height: 480px) {
+  .services-list-page__bulk-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .services-list-page__bulk { padding-inline: 0; width: 2.5rem; }
+  .services-list-page__toolbar :deep(.filter-toolbar__search-input) { font-size: 1rem; }
+  .services-list-page__toolbar :deep(.filter-toolbar__segments .base-segmented__item) { padding-inline: var(--space-1); }
+}
+
+@container service-tools (max-width: 21rem) {
+  .services-list-page__toolbar :deep(.filter-toolbar__segments .base-segmented__item) {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: var(--space-0-5);
+    flex-direction: column;
+    line-height: 1.3;
+    padding-block: var(--space-1);
+  }
+  .services-list-page__toolbar :deep(.base-segmented__count) { font-size: var(--text-2xs); }
 }
 
 @media (max-width: 375px) {

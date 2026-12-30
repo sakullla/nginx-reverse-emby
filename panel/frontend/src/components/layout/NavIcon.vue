@@ -40,7 +40,13 @@ const FILLED = {
   overview: 'i-ph-squares-four-fill',
   services: 'i-ph-stack-fill',
   nodes: 'i-ph-hard-drives-fill',
-  more: 'i-ph-dots-three-outline-fill'
+  more: 'i-ph-dots-three-outline-fill',
+  certificates: 'i-ph-shield-check-fill',
+  relay: 'i-ph-arrows-left-right-bold',
+  notifications: 'i-ph-bell-fill',
+  logs: 'i-ph-file-text-fill',
+  plugins: 'i-ph-puzzle-piece-fill',
+  settings: 'i-ph-gear-six-fill'
 }
 
 const props = defineProps({

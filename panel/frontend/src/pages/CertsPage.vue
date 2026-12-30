@@ -1,5 +1,9 @@
 <template>
-  <div class="certs-page" :class="{ 'certs-page--bulk-active': bulkBarVisible }">
+  <div
+    class="certs-page infra-list-page"
+    :class="{ 'infra-list-page--bulk-active': bulkBarVisible }"
+    :style="bulkBarVisible ? { '--bulk-height': bulkHeight + 'px' } : undefined"
+  >
     <ServiceReturnLink />
     <CertificateCenterChrome
       domain="public"
@@ -20,6 +24,7 @@
 
     <InfraListToolbar
       v-if="hasNodes"
+      :inert="bulkBusy"
       :search="searchQuery"
       :search-placeholder="t('infra.certs.searchPlaceholder')"
       :fields="filterFields"
@@ -39,6 +44,23 @@
       @select-more="startCreate"
     />
 
+    <div v-if="hasNodes" ref="resultsStart" class="infra-list-page__tools" tabindex="-1">
+      <InfraListShortcuts
+        v-model:sort="sort"
+        prefix="certs"
+        :sort-options="sortOptions"
+        :options="shortcuts"
+        :values="filterValues"
+        :total="waiting ? null : listTotal"
+        :busy="bulkBusy"
+        :exact-lookup="idSearch && !typing"
+        :stale="isListError && !!certificates.length"
+        :retrying="isListFetching"
+        @filter="onFilterUpdate"
+        @retry="retryList"
+      />
+    </div>
+
     <EmptyState
       v-if="!hasNodes"
       illustration="nodes"
@@ -50,7 +72,7 @@
       </template>
     </EmptyState>
 
-    <SkeletonList v-else-if="isLoading" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
+    <SkeletonList v-else-if="waiting" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
 
     <ErrorState
       v-else-if="showListError"
@@ -81,7 +103,7 @@
       data-testid="certs-empty"
     >
       <template v-if="canCreate" #action>
-        <div class="certs-page__empty-actions">
+        <div class="infra-list-page__empty-actions">
           <BaseButton variant="primary" data-testid="certs-empty-wildcard" @click="startCreate('https')">
             <span class="i-ph-cloud-check" aria-hidden="true"></span>
             {{ t('infra.certs.quickWildcardCta') }}
@@ -97,11 +119,12 @@
       </template>
     </EmptyState>
 
-    <div v-if="certificates.length && view === 'card'" class="cert-grid">
+    <div v-if="hasNodes && !waiting && certificates.length && view === 'card'" class="cert-grid infra-list-grid" :inert="bulkBusy">
       <CertCard
         v-for="cert in certificates"
         :key="certKey(cert)"
         :cert="cert"
+        :now="now"
         :agent="listAgent"
         :selectable="bulkMode"
         :selected="bulk.isSelected(certKey(cert))"
@@ -114,8 +137,10 @@
     </div>
 
     <CertTable
-      v-else-if="certificates.length && view === 'list'"
+      v-else-if="hasNodes && !waiting && certificates.length && view === 'list'"
+      :inert="bulkBusy"
       :certificates="certificates"
+      :now="now"
       :agent="listAgent"
       :selectable="bulkMode"
       :selected-keys="bulk.selectedIds.value"
@@ -130,15 +155,18 @@
     />
 
     <ListPagination
-      v-if="hasNodes && listTotal > 0"
+      v-if="hasNodes && !waiting && listTotal > pageSize"
       :page="page"
       :page-size="pageSize"
       :total="listTotal"
-      @update:page="page = $event"
+      :busy="bulkBusy || typing"
+      test-prefix="certs"
+      @update:page="changePage"
     />
 
     <BulkActionBar
       v-if="bulkBarVisible"
+      ref="bulkBar"
       :count="bulk.selectedCount.value"
       :busy="bulkBusy"
       :progress="bulkProgress"
@@ -149,7 +177,11 @@
       @action="onBulkAction"
       @toggle-all="bulk.toggleAll()"
       @cancel="exitBulkMode"
-    />
+    >
+      <template #hint>
+        <span v-if="selectionHint && !bulkBusy" class="infra-list-page__selection-hint">{{ selectionHint }}</span>
+      </template>
+    </BulkActionBar>
 
     <BaseModal
       :model-value="showAddForm || !!editingCert"
@@ -187,25 +219,31 @@
     <DeleteConfirmDialog
       :show="!!deletingCert"
       :title="t('infra.certs.deleteTitle')"
-      :message="t('infra.certs.deleteMessage')"
-      :name="deletingCert?.domain"
       :confirm-text="t('infra.common.confirmDelete')"
       :loading="deleteCertificate.isPending?.value"
       :error="deleteError"
       @confirm="confirmDelete"
       @cancel="deletingCert = null"
-    />
+    >
+      {{ t('infra.certs.deleteNotice') }}
+      <ResourceDeletePreview v-if="deletingCert" :items="[deletePreview(deletingCert)]" />
+    </DeleteConfirmDialog>
 
     <DeleteConfirmDialog
       :show="bulkDeleteOpen"
       :title="t('infra.certs.bulkDeleteTitle')"
-      :message="t('infra.certs.bulkDeleteMessage', { count: bulk.selectedCount.value })"
       :confirm-text="t('infra.common.confirmDelete')"
       :loading="bulkBusy"
       :error="bulkDeleteError"
       @confirm="confirmBulkDelete"
       @cancel="closeBulkDelete"
-    />
+    >
+      {{ t('infra.certs.bulkDeleteMessage', { count: deleteTargets.length }) }}
+      <ResourceDeletePreview
+        :items="deleteTargets.map(deletePreview)"
+        :notice="protectedCount ? t('infra.certs.bulkDeleteExcluded', { count: protectedCount }) : ''"
+      />
+    </DeleteConfirmDialog>
 
     <NodePickDialog
       :visible="showCreateAgentPicker"
@@ -219,13 +257,13 @@
 <script setup>
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import { computed, ref, watch } from 'vue'
+import { useElementSize, useIntervalFn } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
 import { useI18n } from '../i18n/index.js'
 import { useCertificatesList, useDeleteCertificate, useIssueCertificate } from '../hooks/useCertificates'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
-import { useDebouncedRef } from '../hooks/useDebouncedRef'
 import { tagFilterOptions, useListTagFacets } from '../hooks/useListTagFacets'
 import CertificateForm from '../components/CertificateForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
@@ -248,8 +286,9 @@ import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import CertTable from '../components/certs/CertTable.vue'
 import { isFilterActive, useListFirstView } from '../components/certs/infraFilters.js'
-import { NODE_SCOPE_KEY, nodeScopeField, nodeScopeQuery } from '../components/certs/nodeScopeField.js'
-import { useListFilterUrl } from '../composables/useListFilterUrl'
+import { nodeScopeField } from '../components/certs/nodeScopeField.js'
+import InfraListShortcuts from '../components/certs/InfraListShortcuts.vue'
+import { useInfraListFilters } from '../components/certs/useInfraListFilters.js'
 import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
 import { resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
 import { isSystemRelayCA } from '../utils/certificateTemplates'
@@ -258,10 +297,11 @@ import {
   deleteCertificate as apiDeleteCertificate,
   issueCertificate as apiIssueCertificate
 } from '../api'
-import { parseIdQuery } from '../hooks/useIdSearch'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import { messageStore } from '../stores/messages'
-import { formatResourceInUseError } from '../components/relay/serviceReferences.js'
+import ResourceDeletePreview from '../components/common/ResourceDeletePreview.vue'
+import { canIssueCertificate, canSyncCertificate } from '../components/certs/certificatePresentation.js'
+import { formatResourceInUseError, resolveCertificateServiceLinks } from '../components/relay/serviceReferences.js'
 
 // "Expiring soon" = expired or at most 30 days left, filtered server-side so
 // the total and the pages agree with the filter.
@@ -273,6 +313,8 @@ const { locale, t } = useI18n()
 const { view } = useListFirstView('certs')
 const { selectedAgentId } = useAgent()
 
+const now = ref(Date.now())
+useIntervalFn(() => { now.value = Date.now() }, 60000)
 const bulkMode = ref(false)
 const formAgentId = ref('')
 const createPreset = ref('')
@@ -297,15 +339,13 @@ const formModalSubtitle = computed(() => {
   return name ? t('infra.common.targetNodeSubtitle', { name }) : ''
 })
 
-const page = ref(1)
-const pageSize = 20
-
-const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
-  route,
-  router,
-  schema: {
-    search: { key: 'search', type: 'string', baseline: '' },
-    agentId: { key: 'agentId', type: 'string', baseline: '' },
+const {
+  urlFilters, setUrlFilter, onFilterUpdate, sort, page, pageSize, changePage,
+  resultsStart, followTotal, searchQuery, listQ, idSearch, typing
+} = useInfraListFilters({
+  route, router,
+  sortFields: ['not_after', '-last_issue_at', 'domain', 'agent_name'],
+  fields: {
     enabled: { key: 'enabled', type: 'enum', values: ['true', 'false'], baseline: '' },
     status: { key: 'status', type: 'enum', values: ['active', 'pending', 'issuing', 'error'], baseline: '' },
     tags: { key: 'tags', type: 'list', baseline: [] },
@@ -314,13 +354,22 @@ const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
   }
 })
 
-const searchQuery = computed({
-  get: () => urlFilters.search ?? '',
-  set: (value) => setUrlFilter('search', value)
-})
-// Search (including "#id=N") runs on the server, debounced.
-const listQ = useDebouncedRef(() => String(searchQuery.value || '').trim())
-const idSearch = computed(() => Boolean(parseIdQuery(listQ.value)))
+const sortOptions = computed(() => [
+  { value: '', label: t('infra.common.sortDefault') },
+  { value: 'not_after', label: t('infra.certs.sortExpiry') },
+  { value: '-last_issue_at', label: t('infra.certs.sortIssued') },
+  { value: 'domain', label: t('infra.certs.sortDomain') },
+  { value: 'agent_name', label: t('infra.common.sortByNode') }
+])
+const shortcuts = computed(() => [
+  {
+    key: 'expiring', value: 'true', label: t('infra.certs.quickExpiring'), icon: 'i-ph-clock-countdown',
+    hint: t('infra.certs.quickExpiryHint'), tone: 'warning'
+  },
+  { key: 'status', value: 'error', label: t('infra.certs.quickFailure'), icon: 'i-ph-warning-circle', tone: 'danger' },
+  { key: 'referenced', value: 'false', label: t('infra.certs.quickUnused'), icon: 'i-ph-link-break' }
+])
+
 // An exact id is looked up on every node.
 const agentFilter = computed(() => (idSearch.value ? ALL_AGENTS_FILTER : scopeFilter.value))
 // Rows show their node unless the list is scoped to one node.
@@ -357,10 +406,6 @@ function filterByTag(tag) {
   if (!bulkMode.value && !tagsValue.value.includes(tag)) {
     setUrlFilter('tags', [...tagsValue.value, tag], { immediate: true })
   }
-}
-
-function onFilterUpdate({ key, value }) {
-  setUrlFilter(key, key === NODE_SCOPE_KEY ? nodeScopeQuery(value) : value, { immediate: true })
 }
 
 // Tag choices load once the Filters panel opens: the tag facet of the whole
@@ -419,12 +464,8 @@ const hasActiveFilters = computed(() => (
   || filterFields.value.some((field) => isFilterActive(field, filterValues.value[field.key]))
 ))
 
-watch(
-  [agentFilter, listQ, enabledStatusValue, certStatusValue, tagsValue, referencedValue, expiringValue],
-  () => { page.value = 1 }
-)
-
 const listFilters = computed(() => ({
+  sort: sort.value || undefined,
   tags: tagsValue.value,
   referenced: referencedFilter.value,
   expiringWithinDays: expiringOnly.value ? EXPIRING_WITHIN_DAYS : undefined
@@ -446,6 +487,7 @@ const {
   data: certsPage,
   isLoading,
   isError: isListErrorRef,
+  isPlaceholderData,
   error: listErrorRef,
   isFetching: isListFetchingRef,
   refetch: refetchList
@@ -513,6 +555,8 @@ const deleteCertificate = useDeleteCertificate(agentId)
 const issueCertificate = useIssueCertificate(agentId)
 const certificates = computed(() => certsPage.value?.items ?? [])
 const listTotal = computed(() => certsPage.value?.total ?? 0)
+const waiting = computed(() => Boolean(isLoading.value || isPlaceholderData?.value))
+followTotal(listTotal, computed(() => waiting.value || isListErrorRef?.value || !certsPage.value || !hasNodes.value))
 const showAddForm = ref(false)
 const editingCert = ref(null)
 const formSaving = ref(false)
@@ -582,9 +626,11 @@ function clearFilters(search = false) {
 }
 
 function issueCert(cert) {
-  const target = requireMutationAgent(cert, t('infra.certs.actionIssue'))
+  const sync = canSyncCertificate(cert)
+  if (!sync && !canIssueCertificate(cert)) return
+  const target = requireMutationAgent(cert, t(sync ? 'infra.certs.resync' : 'infra.certs.actionIssue'))
   if (!target) return
-  issueCertificate.mutate({ id: cert.id, agentId: target })
+  issueCertificate.mutate({ id: cert.id, agentId: target, sync })
 }
 
 function startEdit(cert) {
@@ -593,6 +639,15 @@ function startEdit(cert) {
   formAgentId.value = target
   formDirty.value = false
   editingCert.value = cert
+}
+
+function deletePreview(cert) {
+  return {
+    key: certKey(cert),
+    name: cert.domain || '#' + cert.id,
+    owner: cert.agent_name || agentById(cert.agent_id)?.name || cert.agent_id || listAgent.value?.name,
+    services: resolveCertificateServiceLinks(cert)
+  }
 }
 
 function startDelete(cert) {
@@ -635,22 +690,19 @@ async function confirmDelete() {
 }
 
 const queryClient = useQueryClient()
+const bulkBar = ref(null)
+const { height: bulkHeight } = useElementSize(bulkBar, { width: 0, height: 100 }, { box: 'border-box' })
 const bulkBusy = ref(false)
 const bulkProgress = ref(null)
 const bulkDeleteOpen = ref(false)
 const bulkDeleteError = ref('')
-const bulkActions = computed(() => [
-  { id: 'issue', label: t('infra.certs.bulkActionIssue'), variant: 'secondary' },
-  { id: 'delete', label: t('infra.common.delete'), variant: 'danger-soft' }
-])
-
 function certKey(cert) {
   return `${cert?.agent_id ?? ''}:${cert?.id ?? ''}`
 }
 
 const pageCertKeys = computed(() => certificates.value.map(certKey))
 const bulk = useBulkSelection(pageCertKeys)
-const canBulk = computed(() => certificates.value.length > 0)
+const canBulk = computed(() => !waiting.value && certificates.value.length > 0)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
 function toggleBulkMode() {
@@ -667,12 +719,13 @@ function exitBulkMode() {
 }
 
 function onSelectCert(cert) {
-  if (!bulkMode.value) return
+  if (!bulkMode.value || bulkBusy.value || waiting.value) return
   bulk.toggle(certKey(cert))
 }
 
-watch([agentFilter, searchQuery, enabledStatusValue, certStatusValue, tagsValue, referencedValue, expiringValue, page], () => {
+watch([agentFilter, searchQuery, enabledStatusValue, certStatusValue, tagsValue, referencedValue, expiringValue, sort, page], () => {
   bulk.clear()
+  if (!bulkBusy.value) bulkDeleteOpen.value = false
   bulkDeleteError.value = ''
 })
 
@@ -687,10 +740,38 @@ watch(canBulk, (available) => {
   if (!available && bulkMode.value && !bulkBusy.value) exitBulkMode()
 })
 
-function selectedCerts() {
-  const byKey = new Map(certificates.value.map((cert) => [certKey(cert), cert]))
-  return bulk.selectedList.value.map((key) => byKey.get(key)).filter(Boolean)
-}
+const selected = computed(() => certificates.value.filter(cert => bulk.isSelected(certKey(cert))))
+const issueTargets = computed(() => selected.value.filter(canIssueCertificate))
+const syncTargets = computed(() => selected.value.filter(canSyncCertificate))
+const deleteTargets = computed(() => selected.value.filter(cert => !isSystemRelayCA(cert)))
+const protectedCount = computed(() => selected.value.length - deleteTargets.value.length)
+const selectionHint = computed(() => {
+  const parts = []
+  if (protectedCount.value) parts.push(t('infra.certs.protectedShort', { count: protectedCount.value }))
+  if (syncTargets.value.length) parts.push(t('infra.certs.syncHint'))
+  if (issueTargets.value.length + syncTargets.value.length < deleteTargets.value.length) parts.push(t('infra.certs.skipHint'))
+  return parts.join(' · ')
+})
+
+const bulkActions = computed(() => {
+  const actions = []
+  function add(id, key, targets, variant = 'secondary') {
+    const label = t(key)
+    const count = targets.length
+    actions.push({
+      id, variant, disabled: !count,
+      label: selected.value.length > count ? t('infra.certs.bulkWithCount', { label, count }) : label
+    })
+  }
+  if (issueTargets.value.length || !syncTargets.value.length) add('issue', 'infra.certs.bulkActionIssue', issueTargets.value)
+  if (syncTargets.value.length) add('sync', 'infra.certs.bulkResync', syncTargets.value)
+  add('delete', 'infra.common.delete', deleteTargets.value, 'danger-soft')
+  return actions
+})
+
+watch(deleteTargets, (targets) => {
+  if (!bulkBusy.value && !targets.length) closeBulkDelete()
+})
 
 function bulkTarget(cert) {
   const resolved = resolveMutationAgentId(cert, agentFilter.value, { fallbackAgentId: agentId.value })
@@ -716,22 +797,27 @@ async function executeBulk(certs, task) {
 }
 
 function onBulkAction(actionId) {
-  if (actionId === 'issue') runBulkIssue()
+  if (actionId === 'issue' || actionId === 'sync') runBulkIssue(actionId === 'sync')
   else if (actionId === 'delete') openBulkDelete()
 }
 
-async function runBulkIssue() {
-  const targets = selectedCerts()
+function keepUnprocessed(result) {
+  const succeeded = new Set(result.succeeded)
+  bulk.setSelection(bulk.selectedList.value.filter(key => !succeeded.has(key)))
+}
+
+async function runBulkIssue(sync) {
+  const targets = sync ? syncTargets.value : issueTargets.value
   if (!targets.length || bulkBusy.value) return
   const result = await executeBulk(targets, (cert) => apiIssueCertificate(bulkTarget(cert), cert.id))
-  bulk.setSelection(result.failed)
-  const summary = summarizeBulk(result, t('infra.certs.bulkIssueActionVerb'))
-  if (result.failed.length) messageStore.error(summary, t('infra.certs.bulkIssuePartialTitle'))
+  keepUnprocessed(result)
+  const summary = summarizeBulk(result, t(sync ? 'infra.certs.syncVerb' : 'infra.certs.bulkIssueActionVerb'))
+  if (result.failed.length) messageStore.error(summary, t(sync ? 'infra.certs.bulkSyncPartialTitle' : 'infra.certs.bulkIssuePartialTitle'))
   else messageStore.success(summary)
 }
 
 function openBulkDelete() {
-  if (!bulk.selectedCount.value) return
+  if (!deleteTargets.value.length || bulkBusy.value) return
   bulkDeleteError.value = ''
   bulkDeleteOpen.value = true
 }
@@ -743,7 +829,7 @@ function closeBulkDelete() {
 }
 
 async function confirmBulkDelete() {
-  const targets = selectedCerts()
+  const targets = deleteTargets.value
   if (!targets.length || bulkBusy.value) return
   bulkDeleteError.value = ''
   const result = await executeBulk(targets, (cert) => {
@@ -752,7 +838,7 @@ async function confirmBulkDelete() {
     }
     return apiDeleteCertificate(bulkTarget(cert), cert.id)
   })
-  bulk.setSelection(result.failed)
+  keepUnprocessed(result)
   const summary = summarizeBulk(result, t('infra.certs.bulkDeleteVerb'))
   if (result.failed.length) {
     bulkDeleteError.value = summary
@@ -763,57 +849,4 @@ async function confirmBulkDelete() {
 }
 </script>
 
-<style scoped>
-.certs-page {
-  max-width: 1280px;
-  margin: 0 auto;
-  animation: fadeIn var(--duration-normal) var(--ease-default) both;
-}
-
-.certs-page--bulk-active {
-  padding-bottom: 4.5rem;
-}
-
-.certs-page__empty-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-}
-
-.cert-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-4);
-}
-
-@media (min-width: 1280px) {
-  .cert-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
-}
-
-@media (max-width: 640px) {
-  .cert-grid { grid-template-columns: 1fr; }
-}
-
-.cert-grid,
-.certs-page :deep(.cert-list) {
-  animation: viewToggleIn var(--duration-normal) var(--ease-default) both;
-}
-@keyframes viewToggleIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cert-grid,
-  .certs-page :deep(.cert-list) {
-    animation: none;
-  }
-}
-@media (min-width: 1920px) {
-  .certs-page { max-width: 1440px; }
-}
-@media (min-width: 2560px) {
-  .certs-page { max-width: 1600px; }
-}
-</style>
+<style scoped src="../components/certs/infraList.css"></style>

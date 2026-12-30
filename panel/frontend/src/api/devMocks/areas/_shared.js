@@ -10,6 +10,14 @@ const SYSTEM_RELAY_CA_TAG = 'system:relay-ca'
 const SYSTEM_RELAY_TUNNEL_TAG = 'system:auto-relay-tunnel'
 const SUPPORTED_LOAD_BALANCING_STRATEGIES = new Set(['adaptive', 'round_robin', 'random'])
 
+function isEnglishLocale() {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('nre_locale') === 'en-US'
+  } catch {
+    return false
+  }
+}
+
 function readDevMockFlags() {
   if (!isDev || typeof window === 'undefined') return {}
   try {
@@ -279,6 +287,7 @@ function paginateMockItems(items, params = {}) {
 
 export {
   isDev,
+  isEnglishLocale,
   sleep,
   SYSTEM_RELAY_CA_TAG,
   SYSTEM_RELAY_TUNNEL_TAG,

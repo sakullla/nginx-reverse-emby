@@ -1,7 +1,8 @@
-import { createApp, defineAsyncComponent } from 'vue'
+import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { VueQueryPlugin } from '@tanstack/vue-query'
 import App from './App.vue'
+import PanelChart from './components/traffic/PanelChart.vue'
 import router from './router'
 import { bindCredentialIdentityBoundary } from './api/identityBoundary'
 import { createPanelQueryClient } from './api/queryClient'
@@ -22,14 +23,7 @@ bindAccessControlQueryClient(queryClient)
 
 app.use(createPinia())
 app.use(router)
-app.component('apexchart', defineAsyncComponent(async () => {
-  await Promise.all([
-    import('apexcharts/area'),
-    import('apexcharts/donut'),
-    import('apexcharts/features/legend')
-  ])
-  return import('vue3-apexcharts/core')
-}))
+app.component('apexchart', PanelChart)
 app.use(VueQueryPlugin, { queryClient })
 
 // Only the active locale bundle (plus the en-US phrase dictionary when

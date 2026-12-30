@@ -31,6 +31,15 @@ describe('BaseTagsInput', () => {
     expect(document.activeElement).toBe(input.element)
   })
 
+  it('preserves pasted lines and replaces the current selection before deduplicating', async () => {
+    const input = start(['lab'])
+    await input.setValue('eu-west')
+    input.element.setSelectionRange(3, 7)
+    await input.trigger('paste', { clipboardData: { getData: () => 'east\r\nlab\nParis，edge' } })
+    expect(wrapper.props('modelValue')).toEqual(['lab', 'eu-east', 'Paris', 'edge'])
+    expect(input.element.value).toBe('')
+  })
+
   it('does not consume IME composition keys as tag shortcuts', async () => {
     const input = start()
     input.element.value = 'bj'

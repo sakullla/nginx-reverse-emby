@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
@@ -262,6 +260,28 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     })
   })
 
+  it('reviews all configured backends in order and keeps credentials and query strings out of the summary', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('movies.example.org')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://one.local:8096')
+    await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="add-web-backend"]').trigger('click')
+    await wrapper.get('[data-testid="web-backend-url-1"] input').setValue('https://viewer:private@two.local/path?token=hidden')
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    const summary = document.body.querySelector('[data-testid="confirm-create-summary"]')
+    const details = summary.querySelector('details')
+    expect(details.open).toBe(false)
+    details.querySelector('summary').click()
+    expect(details.open).toBe(true)
+    const targets = [...details.querySelectorAll('li')].map(item => item.textContent)
+    expect(targets).toHaveLength(2)
+    expect(targets[0]).toContain('one.local:8096')
+    expect(targets[1]).toContain('two.local/path')
+    expect(summary.textContent).not.toMatch(/viewer|private|hidden/)
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+  })
+
   it('publishes a website immediately without waiting for 600ms preview, shows the certificate plan in the footer and a streamlined result', async () => {
     mockPreviewMutateAsync.mockResolvedValue({
       valid: true,
@@ -342,6 +362,12 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(wrapper.get('[data-testid="result-details-toggle"]').attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="result-details-panel"]').text()).toContain('#42')
     expect(localStorage.getItem(LAST_ENTRY_AGENT_KEY)).toBe('local')
+    await wrapper.get('[data-testid="wizard-create-another"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="wizard-kind-web"]').element)
+    expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('')
+    expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('')
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
     // No full /agents list.
     expect(mockFetchAgents).not.toHaveBeenCalled()
     for (const [params] of mockFetchAgentOptions.mock.calls) expect(params.pageSize).toBeLessThanOrEqual(50)
@@ -536,7 +562,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await publish(wrapper)
     expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="wizard-step-progress"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('media.example.com is already published on local')
+    expect(wrapper.text()).toContain('media.example.com 已在节点 local 发布')
     expect(wrapper.get('[data-testid="wizard-service-name-input"] input').element.value).toBe('My Emby')
 
     mockCreateMutateAsync.mockResolvedValueOnce({
@@ -609,6 +635,30 @@ describe('ServiceCreatePage — unified workbench flow', () => {
       planToken: 'plan-current',
       input: expect.objectContaining({ entry: expect.objectContaining({ frontend_url: 'https://new.example.com' }) })
     }))
+  })
+
+  it('can inspect a conflicting service without leaving the draft, then correct the field in place', async () => {
+    mockPreviewMutateAsync.mockResolvedValueOnce({
+      valid: false,
+      errors: [{ field: 'entry.frontend_url', message: 'frontend_url conflicts with existing service #31' }]
+    })
+    const { wrapper } = await mountPage()
+    const host = wrapper.get('[data-testid="frontend-host-input"] input')
+    await host.setValue('occupied.example.org')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://home.local:8096')
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    const link = document.body.querySelector('[data-testid="workbench-conflict-service"]')
+    expect(link.getAttribute('href')).toBe('/services/31')
+    expect(link.target).toBe('_blank')
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
+    document.body.querySelector('[data-testid="retry-workbench-check"]').click()
+    await flushPromises()
+    expect(document.activeElement).toBe(host.element)
+    expect(wrapper.get('[data-testid="service-web-entry-field"]').text()).toContain('服务 #31')
+    await host.setValue('other.example.org')
+    expect(wrapper.get('[data-testid="service-web-entry-field"]').text()).not.toContain('服务 #31')
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
   })
 
   it('recovers a failed check in place and returns to a field rejected by the server', async () => {
@@ -897,6 +947,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await portHostInput.trigger('blur')
     expect(portHostInput.element.value).toBe('2001:db8::1')
     expect(portNumInput.element.value).toBe('3306')
+    expect(wrapper.get('[data-testid="workbench-path-summary"]').text()).toContain('[2001:db8::1]:3306')
   })
 
   it('shows a live forwarding path summary that updates with inputs, relay nodes, proxy preset, and strips backend credentials', async () => {
@@ -932,6 +983,65 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await wrapper.get('[data-testid="quick-port-portProxy"]').trigger('click')
     expect(wrapper.get('[data-testid="quick-port-portProxy"]').attributes('aria-pressed')).toBe('false')
     expect(wrapper.find('[data-testid="wizard-proxy-no-backend"]').exists()).toBe(false)
+  })
+
+  it('clears a linked proxy preset without discarding the port or leaving focus on a removed button', async () => {
+    const { wrapper } = await mountPage('/services/new?kind=port&template=portProxy')
+    const port = wrapper.get('[data-testid="port-listen-port-input"] input')
+    expect(port.element.value).toBe('1080')
+    await port.setValue('2080')
+    const reset = wrapper.get('[data-testid="workbench-preset-reset"]')
+    reset.element.focus()
+    await reset.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="proxy-auth-username"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="port-backend-host-0"] input').element.value).toBe('')
+    expect(port.element.value).toBe('2080')
+    expect(document.activeElement).toBe(port.element)
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('navigates from the live route to the matching web or port controls without submitting the draft', async () => {
+    const { wrapper } = await mountPage()
+    async function locate(step, field) {
+      const button = wrapper.get(`[data-path-step="${step}"] button`)
+      await button.trigger('click')
+      await flushPromises()
+      expect(document.activeElement).toBe(wrapper.get(`[data-testid="${field}"] input`).element)
+    }
+    await locate('entry', 'frontend-host-input')
+    await locate('target', 'web-backend-url-0')
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    await locate('entry', 'port-listen-port-input')
+    await locate('target', 'port-backend-host-0')
+    await wrapper.get('[data-testid="quick-port-portProxy"]').trigger('click')
+    expect(wrapper.find('[data-path-step="target"] button').exists()).toBe(false)
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('guides a new proxy user to the missing username without sending an incomplete preview', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    await wrapper.get('[data-testid="quick-port-portProxy"]').trigger('click')
+    await settlePreview()
+    const selector = '[data-testid="composer-missing-entry.proxy_entry_auth.username"]'
+    const user = wrapper.get('[data-testid="proxy-auth-username"] input')
+    expect(wrapper.find('[data-testid="workbench-local-error-status"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="wizard-submit-btn"]').attributes('disabled')).toBeDefined()
+    expect(mockPreviewMutateAsync).not.toHaveBeenCalled()
+    await wrapper.get(selector).trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(user.element)
+    expect(user.element.labels[0].textContent).toContain('用户名')
+    expect(wrapper.get('[data-testid="proxy-auth-password"] input').element.labels[0].textContent).toContain('密码')
+    await user.setValue('   ')
+    expect(wrapper.find(selector).exists()).toBe(true)
+    await user.setValue('proxy-user')
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await user.setValue('')
+    await wrapper.get('[data-testid="proxy-auth-switch"] button').trigger('click')
+    expect(wrapper.find(selector).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="proxy-auth-username"]').exists()).toBe(false)
   })
 
   it('supports Ctrl+S and Cmd+S submission in create mode and focuses first invalid/missing field on error', async () => {
@@ -1013,22 +1123,6 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(pipeline().get('[data-path-step="entry"] .svc-wb__path-token').attributes('data-step-tone')).toBe('tcp')
     expect(sshCard.find('.svc-wb__preset-check').exists()).toBe(true)
 
-    // Preset selection check badge must use solid --color-button-bg (AA contrast vs white ink
-    // in dark mode) and title must reserve trailing space so the badge never covers title text.
-    const wbCss = readFileSync(
-      resolve(import.meta.dirname, '../../components/service/workbench/ServiceWorkbenchForm.vue'),
-      'utf8'
-    ).match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] || ''
-    const checkRule = wbCss.match(/\.svc-wb__preset-card\s+\.svc-wb__preset-check\s*\{([^}]*)\}/)?.[1] || ''
-    expect(checkRule).toContain('background: var(--color-button-bg)')
-    expect(checkRule).toContain('color: var(--color-button-ink)')
-    expect(checkRule).not.toContain('background: var(--color-primary)')
-    const titleRule = wbCss.match(/\.svc-wb__preset-title\s*\{([^}]*)\}/)?.[1] || ''
-    expect(titleRule).toMatch(/padding-(?:inline-end|right):\s*1\.(?:375|4|5)rem/)
-    // Live path summary uses clean neutral surface without pastel gradients
-    const pathSummaryRule = wbCss.match(/\.svc-wb__path-summary\s*\{([^}]*)\}/)?.[1] || ''
-    expect(pathSummaryRule).toContain('background: var(--color-bg-subtle)')
-    expect(pathSummaryRule).not.toContain('linear-gradient')
   })
 })
 

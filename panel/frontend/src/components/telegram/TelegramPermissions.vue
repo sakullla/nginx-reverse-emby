@@ -90,6 +90,22 @@ function addUsers() {
 }
 .tg-access { gap: var(--space-4); }
 .tg-roles { min-width: 0; }
+.tg-roles label {
+  box-sizing: border-box;
+  padding-inline: var(--space-3);
+  justify-content: center;
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-md);
+}
+.tg-roles label.selected {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+.tg-roles label:focus-within { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
+.tg-members label { gap: var(--space-1); font-size: var(--text-xs); }
+.tg-members label.selected { color: var(--color-primary); }
 legend span { color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: var(--font-normal); margin-inline-start: var(--space-2); }
 legend {
   padding: 0;

@@ -1,8 +1,12 @@
 <template>
   <div ref="dashboard" class="dashboard">
-    <PageHeader :title="t('overview.title')">
+    <PageHeader :title="t('overview.title')" inline-actions>
       <template v-if="detailsVisible && attentionItems.length" #description>
-        <span data-testid="dashboard-summary">{{ attentionSummary }}</span>
+        <button type="button" class="dashboard__summary" data-testid="dashboard-summary" @click="focusAttention">
+          <span class="i-ph-warning-circle-fill" :class="{ 'dashboard__critical': criticalCount }" aria-hidden="true"></span>
+          <span>{{ attentionSummary }}</span>
+          <span class="i-ph-arrow-down" aria-hidden="true"></span>
+        </button>
       </template>
       <template v-if="detailsVisible" #actions>
         <BaseButton
@@ -73,6 +77,7 @@
         :nodes="nodeCounts"
         :certs="certsTotal"
         :expiring-certs="expiringCertsCount"
+        :expiring-items="attention?.expiring_certs?.items"
         :traffic="trafficUsed"
         :traffic-summary="trafficSummary"
         :show-traffic="trafficEnabled"
@@ -81,6 +86,7 @@
 
       <div class="dashboard__grid" :class="{ 'dashboard__grid--split': trafficEnabled && !allClear }">
         <AttentionList
+          ref="attentionPanel"
           class="dashboard__attention"
           :items="attentionItems"
           :loading="attentionLoading || agentsLoading"
@@ -132,6 +138,7 @@ import { computed, nextTick, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useI18n } from '../i18n'
 import { useSystemInfo } from '../hooks/useSystemInfo'
+import { connectedAgentCount } from '../utils/agentHelpers'
 import { useAttention } from '../hooks/useAttention'
 import { useTrafficAggregate } from '../hooks/useTrafficAggregate'
 import { useAuthState } from '../context/useAuthState'
@@ -198,7 +205,7 @@ function retryAgents() {
 }
 
 const nodeTotal = computed(() => (counts.value ? Number(counts.value.all) || 0 : null))
-const onlineCount = computed(() => (counts.value ? Number(counts.value.online) || 0 : null))
+const onlineCount = computed(() => connectedAgentCount(counts.value))
 const offlineNodesList = computed(() => (Array.isArray(fleet.data.value?.items) ? fleet.data.value.items : []))
 const failedNodesList = computed(() => (Number(counts.value?.failed) > 0 && Array.isArray(failedNodes.data.value?.items) ? failedNodes.data.value.items : []))
 const upgradeAgents = computed(() => (Number(counts.value?.upgrade) > 0 ? (upgradeNodes.data.value?.items || []).filter(agentNeedsUpgrade) : []))
@@ -317,13 +324,20 @@ const attentionItems = computed(() => buildAttentionItems(attention.value, {
   upgrade: { count: counts.value?.upgrade, nodes: upgradeAgents.value },
   names: new Map(trafficAgents.value.map((agent) => [agent.agent_id, agent.name]))
 }))
+const criticalCount = computed(() => attentionItems.value.filter((item) => item.severity === 'danger').length)
 const attentionSummary = computed(() => {
   const count = attentionItems.value.length
-  const danger = attentionItems.value.filter((item) => item.severity === 'danger').length
+  const danger = criticalCount.value
   return t(danger ? 'overview.attentionList.summaryDanger' : 'overview.attentionList.summary', { count, danger }, count)
 })
 const dashboard = ref(null)
 const trafficPanel = ref(null)
+const attentionPanel = ref(null)
+
+function focusAttention() {
+  attentionPanel.value?.focusFirst?.()
+}
+
 const refreshing = ref(false)
 // When the numbers were last loaded belongs to the refresh action.
 const refreshTitle = computed(() => {
@@ -378,12 +392,41 @@ const allClear = computed(() =>
 .dashboard {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3-5);
+  gap: var(--space-4);
   min-width: 0;
   container-type: inline-size;
 }
 
 .dashboard > :deep(.page-header) { margin-bottom: 0; }
+
+@container (min-width: 660px) {
+  .dashboard :deep(.page-header__main) {
+    display: flex;
+    align-items: center;
+    gap: var(--space-5);
+  }
+
+  .dashboard :deep(.page-header__description) { display: flex; }
+}
+
+.dashboard__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.dashboard__summary .i-ph-warning-circle-fill { color: var(--color-warning-text); }
+.dashboard__summary .dashboard__critical { color: var(--color-danger-text); }
+.dashboard__summary .i-ph-arrow-down { font-size: 0.75rem; }
+.dashboard__summary:hover { color: var(--color-primary); }
 
 .dashboard .dashboard__refresh {
   padding: 0;
@@ -460,7 +503,7 @@ const allClear = computed(() =>
 .dashboard__situational {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3-5);
+  gap: var(--space-4);
   align-items: start;
 }
 
@@ -468,10 +511,10 @@ const allClear = computed(() =>
 
 /* Throughput trend leads visually on the wide side while preserving DOM order
    (health-hero -> attention-list -> traffic-module) for a11y & mobile stack. */
-@container (min-width: 901px) {
+@container (min-width: 840px) {
   .dashboard__grid--split {
-    grid-template-columns: minmax(0, 1.35fr) minmax(21rem, 1fr);
-    gap: var(--space-3-5);
+    grid-template-columns: minmax(0, 1.42fr) minmax(22rem, 1fr);
+    gap: var(--space-4);
     align-items: stretch;
   }
   .dashboard__grid--split > .dashboard__traffic {
@@ -482,16 +525,9 @@ const allClear = computed(() =>
     grid-column: 2;
     grid-row: 1;
   }
-  /* The chart measures its own box; a zero basis keeps it from driving the row. */
-  .dashboard__grid--split > .dashboard__traffic :deep(.dashboard-traffic__chart) {
-    flex: 1 1 0;
-    height: 0;
-    min-height: 12.5rem;
-  }
-
   .dashboard__situational {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3-5);
+    gap: var(--space-4);
     align-items: stretch;
   }
 }

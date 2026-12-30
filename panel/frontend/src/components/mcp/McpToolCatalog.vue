@@ -1,5 +1,12 @@
 <template>
   <div class="mcp-catalog" data-testid="mcp-tool-catalog">
+    <SettingsListFilters
+      v-if="tools.length"
+      v-model="category"
+      :options="categories"
+      :label="t('mcpCenter.catalog.filterBy')"
+      data-testid="mcp-catalog-categories"
+    />
     <div class="catalog-search">
       <BaseInput
         v-model="search"
@@ -54,7 +61,7 @@
     </p>
     <p v-else-if="!filteredTools.length" class="empty" role="status">
       {{ t('mcpCenter.catalog.emptyTools') }}
-      <BaseButton variant="ghost" size="sm" @click="search = ''">{{ t('mcpCenter.audit.resetBtn') }}</BaseButton>
+      <BaseButton variant="ghost" size="sm" @click="resetCatalog">{{ t('mcpCenter.audit.resetBtn') }}</BaseButton>
     </p>
     <template v-for="tool in filteredTools" :key="tool.name">
       <details
@@ -66,7 +73,10 @@
         <summary class="tool-row">
           <code>{{ tool.name }}</code>
           <span>{{ description(tool) }}</span>
-          <span class="i-ph-caret-down" aria-hidden="true"></span>
+          <span class="tool-count">
+            {{ t('mcpCenter.catalog.countOps', { count: tool.operations.length }) }}
+            <span class="i-ph-caret-down" aria-hidden="true"></span>
+          </span>
         </summary>
         <div class="operations">
           <p v-if="hasSiteOperations && (tool.name === 'preview' || tool.name === 'apply')" class="guide">
@@ -97,19 +107,29 @@
 import { computed, ref, watch } from 'vue'
 import { BaseButton, BaseInput, BaseSelect } from '../base'
 import CopyButton from '../common/CopyButton.vue'
+import SettingsListFilters from '../settings/SettingsListFilters.vue'
 import { useI18n } from '../../i18n'
 import { ACTION_KEYS, OPS_ACTIONS, clientChoices, isInactiveClient, toolCatalogList } from '../settings/mcpModel'
 
 const props = defineProps({
   settings: { type: Object, default: null },
   clients: { type: Array, default: () => [] },
+  syncRevision: { type: Number, default: 0 },
   now: { type: Number, required: true }
 })
 const { t } = useI18n()
-const clientId = ref('')
+const clientId = defineModel('clientId', { type: String, default: '' })
+const category = ref('all')
 const showPrompts = ref(false)
 const search = ref('')
-watch(search, () => { showPrompts.value = false })
+function resetCatalog() {
+  search.value = ''
+  category.value = 'all'
+  showPrompts.value = false
+}
+watch([search, category], () => { showPrompts.value = false })
+watch(() => props.syncRevision, resetCatalog)
+watch(clientId, () => { category.value = 'all' })
 const active = client => !isInactiveClient(client, props.now)
 const clientOptions = computed(() => [
   { value: '', label: t('mcpCenter.catalog.grantable') },
@@ -148,7 +168,7 @@ function permissionName(action, tool) {
   return tool === 'preview' && action !== 'preview' ? t('mcpCenter.actions.preview') + ' + ' + label : label
 }
 
-const filteredTools = computed(() => {
+const matchingTools = computed(() => {
   const needle = search.value.trim().toLowerCase()
   const matches = (...values) => values.some(value => String(value || '').toLowerCase().includes(needle))
   return tools.value.flatMap(tool => {
@@ -161,6 +181,22 @@ const filteredTools = computed(() => {
     return []
   })
 })
+
+function byCategory(key) {
+  return key === 'all' ? matchingTools.value : matchingTools.value.filter(tool => tool.category === key)
+}
+
+const categories = computed(() => [
+  { key: 'all', icon: 'i-ph-toolbox' },
+  { key: 'readonly', icon: 'i-ph-eye' },
+  { key: 'diagnostics', icon: 'i-ph-pulse' },
+  { key: 'mutations', icon: 'i-ph-pencil-simple', tone: 'warning' }
+].map(item => ({
+  ...item,
+  label: t('mcpCenter.catalog.categories.' + item.key),
+  count: byCategory(item.key).length
+})))
+const filteredTools = computed(() => byCategory(category.value))
 
 const promptStarters = computed(() => {
   const ids = []
@@ -208,7 +244,7 @@ summary:hover { color: var(--color-primary); }
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  margin-bottom: var(--space-2);
+  margin-block: var(--space-3) var(--space-2);
 }
 .catalog-search > * { min-width: 0; }
 .catalog-search > :first-child { flex: 1; }
@@ -234,7 +270,20 @@ summary.tool-row::-webkit-details-marker { display: none; }
 .tool-row > span:last-child { align-self: center; }
 details[open] > .tool-row .i-ph-caret-down { transform: rotate(180deg); }
 .catalog-item code { font: var(--font-medium) var(--text-sm)/1.6 var(--font-mono); }
-.operations { margin: 0 0 var(--space-3) var(--space-3); }
+.tool-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.operations {
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+}
+.operation + .operation { border-top: 1px solid var(--color-border-subtle); }
 .guide { margin-bottom: var(--space-3); }
 .operation {
   grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) minmax(0, 9rem);

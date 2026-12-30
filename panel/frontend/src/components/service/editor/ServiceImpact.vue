@@ -4,7 +4,11 @@
     <dl class="impact__scope">
       <template v-if="impact.affected_agents?.length">
         <dt>{{ t('serviceCenter.impact.nodes') }}</dt>
-        <dd>{{ impact.affected_agents.join(' · ') }}</dd>
+        <dd>
+          <template v-for="(node, index) in affectedNodes" :key="node.id">
+            <span v-if="index"> · </span>{{ node.name }}<span v-if="node.name !== node.id" class="impact__id"> ({{ node.id }})</span>
+          </template>
+        </dd>
       </template>
       <template v-if="impact.listener_ids?.length">
         <dt>Relay</dt>
@@ -24,25 +28,28 @@
       <span class="i-ph-warning" aria-hidden="true" />
       {{ t('serviceCenter.impact.connectionWarning') }}
     </span>
-    <template v-if="compare">
-      <div v-for="row in changes" :key="row.key" class="impact__row">
-        <strong>{{ row.label }}</strong>
-        <div class="impact__values">
-          <span>{{ row.beforeText }}</span>
-          <span aria-hidden="true">→</span>
-          <span>{{ row.afterText }}</span>
-        </div>
-      </div>
-    </template>
+    <ServiceChangeList v-if="compare" :changes="changes" :compact="compact" />
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import { formatServiceHostPort } from '../../../api/serviceModel.js'
 import { useI18n } from '../../../i18n'
+import ServiceChangeList from './ServiceChangeList.vue'
 import { safeChangeText, buildHumanReadableChanges, computeServiceDiff } from './serviceDiff'
 
-const props = defineProps({ impact: Object, compare: Boolean, compact: Boolean })
+const props = defineProps({
+  impact: Object,
+  compare: Boolean,
+  compact: Boolean,
+  agents: { type: Array, default: () => [] },
+  egressProfiles: { type: Array, default: () => [] }
+})
+const affectedNodes = computed(() => {
+  const names = new Map(props.agents.map(agent => [agent.id, agent.name]))
+  return (props.impact?.affected_agents || []).map(id => ({ id, name: names.get(id) || id }))
+})
 const { t } = useI18n()
 const certAction = computed(() => {
   const action = props.impact?.certificate_action
@@ -50,9 +57,12 @@ const certAction = computed(() => {
 })
 const retiring = computed(() => {
   const entry = props.impact.retiring_entry?.entry || {}
-  return safeChangeText(entry.frontend_url || [entry.listen_host, entry.listen_port].filter(Boolean).join(':'))
+  return safeChangeText(entry.frontend_url || formatServiceHostPort(entry.listen_host, entry.listen_port))
 })
-const changes = computed(() => buildHumanReadableChanges(computeServiceDiff(props.impact?.before || {}, props.impact?.after || {}), { t }))
+const changes = computed(() => buildHumanReadableChanges(
+  computeServiceDiff(props.impact?.before || {}, props.impact?.after || {}),
+  { t, agents: props.agents, egressProfiles: props.egressProfiles }
+))
 </script>
 
 <style scoped>
@@ -73,17 +83,9 @@ const changes = computed(() => buildHumanReadableChanges(computeServiceDiff(prop
   margin: 0;
 }
 .impact__scope:empty { display: none; }
-.impact__scope dt, .impact__values > :first-child { color: var(--color-text-secondary); }
+.impact__scope dt { color: var(--color-text-secondary); }
 .impact__scope dd { margin: 0; color: var(--color-text-primary); font-weight: var(--font-medium); }
-.impact__row { color: var(--color-text-primary); }
-.impact__row strong { color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: var(--font-medium); }
-.impact__values {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-2);
-}
-.impact__values > span { min-width: 0; }
-.impact__values > :last-child { font-weight: var(--font-medium); }
+.impact__id { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary); }
 .impact__warning {
   display: flex;
   align-items: center;

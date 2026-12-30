@@ -28,30 +28,22 @@
           block
           @change="errors.proxy = ''"
         />
+        <p class="field-hint">{{ t('infra.egressForm.connection.' + form.type) }}</p>
       </div>
 
-      <div v-if="usesProxy" class="form-group">
-        <label :for="uid + '-proxy'" class="form-label form-label--required">{{ t('infra.egressForm.proxyUrlLabel') }}</label>
-        <input
-          :id="uid + '-proxy'"
-          v-model="form.proxies[form.type]"
-          name="proxy_url"
-          class="input input--mono"
-          :class="{ 'input--error': errors.proxy }"
-          :placeholder="form.type === 'http' ? 'http://127.0.0.1:8080' : 'socks5://127.0.0.1:1080'"
-          :aria-invalid="Boolean(errors.proxy)"
-          :aria-describedby="errors.proxy || isRedacted ? uid + '-proxy-hint' : undefined"
-          required
-          inputmode="url"
-          autocomplete="off"
-          autocapitalize="none"
-          spellcheck="false"
-          @input="errors.proxy = ''"
-        >
-        <FieldError v-if="errors.proxy" :id="uid + '-proxy-hint'">{{ t('infra.egressForm.' + errors.proxy) }}</FieldError>
-        <p v-else-if="isRedacted" :id="uid + '-proxy-hint'" class="field-hint">{{ t('infra.egressForm.proxyPasswordHint') }}</p>
-      </div>
-      <p v-else-if="initialData?.proxy_url" class="field-hint">{{ t('infra.egressForm.directHint') }}</p>
+      <EgressProxyField
+        v-if="usesProxy"
+        :key="form.type"
+        v-model="form.proxies[form.type]"
+        :type="form.type"
+        :original="form.type === initialData?.type ? initialData.proxy_url : ''"
+        :error="errors.proxy"
+        @update:model-value="errors.proxy = ''"
+      />
+      <p v-else-if="initialData?.proxy_url" class="egress-form__warning">
+        <span class="i-ph-warning" aria-hidden="true"></span>
+        {{ t('infra.egressForm.directHint') }}
+      </p>
 
       <div class="form-group">
         <label :for="uid + '-description'" class="form-label">{{ t('infra.egressForm.descriptionLabel') }}</label>
@@ -88,7 +80,8 @@ import FieldError from '../base/FieldError.vue'
 import { focusInvalidField } from '../common/focusInvalidField'
 import { useDirtySnapshot } from '../../composables/useUnsavedGuard'
 import { useI18n } from '../../i18n'
-import { parseProxyAddress, proxyAddressError } from './proxyAddress'
+import EgressProxyField from './EgressProxyField.vue'
+import { proxyAddressError } from './proxyAddress'
 
 const props = defineProps({
   initialData: { type: Object, default: null },
@@ -107,7 +100,7 @@ const profileTypeOptions = computed(() => [
 ])
 
 function createFormState(data) {
-  const type = data?.type || 'direct'
+  const type = data?.type === 'socks5' ? 'socks' : data?.type || 'direct'
   return {
     name: data?.name || '',
     type,
@@ -124,7 +117,6 @@ const form = ref(createFormState(props.initialData))
 const errors = reactive({ name: '', proxy: '' })
 const usesProxy = computed(() => form.value.type !== 'direct')
 const proxyUrl = computed(() => (form.value.proxies[form.value.type] || '').trim())
-const isRedacted = computed(() => parseProxyAddress(proxyUrl.value)?.redacted)
 const { isDirty, markClean } = useDirtySnapshot(form)
 watch(isDirty, dirty => emit('dirty-change', dirty), { immediate: true })
 watch(form, () => {
@@ -145,7 +137,7 @@ async function handleSubmit() {
   errors.proxy = usesProxy.value ? proxyAddressError(type, proxyUrl.value, props.initialData?.proxy_url) : ''
   if (errors.name || errors.proxy) {
     const invalid = await focusInvalidField(formEl.value)
-    if (errors.proxy === 'proxyPasswordRequired' && !errors.name && invalid) {
+    if (errors.proxy === 'proxyPasswordRequired' && !errors.name && invalid?.name === 'proxy_url') {
       const start = invalid.value.indexOf(':xxxxx@')
       if (start >= 0) invalid.setSelectionRange(start + 1, start + 6)
     }
@@ -163,6 +155,18 @@ async function handleSubmit() {
 
 <style scoped src="../common/resource-form.css"></style>
 <style scoped>
+.egress-form__warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2-5);
+  color: var(--color-warning-text);
+  background: var(--color-warning-subtle);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+.egress-form__warning > span { font-size: 1.125rem; flex-shrink: 0; }
 .egress-form__description {
   resize: vertical;
   line-height: 1.55;

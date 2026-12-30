@@ -9,70 +9,94 @@
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="upgrade-guide" data-testid="agent-upgrade-guide-body">
-      <section v-if="targetAgents.length" class="upgrade-guide__section">
-        <div class="upgrade-guide__label">{{ t('agents.upgrade.affectedLabel') }}</div>
-        <div class="upgrade-guide__nodes">
+      <section v-if="targetAgents.length || nodesPending || nodesFailed" class="upgrade-guide__section">
+        <div class="upgrade-guide__head">
+          <h4>{{ t('agents.upgrade.affectedLabel') }} <span v-if="totalCount">{{ totalCount }}</span></h4>
+          <BaseButton
+            v-if="limited && !nodesPending"
+            variant="ghost"
+            size="sm"
+            data-testid="upgrade-view-all"
+            @click="emit('view-all')"
+          >
+            {{ t('agents.upgrade.viewAll', { count: targetAgents.length }) }}
+            <span class="i-ph-arrow-right" aria-hidden="true"></span>
+          </BaseButton>
+        </div>
+        <div v-if="nodesPending || nodesFailed" class="upgrade-guide__feedback" role="status">
+          {{ t(nodesFailed ? 'agents.upgrade.nodesFailed' : 'agents.upgrade.loadingNodes') }}
+          <BaseButton v-if="nodesFailed" size="sm" variant="ghost" @click="emit('retry')">{{ t('common.retry') }}</BaseButton>
+        </div>
+        <div v-if="targetAgents.length" class="upgrade-guide__nodes">
           <div
             v-for="item in targetAgents"
             :key="item.id"
             class="upgrade-guide__node"
+            :class="{ 'has-command': agentOperatingSystem(item) === selectedPlatform }"
             data-testid="agent-upgrade-guide-node"
           >
+            <AgentPlatformMark :agent="item" aria-hidden="true" />
             <div class="upgrade-guide__node-main">
               <span class="upgrade-guide__node-name">{{ item.name || item.id }}</span>
               <span class="upgrade-guide__node-meta">
-                {{ t('agents.upgrade.currentVersion', { version: runningPackageLabel(item, t) }) }}
-                <template v-if="item.runtime_package_platform || item.platform">
-                  · {{ item.runtime_package_platform || item.platform }}<template v-if="item.runtime_package_arch">/{{ item.runtime_package_arch }}</template>
-                </template>
+                {{ agentVersionLabel(item, t) || '—' }}
+                <template v-if="agentPlatform(item)"> · {{ agentPlatform(item) }}</template>
+                <span v-if="item.desired_version" class="upgrade-guide__locked">
+                  <span class="i-ph-lock-simple" aria-hidden="true"></span>
+                  {{ t('agents.upgrade.locked') }}
+                </span>
               </span>
             </div>
             <button
               v-if="showNodeLinks"
               type="button"
               class="upgrade-guide__node-link"
+              :aria-label="t('agents.upgrade.viewNode') + ' · ' + (item.name || item.id)"
               @click="onViewNode(item)"
             >
               {{ t('agents.upgrade.viewNode') }}
+              <span class="i-ph-caret-right" aria-hidden="true"></span>
             </button>
           </div>
         </div>
       </section>
 
-      <section class="upgrade-guide__card">
-        <h4 class="upgrade-guide__card-title">{{ t('agents.upgrade.methodAutoTitle') }}</h4>
-        <p class="upgrade-guide__card-desc">{{ t('agents.upgrade.methodAutoBody') }}</p>
+      <section class="upgrade-guide__auto">
+        <span class="i-ph-arrows-clockwise-bold" aria-hidden="true"></span>
+        <div>
+          <h4>{{ t('agents.upgrade.methodAutoTitle') }}</h4>
+          <p>{{ t('agents.upgrade.methodAutoBody') }}</p>
+          <p v-if="hasLocks" class="upgrade-guide__locked" data-testid="upgrade-check-lock">{{ t('agents.upgrade.checkLock') }}</p>
+        </div>
       </section>
 
-      <section class="upgrade-guide__card">
-        <div class="upgrade-guide__card-head">
-          <div>
-            <h4 class="upgrade-guide__card-title">{{ t('agents.upgrade.methodManualTitle') }}</h4>
-            <p class="upgrade-guide__card-desc">{{ t('agents.upgrade.methodManualBody') }}</p>
+      <section class="upgrade-guide__section">
+        <div>
+          <h4>{{ t('agents.upgrade.methodManualTitle') }}</h4>
+          <p>{{ t('agents.upgrade.methodManualBody') }}</p>
+        </div>
+        <AgentPlatformTabs
+          :model-value="selectedPlatform"
+          test-prefix="agent-upgrade-guide-platform"
+          @update:model-value="selectPlatform"
+        >
+          <div v-if="platformNote" class="upgrade-guide__scope" :class="{ 'is-warning': !matching.length }" role="status" data-testid="upgrade-command-scope">
+            <span :class="matching.length ? 'i-ph-terminal-window' : 'i-ph-warning-circle'" aria-hidden="true"></span>
+            <span>{{ platformNote }}</span>
           </div>
-        </div>
-        <div class="upgrade-guide__platforms" role="tablist" :aria-label="t('agents.join.platformLabel')">
-          <button
-            v-for="item in platforms"
-            :key="item.id"
-            type="button"
-            role="tab"
-            class="upgrade-guide__platform"
-            :class="{ 'upgrade-guide__platform--active': selectedPlatform === item.id }"
-            :aria-selected="selectedPlatform === item.id ? 'true' : 'false'"
-            :data-testid="`agent-upgrade-guide-platform-${item.id}`"
-            @click="selectPlatform(item.id)"
-          >
-            {{ item.label }}
-          </button>
-        </div>
-        <CopyField
-          :value="manualCommand"
-          :label="t('agents.upgrade.commandLabel')"
-          mono
-          data-testid="agent-upgrade-guide-command"
-        />
-        <p class="upgrade-guide__hint" data-testid="agent-upgrade-guide-hint">{{ manualHint }}</p>
+          <CopyField
+            :key="selectedPlatform"
+            :value="manualCommand"
+            :label="t('agents.upgrade.commandLabel')"
+            :action-label="t('ui.copy.copyCommand')"
+            class="upgrade-guide__command"
+            mono
+            wrap
+            scrollable
+            data-testid="agent-upgrade-guide-command"
+          />
+          <p class="upgrade-guide__hint" data-testid="agent-upgrade-guide-hint">{{ manualHint }}</p>
+        </AgentPlatformTabs>
       </section>
     </div>
 
@@ -84,6 +108,7 @@
         class="upgrade-guide__docs-link"
         data-testid="agent-upgrade-guide-docs"
       >
+        <span class="i-ph-book-open" aria-hidden="true"></span>
         {{ t('agents.upgrade.openDocs') }}
       </a>
       <BaseButton variant="primary" @click="emit('update:modelValue', false)">
@@ -117,16 +142,21 @@ import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import CopyField from '../base/CopyField.vue'
 import { DOC_LINKS } from '../../constants/docLinks'
-import { runningPackageLabel } from './agentUpgrade.js'
+import AgentPlatformMark from './AgentPlatformMark.vue'
+import AgentPlatformTabs from './AgentPlatformTabs.vue'
+import { agentPlatform, agentVersionLabel, agentOperatingSystem } from './agentPresentation'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   agents: { type: Array, default: () => [] },
   agent: { type: Object, default: null },
+  total: { type: Number, default: 0 },
+  pending: Boolean,
+  failed: Boolean,
   showNodeLinks: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['update:modelValue', 'view-node'])
+const emit = defineEmits(['update:modelValue', 'view-node', 'view-all', 'retry'])
 
 const { t } = useI18n()
 
@@ -135,28 +165,14 @@ function onViewNode(item) {
   emit('view-node', item)
 }
 
-function normalizePlatformTab(raw) {
-  const value = String(raw || '').trim().toLowerCase()
-  if (!value) return ''
-  if (value.startsWith('windows') || value === 'win' || value === 'win32') return 'windows'
-  if (value.startsWith('darwin') || value.startsWith('macos') || value === 'mac' || value === 'osx') return 'macos'
-  if (value.startsWith('linux')) return 'linux'
-  return ''
-}
-
 function defaultPlatformForAgents(list) {
   for (const item of list) {
-    const detected = normalizePlatformTab(item?.runtime_package_platform || item?.platform)
+    const detected = agentOperatingSystem(item)
     if (detected) return detected
   }
   return 'linux'
 }
 
-const platforms = [
-  { id: 'linux', label: 'Linux' },
-  { id: 'macos', label: 'macOS' },
-  { id: 'windows', label: 'Windows' }
-]
 const selectedPlatform = ref('linux')
 let userPickedPlatform = false
 
@@ -168,6 +184,20 @@ function selectPlatform(id) {
 const targetAgents = computed(() => {
   if (props.agent) return [props.agent]
   return Array.isArray(props.agents) ? props.agents : []
+})
+
+const nodesPending = computed(() => !props.agent && props.pending && !targetAgents.value.length)
+const nodesFailed = computed(() => !props.agent && props.failed)
+const totalCount = computed(() => props.agent ? 1 : Math.max(props.total, targetAgents.value.length))
+const limited = computed(() => totalCount.value > targetAgents.value.length)
+const hasLocks = computed(() => targetAgents.value.some(item => Boolean(item.desired_version)))
+const matching = computed(() => targetAgents.value.filter(item => agentOperatingSystem(item) === selectedPlatform.value))
+const platformNote = computed(() => {
+  if (!targetAgents.value.some(agentOperatingSystem)) return ''
+  if (!matching.value.length) return t('agents.upgrade.platformMismatch')
+  if (targetAgents.value.length === 1) return ''
+  const names = matching.value.slice(0, 3).map(item => item.name || item.id).join(', ')
+  return t('agents.upgrade.applicable', { names: matching.value.length > 3 ? names + '…' : names, count: matching.value.length })
 })
 
 watch(() => props.modelValue, (open) => {
@@ -218,172 +248,148 @@ const manualHint = computed(() => {
 </script>
 
 <style scoped>
-.upgrade-guide {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.upgrade-guide__section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.upgrade-guide__label {
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-tertiary);
-}
-
-.upgrade-guide__nodes {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  max-height: 15rem;
-  overflow-y: auto;
-}
-
-.upgrade-guide__node {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.upgrade-guide, .upgrade-guide__section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
-  padding: var(--space-2-5) 0;
-}
-
-.upgrade-guide__node + .upgrade-guide__node { border-top: 1px solid var(--color-border-subtle); }
-
-.upgrade-guide__node-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   min-width: 0;
-}
-
-.upgrade-guide__node-name {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.upgrade-guide__node-meta {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-}
-
-.upgrade-guide__node-link {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-primary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.upgrade-guide__node-link:hover {
-  text-decoration: underline;
-}
-
-.upgrade-guide__card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
-  padding: var(--space-3-5) 0 0;
-  border: 0;
-  border-top: 1px solid var(--color-border-subtle);
-  background: transparent;
-}
-
-.upgrade-guide__card:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.upgrade-guide__card-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.upgrade-guide__card-desc {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  color: var(--color-text-secondary);
-}
-
-.upgrade-guide__hint {
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  color: var(--color-text-tertiary);
   overflow-wrap: anywhere;
 }
-
-.upgrade-guide__platforms {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
-  padding: 2px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+.upgrade-guide { container: guide / inline-size; gap: var(--space-4); }
+.upgrade-guide :is(h4, p) { margin: 0; }
+.upgrade-guide h4 {
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  line-height: 1.5;
 }
-
-.upgrade-guide__platform {
-  min-height: 2rem;
-  padding: 0 var(--space-2-5);
+.upgrade-guide p,
+.upgrade-guide__scope,
+.upgrade-guide__feedback {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+.upgrade-guide :is(h4, p) + p { margin-block-start: var(--space-1); }
+.upgrade-guide__head, .upgrade-guide__feedback {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.upgrade-guide__head h4 span {
+  margin-inline-start: var(--space-1);
+  padding: 2px var(--space-1-5);
+  border-radius: var(--radius-sm);
+  color: var(--color-warning-text);
+  background: var(--color-warning-soft);
+  font-size: var(--text-xs);
+}
+.upgrade-guide__nodes {
+  max-height: min(12.5rem, 25dvh);
+  overflow-y: auto;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  scrollbar-width: thin;
+}
+.upgrade-guide__node {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-2) var(--space-3);
+}
+.upgrade-guide__node + .upgrade-guide__node { border-top: 1px solid var(--color-border-subtle); }
+.upgrade-guide__node.has-command { background: var(--color-primary-50); }
+.upgrade-guide__node-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-width: 0;
+  gap: 2px var(--space-3);
+}
+.upgrade-guide__node-name {
+  flex: 1 1 8rem;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+.upgrade-guide__node-meta {
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  color: var(--color-text-secondary);
+}
+.upgrade-guide .upgrade-guide__locked, .upgrade-guide__scope.is-warning { color: var(--color-warning-text); }
+.upgrade-guide__node-meta .upgrade-guide__locked { font: var(--text-xs) var(--font-sans); }
+.upgrade-guide__node-link,
+.upgrade-guide__docs-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 2.25rem;
+  padding: 0 var(--space-1);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-default),
-    background var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.upgrade-guide__platform:hover {
-  color: var(--color-text-primary);
-}
-
-.upgrade-guide__platform:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.upgrade-guide__platform--active {
-  background: var(--color-segment-active-bg, var(--color-bg-surface));
-  color: var(--color-text-primary);
-  font-weight: var(--font-semibold);
-  box-shadow: 0 0 0 1px var(--color-segment-active-border, var(--color-border-subtle));
-}
-
-.upgrade-guide__docs-link {
-  margin-right: auto;
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
+  font: var(--font-medium) var(--text-xs) var(--font-sans);
   color: var(--color-primary);
   text-decoration: none;
+  cursor: pointer;
 }
-
-.upgrade-guide__docs-link:hover {
-  text-decoration: underline;
+.upgrade-guide__node-link:hover, .upgrade-guide__docs-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.upgrade-guide__docs-link { margin-right: auto; font-size: var(--text-sm); }
+.upgrade-guide__auto, .upgrade-guide__scope {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
 }
+.upgrade-guide__auto {
+  padding: var(--space-3);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-lg);
+}
+.upgrade-guide__scope { margin-bottom: calc(-1 * var(--space-1)); }
+.upgrade-guide__auto > [aria-hidden], .upgrade-guide__scope > [aria-hidden] {
+  flex-shrink: 0;
+  margin-top: 1px;
+  font-size: 1.125rem;
+}
+.upgrade-guide__auto > [aria-hidden] { color: var(--color-primary); }
+.upgrade-guide__command {
+  padding: var(--space-3);
+  align-items: flex-start;
+  gap: var(--space-3);
+  background: #111c34;
+  border: 1px solid #23324e;
+  border-radius: var(--radius-lg);
+}
+.upgrade-guide__command :deep(.copy-field__value) {
+  color: #e1eaff;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  scrollbar-color: #506584 transparent;
+}
+.upgrade-guide__command :deep(.copy-field__button) { color: #122454; background: #f2f6ff; }
+.upgrade-guide__command :deep(.copy-field__button:hover:not(:disabled)) { color: #122454; background: #d6e5ff; }
+.upgrade-guide__command :deep(.copy-field__button[data-state="copied"]) { background: #baf4df; color: #074b32; }
+.upgrade-guide__command :deep(.copy-field__hint) { color: #ffcf98; }
+.upgrade-guide__command :deep(:focus-visible) { outline: 2px solid #98caff; outline-offset: 2px; }
 
-@media (max-width: 640px) {
-  .upgrade-guide__node { align-items: flex-start; }
+@container guide (width < 28rem) {
+  .upgrade-guide__node { padding: var(--space-2); gap: var(--space-2); }
+  .upgrade-guide__node-main { flex-direction: column; }
+  .upgrade-guide__node-name { flex: unset; }
+  .upgrade-guide__command {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .upgrade-guide__command :deep(.copy-field__value) { flex: none; }
+  .upgrade-guide__command :deep(.copy-field__button) { width: 100%; min-height: 2.5rem; }
+}
+@media (max-width: 400px) {
+  .upgrade-guide__docs-link { max-width: 54%; font-size: var(--text-xs); }
 }
 </style>

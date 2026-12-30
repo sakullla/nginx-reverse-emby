@@ -1334,6 +1334,28 @@ describe('PluginMarketplacePage', () => {
     expect(inspectWrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
 
+  it('finds DNS providers under network even when hosted on the control plane', async () => {
+    const dns = {
+      ...entry,
+      id: 'names',
+      name: 'Name manager',
+      description: 'Manage records',
+      capabilities: ['dns.manage'],
+      runtime: { kind: 'rpc-service', host_scope: 'control-plane' },
+      sha256: 'd'.repeat(64)
+    }
+    mocks.fetchRepositoryContents.mockResolvedValue({ entries: [entry, dns], directPlugin: null })
+    const wrapper = mountPage()
+    await flushPromises()
+    await openFilters(wrapper)
+    await wrapper.get('[data-test="marketplace-category-filter"]').setValue('network')
+    expect(routeState.query).toEqual({ category: 'network' })
+    expect(packageItems(wrapper)).toHaveLength(1)
+    expect(wrapper.find('[data-test="marketplace-package-names"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="filter-chip-category"] button').trigger('click')
+    expect(packageItems(wrapper)).toHaveLength(2)
+  })
+
   it('filters by capability category, sorts packages, and supports pre-inspecting permissions in the inspect modal', async () => {
     const httpPkg = {
       ...entry,

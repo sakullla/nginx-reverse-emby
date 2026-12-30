@@ -120,6 +120,38 @@ describe('CertificateForm', () => {
     }))
   })
 
+  it('extracts only the host on request and never echoes URL credentials into suggestions or submits them', async () => {
+    const wrapper = mountForm()
+    await wrapper.get('#cert-domain').setValue('https://someone:mock-secret@media.example.com:8443/test?key=mock-param')
+    await wrapper.get('form').trigger('submit')
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+    expect(wrapper.get('#cert-domain-error').text()).not.toMatch(/mock-secret|mock-param/)
+    await wrapper.get('[data-testid="cert-apply-host-fix"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ domain: 'media.example.com' }))
+  })
+
+  it('prevents malformed addresses and corrects the IP scope when returning to a domain', async () => {
+    const wrapper = mountForm()
+    for (const invalid of ['999.3.2.1', 'many names', '*test.example.com', '2001:db8::not-ip']) {
+      await wrapper.get('#cert-domain').setValue(invalid)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.get('#cert-domain').attributes('aria-invalid')).toBe('true')
+      expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+    }
+    await wrapper.get('#cert-domain').setValue('[2001:db8::1]:443')
+    await wrapper.get('[data-testid="cert-apply-host-fix"]').trigger('click')
+    expect(wrapper.get('#cert-domain').element.value).toBe('2001:db8::1')
+    await wrapper.get('#cert-domain').setValue('*.example.com')
+    await wrapper.get('[data-testid="cert-apply-host-fix"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    expect(mocks.createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      domain: '*.example.com', scope: 'domain', issuer_mode: 'master_cf_dns'
+    }))
+  })
+
   it('protects the system CA even when the system tag was not returned by the list API', async () => {
     const wrapper = mountForm({ initialData: { id: 5, usage: 'relay_ca', domain: '__relay-ca.internal', certificate_type: 'internal_ca' } })
     expect(wrapper.get('#cert-domain').attributes('disabled')).toBeDefined()
@@ -261,6 +293,54 @@ describe('CertificateForm', () => {
     for (const name of ['certificate_pem', 'private_key_pem', 'ca_pem']) {
       expect(payload).not.toHaveProperty(name)
     }
+  })
+
+  async function chooseFile(wrapper, key, text) {
+    const picker = wrapper.get('[data-testid="cert-' + key + '-file"]')
+    Object.defineProperty(picker.element, 'files', { configurable: true, value: [{ size: 80, text }] })
+    await picker.trigger('change')
+    await flushPromises()
+  }
+
+  it('guards against a rejected PEM file replacing or silently submitting the previous material', async () => {
+    const wrapper = mountForm({ initialData: {
+      id: 4, domain: 'test.example.com', certificate_type: 'uploaded', private_key_pem: 'never-rehydrate'
+    } })
+    expect(wrapper.get('#cert-key').element.value).toBe('')
+    await chooseFile(wrapper, 'pem', async () => '-----BEGIN PRIVATE KEY-----\nmock\n-----END PRIVATE KEY-----')
+    expect(wrapper.get('#cert-pem').element.value).toBe('')
+    expect(wrapper.get('#cert-pem').attributes('aria-invalid')).toBe('true')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="cert-ignore-file"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const [payload] = mocks.updateMutateAsync.mock.calls[0]
+    expect(payload).not.toHaveProperty('private_key_pem')
+    expect(payload).not.toHaveProperty('certificate_pem')
+  })
+
+  it('prevents a slow file read overwriting later input and resets key visibility across modes', async () => {
+    const wrapper = mountForm({ initialPreset: 'uploaded' })
+    const key = '-----BEGIN PRIVATE KEY-----\nmock\n-----END PRIVATE KEY-----'
+    let complete
+    await chooseFile(wrapper, 'key', () => new Promise(resolve => { complete = resolve }))
+    expect(wrapper.get('.cert-form__submit').element.disabled).toBe(true)
+    await wrapper.get('#cert-key').setValue('newer text')
+    complete(key)
+    await flushPromises()
+    expect(wrapper.get('#cert-key').element.value).toBe('newer text')
+    expect(wrapper.get('.cert-form__submit').element.disabled).toBe(false)
+    await chooseFile(wrapper, 'key', async () => key)
+    expect(wrapper.get('#cert-key').element.value).toBe(key)
+    const visibility = () => wrapper.get('[data-testid="cert-key-visibility"]')
+    await visibility().trigger('click')
+    expect(visibility().attributes('aria-pressed')).toBe('true')
+    await wrapper.get('[data-testid="cert-mode-https"]').trigger('click')
+    await wrapper.get('[data-testid="cert-mode-uploaded"]').trigger('click')
+    expect(visibility().attributes('aria-pressed')).toBe('false')
+    expect(wrapper.get('#cert-key').element.value).toBe(key)
   })
 
   it('requires both fields when converting a certificate to an upload', async () => {

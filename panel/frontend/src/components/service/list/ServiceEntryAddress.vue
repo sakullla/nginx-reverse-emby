@@ -10,36 +10,49 @@
       :class="[`entry-address__mode--${protocol.tone}`, `entry-address__mode--${protocol.proto}`]"
       :data-protocol="protocol.mode"
       :data-proto="protocol.proto"
+      :title="protocol.label"
       data-testid="service-protocol-badge"
-    >{{ protocol.label }}</span><template v-if="protocol.label && address.display">{{ ' ' }}</template>
-    <a
-      v-if="isWeb && address.copy"
-      class="entry-address__link"
-      :href="address.copy"
-      target="_blank"
-      rel="noopener noreferrer"
-      :title="address.display"
-      :aria-label="`${t('serviceCenter.actions.openEntry')} · ${address.display}`"
-      :data-testid="card ? 'service-card-open' : 'service-row-open'"
     >
-      <span class="entry-address__text">{{ address.display }}</span>
-      <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
-    </a>
-    <span v-else-if="address.display" class="entry-address__text" :title="address.portOnly ? t('serviceCenter.guide.hostHint') : address.display">{{ address.display }}</span>
-    <span v-else class="visually-hidden">{{ t('serviceCenter.common.noAddress') }}</span>
-    <CopyButton
-      v-if="address.copy"
-      class="entry-address__copy"
-      :value="address.copy"
-      :label="address.portOnly ? t('common.copyPort') : t('ui.copy.copyNamed', { name: t('serviceCenter.fields.entryAddress') })"
-      :success-message="address.portOnly ? t('common.portCopied') : ''"
-      :data-testid="card ? 'service-card-copy' : 'service-row-copy'"
-    />
+      <span v-if="icon && !card" class="entry-address__symbol" :class="icon" aria-hidden="true"></span>
+      {{ protocolLabel }}
+    </span>
+    <div class="entry-address__value">
+      <a
+        v-if="isWeb && address.copy"
+        class="entry-address__link"
+        :href="address.copy"
+        target="_blank"
+        rel="noopener noreferrer"
+        :title="address.display"
+        :aria-label="`${t('serviceCenter.actions.openEntry')} · ${address.display}`"
+        :data-testid="card ? 'service-card-open' : 'service-row-open'"
+      >
+        <span class="entry-address__text">
+          <template v-for="(part, index) in breakableUrl(webLabel)" :key="index"><wbr v-if="index" />{{ part }}</template>
+        </span>
+        <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+      </a>
+      <span v-else-if="address.display" class="entry-address__text" :title="addressTitle">
+        <template v-for="(part, index) in breakableUrl(address.display)" :key="index"><wbr v-if="index" />{{ part }}</template>
+        <span v-if="address.loopback"> · {{ t('serviceCenter.guide.loopbackLabel') }}</span>
+      </span>
+      <span v-else class="visually-hidden">{{ t('serviceCenter.common.noAddress') }}</span>
+      <CopyButton
+        v-if="address.copy"
+        class="entry-address__copy"
+        :value="address.copy"
+        :label="address.portOnly ? t('common.copyPort') : t('ui.copy.copyNamed', { name: t('serviceCenter.fields.entryAddress') })"
+        :success-message="address.portOnly ? t('common.portCopied') : ''"
+        :data-testid="card ? 'service-card-copy' : 'service-row-copy'"
+      />
+    </div>
   </div>
 </template>
 
 <script setup>
+import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { computed } from 'vue'
+import { formatServiceProtocol } from '../../../api/serviceModel.js'
 import CopyButton from '../../common/CopyButton.vue'
 import { useI18n } from '../../../i18n'
 import { serviceListAccess, serviceProtocolBadge } from './servicePresenter.js'
@@ -52,7 +65,31 @@ const props = defineProps({
 const { t } = useI18n()
 const isWeb = computed(() => props.service.kind === 'web')
 const protocol = computed(() => serviceProtocolBadge(props.service, t))
+const protocolLabel = computed(() => {
+  if (protocol.value.mode === 'proxy') return 'PROXY'
+  if (protocol.value.proto === 'tcp' || protocol.value.proto === 'udp') {
+    return formatServiceProtocol(props.service.entry?.protocol)
+  }
+  return protocol.value.label
+})
 const address = computed(() => serviceListAccess(props.service, props.agents))
+const addressTitle = computed(() => {
+  if (address.value.portOnly) return t('serviceCenter.guide.hostHint')
+  if (address.value.loopback) return address.value.display + ' · ' + t('serviceCenter.guide.loopbackHint')
+  return address.value.display
+})
+// The protocol is already visible beside the link. Keep the original URI
+// for opening, copying, keyboard navigation and the accessible name.
+const webLabel = computed(() => address.value.display.replace(/^https?:\/\//i, ''))
+const icons = {
+  https: 'i-ph-globe',
+  http: 'i-ph-globe',
+  tcp: 'i-ph-arrows-left-right',
+  udp: 'i-ph-broadcast',
+  proxy: 'i-ph-path',
+  sni: 'i-ph-git-fork'
+}
+const icon = computed(() => icons[protocol.value.proto])
 </script>
 
 <style scoped>
@@ -62,10 +99,17 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   min-width: 0;
   min-height: 1.25rem;
   gap: var(--space-1-5);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.25rem;
   font-variant-numeric: tabular-nums;
+}
+
+.entry-address__value {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 .entry-address__mode {
@@ -80,12 +124,13 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
+  white-space: nowrap;
   letter-spacing: 0.01em;
   line-height: 1;
   color: var(--color-text-secondary);
 }
 
-/* Design System v8 restrained neutral monospace protocol micro-tags */
+.entry-address__symbol { display: none; }
 .entry-address__mode--https {
   background: var(--color-proto-https-bg);
   border-color: var(--color-proto-https-border);
@@ -128,6 +173,7 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   gap: var(--space-1);
   border-radius: var(--radius-sm);
   min-width: 0;
+  min-height: 1.5rem;
   color: inherit;
   text-decoration: none;
 }
@@ -142,7 +188,10 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
 .entry-address__link .i-ph-arrow-square-out {
   font-size: 0.8125rem;
   flex-shrink: 0;
+  color: var(--color-text-muted);
 }
+
+.entry-address__link .entry-address__text { font-family: var(--font-sans); }
 
 .entry-address__text {
   min-width: 0;
@@ -153,8 +202,8 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
 }
 
 .entry-address :deep(.entry-address__copy) {
+  width: 1.5rem;
   height: 1.5rem;
-  margin-block: -2px;
   flex-shrink: 0;
 }
 
@@ -177,6 +226,7 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   background: var(--color-bg-hover);
 }
 
+.entry-address--card .entry-address__value { flex: 1; }
 .entry-address--card .entry-address__text {
   overflow-wrap: anywhere;
   white-space: normal;
@@ -190,6 +240,50 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
   margin-inline-start: auto;
 }
 
+/* Compact lists pair the badge with the name and give the domain a full line. */
+@container svc-list (38rem < width < 60rem) {
+  .entry-address:not(.entry-address--card) { display: contents; }
+  .entry-address__mode { grid-area: 1 / 1; }
+  .entry-address__value { grid-column: 1 / -1; grid-row: 2; }
+  .entry-address__link .i-ph-arrow-square-out { display: none; }
+}
+
+/* Keep common host names, ports and SNI targets readable at narrow widths. */
+@container svc-list (width > 38rem) {
+  .entry-address__text {
+    display: -webkit-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-height: 1.25;
+  }
+}
+
+/* On larger lists, reserve an aligned protocol column for scanning. */
+@container svc-list (width >= 60rem) {
+  .entry-address__mode {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 0.3125rem;
+    box-sizing: border-box;
+    height: 2.375rem;
+    width: var(--svc-protocol-width);
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 2px;
+    border: 0;
+    border-radius: var(--radius-md);
+    font-size: 0.625rem;
+    letter-spacing: 0;
+    line-height: 1;
+    text-align: center;
+  }
+  .entry-address__symbol { display: inline-block; font-size: 1rem; flex-shrink: 0; }
+}
+
 @container svc-list (max-width: 38rem) {
   .entry-address {
     font-size: var(--text-xs);
@@ -197,11 +291,19 @@ const address = computed(() => serviceListAccess(props.service, props.agents))
     min-height: 1.75rem;
   }
 
-  .entry-address__link { min-height: 2rem; }
+  .entry-address__link { min-height: 2.25rem; }
+  .entry-address__text {
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-height: 1.45;
+  }
   .entry-address__link .i-ph-arrow-square-out { display: none; }
   .entry-address :deep(.entry-address__copy) {
-    height: 2rem;
-    width: 2rem;
+    height: 2.25rem;
+    width: 2.25rem;
     margin-block: 0;
   }
 }

@@ -410,12 +410,19 @@ export async function fetchRelayListenersPage(params = {}) {
   await sleep()
   const agentId = resolveMockListAgentId(params)
   const ownership = relayOwnershipFilter(params.ownership)
+  const revisions = new Map(mockAgents.map(agent => [String(agent.id), Number(agent.last_apply_revision)]))
+  const matchesSync = item => {
+    if (!['applied', 'pending'].includes(params.sync)) return true
+    const applied = revisions.get(String(item.agent_id))
+    return Boolean(applied > 0 && Number(item.revision ?? 0) <= applied) === (params.sync === 'applied')
+  }
   const excluded = new Set(parseMockIdList(params.excludeIds ?? params.exclude_ids))
   const certificateId = Number(params.certificateId ?? params.certificate_id)
   const byCertificate = Number.isInteger(certificateId) && certificateId > 0
   return paginateMockItems(listMockRelayListeners(agentId), {
     ...params,
     filter: (item) => (!ownership || ownership(item))
+      && matchesSync(item)
       && !excluded.has(String(item.id))
       && (!byCertificate || Number(item.certificate_id) === certificateId),
     sortAccessors: RELAY_SORT_ACCESSORS

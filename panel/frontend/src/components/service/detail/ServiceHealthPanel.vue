@@ -38,7 +38,7 @@
                   <span v-if="node.roles?.length" class="svc-health__muted">{{ node.roles.map(roleLabel).join(' · ') }}</span>
                 </div>
                 <span v-if="nodeListenErrorText(node)" class="svc-health__error">{{ nodeListenErrorText(node) }}</span>
-                <span v-else-if="node.message" class="svc-health__error">{{ node.message }}</span>
+                <span v-else-if="node.message" class="svc-health__error">{{ safeChangeText(node.message) }}</span>
               </div>
               <div class="svc-health__row-side">
                 <StatusPill :status="nodePillStatus(node)" :label="nodeStateLabel(node)" size="sm" />
@@ -69,7 +69,7 @@
                 </div>
                 <div class="svc-health__meta">
                   <span v-if="check.agent_id">{{ findAgentName(check.agent_id, agents) }}</span>
-                  <code v-if="check.target && !isRawRevisionTarget(check.target)" class="svc-health__mono">{{ check.target }}</code>
+                  <code v-if="check.target && !isRawRevisionTarget(check.target)" class="svc-health__mono">{{ safeChangeText(check.target) }}</code>
                   <span v-if="check.checked_at">{{ formatServiceTimestamp(check.checked_at, locale) }}</span>
                 </div>
                 <p v-if="visibleCheckMessage(check)" class="svc-health__message">{{ visibleCheckMessage(check) }}</p>
@@ -117,7 +117,7 @@
       data-test="diagnostics-client-check-section"
       data-testid="diagnostics-client-check-section"
       :model-value="clientCheckOpen"
-      :title="t('serviceCenter.diagnostics.clientCheckSectionTitle')"
+      :title="t(loopback ? 'serviceCenter.guide.loopbackCheck' : 'serviceCenter.diagnostics.clientCheckSectionTitle')"
       @update:model-value="handleClientToggle"
     >
       <template #summary>
@@ -128,7 +128,8 @@
 
       <div class="svc-health__client" data-testid="overview-client-check-card">
         <div class="svc-health__client-info">
-          <p>{{ t('serviceCenter.clientCheck.description') }}</p>
+          <ServiceClientAddress :service="service" :agents="agents" prefix="client-check" />
+          <p>{{ t(loopback ? 'serviceCenter.guide.loopbackHint' : 'serviceCenter.clientCheck.description') }}</p>
           <div v-if="clientCheck?.confirmed_at" class="svc-health__meta" :data-testid="clientCheck.stale ? 'client-check-stale' : undefined">
             <span>{{ t('serviceCenter.clientCheck.checkedAt') }}</span>
             <time :datetime="clientCheck.confirmed_at">{{ formatServiceTimestamp(clientCheck.confirmed_at, locale) }}</time>
@@ -143,6 +144,7 @@
           data-testid="client-check-confirm-btn"
           @click="$emit('update-client-check', { confirmed: true })"
         >
+          <span class="i-ph-check-circle" aria-hidden="true"></span>
           {{ t('serviceCenter.clientCheck.markConfirmed') }}
         </BaseButton>
         <BaseButton
@@ -164,6 +166,9 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseButton, SectionCard, StatusPill, WorkbenchSection } from '../../base'
+import ServiceClientAddress from './ServiceClientAddress.vue'
+import { isLoopbackEntry } from '../serviceHosts.js'
+import { safeChangeText } from '../../../utils/safeChangeText.js'
 import { useI18n } from '../../../i18n'
 import { formatListenErrorSummary } from '../serviceBackendMessages.js'
 import {
@@ -194,6 +199,7 @@ defineEmits(['update-client-check'])
 const { locale, t } = useI18n()
 
 const nodes = computed(() => (Array.isArray(props.service?.nodes) ? props.service.nodes : []))
+const loopback = computed(() => isLoopbackEntry(props.service))
 const clientCheck = computed(() => props.service?.client_check || props.service?.state?.client_check || null)
 const allChecks = computed(() => (Array.isArray(props.service?.checks) ? props.service.checks : []))
 // A client confirmation belongs in its own section. Retain all messages in technical details.
@@ -225,12 +231,12 @@ function isRawProbeToken(message) {
 function visibleCheckMessage(check) {
   const msg = String(check?.message || '').trim()
   if (!msg || isRawProbeToken(msg)) return ''
-  return msg
+  return safeChangeText(msg)
 }
 
 const rawCheckEntries = computed(() => allChecks.value
   .filter((check) => check?.message || isRawRevisionTarget(check?.target))
-  .map((check) => `${check.kind}${check.agent_id ? `@${check.agent_id}` : ''}: ${[check.target, check.message].filter(Boolean).join(' · ')}`))
+  .map((check) => `${check.kind}${check.agent_id ? `@${check.agent_id}` : ''}: ${[check.target, check.message].filter(Boolean).map(safeChangeText).join(' · ')}`))
 
 const syncAlertText = computed(() => {
   if (syncIssueCount.value > 0) {
@@ -302,18 +308,30 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 }
 
 .svc-health {
+  container: service-health / inline-size;
   padding-block: var(--space-1);
   overflow-wrap: anywhere;
 }
 .svc-health :deep(.section-block__body) { gap: 0; }
 .svc-health :deep([data-section-id="sync-checks"]) { border-top: 0; }
-.svc-health__status { color: var(--color-text-secondary); font-size: var(--text-xs); }
-.svc-health__status[data-tone="warning"] { color: var(--color-warning-text); }
-.svc-health__status[data-tone="danger"] { color: var(--color-danger-text); }
-.svc-health__status[data-tone="success"] { color: var(--color-success-text); }
+.svc-health__status {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+.svc-health__status[data-tone="warning"] { color: var(--color-warning-text); --tone-bg: var(--color-warning-soft); }
+.svc-health__status[data-tone="danger"] { color: var(--color-danger-text); --tone-bg: var(--color-danger-soft); }
+.svc-health__status[data-tone="success"] { color: var(--color-success-text); --tone-bg: var(--color-success-soft); }
+
+.svc-health__row-side .svc-health__status {
+  padding: 2px var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background: var(--tone-bg, var(--color-bg-subtle));
+}
 
 .svc-health__blocks {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
@@ -445,6 +463,8 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 
 .svc-health__client-info {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   flex: 1 1 18rem;
   gap: var(--space-2);
   color: var(--color-text-secondary);
@@ -453,6 +473,28 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 }
 
 .svc-health__client-info p { margin: 0; }
+.svc-health__client-info .service-access { color: var(--color-text-primary); }
+.svc-health__client :deep(.btn) { white-space: normal; height: auto; }
+
+@container service-health (width >= 50rem) {
+  .svc-health__blocks {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: var(--space-3) var(--space-5);
+  }
+  .svc-health__block { align-content: start; }
+  .svc-health__block + .svc-health__block {
+    padding-top: 0;
+    padding-inline-start: var(--space-5);
+    border-top: 0;
+    border-inline-start: 1px solid var(--color-border-subtle);
+  }
+  .svc-health__tech { grid-column: 1 / -1; }
+}
+
+@container service-health (width < 28rem) {
+  .svc-health__client :deep(.btn) { width: 100%; }
+}
+
 
 .svc-health__tech {
   padding-top: var(--space-3);

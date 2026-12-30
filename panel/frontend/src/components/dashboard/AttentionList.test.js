@@ -77,6 +77,13 @@ describe('buildAttentionItems', () => {
     expect(single.find((item) => item.key === 'sync').to).toBe('/agents/edge-9')
   })
 
+  it('uses the aggregate issue count if the summary only includes one example', () => {
+    const [item] = buildAttentionItems({
+      services: { total: 8, by_status: { failed: 2, degraded: 3 }, attention: [{ id: 10 }] }
+    })
+    expect(item).toMatchObject({ count: 5, to: '/services?status=attention' })
+  })
+
   it('derives the multi-service link from the single non-zero problem status', () => {
     const twoItems = [{ id: 10 }, { id: 11 }]
     const target = (byStatus) => buildAttentionItems({

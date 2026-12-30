@@ -158,16 +158,18 @@
     </BaseCallout>
 
     <LogSummary
+      :updated-at="updatedAt"
       :show-node="showAgentSelector && useNodePicker"
       :node="detailAgentName"
-      :total="filteredAccessEntries.length"
-      :active="Boolean(accessFilter.statusClass)"
+      :total="accessEntries.length"
+      :matched="slowOnly || accessFilter.statusClass === 'errors' ? filteredAccessEntries.length : null"
+      :active="Boolean(accessFilter.statusClass) || slowOnly || responseOrder"
       :auto-refresh="autoRefresh"
       @pick-node="openNodePicker"
       @toggle-auto-refresh="emit('toggle-auto-refresh')"
     >
       <span
-        v-if="accessEntries.length || accessFilter.statusClass"
+        v-if="(sample.http && !sessionsOnly) || apiStatusClass"
         class="logs-quick-status"
         role="group"
         :aria-label="t('logs.quickStatusAria')"
@@ -178,12 +180,15 @@
           :key="chip.value"
           type="button"
           class="logs-quick-chip"
-          :data-tone="chip.tone"
+          :data-range="chip.tone"
           :aria-pressed="accessFilter.statusClass === chip.value ? 'true' : 'false'"
           :data-testid="`access-quick-status-${chip.value}`"
           :title="accessFilter.statusClass === chip.value ? t('logs.clearStatusFilter') : t('logs.filterStatusRange', { range: chip.label })"
           @click="selectAccessStatus(accessFilter.statusClass === chip.value ? '' : chip.value)"
-        >{{ chip.label }}</button>
+        >
+          <span>{{ chip.label }}</span>
+          <b v-if="updatedAt && (!apiStatusClass || apiStatusClass === chip.value)">{{ sample.statuses[chip.value] }}</b>
+        </button>
       </span>
       <button
         v-if="accessErrorCount || accessFilter.statusClass === 'errors'"
@@ -195,6 +200,34 @@
         :title="accessFilter.statusClass === 'errors' ? t('logs.clearErrorsFilter') : t('logs.statusErrorsOnly')"
         @click="selectAccessStatus(accessFilter.statusClass === 'errors' ? '' : 'errors')"
       >{{ t('logs.errorCount', { count: accessErrorCount }) }}</button>
+      <button
+        v-if="sample.slow || slowOnly"
+        type="button"
+        data-tone="warning"
+        :aria-pressed="slowOnly"
+        data-testid="access-slow-only"
+        :title="t('logs.latencyScope', { count: sample.measured })"
+        @click="toggleSlowOnly"
+      >
+        <span class="i-ph-timer" aria-hidden="true"></span>
+        {{ t('logs.slowRequests') }}
+        <b v-if="updatedAt">{{ sample.slow }}</b>
+      </button>
+      <button
+        v-if="sample.measured || responseOrder"
+        type="button"
+        class="logs-order"
+        :aria-pressed="responseOrder"
+        data-testid="access-duration-order"
+        :title="t('logs.latencyScope', { count: sample.measured })"
+        @click="toggleResponseOrder"
+      >
+        <span :class="responseOrder ? 'i-ph-clock-counter-clockwise' : 'i-ph-sort-descending'" aria-hidden="true"></span>
+        <span>{{ t(responseOrder ? 'logs.durationSortClear' : 'logs.durationSort') }}</span>
+        <span v-if="sample.measured" class="logs-order__metric">
+          {{ sample.p95 != null ? 'P95' : t('logs.maxDuration') }} {{ logDuration(sample.p95 ?? sample.max) }}
+        </span>
+      </button>
       <template v-if="accessTruncated" #hint>
         <span data-testid="access-window-hint">{{ t('logs.truncatedHint', { count: accessEntries.length }) }}</span>
       </template>
@@ -284,11 +317,22 @@
                   :class="methodClass(entry.method)"
                   data-testid="access-method-badge"
                 >{{ entry.method }}</span>
+                <span
+                  v-else-if="entry.protocol"
+                  class="logs-method"
+                  data-testid="access-protocol-badge"
+                >{{ entry.protocol.toUpperCase() }}</span>
                 <div class="logs-target__main logs-mono" :title="formatAccessTarget(entry)" data-testid="access-target-text">
-                  <template v-for="(part, partIdx) in accessTargetParts(entry)" :key="partIdx"><wbr v-if="partIdx > 0" />{{ part }}</template>
+                  <LogMatch :value="formatAccessTarget(entry)" :query="accessFilter.q" breakable />
                 </div>
               </div>
-              <div v-if="entry.error" class="logs-target__err" :title="entry.error">{{ entry.error }}</div>
+              <div v-if="entry.error" class="logs-target__err" :title="entry.error">
+                <LogMatch :value="entry.error" :query="accessFilter.q" />
+              </div>
+              <div v-if="hiddenMatches.has(entry)" class="logs-target__match" data-testid="access-hidden-match">
+                <span class="i-ph-magnifying-glass" aria-hidden="true"></span>
+                {{ hiddenMatches.get(entry) }}
+              </div>
             </td>
             <td class="logs-result logs-mono" :data-tone="accessStatusTone(entry)">
               <span
@@ -300,9 +344,10 @@
             <td class="logs-duration">
               <span
                 class="logs-duration-val"
-                :class="latencyClass(entry.duration_ms)"
+                :class="latencyClass(httpDuration(entry))"
+                :title="durationLabel(entry)"
                 data-testid="access-duration-val"
-              >{{ entry.duration_ms != null ? `${entry.duration_ms} ms` : '—' }}</span>
+              >{{ logDuration(entry.duration_ms) }}</span>
             </td>
           </tr>
         </tbody>
@@ -324,6 +369,7 @@
       v-model="localDrawerOpen"
       kind="access"
       :entry="localDrawerEntry"
+      :keyword="accessFilter.q"
       :index="localDrawerIndex"
       :total="pagedAccessEntries.length"
       :service-label="localDrawerServiceLabel"
@@ -335,9 +381,10 @@
 </template>
 
 <script setup>
-import { localLogTime, serviceTimeContext } from '../service/detail/serviceContext.js'
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { accessSample, httpDuration, isSlowRequest, logDuration, orderByResponseTime } from './logInsights.js'
+import { useLogView } from './useLogView.js'
 import LogTimeFilter from './LogTimeFilter.vue'
 import LogFilterChoices from './LogFilterChoices.vue'
 import LogPagination from './LogPagination.vue'
@@ -345,6 +392,7 @@ import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ListMoreMenu from '../common/ListMoreMenu.vue'
+import LogMatch from './LogMatch.vue'
 import LogSummary from './LogSummary.vue'
 import NodePicker from '../pickers/NodePicker.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
@@ -352,7 +400,6 @@ import LogDetailDrawer from './LogDetailDrawer.vue'
 import * as panelApi from '../../api'
 import * as logsApi from '../../api/logs'
 import { useI18n } from '../../i18n'
-import { breakableUrl } from '../../utils/breakableUrl.js'
 import {
   accessStatusTone,
   autoRefreshItems,
@@ -373,7 +420,6 @@ import {
   navigateToService,
   positiveIntString,
   resolveServiceHref,
-  resolveTimeWindow,
   LOG_WINDOW_LIMIT,
   fetchLogNodes,
   resolvePreferredLogNode,
@@ -382,9 +428,6 @@ import {
 
 const { locale, t } = useI18n()
 
-function accessTargetParts(entry) {
-  return breakableUrl(formatAccessTarget(entry))
-}
 // Node lookups share the query cache with the NodePicker chip.
 const logQueryClient = inject('VUE_QUERY_CLIENT', null)
 const router = useRouter()
@@ -400,6 +443,8 @@ async function openNodePicker() {
 }
 
 const props = defineProps({
+  savedView: { type: Object, default: null },
+  initialTime: { type: Object, default: () => ({}) },
   resolving: Boolean,
   // Lock access logs to a single service (used by Service Detail → Logs tab).
   serviceId: { type: [String, Number], default: '' },
@@ -426,7 +471,6 @@ const props = defineProps({
   // When true, manages its own LogDetailDrawer; LogsPage passes false to share one drawer.
   manageDrawer: { type: Boolean, default: true },
   // Allow parent to pass an initial service_id filter (e.g. from URL query).
-  initialTime: { type: Object, default: () => ({}) },
   initialServiceId: { type: [String, Number], default: '' }
 })
 
@@ -532,21 +576,21 @@ const effectiveServiceMap = computed(() => {
 })
 
 // Access Logs state
-const initialWindow = serviceTimeContext(props.initialTime)
-const accessFilter = reactive({
+const {
+  filter: accessFilter,
+  page: accessPage,
+  pageSize: accessPageSize,
+  originalTime, timeWindow, captureView
+} = useLogView(props, {
   protocol: '',
   statusClass: '',
-  timeRange: initialWindow.since ? 'custom' : '',
-  since: localLogTime(initialWindow.since),
-  until: localLogTime(initialWindow.until),
-  serviceId: normalizedInitialServiceId.value,
-  q: ''
+  serviceId: normalizedInitialServiceId.value
 })
 
+const slowOnly = ref(Boolean(props.savedView?.slowOnly))
+const responseOrder = ref(Boolean(props.savedView?.responseOrder))
 const accessEntries = ref([])
 const accessTruncated = ref(false)
-const accessPage = ref(1)
-const accessPageSize = ref(50)
 const accessLogEnabled = ref(true)
 const accessLoading = ref(false)
 const accessError = ref('')
@@ -564,6 +608,7 @@ const effectiveFilterServiceId = computed(() => lockedServiceId.value || String(
 const hasAccessFilters = computed(() =>
   Boolean(
     (!lockedServiceId.value && accessFilter.protocol) ||
+    slowOnly.value ||
     accessFilter.statusClass ||
     accessFilter.timeRange ||
     (accessFilter.timeRange === 'custom' && (accessFilter.since || accessFilter.until)) ||
@@ -585,14 +630,8 @@ const protocolOptions = computed(() => [
   { value: 'l4', label: t('logs.l4Protocol') }
 ])
 
-const accessStatusPills = computed(() => [
-  { key: 'all', value: '', label: t('logs.statusAll') },
-  { key: '2xx', value: '2xx', label: '2xx' },
-  { key: '3xx', value: '3xx', label: '3xx' },
-  { key: '4xx', value: '4xx', label: '4xx' },
-  { key: '5xx', value: '5xx', label: '5xx' },
-  { key: 'errors', value: 'errors', label: t('logs.statusErrorsOnly') }
-])
+const sessionsOnly = computed(() => accessFilter.protocol === 'l4' ||
+  effectiveServiceMap.value.get(effectiveFilterServiceId.value)?.protocolGroup === 'l4')
 
 const quickStatusChips = [
   { value: '2xx', label: '2xx', tone: 'success' },
@@ -600,6 +639,12 @@ const quickStatusChips = [
   { value: '4xx', label: '4xx', tone: 'warning' },
   { value: '5xx', label: '5xx', tone: 'danger' },
 ]
+
+const accessStatusPills = computed(() => [
+  { key: 'all', value: '', label: t('logs.statusAll') },
+  ...(sessionsOnly.value ? [] : quickStatusChips.map(({ value }) => ({ key: value, value, label: value }))),
+  { key: 'errors', value: 'errors', label: t('logs.statusErrorsOnly') }
+])
 
 const accessChips = computed(() => {
   const chips = []
@@ -615,19 +660,41 @@ const accessChips = computed(() => {
     const pill = accessStatusPills.value.find((item) => item.value === accessFilter.statusClass)
     chips.push(logFilterChip(t, 'status', t('logs.statusLabel'), pill?.label || accessFilter.statusClass))
   }
+  if (slowOnly.value) {
+    chips.push(logFilterChip(t, 'slow', 'HTTP', t('logs.slowRequests')))
+  }
   if (accessFilter.timeRange) {
     chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), logTimeLabel(t, accessFilter)))
   }
   return chips
 })
 
-// Computed slices & metrics
+// The server can filter by status class. Error and duration filters operate
+// on the same loaded window, so their counts remain comparable.
+const apiStatusClass = computed(() => accessFilter.statusClass === 'errors' ? '' : accessFilter.statusClass)
+const sample = computed(() => accessSample(accessEntries.value))
 const filteredAccessEntries = computed(() => {
-  if (accessFilter.statusClass === 'errors') {
-    return accessEntries.value.filter(isAccessErrorEntry)
-  }
-  return accessEntries.value
+  let entries = accessEntries.value
+  if (accessFilter.statusClass === 'errors') entries = entries.filter(isAccessErrorEntry)
+  if (slowOnly.value) entries = entries.filter(isSlowRequest)
+  return responseOrder.value ? orderByResponseTime(entries) : entries
 })
+
+function durationLabel(entry) {
+  if (entry.duration_ms == null) return ''
+  const label = httpDuration(entry) == null ? t('logs.sessionDuration') : t('logs.detailFieldDuration')
+  return label + ' · ' + entry.duration_ms + ' ms'
+}
+
+function toggleSlowOnly() {
+  slowOnly.value = !slowOnly.value
+  accessPage.value = 1
+}
+
+function toggleResponseOrder() {
+  responseOrder.value = !responseOrder.value
+  accessPage.value = 1
+}
 
 const accessTotalPages = computed(() => Math.max(1, Math.ceil(filteredAccessEntries.value.length / accessPageSize.value)))
 const pagedAccessEntries = computed(() => {
@@ -635,7 +702,29 @@ const pagedAccessEntries = computed(() => {
   return filteredAccessEntries.value.slice(start, start + accessPageSize.value)
 })
 
-const accessErrorCount = computed(() => filteredAccessEntries.value.filter(isAccessErrorEntry).length)
+// Explain why a row matched without exposing fields normally reserved
+// for inspection (for example a client address).
+const hiddenMatches = computed(() => {
+  const matches = new Map()
+  const term = accessFilter.q.trim().toLowerCase()
+  if (!term) return matches
+  const fields = {
+    client_ip: 'logs.detailFieldClientIp',
+    upstream: 'logs.detailFieldUpstream',
+    user_agent: 'logs.detailFieldUserAgent',
+    outcome: 'logs.detailFieldOutcome',
+    service_id: 'logs.detailFieldService'
+  }
+  const contains = value => String(value ?? '').toLowerCase().includes(term)
+  for (const entry of pagedAccessEntries.value) {
+    if ([entry.method, formatAccessTarget(entry), entry.error, entry.status, resolveServiceName(entry)].some(contains)) continue
+    const key = Object.keys(fields).find(field => contains(entry[field]))
+    if (key) matches.set(entry, t('logs.matchField', { field: t(fields[key]) }))
+  }
+  return matches
+})
+
+const accessErrorCount = computed(() => accessEntries.value.filter(isAccessErrorEntry).length)
 
 // Service name resolution & dropdown options
 function resolveServiceRecord(entry) {
@@ -797,6 +886,8 @@ async function resolveOwnNode(id) {
 function handleAccessProtocolChange(nextVal) {
   const nextProto = String(nextVal || '')
   if (accessFilter.protocol !== nextProto) {
+    slowOnly.value = false
+    responseOrder.value = false
     accessFilter.protocol = nextProto
     if (!lockedServiceId.value) {
       accessFilter.serviceId = ''
@@ -845,7 +936,9 @@ function handleAccessSearch(value) {
 }
 
 function removeAccessChip(key) {
-  if (key === 'protocol') {
+  if (key === 'slow') {
+    if (slowOnly.value) toggleSlowOnly()
+  } else if (key === 'protocol') {
     handleAccessProtocolChange('')
   } else if (key === 'service') {
     handleAccessServiceChange('')
@@ -862,6 +955,8 @@ function handleAccessPageSizeChange(val) {
 }
 
 function resetAccessFilters() {
+  slowOnly.value = false
+  responseOrder.value = false
   accessFilter.protocol = ''
   accessFilter.statusClass = ''
   accessFilter.timeRange = ''
@@ -909,17 +1004,25 @@ function retryOffline() {
   loadAccessLogs({ retry: true })
 }
 
+const updatedAt = ref(0)
 let lastQuery = ''
 async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
   if (fromPoll && (searchTimer !== null || props.resolving)) return
   clearSearchTimer()
   const seq = ++accessRequestSeq
+  // Port sessions have outcomes, but no HTTP class or response latency.
+  if (sessionsOnly.value) {
+    if (apiStatusClass.value) accessFilter.statusClass = ''
+    slowOnly.value = false
+    responseOrder.value = false
+  }
   // Previous results are only useful while refreshing the same target and filters.
   const query = JSON.stringify([currentAgentId.value, lockedServiceId.value, accessFilter])
   if (query !== lastQuery) {
+    updatedAt.value = 0
     accessEntries.value = []
     accessTruncated.value = false
-    accessPage.value = 1
+    if (lastQuery) accessPage.value = 1
     lastQuery = query
   }
   accessLoading.value = true
@@ -928,6 +1031,7 @@ async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
   accessLogEnabled.value = true
 
   if (!currentAgentId.value) {
+    updatedAt.value = 0
     accessEntries.value = []
     accessTruncated.value = false
     accessLoading.value = false
@@ -937,6 +1041,7 @@ async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
 
   const selected = selectedAgent.value
   if (!retry && selected && !isAgentReachable(selected)) {
+    updatedAt.value = 0
     accessEntries.value = []
     accessTruncated.value = false
     accessOfflineNotice.value = t('logs.errorAgentOfflineDetail', { name: selected.name || selected.id })
@@ -946,11 +1051,10 @@ async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
   }
 
   try {
-    const { since, until } = resolveTimeWindow(accessFilter)
-    const apiStatusClass = accessFilter.statusClass === 'errors' ? '' : accessFilter.statusClass
+    const { since, until } = timeWindow()
     const res = await logsApi.fetchAgentAccessLogs(currentAgentId.value, {
       protocol: lockedServiceId.value ? '' : accessFilter.protocol,
-      status_class: apiStatusClass,
+      status_class: apiStatusClass.value,
       service_id: effectiveFilterServiceId.value,
       q: String(accessFilter.q || '').trim(),
       since,
@@ -958,6 +1062,7 @@ async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
       limit: LOG_WINDOW_LIMIT
     })
     if (seq !== accessRequestSeq) return
+    updatedAt.value = Date.now()
     accessEntries.value = Array.isArray(res?.entries) ? res.entries : []
     accessTruncated.value = Boolean(res?.truncated)
     if (accessPage.value > accessTotalPages.value) accessPage.value = accessTotalPages.value
@@ -1013,6 +1118,10 @@ watch(
     }
 
     if (agentChanged || lockedServiceChanged || (!nextLockedService && initialServiceChanged)) {
+      if (prevAgent || lockedServiceChanged) {
+        slowOnly.value = false
+        responseOrder.value = false
+      }
       localDrawerOpen.value = false
       loadAccessLogs()
     }
@@ -1041,6 +1150,9 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
+  originalTime,
+  keyword: computed(() => accessFilter.q.trim()),
+  captureView: () => ({ ...captureView(), slowOnly: slowOnly.value, responseOrder: responseOrder.value }),
   pollBlocked: computed(() => toolbar.value?.isOpen),
   refresh: loadAccessLogs,
   resetFilters: resetAccessFilters,

@@ -58,10 +58,8 @@
 
       <ServiceField
         v-slot="{ id, describedBy }"
-        :label="draft.port_range_enabled && draft.listen_mode === 'tcp'
-          ? t('serviceFields.portEntry.listenPortStartLabel')
-          : t('serviceFields.portEntry.listenPortLabel')"
-        :description="portHint"
+        :label="portLabel"
+        :description="loopback ? t('serviceCenter.guide.loopbackHint') : portHint"
         :error="errors['entry.listen_port']"
         required
       >
@@ -69,7 +67,7 @@
           :id="id"
           :aria-describedby="describedBy"
           v-model="draft.listen_port"
-          :aria-label="t('serviceFields.portEntry.listenPortLabel')"
+          :aria-label="portLabel"
           input-type="number"
           inputmode="numeric"
           mono
@@ -173,22 +171,31 @@
         />
         <div v-if="draft.proxy_entry_auth.enabled" class="svc-grid-2">
           <ServiceField
+            v-slot="{ id, describedBy, invalid }"
             :label="t('serviceFields.portEntry.proxyAuthUsername')"
             :error="errors['entry.proxy_entry_auth.username']"
             required
           >
             <BaseInput
               v-model="draft.proxy_entry_auth.username"
+              :id="id"
+              :aria-describedby="describedBy"
+              :invalid="invalid"
+              required
               autocomplete="off"
               data-testid="proxy-auth-username"
             />
           </ServiceField>
           <ServiceField
+            v-slot="{ id, describedBy, invalid }"
             :label="t('serviceFields.portEntry.proxyAuthPassword')"
             :error="errors['entry.proxy_entry_auth.password']"
           >
             <BaseInput
               v-model="draft.proxy_entry_auth.password"
+              :id="id"
+              :aria-describedby="describedBy"
+              :invalid="invalid"
               input-type="password"
               autocomplete="new-password"
               :placeholder="isEdit
@@ -205,6 +212,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { isLoopbackHost } from '../serviceHosts.js'
 import { BaseCallout, BaseInput, BaseSegmented, BaseSelect } from '../../base'
 import ServiceField from './ServiceField.vue'
 import ServiceSwitch from './ServiceSwitch.vue'
@@ -222,6 +230,12 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
+
+const loopback = computed(() => isLoopbackHost(props.draft.listen_host))
+const portLabel = computed(() => {
+  if (props.draft.port_range_enabled && props.draft.listen_mode === 'tcp') return t('serviceFields.portEntry.listenPortStartLabel')
+  return t(loopback.value ? 'serviceCenter.guide.loopbackPort' : 'serviceFields.portEntry.listenPortLabel')
+})
 
 const protocolOptions = computed(() => [
   { value: 'tcp', label: 'TCP' },

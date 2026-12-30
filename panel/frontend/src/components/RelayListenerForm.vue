@@ -59,13 +59,30 @@
         <FieldError v-if="errors.public_endpoint" id="relay-endpoint-error">{{ errors.public_endpoint }}</FieldError>
         <FieldHint id="relay-endpoint-hint" :text="t('infra.relayForm.publicEndpointTip')" :show="Boolean(errors.public_endpoint)" />
         <button
-          v-if="suggestedPort"
+          v-if="suggestedEndpoint"
+          type="button"
+          data-testid="relay-use-endpoint"
+          class="relay-listener-form__use-port"
+          @click="useHostFromUrl"
+        >{{ t('infra.relayForm.useEndpoint', { endpoint: suggestedEndpoint }) }}</button>
+        <button
+          v-else-if="suggestedPort"
           type="button"
           class="relay-listener-form__use-port"
           @click="applyPort"
         >{{ t('infra.relayForm.usePublicPort', { port: suggestedPort }) }}</button>
-        <p v-else-if="portMapping" class="field-hint">{{ portMapping }}</p>
       </div>
+
+      <RelayPathPreview
+        v-if="previewEndpoint && bindHosts.length"
+        :endpoint="previewEndpoint"
+        :bind-hosts="bindHosts"
+        :port="form.listen_port"
+        :mapping="portMapping"
+        :transport="form.transport_mode"
+        :allow-fallback="form.allow_transport_fallback"
+        :enabled="form.enabled"
+      />
 
       <BaseSwitch
         v-if="startedDisabled"
@@ -82,6 +99,7 @@
         section-id="relay-advanced"
         data-test="relay-form-advanced"
       >
+        <template #icon><span class="i-ph-sliders-horizontal" aria-hidden="true"></span></template>
         <div class="form-group">
           <label for="relay-bind-hosts" class="form-label form-label--required">{{ t('infra.relayForm.bindHostsLabel') }}</label>
           <textarea
@@ -99,6 +117,12 @@
           ></textarea>
           <FieldError v-if="errors.bind_hosts" id="relay-bind-hosts-error">{{ errors.bind_hosts }}</FieldError>
           <FieldHint id="relay-bind-hosts-hint" :text="t('infra.relayForm.bindHostsTip')" :show="Boolean(errors.bind_hosts)" />
+          <p v-if="overlap" class="relay-listener-form__overlap" role="status" data-testid="relay-bind-overlap">
+            {{ t('infra.relayForm.overlap', overlap) }}
+            <button class="relay-listener-form__use-port" type="button" @click="removeRedundantHost">
+              {{ t('infra.relayForm.removeRedundant', { host: overlap.host }) }}
+            </button>
+          </p>
         </div>
 
         <div class="form-row">
@@ -281,6 +305,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { useCreateRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
+import RelayPathPreview from './relay/RelayPathPreview.vue'
 import CertificatePicker from './pickers/CertificatePicker.vue'
 import { focusInvalidField } from './common/focusInvalidField'
 import { useDirtySnapshot } from '../composables/useUnsavedGuard'
@@ -295,6 +320,9 @@ import WorkbenchSection from './base/WorkbenchSection.vue'
 import {
   parsePublicEndpoint,
   buildPublicEndpoint,
+  isConcreteCertificateHost,
+  redundantBindHost,
+  suggestPublicEndpoint,
   normalizeBindHosts,
   buildBindHostsText
 } from './relay/endpointState.mjs'
@@ -361,11 +389,21 @@ const pinError = computed(() => Boolean(errors.value.trust_material && usesPins.
   !parsePinSetRows().length || errors.value.trust_material === t('infra.relayForm.pinFormatError')
 )))
 
-const bindEndpoint = computed(() => normalizeBindHosts(form.value.bind_hosts_text).find(isConcreteCertificateHost) || '')
+const bindHosts = computed(() => normalizeBindHosts(form.value.bind_hosts_text))
+const overlap = computed(() => redundantBindHost(bindHosts.value))
+const bindEndpoint = computed(() => bindHosts.value.find(isConcreteCertificateHost) || '')
+const suggestedEndpoint = computed(() => suggestPublicEndpoint(form.value.public_endpoint))
 const publicEndpoint = computed(() => parsePublicEndpoint(form.value.public_endpoint))
 const suggestedPort = computed(() => !form.value.listen_port && isConcreteCertificateHost(publicEndpoint.value.publicHost)
   ? publicEndpoint.value.publicPort
   : null)
+const previewEndpoint = computed(() => {
+  const { publicHost, publicPort, isValid } = publicEndpoint.value
+  const local = normalizeListenPort(form.value.listen_port)
+  const host = publicHost || bindEndpoint.value
+  if (!local || !isValid || !isConcreteCertificateHost(host)) return ''
+  return buildPublicEndpoint({ public_host: host, public_port: publicPort ?? local })
+})
 const portMapping = computed(() => {
   const local = normalizeListenPort(form.value.listen_port)
   const external = publicEndpoint.value.publicPort
@@ -373,6 +411,25 @@ const portMapping = computed(() => {
     ? t('infra.relayForm.portMapping', { local, external })
     : ''
 })
+
+function useHostFromUrl() {
+  form.value.public_endpoint = suggestedEndpoint.value
+  errors.value.public_endpoint = ''
+  formRef.value?.querySelector('#relay-endpoint')?.focus()
+}
+
+function removeRedundantHost() {
+  if (!overlap.value) return
+  const { host } = overlap.value
+  // Preserve the dialled address if it was derived from this bind.
+  if (!form.value.public_endpoint.trim() && bindEndpoint.value === host) {
+    form.value.public_endpoint = host
+    errors.value.public_endpoint = ''
+  }
+  form.value.bind_hosts_text = buildBindHostsText(bindHosts.value.filter(value => value !== host))
+  errors.value.bind_hosts = ''
+  formRef.value?.querySelector('#relay-bind-hosts')?.focus()
+}
 
 function applyPort() {
   form.value.listen_port = suggestedPort.value
@@ -558,7 +615,7 @@ function normalizeObfsMode(value, transportMode) {
 function normalizeListenPort(value) {
   if (value === '' || value == null) return null
   const port = Number(value)
-  if (!Number.isInteger(port) || port <= 0) return null
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null
   return port
 }
 
@@ -677,35 +734,6 @@ function validate() {
     && !errors.value.trust_material
 }
 
-function isConcreteCertificateHost(value) {
-  const host = String(value || '').trim().replace(/^\[|\]$/g, '')
-  const ipv4 = parseIPv4CertificateHost(host)
-  if (ipv4) return ipv4 !== '0.0.0.0'
-  if (host.includes(':')) {
-    try {
-      const parsed = new URL(`http://[${host}]/`)
-      return parsed.hostname !== '[::]'
-    } catch {
-      return false
-    }
-  }
-  const dnsHost = host.toLowerCase().replace(/\.$/, '')
-  if (!dnsHost || dnsHost.length > 253) return false
-  return dnsHost.split('.').every((label) => (
-    label.length > 0
-    && label.length <= 63
-    && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
-  ))
-}
-
-function parseIPv4CertificateHost(host) {
-  const labels = host.split('.')
-  if (labels.length !== 4 || labels.some((label) => !/^\d{1,3}$/.test(label))) return ''
-  const octets = labels.map(Number)
-  if (octets.some((octet) => octet > 255)) return ''
-  return octets.join('.')
-}
-
 async function handleSubmit() {
   if (isLoading.value) return
   if (!validate()) {
@@ -799,12 +827,25 @@ async function handleSubmit() {
   color: var(--color-primary);
   border: 0;
   padding: var(--space-1) 0;
+  min-height: 2rem;
+  text-align: start;
+  overflow-wrap: anywhere;
   font: inherit;
   font-size: var(--text-sm);
   cursor: pointer;
 }
 
 .relay-listener-form__use-port:hover { text-decoration: underline; }
+.relay-listener-form__overlap {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-subtle);
+  color: var(--color-warning-text);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.relay-listener-form__overlap button { display: block; font-weight: var(--font-medium); }
 
 @media (max-width: 370px) {
   .listen-grid { grid-template-columns: minmax(0, 1fr); }

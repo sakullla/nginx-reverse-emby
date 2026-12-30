@@ -1,7 +1,6 @@
 <template>
   <div class="auth-shell" :class="{ 'auth-shell--setup': setup }">
     <div class="auth-frame" data-testid="auth-frame">
-      <!-- Left flagship brand stage: neutral secondary surface + 1px hairline divider + live route mini-board -->
       <aside class="auth-intro">
         <div class="auth-intro__brand">
           <span class="auth-mark" aria-hidden="true"><BrandMark /></span>
@@ -10,10 +9,7 @@
         </div>
 
         <div class="auth-intro__body">
-          <div class="auth-intro__copy">
-            <p class="auth-intro__tagline">{{ t('login.tagline') }}</p>
-            <p class="auth-intro__desc">{{ t('brand.tagline') }}</p>
-          </div>
+          <p class="auth-intro__tagline">{{ t('login.tagline') }}</p>
           <div class="auth-intro__map">
             <AuthRouteMap />
           </div>
@@ -30,9 +26,12 @@
         </div>
       </aside>
 
-      <!-- Right clean authentication / setup pane -->
       <div class="auth-sheet">
         <header class="auth-tools">
+          <div class="auth-tools__brand" aria-hidden="true">
+            <span class="auth-mark"><BrandMark /></span>
+            <span class="auth-intro__name">{{ BRAND_NAME }}</span>
+          </div>
           <div class="auth-tools__pill">
             <LanguageSwitcher compact />
             <ThemeSelector v-if="themeContext" />
@@ -42,7 +41,6 @@
         <main class="auth-stage">
           <div class="auth-card" data-testid="auth-card">
             <div class="auth-heading">
-              <span class="auth-mark auth-heading__mark" aria-hidden="true"><BrandMark /></span>
               <h1 ref="heading" tabindex="-1">{{ title }}</h1>
               <slot name="subtitle" />
             </div>
@@ -79,11 +77,12 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 </script>
 
 <style scoped>
-/* Engineering dot-matrix canvas with unified precision two-column facade */
 .auth-shell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  --auth-radius: var(--radius-3xl);
+  --auth-pad: clamp(2rem, 3.25vw, 3.5rem);
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100dvh;
   padding:
     max(var(--space-6), env(safe-area-inset-top, 0px))
@@ -91,127 +90,130 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
     max(var(--space-6), env(safe-area-inset-bottom, 0px))
     max(var(--space-6), env(safe-area-inset-left, 0px));
   box-sizing: border-box;
-  background-color: var(--color-bg-canvas);
-  background-image: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--color-text-primary) 11%, transparent) 1px,
-    transparent 1px
-  );
-  background-size: 20px 20px;
   color: var(--color-text-primary);
-  overflow-x: clip;
+  background-color: var(--color-bg-canvas);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--color-text-muted) 15%, transparent) 0.8px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 .auth-frame {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
   width: 100%;
-  max-width: 58rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-2xl);
+  max-width: 65rem;
+  min-height: 34rem;
+  border-radius: var(--auth-radius);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xl);
-  box-sizing: border-box;
+  box-shadow: 0 0 0 1px var(--color-border-subtle), var(--shadow-xl);
 }
 
 .auth-shell--setup .auth-frame {
-  max-width: 62rem;
-  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  max-width: 67.5rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
 }
 
 .auth-intro {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: var(--space-7);
+  gap: var(--space-10);
   min-width: 0;
-  padding: var(--space-8);
-  border-right: 1px solid var(--color-border-default);
-  border-radius: calc(var(--radius-2xl) - 1px) 0 0 calc(var(--radius-2xl) - 1px);
-  background: var(--color-bg-sidebar);
+  padding: var(--auth-pad);
+  border-radius: var(--auth-radius) 0 0 var(--auth-radius);
+  background:
+    radial-gradient(ellipse at 40% 100%, color-mix(in srgb, var(--color-button-bg) 36%, transparent), transparent 68%),
+    linear-gradient(145deg, #182745, #10192b 85%);
+  box-shadow: inset 0 0 0 1px rgb(219 229 255 / 0.08);
+  color: #ffffff;
   box-sizing: border-box;
+  container-type: inline-size;
 }
 
-.auth-intro__brand {
+.auth-intro::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background-image:
+    linear-gradient(rgb(215 228 255 / 0.06) 1px, transparent 1px),
+    linear-gradient(to right, rgb(215 228 255 / 0.06) 1px, transparent 1px);
+  background-size: 2rem 2rem;
+  mask-image: linear-gradient(145deg, transparent 16%, black 92%);
+  pointer-events: none;
+}
+
+.auth-intro__brand,
+.auth-tools__brand {
   display: flex;
   align-items: center;
-  gap: var(--space-2-5);
+  gap: var(--space-3);
   min-width: 0;
 }
 
 .auth-intro__name {
-  font-size: var(--text-xl);
-  font-weight: var(--font-bold);
-  letter-spacing: var(--tracking-tight);
-  color: var(--color-text-primary);
+  font-size: 1.4375rem;
+  font-weight: 750;
+  letter-spacing: -0.045em;
+}
+
+.auth-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-button-bg);
+  color: var(--color-button-ink);
+  box-shadow: var(--shadow-btn-primary);
 }
 
 .auth-intro__role {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding-left: var(--space-2-5);
-  border-left: 1px solid var(--color-border-default);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-muted);
+  padding-left: var(--space-3);
+  border-left: 1px solid rgb(220 231 255 / 0.24);
+  color: #c4d1eb;
+  font-size: var(--text-sm);
 }
 
 .auth-intro__body {
   display: grid;
-  gap: var(--space-6);
+  gap: clamp(2rem, 9cqi, 3rem);
   margin-block: auto;
-}
-
-.auth-intro__copy {
-  display: grid;
-  gap: var(--space-2-5);
 }
 
 .auth-intro__tagline {
   margin: 0;
-  color: var(--color-text-primary);
-  font-size: clamp(1.25rem, 1.75vw, 1.5rem);
-  font-weight: var(--font-semibold);
+  font-size: clamp(1.625rem, 7.5cqi, 2.125rem);
+  font-weight: var(--font-display);
   letter-spacing: var(--tracking-tight);
   line-height: 1.35;
   text-wrap: balance;
+  white-space: pre-line;
 }
 
-.auth-intro__desc {
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
-.auth-intro__map {
-  min-width: 0;
-}
+.auth-intro__map { min-width: 0; }
 
 .auth-intro__meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1-5);
-  color: var(--color-text-muted);
+  gap: var(--space-2);
+  color: #b8c8e7;
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  letter-spacing: 0.01em;
+  font-size: var(--text-xs);
 }
 
-.auth-intro__sep {
-  opacity: 0.5;
-}
+.auth-intro__sep { color: #8296bf; }
 
 .auth-sheet {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: var(--space-5) var(--space-8) var(--space-8);
-  border-radius: 0 calc(var(--radius-2xl) - 1px) calc(var(--radius-2xl) - 1px) 0;
-  background: var(--color-bg-surface);
+  padding: var(--space-6) var(--auth-pad) var(--auth-pad);
   box-sizing: border-box;
 }
 
@@ -222,22 +224,20 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   align-items: center;
   justify-content: flex-end;
   flex-shrink: 0;
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-5);
 }
+
+.auth-tools__brand { display: none; }
 
 .auth-tools__pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: 2px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  gap: var(--space-2);
 }
 
 .auth-tools :deep(.lang-switcher) {
-  border: 0;
-  background: transparent;
+  border-color: var(--color-border-subtle);
+  background: var(--color-bg-subtle);
 }
 
 .auth-stage {
@@ -246,14 +246,14 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   justify-content: center;
   flex: 1;
   width: 100%;
-  max-width: 24rem;
+  max-width: 25rem;
   margin: 0 auto;
-  padding-block: var(--space-2) var(--space-4);
+  padding-block: var(--space-2) var(--space-6);
 }
 
 .auth-shell--setup .auth-stage {
-  max-width: 28rem;
-  padding-block: var(--space-1) var(--space-2);
+  max-width: 29rem;
+  padding-block: var(--space-1) 0;
 }
 
 .auth-card {
@@ -261,39 +261,19 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   box-sizing: border-box;
 }
 
-.auth-below {
-  margin-top: var(--space-4);
-}
-
-.auth-mark {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-  background: var(--color-button-bg);
-  color: var(--color-button-ink);
-  box-shadow: var(--shadow-xs);
-}
+.auth-below { margin-top: var(--space-4); }
 
 .auth-heading {
   display: grid;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
   margin-bottom: var(--space-6);
-}
-
-/* The brand mark sits in the left stage on desktop; shown above the heading when stacked. */
-.auth-heading__mark {
-  display: none;
 }
 
 .auth-heading h1 {
   margin: 0;
   outline: none;
-  font-size: var(--text-2xl);
-  font-weight: var(--font-semibold);
+  font-size: clamp(1.5rem, 2.2vw, 1.875rem);
+  font-weight: var(--font-display);
   letter-spacing: var(--tracking-tight);
   line-height: 1.25;
   color: var(--color-text-primary);
@@ -301,47 +281,41 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 
 .auth-heading :slotted(p) {
   margin: 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-base);
   line-height: 1.6;
 }
 
 .auth-stage :deep(.btn--lg) {
-  min-height: 2.625rem;
+  min-height: 2.875rem;
+  border-radius: var(--radius-control-lg);
   font-size: var(--text-base);
 }
 
-@media (max-width: 959px) {
+@media (max-width: 939px) {
   .auth-frame,
   .auth-shell--setup .auth-frame {
     grid-template-columns: minmax(0, 1fr);
-    max-width: 28rem;
+    max-width: 30rem;
+    min-height: 0;
   }
 
-  .auth-shell--setup .auth-frame {
-    max-width: 32rem;
+  .auth-shell--setup .auth-frame { max-width: 33rem; }
+  .auth-intro { display: none; }
+  .auth-sheet { padding: var(--space-6) var(--space-8) var(--space-8); }
+  .auth-tools {
+    justify-content: space-between;
+    margin-bottom: var(--space-8);
   }
-
-  .auth-intro {
-    display: none;
-  }
-
-  .auth-sheet {
-    border-radius: calc(var(--radius-2xl) - 1px);
-    padding: var(--space-4) var(--space-6) var(--space-7);
-  }
-
-  .auth-heading__mark {
-    display: flex;
-    width: 2.25rem;
-    height: 2.25rem;
-    margin-bottom: var(--space-1-5);
-  }
+  .auth-tools__brand { display: flex; gap: var(--space-2); }
+  .auth-tools__brand .auth-mark { width: 2.125rem; height: 2.125rem; border-radius: var(--radius-control); }
+  .auth-tools__brand .auth-intro__name { font-size: 1.3125rem; }
+  .auth-stage { max-width: none; padding-block: 0; }
 }
 
 @media (max-width: 640px) {
   .auth-shell {
-    align-items: flex-start;
+    --auth-radius: var(--radius-2xl);
     padding:
       max(var(--space-4), env(safe-area-inset-top, 0px))
       max(var(--space-3-5), env(safe-area-inset-right, 0px))
@@ -349,27 +323,15 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
       max(var(--space-3-5), env(safe-area-inset-left, 0px));
   }
 
-  .auth-sheet {
-    padding: var(--space-4) var(--space-5) var(--space-6);
-  }
-
-  .auth-tools {
-    margin-bottom: var(--space-3);
-  }
+  .auth-sheet { padding: var(--space-5) clamp(1rem, 5.2vw, 1.75rem) var(--space-6); }
+  .auth-tools { margin-bottom: var(--space-7); }
+  .auth-tools__pill { gap: var(--space-1); }
+  .auth-heading { margin-bottom: var(--space-5); }
 }
 
 @media (max-height: 680px) {
-  .auth-intro {
-    padding: var(--space-6);
-    gap: var(--space-5);
-  }
-
-  .auth-sheet {
-    padding: var(--space-4) var(--space-6) var(--space-6);
-  }
-
-  .auth-heading {
-    margin-bottom: var(--space-4);
-  }
+  .auth-shell { align-items: start; }
+  .auth-intro { padding: var(--space-6); gap: var(--space-5); }
+  .auth-heading { margin-bottom: var(--space-4); }
 }
 </style>

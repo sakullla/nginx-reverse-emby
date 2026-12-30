@@ -1063,6 +1063,32 @@ describe('LogsPage', () => {
     expect(wrapper.find('[data-testid="logs-audit-error"]').exists()).toBe(false)
   })
 
+  it('removes incompatible HTTP filters for port sessions but retains client-side outcome filtering', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+    await (await filterControl(wrapper, '[data-testid="access-status-pill-5xx"]')).trigger('click')
+    await flushPromises()
+    fetchAgentAccessLogsMock.mockResolvedValue({
+      entries: [
+        { protocol: 'tcp', outcome: 'ok', duration_ms: 20000, host: 'test.internal' },
+        { protocol: 'udp', outcome: 'denied', duration_ms: 24000, host: 'stream.internal' }
+      ]
+    })
+    await selectBaseOption(wrapper, 'access-filter-protocol', 'l4')
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({ protocol: 'l4', status_class: '' }))
+    expect(wrapper.find('[data-testid="access-status-pill-5xx"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="access-quick-status"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="access-duration-order"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="access-protocol-badge"]').map(b => b.text())).toEqual(['TCP', 'UDP'])
+    await (await filterControl(wrapper, '[data-testid="access-status-pill-errors"]')).trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="access-log-row"]').text()).toContain('stream.internal')
+    await selectBaseOption(wrapper, 'access-filter-protocol', '')
+    expect(wrapper.find('[data-testid="access-quick-status"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="access-show-errors"]').attributes('aria-pressed')).toBe('true')
+  })
+
   it('clears serviceId on protocol change and preserves fallback option when active uncached serviceId disappears from entries', async () => {
     const wrapper = trackMount()
     await flushPromises()
@@ -1671,5 +1697,190 @@ describe('LogsPage', () => {
     const drawerFields = document.querySelector('[data-testid="log-detail-fields"]')
     expect(drawerFields.querySelectorAll('wbr').length).toBeGreaterThan(0)
     expect(drawerFields.textContent).toContain('/Users/AuthenticateByName')
+  })
+
+  it('filters and sorts only measured HTTP responses locally and restores the selected page after switching tabs', async () => {
+    const entries = [
+      { protocol: 'tcp', path: '/long-session', duration_ms: 98500 },
+      { protocol: 'tls_sni', status: 200, path: '/tls', duration_ms: 2400 },
+      { protocol: 'https', path: '/unknown', status: 200 },
+      ...Array.from({ length: 22 }, (_, i) => ({
+        timestamp: '2026-12-15T12:12:00Z', protocol: 'http', path: '/item-' + i, status: 200, duration_ms: i * 100 + 900
+      }))
+    ]
+    fetchAgentAccessLogsMock.mockResolvedValue({ entries })
+    const wrapper = trackMount()
+    await flushPromises()
+    const rows = () => wrapper.findAll('[data-testid="access-log-row"]')
+    expect(rows()[0].find('.logs-latency--danger').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="access-quick-status-2xx"] b').text()).toBe('23')
+    expect(wrapper.get('[data-testid="access-duration-order"]').text()).toContain('P95 2900 ms')
+    await selectBaseOption(wrapper, 'access-page-size', '20')
+    await wrapper.get('[data-testid="access-next-page"]').trigger('click')
+    await wrapper.get('[data-testid="access-slow-only"]').trigger('click')
+    expect(rows()).toHaveLength(20)
+    expect(rows()[0].text()).toContain('/item-1')
+    await wrapper.get('[data-testid="access-duration-order"]').trigger('click')
+    expect(rows()[0].text()).toContain('/item-21')
+    await wrapper.get('[data-testid="access-next-page"]').trigger('click')
+    expect(rows()).toHaveLength(1)
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="logs-tab-access"]').trigger('click')
+    await flushPromises()
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0].text()).toContain('/item-1')
+    await wrapper.get('[data-testid="filter-chip-slow"] button').trigger('click')
+    expect(rows()[0].text()).toContain('/item-21')
+    await wrapper.get('[data-testid="access-duration-order"]').trigger('click')
+    expect(rows()[0].text()).toContain('/long-session')
+  })
+
+  it('preserves an exact runtime module filter across tabs without sending it as a keyword or opening the drawer', async () => {
+    mockRoute.query = { tab: 'runtime' }
+    const wrapper = trackMount()
+    await flushPromises()
+    await wrapper.get('[data-testid="runtime-source-filter"]').trigger('click')
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
+    expect(wrapper.findAll('[data-testid="runtime-log-row"]')).toHaveLength(1)
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="runtime-log-row"]')).toHaveLength(1)
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({ q: '' }))
+    await wrapper.get('[data-testid="runtime-source-filter"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="runtime-log-row"]')).toHaveLength(2)
+  })
+
+  it('opens a clean ten-minute investigation and restores each tab without putting search terms in history', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('v1/fail')
+    await wrapper.get('[data-testid="access-show-errors"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="runtime-show-warnings"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="logs-tab-access"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(1)
+    await wrapper.get('[data-testid="access-log-row"]').trigger('click')
+    document.querySelector('[data-testid="log-related-runtime"]').click()
+    await flushPromises()
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({
+      q: '', level: '', since: '2026-12-15T11:55:05.000Z', until: '2026-12-15T12:05:05.000Z'
+    }))
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
+    expect(mockRouter.replace).toHaveBeenLastCalledWith({ query: { tab: 'runtime' } })
+    await wrapper.get('[data-testid="logs-comparison-back"]').trigger('click')
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({ q: 'v1/fail', since: '', until: '' }))
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({ level: 'warn', since: '', until: '' }))
+  })
+
+  it('keeps precise instants for related audit events and resets the temporary window on exit', async () => {
+    fetchAgentRuntimeLogsMock.mockResolvedValue({ entries: [
+      { timestamp: '2026-12-15T23:59:12.456Z', level: 'warn', source: 'sync.client' }
+    ] })
+    mockRoute.query = { tab: 'runtime' }
+    const wrapper = trackMount()
+    await flushPromises()
+    await wrapper.get('[data-testid="runtime-log-row"]').trigger('click')
+    document.querySelector('[data-testid="log-related-audit"]').click()
+    await flushPromises()
+    await wrapper.get('[data-testid="audit-quick-failed"]').trigger('click')
+    await flushPromises()
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      since: '2026-12-15T23:54:12.456Z', until: '2026-12-16T00:04:12.456Z', result: 'failed', page: 1
+    }))
+    expect(wrapper.get('[data-testid="audit-quick-denied"]').find('b').exists()).toBe(false)
+    await wrapper.get('[data-testid="logs-comparison-end"]').trigger('click')
+    await flushPromises()
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ result: '', since: '', until: '' }))
+    expect(wrapper.find('[data-testid="logs-comparison"]').exists()).toBe(false)
+  })
+
+  it('retains successful refresh time on error, clearing it and saved filters on a different target', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-15T11:15:00Z'))
+    const wrapper = trackMount()
+    await flushPromises()
+    const first = wrapper.get('[data-testid="logs-last-updated"]').attributes('title')
+    vi.setSystemTime(new Date('2026-12-15T11:20:00Z'))
+    fetchAgentAccessLogsMock.mockRejectedValueOnce(new Error('timeout'))
+    await wrapper.get('[data-testid="access-refresh-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-last-updated"]').attributes('title')).toBe(first)
+    await wrapper.get('[data-testid="access-show-errors"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-last-updated"]').attributes('title')).not.toBe(first)
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    mockRoute.query = { tab: 'access', agent_id: 'edge-offline' }
+    await flushPromises()
+    expect(wrapper.find('[data-testid="logs-last-updated"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="filter-chip-status"]').exists()).toBe(false)
+  })
+
+  it('keeps the client address and query out of a shared summary, allowing explicit field and JSON copies', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    fetchAgentAccessLogsMock.mockResolvedValue({ entries: [{
+      timestamp: '2026-12-15T12:00:00Z', protocol: 'https', host: 'media.example.test',
+      path: '/media?token=example-query', client_ip: '192.0.2.10', method: 'GET', status: 502,
+      upstream: 'https://user:example-pass@upstream.invalid/p?q=example-id',
+      error: 'unavailable token=example-value', headers: { 'x-request-id': 'request-sample' }
+    }] })
+    const wrapper = trackMount()
+    await flushPromises()
+    await wrapper.get('[data-testid="access-log-row"]').trigger('click')
+    const drawer = document.querySelector('[data-testid="log-detail-drawer"]')
+    drawer.querySelector('[data-testid="log-detail-copy-summary"]').click()
+    await flushPromises()
+    const summary = writeText.mock.calls.at(-1)[0]
+    expect(summary).toContain('media.example.test/media')
+    expect(summary).toContain('502')
+    for (const omitted of ['192.0.2.10', 'example-query', 'example-pass', 'example-id', 'example-value', 'request-sample']) {
+      expect(summary).not.toContain(omitted)
+    }
+    drawer.querySelector('[data-testid="log-field-copy-client_ip"]').click()
+    await flushPromises()
+    expect(writeText).toHaveBeenLastCalledWith('192.0.2.10')
+    drawer.querySelector('[data-testid="log-detail-copy-json"]').click()
+    await flushPromises()
+    expect(JSON.parse(writeText.mock.calls.at(-1)[0]).headers).toEqual({ 'x-request-id': 'request-sample' })
+  })
+
+  it('identifies matches in hidden fields and highlights literal log text without interpreting tags or patterns', async () => {
+    vi.useFakeTimers()
+    const wrapper = trackMount()
+    await flushPromises()
+    const search = () => wrapper.get('[data-testid="filter-toolbar-search"]')
+    await search().setValue('203.0.113.10')
+    await vi.advanceTimersByTimeAsync(410)
+    await flushPromises()
+    const row = wrapper.get('[data-testid="access-log-row"]')
+    expect(row.text()).not.toContain('203.0.113.10')
+    expect(row.get('[data-testid="access-hidden-match"]').text()).toContain('IP')
+    await row.trigger('click')
+    expect(document.querySelector('[data-testid="log-detail-fields"] mark').textContent).toBe('203.0.113.10')
+    document.querySelector('[data-testid="log-detail-close"]').click()
+    const message = '<button>Api[.]</button> api[.]'
+    fetchAgentRuntimeLogsMock.mockResolvedValue({ entries: [{ source: 'example', message }] })
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    await search().setValue('API[.]')
+    await vi.advanceTimersByTimeAsync(410)
+    await flushPromises()
+    const text = wrapper.get('.logs-message-text')
+    expect(text.text()).toBe(message)
+    expect(text.find('button').exists()).toBe(false)
+    expect(text.findAll('mark').map(m => m.text())).toEqual(['Api[.]', 'api[.]'])
   })
 })

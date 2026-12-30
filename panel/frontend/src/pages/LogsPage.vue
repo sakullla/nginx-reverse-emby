@@ -15,6 +15,34 @@
       role="tabpanel"
       :aria-label="tabItems.find(tab => tab.id === activeTab)?.label"
     >
+      <div
+        v-if="comparison"
+        class="logs-comparison"
+        role="region"
+        :aria-label="t('logs.nearby')"
+        data-testid="logs-comparison"
+      >
+        <span class="i-ph-clock-countdown" aria-hidden="true"></span>
+        <strong>{{ t(activePanelRef()?.originalTime === false ? 'logs.nearbyChanged' : 'logs.nearbyOrigin', {
+          tab: originTitle, time: comparison.timestamp
+        }) }}</strong>
+        <BaseButton variant="secondary" size="sm" data-testid="logs-comparison-back" @click="selectTab(comparison.origin)">
+          <span class="i-ph-arrow-left" aria-hidden="true"></span>
+          {{ t('logs.relatedBack', { tab: originTitle }) }}
+        </BaseButton>
+        <BaseButton
+          variant="ghost"
+          size="sm"
+          class="logs-comparison__end"
+          :aria-label="t('logs.endComparison')"
+          :title="t('logs.endComparison')"
+          data-testid="logs-comparison-end"
+          @click="endComparison"
+        >
+          <span class="i-ph-x" aria-hidden="true"></span>
+          <span>{{ t('logs.endComparison') }}</span>
+        </BaseButton>
+      </div>
       <ErrorState
         v-if="targetError && activeTab !== 'audit'"
         data-testid="logs-target-error"
@@ -24,8 +52,9 @@
       />
       <AccessLogsPanel
         v-else-if="activeTab === 'access'"
-        :key="JSON.stringify([routeAgentId, initialServiceId, route.query?.since, route.query?.until])"
-        :initial-time="route.query"
+        :key="panelKey"
+        :initial-time="initialTime"
+        :saved-view="savedView"
         ref="accessPanelRef"
         :auto-refresh="autoRefreshState"
         @toggle-auto-refresh="toggleAutoRefresh"
@@ -36,7 +65,7 @@
         node-picker
         :services="services"
         :service-map="serviceMap"
-        :initial-service-id="initialServiceId"
+        :initial-service-id="manualNode ? '' : initialServiceId"
         :manage-drawer="false"
         @update:agent-id="handleAgentChange"
         @retry-agents="handleRetryAgents"
@@ -46,7 +75,9 @@
 
       <RuntimeLogsPanel
         v-else-if="activeTab === 'runtime'"
-        :key="routeAgentId"
+        :key="panelKey"
+        :initial-time="initialTime"
+        :saved-view="savedView"
         ref="runtimePanelRef"
         :auto-refresh="autoRefreshState"
         @toggle-auto-refresh="toggleAutoRefresh"
@@ -64,6 +95,9 @@
 
       <AuditLogsPanel
         v-else
+        :key="panelKey"
+        :initial-time="initialTime"
+        :saved-view="savedView"
         ref="auditPanelRef"
         :auto-refresh="autoRefreshState"
         @toggle-auto-refresh="toggleAutoRefresh"
@@ -78,10 +112,13 @@
       v-model="detailOpen"
       :kind="detailKind"
       :entry="detailEntry"
+      :keyword="activePanelRef()?.keyword"
       :index="detailIndex"
       :total="detailEntries.length"
       :service-label="detailServiceLabel"
       :agent-name="detailAgentName"
+      :related-tabs="relatedTabs"
+      @related="showRelated"
       @prev="stepDetail(-1)"
       @next="stepDetail(1)"
     />
@@ -92,6 +129,8 @@
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/base/PageHeader.vue'
+import BaseButton from '../components/base/BaseButton.vue'
+import { shortLogTime } from '../components/logs/logHelpers.js'
 import BaseTabs from '../components/base/BaseTabs.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
@@ -233,6 +272,8 @@ watch(detailOpen, (open) => {
   if (!open) {
     detailIndex.value = -1
     detailEntries.value = []
+    detailFallbackEntry.value = null
+    detailResolveServiceLabel.value = null
   }
 })
 
@@ -289,29 +330,75 @@ function handlePollPause() {
   }
 }
 
-function selectTab(tab) {
-  const next = normalizeTab(tab)
-  if (activeTab.value !== next) detailOpen.value = false
+// Inactive panels unmount, cancelling polls and pending requests. Keep only
+// the controls needed to repeat their query when the user returns.
+const savedViews = ref({})
+const comparison = ref(null)
+const manualNode = ref(false)
+const routeScope = computed(() => JSON.stringify([
+  routeAgentId.value, route.query?.service_id, route.query?.since, route.query?.until, route.query?.alert_at
+]))
+const panelKey = computed(() => routeScope.value + (comparison.value ? '-related' : ''))
+const savedView = computed(() => comparison.value ? null : savedViews.value[activeTab.value])
+const initialTime = computed(() => comparison.value?.window || route.query)
+const originTitle = computed(() => tabItems.value.find(tab => tab.id === comparison.value?.origin)?.label)
+const relatedTabs = computed(() => tabItems.value.filter(tab =>
+  tab.id !== detailKind.value && (tab.id === 'audit' || selectedAgentId.value)
+))
+
+function switchPanel(next, context = null) {
+  if (activeTab.value === next) return
+  const current = activePanelRef()
+  if (current && (!comparison.value || context)) {
+    savedViews.value[activeTab.value] = current.captureView()
+  }
+  detailOpen.value = false
+  comparison.value = context
   activeTab.value = next
+}
+
+function selectTab(tab, context = null) {
+  const next = normalizeTab(tab)
+  switchPanel(next, context)
   router?.replace?.({ query: { ...route.query, tab: next } }).catch?.(() => {})
 }
 
-watch(
-  () => route.query?.tab,
-  (next) => {
-    const normalized = normalizeTab(next)
-    if (activeTab.value !== normalized) {
-      detailOpen.value = false
-      activeTab.value = normalized
-    }
-  }
-)
+async function focusTab() {
+  await nextTick()
+  document.querySelector('.logs-page [role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+}
+
+function showRelated(target, window) {
+  if (!window || !detailEntry.value || !relatedTabs.value.some(tab => tab.id === target)) return
+  const entry = detailEntry.value
+  const timestamp = shortLogTime(detailKind.value === 'audit' ? entry.created_at : entry.timestamp)
+  selectTab(target, { origin: activeTab.value, timestamp, window })
+  focusTab()
+}
+
+function endComparison() {
+  comparison.value = null
+  focusTab()
+}
+
+watch([routeScope, () => route.query?.tab], ([scope, tab], [previousScope, previousTab]) => {
+  if (scope !== previousScope) {
+    savedViews.value = {}
+    comparison.value = null
+    detailOpen.value = false
+    activeTab.value = normalizeTab(tab)
+  } else if (tab !== previousTab) switchPanel(normalizeTab(tab))
+})
 
 let requestedAgentId = ''
 const resolvingAgent = ref(true)
 async function handleAgentChange(nextId) {
   const id = String(nextId || '')
   if (id === selectedAgentId.value && !agentsError.value) return
+  if (id !== selectedAgentId.value) {
+    savedViews.value = { audit: savedViews.value.audit }
+    manualNode.value = true
+  }
   const request = ++targetRequest
   resolvingAgent.value = true
   requestedAgentId = id
@@ -386,6 +473,7 @@ async function resolveInitialAgent() {
   const request = ++targetRequest
   resolvingAgent.value = true
   requestedAgentId = ''
+  manualNode.value = false
   const serviceId = initialServiceId.value
   const requestedNode = routeAgentId.value
   let missingTarget = 'logs.missingService'
@@ -470,6 +558,27 @@ onUnmounted(() => {
 <style scoped>
 .logs-page {
   min-width: 0;
+}
+
+.logs-comparison {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  margin-bottom: var(--space-3);
+  font-size: var(--text-xs);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-50);
+  border: 1px solid var(--color-primary-200);
+}
+
+.logs-comparison > span { color: var(--color-primary); font-size: 1rem; }
+.logs-comparison strong { flex: 1 1 14rem; font-weight: var(--font-medium); }
+
+@media (max-width: 400px) {
+  .logs-comparison__end { margin-inline-start: auto; }
+  .logs-comparison__end > span:last-child { display: none; }
 }
 
 .logs-page [role="tabpanel"] {

@@ -224,6 +224,11 @@ export async function updateAgent(agentId, payload = {}) {
       agent.package_sync_status = agent.desired_package_sha256 === agent.runtime_package_sha256 ? 'aligned' : 'pending'
     }
     if (Array.isArray(payload.tags)) agent.tags = [...payload.tags]
+    if (payload.ddns_config) {
+      const config = payload.ddns_config
+      agent.ddns_config = { ...config, ipv4: { ...config.ipv4 }, ipv6: { ...config.ipv6 } }
+      agent.ddns_domain = String(config.domain || '').trim()
+    }
     if (Object.prototype.hasOwnProperty.call(payload, 'traffic_stats_interval')) {
       agent.traffic_stats_interval = String(payload.traffic_stats_interval || '').trim()
     }

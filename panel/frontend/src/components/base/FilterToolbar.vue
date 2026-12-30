@@ -291,6 +291,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
 <style scoped>
 .filter-toolbar {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2-5);
   min-width: 0;
 }
@@ -524,6 +525,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
 }
 
 .filter-toolbar__chips {
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -539,6 +541,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
 }
 
 .filter-toolbar__chip {
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: var(--space-0-5);

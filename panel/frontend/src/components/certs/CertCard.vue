@@ -1,7 +1,9 @@
 <template>
   <BaseListCard
     class="cert-card"
-    :status="certCardStatusTone(cert)"
+    :status="tone"
+    :aria-label="cert.domain || '#' + cert.id"
+    data-testid="cert-card"
     :disabled="!cert.enabled"
     :class="{ 'cert-card--selected': selectable && selected }"
     @click="selectable ? $emit('select', cert) : $emit('edit', cert)"
@@ -15,8 +17,11 @@
         :aria-label="t('infra.certs.selectCertAria', { id: cert.id })"
         @change="$emit('select', cert)"
       />
-      <strong class="cert-card__name">{{ cert.domain || `#${cert.id}` }}</strong>
+      <strong class="cert-card__name">
+        <template v-for="(part, i) in row.nameParts" :key="i">{{ part }}<wbr v-if="i + 1 < row.nameParts.length" /></template>
+      </strong>
       <CopyButton
+        v-if="cert.domain && !selectable"
         :value="cert.domain"
         :label="t('infra.certs.copyDomainLabel')"
         :success-message="t('infra.certs.copyDomainSuccess')"
@@ -33,24 +38,23 @@
     </template>
 
     <div class="cert-card__state">
-      <CertStatus :row="row" />
-      <span
-        v-if="row.usageText"
-        class="cert-card__kind"
-        :data-cert-kind="row.category"
-      >{{ row.usageText }}</span>
-      <AgentBadge v-if="!agent" class="cert-card__agent" :item="cert" plain />
+      <CertificateKind :row="row" />
+      <span v-if="row.sourceText" class="cert-card__source">{{ row.sourceText }}</span>
+      <span v-if="!agent && (cert.agent_name || cert.agent_id)" class="cert-card__node">
+        <span class="i-ph-hard-drives" aria-hidden="true"></span>
+        <AgentBadge class="cert-card__agent" :item="cert" plain />
+      </span>
     </div>
+    <CertStatus :row="row" />
 
     <CertProblem v-if="row.problem" :row="row" :readonly="selectable" @retry="$emit('issue', cert)" @replace="$emit('edit', cert)" />
 
     <dl
       v-if="row.showUsage"
       class="cert-card__facts"
-      :class="{ 'visually-hidden': !row.services.length }"
       data-testid="cert-used-by-services"
     >
-      <dt>{{ t('infra.certs.usedByLabel') }}</dt>
+      <dt v-if="row.services.length">{{ t('infra.certs.usedByLabel') }}</dt>
       <dd>
         <ServiceRefLinks :services="row.services" :empty-text="t('infra.certs.unusedByServices')" compact />
       </dd>
@@ -64,7 +68,10 @@
         </summary>
         <div class="cert-card__details-body">
           <p v-if="cert.domain || cert.scope === 'ip' || row.meta" class="cert-card__meta">
-            <span v-if="cert.domain">#{{ cert.id }}</span>
+            <span class="cert-card__id">
+              {{ t('infra.certs.idLabel') }} #{{ cert.id }}
+              <CopyButton v-if="!selectable" :value="String(cert.id)" :label="t('infra.certs.idLabel')" data-testid="cert-id-copy" />
+            </span>
             <span v-if="cert.scope === 'ip'">{{ t('infra.certs.scopeIp') }}</span>
             <span v-if="row.meta">{{ row.meta }}</span>
           </p>
@@ -72,6 +79,7 @@
             <span v-if="row.expiry">{{ t('infra.certs.expiresAtLabel', { time: row.expiry.dateLabel }) }}</span>
             <span v-if="row.issued">{{ t('infra.certs.issuedAtLabel', { time: row.issued }) }}</span>
           </div>
+          <span v-if="!row.canDelete" class="cert-card__meta">{{ t('infra.certs.protectedHint') }}</span>
           <ResourceTags v-if="row.tags.length && !selectable" :tags="row.tags" card @select="$emit('select-tag', $event)" />
         </div>
       </details>
@@ -86,6 +94,7 @@ import BaseListCard from '../base/BaseListCard.vue'
 import AgentBadge from '../common/AgentBadge.vue'
 import CopyButton from '../common/CopyButton.vue'
 import ResourceTags from '../common/ResourceTags.vue'
+import CertificateKind from './CertificateKind.vue'
 import CertProblem from './CertProblem.vue'
 import CertStatus from './CertStatus.vue'
 import ServiceRefLinks from './ServiceRefLinks.vue'
@@ -95,14 +104,16 @@ import { useI18n } from '../../i18n'
 
 const props = defineProps({
   cert: { type: Object, required: true },
+  now: { type: Number, default: undefined },
   agent: { type: Object, default: null },
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false }
 })
 
 defineEmits(['edit', 'delete', 'issue', 'select', 'select-tag'])
-const { locale, t } = useI18n()
-const row = computed(() => presentCertificate(props.cert, locale.value, t))
+const { t } = useI18n()
+const row = computed(() => presentCertificate(props.cert, t, props.now))
+const tone = computed(() => ['danger', 'warning'].includes(row.value.status) ? row.value.status : certCardStatusTone(props.cert))
 const hasDetails = computed(() => Boolean(
   props.cert.domain
   || props.cert.scope === 'ip'
@@ -129,6 +140,7 @@ const hasDetails = computed(() => Boolean(
   min-width: 0;
   color: var(--color-text-primary);
   font-family: var(--font-mono);
+  text-wrap: balance;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   letter-spacing: -0.015em;
@@ -148,29 +160,31 @@ const hasDetails = computed(() => Boolean(
   min-width: 0;
 }
 
-.cert-card__kind {
+.cert-card__node,
+.cert-card__id {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
-  padding: 0 0.4375rem;
-  height: 1.25rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 0.6875rem;
-  font-weight: var(--font-medium);
-  letter-spacing: 0.01em;
-  white-space: nowrap;
+  gap: var(--space-1);
 }
-
+.cert-card__node { margin-left: auto; font-size: var(--text-sm); color: var(--color-text-secondary); }
+.cert-card__node > :first-child { flex-shrink: 0; }
+.cert-card :deep(.cert-status) { margin-block: var(--space-1); }
+.cert-card :deep(.cert-status__row) { justify-content: space-between; }
+.cert-card :deep(.cert-status__track) { width: 100%; }
+.cert-card :deep(.cert-problem) {
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  padding: var(--space-1-5) var(--space-2-5);
+}
+.cert-card :deep(.base-list-card__footer) { border-top: 1px solid var(--color-border-subtle); }
+.cert-card__source,
 .cert-card__agent,
 .cert-card__meta,
 .cert-card__facts,
 .cert-card__timestamps {
   margin: 0;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -179,10 +193,11 @@ const hasDetails = computed(() => Boolean(
 .cert-card__meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 2px var(--space-2);
 }
 
-.cert-card__facts:not(.visually-hidden) {
+.cert-card__facts {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
@@ -194,10 +209,12 @@ const hasDetails = computed(() => Boolean(
 .cert-card__details { width: 100%; }
 
 .cert-card__details-summary {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-1);
-  color: var(--color-text-muted);
+  min-height: 1.75rem;
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   list-style: none;
@@ -220,5 +237,9 @@ const hasDetails = computed(() => Boolean(
   display: grid;
   gap: 2px;
   font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .cert-card__details-summary { min-height: 2.375rem; }
+  .cert-card :deep(.cert-card__copy) { height: 2.25rem; width: 2rem; flex-shrink: 0; }
 }
 </style>

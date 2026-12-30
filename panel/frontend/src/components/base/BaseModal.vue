@@ -21,7 +21,7 @@
         >
           <div class="modal__header">
             <div>
-              <h3 :id="titleId" class="modal__title">{{ title }}</h3>
+              <h2 :id="titleId" class="modal__title">{{ title }}</h2>
               <p v-if="subtitle" class="modal__subtitle">{{ subtitle }}</p>
             </div>
             <button

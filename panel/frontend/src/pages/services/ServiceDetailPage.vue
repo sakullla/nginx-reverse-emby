@@ -19,49 +19,22 @@
       </template>
 
       <template v-if="service" #meta>
-        <span class="service-detail-page__address">
-          <CopyField
-            v-if="access.copy"
-            :value="access.copy"
-            :label="t('serviceCenter.fields.entryAddress')"
-            inline
-            mono
-            data-testid="detail-entry-copy"
-          />
-          <span v-else-if="service.kind === 'port'">
-            {{ access.display }}
-            <RouterLink
-              v-if="service.entry_agent_id"
-              :to="serviceAgentRoute(service, service.entry_agent_id)"
-              data-testid="detail-open-entry-node"
-            >{{ t('serviceCenter.healthStrip.openNode') }}</RouterLink>
-          </span>
-          <a
-            v-if="openHref"
-            class="service-detail-page__open"
-            :href="openHref"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="detail-open-entry"
-          >
-            {{ t('serviceCenter.actions.open') }}
-            <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
-          </a>
-        </span>
+        <ServiceClientAddress :service="service" :agents="agents" prefix="detail" />
       </template>
 
       <template v-if="service" #actions>
-        <BaseSwitch
-          v-if="service.status !== 'deleting'"
-          class="service-detail-page__enable"
-          :model-value="service.enabled === true"
-          size="sm"
-          :title="service.enabled === true ? t('serviceCenter.detail.enabledLabel') : t('serviceCenter.detail.disabledLabel')"
-          :disabled="patchMutation.isPending.value"
-          :aria-label="t('serviceCenter.actions.toggleEnabled', { name: pageTitle })"
-          data-testid="detail-enable-switch"
-          @update:model-value="handleToggleEnabled"
-        />
+        <div v-if="service.status !== 'deleting'" class="service-detail-page__enable">
+          <BaseSwitch
+            :id="enableId"
+            :model-value="service.enabled === true"
+            :title="enableLabel"
+            :disabled="patchMutation.isPending.value"
+            :aria-label="t('serviceCenter.actions.toggleEnabled', { name: pageTitle })"
+            data-testid="detail-enable-switch"
+            @update:model-value="handleToggleEnabled"
+          />
+          <label :for="enableId">{{ enableLabel }}</label>
+        </div>
         <BaseButton
           v-if="service.status !== 'deleting' && activeTab !== 'settings'"
           variant="primary"
@@ -70,6 +43,7 @@
           :aria-label="t('serviceCenter.actions.editConfig')"
           @click="openEditDrawer"
         >
+          <span class="i-ph-pencil-simple" aria-hidden="true"></span>
           <span class="service-detail-page__edit-long">{{ t('serviceCenter.actions.editConfig') }}</span>
           <span class="service-detail-page__edit-short">{{ t('serviceCenter.actions.edit') }}</span>
         </BaseButton>
@@ -175,7 +149,7 @@
           </div>
 
           <!-- Settings (?tab=settings): unified ServiceWorkbenchForm + danger zone -->
-          <div v-else-if="activeTab === 'settings'" class="service-detail-page__stack">
+          <div v-else-if="activeTab === 'settings'" class="service-detail-page__stack service-detail-page__settings">
             <ServiceSettingsEditor
               ref="settingsEditorRef"
               mode="edit"
@@ -211,6 +185,8 @@
           <ServiceHistory
             v-else-if="activeTab === 'history'"
             :service="service"
+            :agents="agents"
+            :egress-profiles="egressProfiles"
             :retrying="retryMutation.isPending.value"
             @refresh="serviceQuery.refetch()"
             @retry="handleRetry"
@@ -321,7 +297,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { fetchAlertChannels } from '../../api/alerts.js'
@@ -332,22 +308,19 @@ import {
   BaseSwitch,
   BaseTabs,
   ConfirmDialog,
-  CopyField,
   ErrorState,
   PageHeader,
   SectionCard,
   SkeletonList
 } from '../../components/base'
+import ServiceClientAddress from '../../components/service/detail/ServiceClientAddress.vue'
 import { ServiceSettingsEditor } from '../../components/service/editor'
 import ServiceDeleteModal from '../../components/service/list/ServiceDeleteModal.vue'
 import ServiceStatusBadge from '../../components/service/list/ServiceStatusBadge.vue'
 import {
-  safeHttpHref,
   serviceCanDiagnose,
   serviceCanRetry,
   serviceDisplayName,
-  serviceClientAddress,
-  serviceAgentRoute,
   formatServiceTimestamp
 } from '../../components/service/list/servicePresenter.js'
 
@@ -384,7 +357,14 @@ import { writeOptions, serviceActionInput, protectionError } from '../../compone
 const actionPreview = ref(null)
 const deletingService = ref(null)
 
-const VALID_TABS = ['overview', 'settings', 'activity', 'diagnostics', 'history']
+const TAB_ICONS = {
+  overview: 'i-ph-squares-four',
+  settings: 'i-ph-sliders-horizontal',
+  activity: 'i-ph-chart-line',
+  diagnostics: 'i-ph-stethoscope',
+  history: 'i-ph-clock-counter-clockwise'
+}
+const VALID_TABS = Object.keys(TAB_ICONS)
 // Bookmarks from the former six-tab layout.
 const LEGACY_TABS = { traffic: 'activity', logs: 'activity', resources: 'diagnostics' }
 
@@ -531,6 +511,7 @@ const hasDiagnosticsDanger = computed(() => issues.value.some(issue => issue.sta
 const tabs = computed(() => VALID_TABS.map((id) => {
   const tab = {
     id,
+    iconClass: TAB_ICONS[id],
     label: t(`serviceCenter.detail.tabs.${id}`)
   }
   if (['activity', 'diagnostics', 'history'].includes(id)) {
@@ -614,8 +595,8 @@ watch(
 const pageTitle = computed(() => (
   service.value ? serviceDisplayName(service.value, t) : t('serviceShell.detail.title', { id: serviceId.value })
 ))
-const access = computed(() => serviceClientAddress(service.value || {}, agents.value, t))
-const openHref = computed(() => (service.value?.kind === 'web' ? safeHttpHref(service.value?.entry?.frontend_url) : ''))
+const enableId = useId()
+const enableLabel = computed(() => t(service.value?.enabled === true ? 'serviceCenter.detail.enabledLabel' : 'serviceCenter.detail.disabledLabel'))
 const canRetry = computed(() => serviceCanRetry(service.value))
 
 // Unified Workbench Drawer (edit & clone)
@@ -651,20 +632,23 @@ const moreItems = computed(() => {
   const items = []
   items.push({
     id: 'clone',
+    iconClass: 'i-ph-copy',
     label: t('serviceCenter.actions.clone'),
     disabled: service.value?.status === 'deleting'
   })
-  if (canRetry.value && !(onOverview && overviewRef.value?.showsRetry)) items.push({ id: 'retry', label: t('serviceCenter.actions.retry') })
+  if (canRetry.value && !(onOverview && overviewRef.value?.showsRetry)) items.push({ id: 'retry', iconClass: 'i-ph-arrow-clockwise', label: t('serviceCenter.actions.retry') })
   if (!onOverview) {
     if (serviceCanDiagnose(service.value)) items.push({
       id: 'diagnose',
+      iconClass: 'i-ph-stethoscope',
       label: t('serviceCenter.actions.runDiagnostics')
     })
-    items.push({ id: 'alerts', label: t('serviceCenter.links.viewAlerts') })
+    items.push({ id: 'alerts', iconClass: 'i-ph-bell', label: t('serviceCenter.links.viewAlerts') })
   }
-  items.push({ id: 'ai', label: t('serviceCenter.links.openMcp') })
+  items.push({ id: 'ai', iconClass: 'i-ph-sparkle', label: t('serviceCenter.links.openMcp') })
   items.push({
     id: 'delete',
+    iconClass: 'i-ph-trash',
     label: t('serviceCenter.actions.delete'),
     danger: true,
     separatorBefore: true,
@@ -884,46 +868,19 @@ async function confirmDelete() {
   color: var(--color-text-primary);
 }
 
-.service-detail-page__address {
-  overflow-wrap: anywhere;
+.service-detail-page__enable {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
-  max-width: 100%;
-  font-variant-numeric: tabular-nums;
+  margin-right: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
 }
 
-.service-detail-page__address :deep(.copy-field) {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.service-detail-page__address > span > a {
-  display: inline-flex;
-  margin-inline-start: var(--space-1);
-  color: var(--color-primary);
-  padding-block: var(--space-1-5);
-}
-
-.service-detail-page__open {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-2);
-  flex-shrink: 0;
-  min-height: 1.75rem;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-primary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  text-decoration: none;
-  transition: background-color var(--duration-fast) var(--ease-default);
-}
-
-.service-detail-page__open:hover {
-  background: var(--color-primary-100);
+.service-detail-page__enable label {
+  padding-block: var(--space-2);
+  cursor: pointer;
 }
 
 .service-detail-page__panel,
@@ -954,12 +911,6 @@ async function confirmDelete() {
 .service-detail-page :deep(.page-header__title) { max-width: calc(100% - 3rem); }
 .service-detail-page :deep(.page-header__meta) { margin-top: 0; }
 
-.service-detail-page__address :deep(.copy-field__value) {
-  overflow-wrap: anywhere;
-  white-space: normal;
-  line-height: 1.5;
-}
-
 @media (min-height: 34rem) {
   .service-detail-page { --detail-tab-height: 2.875rem; }
   .service-detail-page__panel :deep(:is(button, input, select, textarea, a, summary, [tabindex])) {
@@ -967,9 +918,18 @@ async function confirmDelete() {
   }
 }
 
-/* As wide as the settings form above it. */
+.service-detail-page__settings {
+  container: workbench-page / inline-size;
+  max-width: 74rem;
+}
+
+@container workbench-page (width < 59rem) {
+  .service-detail-page__settings > * {
+    width: min(100%, 48rem);
+  }
+}
+
 .service-detail-page__danger {
-  max-width: 48rem;
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border-subtle);
 }
@@ -987,8 +947,7 @@ async function confirmDelete() {
 
   .service-detail-page__enable { margin-right: auto; }
   .service-detail-page :deep(.page-header__title-row) { gap: var(--space-1-5) var(--space-2); }
-  .service-detail-page__open { min-height: 2.25rem; }
-  .service-detail-page__address { gap: 0; }
+  .service-detail-page__enable label { padding-block: var(--space-3); }
 }
 
 @media (max-width: 370px) {

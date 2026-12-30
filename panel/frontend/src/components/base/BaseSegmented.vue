@@ -21,9 +21,11 @@
       :data-locale="option.locale"
       :data-value="option.value"
       :data-testid="option.testId"
+      :title="option.title || undefined"
       @click="select(option)"
     >
-      <span v-if="option.icon" class="base-segmented__icon" aria-hidden="true">{{ option.icon }}</span>
+      <span v-if="option.iconClass" class="base-segmented__glyph" :class="option.iconClass" aria-hidden="true"></span>
+      <span v-else-if="option.icon" class="base-segmented__icon" aria-hidden="true">{{ option.icon }}</span>
       <span class="base-segmented__label">{{ option.label }}</span>
       <span v-if="option.count !== undefined && option.count !== null" class="base-segmented__count">{{ option.count }}</span>
     </button>
@@ -100,9 +102,9 @@ function handleKeydown(event) {
 .base-segmented {
   display: inline-flex;
   align-items: stretch;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--color-border-default);
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: var(--color-segment-bg, var(--color-bg-sunken));
   max-width: 100%;
@@ -154,18 +156,20 @@ function handleKeydown(event) {
   background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-primary);
   font-weight: var(--font-semibold);
-  box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.08), 0 0 0 1px var(--color-segment-active-border, var(--color-border-default));
+  box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-segment-active-border);
 }
 
 .base-segmented__item:focus-visible {
   outline: 2px solid var(--color-focus-ring);
-  outline-offset: -1px;
+  outline-offset: 0;
 }
 
 .base-segmented__item:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+.base-segmented__glyph { flex-shrink: 0; font-size: 1.0625rem; }
 
 .base-segmented__count {
   color: var(--color-text-muted);

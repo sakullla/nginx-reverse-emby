@@ -406,12 +406,34 @@ export function documentServiceKind(document) {
   return kinds.size === 1 ? [...kinds][0] : ''
 }
 
-export async function fetchVisibleServices(options = {}) {
-  const kind = String(options.kind || '').trim().toLowerCase()
+export async function fetchVisibleServicePage({ kind = '', agentId = '', q = '', page = 1 } = {}) {
   const fetchPage = hostApiFn('fetchServicesPage')
-  if (!fetchPage) return []
-  const result = await fetchPage({ ...(kind ? { kind } : {}), page: 1, pageSize: PLUGIN_SERVICE_OPTIONS_LIMIT, sort: 'name' })
-  return Array.isArray(result?.items)
+  if (!fetchPage) return { items: [], total: 0, more: false }
+  const result = await fetchPage({
+    ...(kind ? { kind } : {}), ...(agentId ? { agentId } : {}), ...(q ? { q } : {}),
+    page, pageSize: PLUGIN_SERVICE_OPTIONS_LIMIT, sort: 'name'
+  })
+  const items = Array.isArray(result?.items)
     ? result.items
     : (Array.isArray(result?.services) ? result.services : (Array.isArray(result) ? result : []))
+  const total = Number(result?.total) || items.length
+  const size = Number(result?.page_size) || PLUGIN_SERVICE_OPTIONS_LIMIT
+  return { items, total, more: items.length > 0 && page * size < total }
+}
+
+export async function fetchVisibleServices(options = {}) {
+  return (await fetchVisibleServicePage(options)).items
+}
+
+export function bindingServicesForTargets(services, targets, kinds) {
+  const targetSet = new Set(targets)
+  if (!targetSet.size) return []
+  return services.filter(service => {
+    const id = Number(service?.id ?? service?.service_id)
+    if (!Number.isInteger(id) || id <= 0) return false
+    const kind = String(service?.kind || 'web').trim().toLowerCase()
+    if (kinds.size && !kinds.has(kind)) return false
+    const agentID = String(service?.entry_agent_id || service?.agent_id || '').trim()
+    return agentID && targetSet.has(agentID)
+  })
 }

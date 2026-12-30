@@ -1,15 +1,7 @@
 // Area: plugin capability status mocks for DEV mode (no Go backend).
-import { isDev, sleep } from './_shared.js'
+import { isDev, isEnglishLocale, sleep } from './_shared.js'
 
 const OFFICIAL_CAPABILITY_ORDER = ['waf', 'rate-limit', 'cloudflare-dns']
-
-function isEnglishLocale() {
-  try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem('nre_locale') === 'en-US'
-  } catch {
-    return false
-  }
-}
 
 function buildCapabilityCatalog() {
   const en = isEnglishLocale()

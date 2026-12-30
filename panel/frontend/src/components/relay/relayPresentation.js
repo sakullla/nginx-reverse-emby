@@ -1,4 +1,4 @@
-import { listenerEndpoint } from './endpointState.mjs'
+import { listenerEndpoint, normalizeBindHosts } from './endpointState.mjs'
 import { resolveListenerServiceLinks } from './serviceReferences'
 
 function formatTrust(listener, t) {
@@ -16,9 +16,9 @@ export function listenerKey(listener) {
 
 export function relayActions(t) {
   return [
-    { id: 'traffic', label: t('infra.relay.actionTraffic') },
-    { id: 'edit', label: t('infra.common.edit') },
-    { id: 'delete', label: t('infra.common.delete'), tone: 'danger' }
+    { id: 'traffic', label: t('infra.relay.actionTraffic'), icon: 'i-ph-chart-line' },
+    { id: 'edit', label: t('infra.common.edit'), icon: 'i-ph-pencil-simple' },
+    { id: 'delete', label: t('infra.common.delete'), icon: 'i-ph-trash', tone: 'danger' }
   ]
 }
 
@@ -30,6 +30,9 @@ export function presentListener(listener, t, links = {}) {
   const transport = quic ? 'QUIC' : 'TLS/TCP'
   const trust = formatTrust(listener, t)
   const endpoint = listenerEndpoint(listener)
+  const bindHosts = normalizeBindHosts(listener.bind_hosts?.length ? listener.bind_hosts : listener.listen_host)
+  const localPort = Number(listener.listen_port)
+  const publicPort = Number(listener.public_port) || localPort
   const options = []
   if (quic) {
     options.push(t(listener.allow_transport_fallback === false ? 'infra.relay.fallbackOffLabel' : 'infra.relay.fallbackOnLabel'))
@@ -42,6 +45,8 @@ export function presentListener(listener, t, links = {}) {
     key: listenerKey(listener),
     name: listener.name || `#${listener.id}`,
     endpoint,
+    bindHosts,
+    portMapping: localPort > 0 && (!endpoint || publicPort !== localPort) ? localPort : null,
     transport,
     trust,
     options: options.join(' · '),

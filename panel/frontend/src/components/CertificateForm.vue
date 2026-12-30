@@ -1,6 +1,14 @@
 <template>
   <form ref="formRef" class="cert-form resource-form" @submit.prevent="handleSubmit">
     <div class="cert-form__body resource-form__body" :inert="isLoading">
+      <div v-if="current" class="cert-form__current">
+        <span class="cert-form__id">
+          <span class="i-ph-certificate-duotone" aria-hidden="true"></span>
+          {{ t('infra.certForm.currentId', { id: initialData.id }) }}
+        </span>
+        <CertStatus :row="current" />
+        <span v-if="current.reason" class="cert-form__reason">{{ current.reason }}</span>
+      </div>
       <p v-if="isProtectedSystemRelayCA" class="cert-form__note">{{ t('infra.certForm.systemCaBanner') }}</p>
       <p v-else-if="editingUpload" class="cert-form__note">{{ t('infra.certForm.uploadEditDesc') }}</p>
       <div v-else class="form-group">
@@ -14,11 +22,15 @@
           block
           @update:model-value="selectTemplate"
         />
-        <FieldHint id="cert-mode-hint" :text="modeHint" />
+        <p id="cert-mode-hint" class="cert-form__mode-hint">{{ modeHint }}</p>
+        <p v-if="otherModeDraft" class="cert-form__draft">{{ t('infra.certForm.unsubmittedMaterial') }}</p>
       </div>
 
       <div class="form-group">
-        <label for="cert-domain" class="form-label form-label--required">{{ t('infra.certForm.domainLabel') }}</label>
+        <div class="cert-form__domain-heading">
+          <label for="cert-domain" class="form-label form-label--required">{{ t('infra.certForm.domainLabel') }}</label>
+          <span v-if="scopeHint" class="cert-form__scope">{{ scopeHint }}</span>
+        </div>
         <input
           id="cert-domain"
           v-model="form.domain"
@@ -35,11 +47,17 @@
           @input="errors.domain = ''"
         >
         <div v-if="domainFix" id="cert-domain-error" class="cert-form__fix" role="status">
-          <span>{{ domainFix.reason }}</span>
-          <button type="button" @click="applyDomainFix">{{ domainFix.action }}</button>
+          <span>{{ t('infra.certForm.' + domainFix.reason) }}</span>
+          <button type="button" data-testid="cert-apply-host-fix" @click="applyDomainFix">
+            {{ t('infra.certForm.' + domainFix.action, { host: domainFix.changes.domain }) }}
+          </button>
         </div>
         <FieldError v-else-if="errors.domain" id="cert-domain-error">{{ errors.domain }}</FieldError>
-        <FieldHint id="cert-domain-hint" :text="t('infra.certForm.domainTip')" :show="Boolean(errors.domain)" />
+        <FieldHint
+          id="cert-domain-hint"
+          :text="form.certificate_type === 'acme' ? t('infra.certForm.domainTip') : t('infra.certForm.hostOnly')"
+          :show="Boolean(errors.domain && !domainFix)"
+        />
       </div>
 
       <InlinePluginCapabilityCard
@@ -50,30 +68,21 @@
         compact
       />
 
-      <div v-if="form.certificate_type === 'uploaded'" class="form-row cert-form__upload">
-        <div v-for="field in uploadFields" :key="field.key" class="form-group">
-          <label
-            :for="field.id"
-            class="form-label"
-            :class="{ 'form-label--required': field.required }"
-          >{{ field.label }}</label>
-          <textarea
-            :id="field.id"
-            v-model="uploadedMaterial[field.key]"
-            class="input textarea"
-            :class="{ 'input--error': errors[field.key] }"
-            :placeholder="field.placeholder"
-            :rows="field.key === 'ca_pem' ? 2 : 4"
-            :aria-required="field.required || undefined"
-            :aria-invalid="errors[field.key] ? 'true' : undefined"
-            :aria-describedby="errors[field.key] ? field.id + '-error' : undefined"
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck="false"
-            @input="errors[field.key] = ''"
-          ></textarea>
-          <FieldError v-if="errors[field.key]" :id="field.id + '-error'">{{ errors[field.key] }}</FieldError>
-        </div>
+      <div v-if="form.certificate_type === 'uploaded' && !isProtectedSystemRelayCA" class="form-row cert-form__upload">
+        <p v-if="editingUpload" class="cert-form__material-state" :class="{ 'is-replacing': needsUploadPair }" role="status">
+          <span :class="needsUploadPair ? 'i-ph-arrows-clockwise' : 'i-ph-lock-key'" aria-hidden="true"></span>
+          {{ t(needsUploadPair ? 'infra.certForm.newMaterial' : 'infra.certForm.savedMaterial') }}
+        </p>
+        <CertificateMaterialField
+          v-for="field in uploadFields"
+          :key="(initialData?.id || 'new') + '-' + field.key"
+          v-model="uploadedMaterial[field.key]"
+          :field="field"
+          :error="fileErrors[field.key] || errors[field.key]"
+          :rejected="Boolean(fileErrors[field.key])"
+          @error="setFileError(field.key, $event)"
+          @pending="pendingFiles[field.key] = $event"
+        />
       </div>
 
       <BaseSwitch
@@ -194,7 +203,7 @@
         type="submit"
         variant="primary"
         class="cert-form__submit resource-form__submit"
-        :disabled="isLoading"
+        :disabled="isLoading || readingFiles"
         :aria-busy="isLoading ? 'true' : undefined"
       >
         <span v-if="isLoading" class="spinner spinner--sm" aria-hidden="true"></span>
@@ -210,6 +219,10 @@ import { useCreateCertificate, useUpdateCertificate } from '../hooks/useCertific
 import { focusInvalidField } from './common/focusInvalidField'
 import { useDirtySnapshot } from '../composables/useUnsavedGuard'
 import { useI18n } from '../i18n'
+import CertStatus from './certs/CertStatus.vue'
+import { presentCertificate } from './certs/certificatePresentation.js'
+import CertificateMaterialField from './certs/CertificateMaterialField.vue'
+import { certificateHostFix, certificateHostProblem, materialProblem } from './certs/certificateInput.js'
 import BaseSegmented from './base/BaseSegmented.vue'
 import BaseSwitch from './base/BaseSwitch.vue'
 import BaseTagsInput from './base/BaseTagsInput.vue'
@@ -229,6 +242,7 @@ const CERT_DNS_PLUGIN_IDS = ['cloudflare-dns']
 const ISSUANCE_MODES = [
   {
     id: 'https',
+    iconClass: 'i-ph-globe-hemisphere-west-duotone',
     defaults: {
       scope: 'domain',
       issuer_mode: 'master_cf_dns',
@@ -239,6 +253,7 @@ const ISSUANCE_MODES = [
   },
   {
     id: 'http01',
+    iconClass: 'i-ph-hard-drives-duotone',
     defaults: {
       scope: 'domain',
       issuer_mode: 'local_http01',
@@ -249,6 +264,7 @@ const ISSUANCE_MODES = [
   },
   {
     id: 'uploaded',
+    iconClass: 'i-ph-file-arrow-up-duotone',
     defaults: {
       scope: 'domain',
       issuer_mode: 'local_http01',
@@ -259,6 +275,7 @@ const ISSUANCE_MODES = [
   },
   {
     id: 'internal_ca',
+    iconClass: 'i-ph-shield-check-duotone',
     defaults: {
       scope: 'domain',
       issuer_mode: 'local_http01',
@@ -278,14 +295,25 @@ const props = defineProps({
 const emit = defineEmits(['success', 'cancel', 'dirty-change', 'saving-change'])
 const { t } = useI18n()
 
-const modeOptions = computed(() => ISSUANCE_MODES.map(({ id }) => ({
+const modeOptions = computed(() => ISSUANCE_MODES.map(({ id, iconClass }) => ({
+  iconClass,
   value: id,
   label: t(`infra.certForm.templates.${id}.label`),
   testId: `cert-mode-${id}`
 })))
 
 const editingUpload = computed(() => isEdit.value && props.initialData?.certificate_type === 'uploaded')
-const needsUploadPair = computed(() => !editingUpload.value || Object.values(uploadedMaterial).some(value => value.trim()))
+const hasDraft = computed(() => Object.values(uploadedMaterial).some(value => value.trim()))
+const needsUploadPair = computed(() => !editingUpload.value || hasDraft.value)
+const otherModeDraft = computed(() => hasDraft.value && form.value.certificate_type !== 'uploaded')
+const pendingFiles = reactive({})
+const fileErrors = reactive({})
+function setFileError(key, reason) {
+  fileErrors[key] = reason
+  errors[key] = ''
+}
+const readingFiles = computed(() => Object.values(pendingFiles).some(Boolean))
+const current = computed(() => isEdit.value ? presentCertificate(props.initialData, t) : null)
 const uploadFields = computed(() => [
   { key: 'certificate_pem', id: 'cert-pem', label: t('infra.certForm.certPemLabel'), placeholder: '-----BEGIN CERTIFICATE-----', required: needsUploadPair.value },
   { key: 'private_key_pem', id: 'cert-key', label: t('infra.certForm.keyPemLabel'), placeholder: '-----BEGIN PRIVATE KEY-----', required: needsUploadPair.value },
@@ -349,48 +377,35 @@ function createInitialForm(initialData = null, preset = '') {
 const advancedOpen = ref(false)
 const form = ref(createInitialForm(props.initialData, props.initialPreset))
 const uploadedMaterial = reactive({
-  certificate_pem: props.initialData?.certificate_pem || '',
-  private_key_pem: props.initialData?.private_key_pem || '',
-  ca_pem: props.initialData?.ca_pem || ''
+  certificate_pem: '',
+  private_key_pem: '',
+  ca_pem: ''
 })
 const selectedTemplate = computed(() => {
   if (form.value.certificate_type !== 'acme') return form.value.certificate_type
   return form.value.issuer_mode === 'local_http01' ? 'http01' : 'https'
 })
 
-function isIpAddress(value) {
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) return value.split('.').every(part => Number(part) < 256)
-  if (!value.includes(':') || !/^[a-f\d:.]+$/i.test(value)) return false
-  try {
-    return new URL(`http://[${value}]/`).hostname.startsWith('[')
-  } catch {
-    return false
-  }
-}
-
-const domainFix = computed(() => {
-  if (isProtectedSystemRelayCA.value) return null
-  const host = form.value.domain.trim()
-  if (form.value.scope === 'domain' && isIpAddress(host)) {
-    return { reason: t('infra.certForm.ipDetected'), action: t('infra.certForm.useIp'), scope: 'ip' }
-  }
-  if (host.startsWith('*.') && selectedTemplate.value === 'http01') {
-    return { reason: t('infra.certForm.wildcardDns'), action: t('infra.certForm.useDns'), scope: 'domain' }
-  }
-  return null
+const domainFix = computed(() => isProtectedSystemRelayCA.value ? null : certificateHostFix(form.value))
+const scopeHint = computed(() => {
+  const { domain, scope } = form.value
+  if (domainFix.value || certificateHostProblem(domain)) return ''
+  if (scope === 'ip') return t('infra.certForm.scopeIp')
+  return domain.trim().startsWith('*.') ? t('infra.certForm.wildcard') : t('infra.certForm.scopeDomain')
 })
 
 function applyDomainFix() {
-  const { scope } = domainFix.value
-  form.value.scope = scope
-  form.value.issuer_mode = scope === 'ip' ? 'local_http01' : 'master_cf_dns'
+  if (!domainFix.value) return
+  Object.assign(form.value, domainFix.value.changes)
   errors.domain = ''
   formRef.value?.querySelector('#cert-domain')?.focus()
 }
+
 const errors = reactive({
   domain: '',
   certificate_pem: '',
   private_key_pem: '',
+  ca_pem: '',
   submit: ''
 })
 
@@ -464,13 +479,12 @@ watch(
   ([value, preset]) => {
     advancedOpen.value = isSystemRelayCA(value)
     form.value = createInitialForm(value, preset)
-    uploadedMaterial.certificate_pem = value?.certificate_pem || ''
-    uploadedMaterial.private_key_pem = value?.private_key_pem || ''
-    uploadedMaterial.ca_pem = value?.ca_pem || ''
-    errors.domain = ''
-    errors.certificate_pem = ''
-    errors.private_key_pem = ''
-    errors.submit = ''
+    // Never rehydrate secret material. Blank edit fields retain the server copy.
+    for (const key of Object.keys(uploadedMaterial)) {
+      uploadedMaterial[key] = ''
+      fileErrors[key] = ''
+    }
+    for (const key of Object.keys(errors)) errors[key] = ''
     markClean()
   },
   { immediate: true }
@@ -479,8 +493,7 @@ watch(
 watch([form, uploadedMaterial], () => { errors.submit = '' }, { deep: true })
 
 watch(() => form.value.certificate_type, () => {
-  errors.certificate_pem = ''
-  errors.private_key_pem = ''
+  for (const key of Object.keys(uploadedMaterial)) errors[key] = ''
 })
 
 function describeSubmitError(err) {
@@ -504,34 +517,26 @@ function normalizeIssuance() {
 }
 
 function validateUploadedFields() {
-  errors.certificate_pem = ''
-  errors.private_key_pem = ''
-  if (form.value.certificate_type !== 'uploaded') {
-    return true
+  if (form.value.certificate_type !== 'uploaded') return true
+  for (const field of uploadFields.value) {
+    const value = uploadedMaterial[field.key].trim()
+    const problem = materialProblem(field.key, value)
+    if (field.required && !value) {
+      errors[field.key] = t(field.key === 'certificate_pem' ? 'infra.certForm.certPemRequired' : 'infra.certForm.keyPemRequired')
+    } else if (problem) {
+      errors[field.key] = t('infra.certForm.' + problem)
+    } else {
+      errors[field.key] = ''
+    }
   }
-
-  if (needsUploadPair.value && !uploadedMaterial.certificate_pem.trim()) {
-    errors.certificate_pem = t('infra.certForm.certPemRequired')
-  }
-  if (needsUploadPair.value && !uploadedMaterial.private_key_pem.trim()) {
-    errors.private_key_pem = t('infra.certForm.keyPemRequired')
-  }
-
-  return !errors.certificate_pem && !errors.private_key_pem
+  return !uploadFields.value.some(field => errors[field.key] || fileErrors[field.key])
 }
 
 async function handleSubmit() {
-  if (isProtectedSystemRelayCA.value || isLoading.value) {
-    return
-  }
-  errors.domain = ''
+  if (isProtectedSystemRelayCA.value || isLoading.value || readingFiles.value) return
   errors.submit = ''
-
-  if (!form.value.domain.trim()) {
-    errors.domain = t('infra.certForm.domainRequired')
-  } else if (domainFix.value) {
-    errors.domain = domainFix.value.reason
-  }
+  const problem = domainFix.value?.reason || certificateHostProblem(form.value.domain)
+  errors.domain = problem ? t('infra.certForm.' + problem) : ''
   const uploadedValid = validateUploadedFields()
   if (errors.domain || !uploadedValid) {
     await focusInvalidField(formRef.value)
@@ -589,26 +594,72 @@ async function handleSubmit() {
 .cert-form :deep(.workbench-section) { overflow: visible; }
 .cert-form :deep(.workbench-section__content) { padding-inline: 0; }
 
-/* A working DNS plugin needs one line: its state and the way to the credentials. */
-.cert-form :deep(.capability-item[data-state='enabled'] :is(.capability-item__providers, .capability-card__refresh)) {
-  display: none;
+.cert-form__current {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2-5) var(--space-4);
+  align-items: center;
+  padding: var(--space-3);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
 }
-
-.cert-form__note {
-  margin: 0;
+.cert-form__current :deep(.cert-status) { flex: 1 1 13rem; width: auto; }
+.cert-form__current :deep(.cert-status__row) { justify-content: space-between; }
+.cert-form__current :deep(.cert-status__track) { width: 100%; }
+.cert-form__id,
+.cert-form__material-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  color: var(--color-text-primary);
+}
+.cert-form__id span { color: var(--color-primary); font-size: 1.375rem; }
+.cert-form__reason {
+  width: 100%;
+  max-height: 5rem;
+  overflow: auto;
+  color: var(--color-danger-text);
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
-.cert-form__upload > :last-child {
-  grid-column: 1 / -1;
+.cert-form__mode-hint,
+.cert-form__note,
+.cert-form__draft {
+  margin: 0;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+.cert-form__draft { color: var(--color-warning-text); font-size: var(--text-xs); }
+.cert-form__domain-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.cert-form__scope { color: var(--color-primary); font-weight: var(--font-medium); font-size: var(--text-xs); }
+.cert-form__upload > :last-child,
+.cert-form__material-state { grid-column: 1 / -1; }
+.cert-form__material-state {
+  margin: 0;
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg-subtle);
+}
+.cert-form__material-state.is-replacing { color: var(--color-warning-text); background: var(--color-warning-subtle); }
+.cert-form__material-state span { flex-shrink: 0; font-size: 1.125rem; }
+.cert-form__footer {
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .cert-form__fix {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-subtle);
   gap: var(--space-1) var(--space-2);
   font-size: var(--text-sm);
   color: var(--color-warning-text);
@@ -616,6 +667,9 @@ async function handleSubmit() {
 
 .cert-form__fix button {
   padding: var(--space-1) 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+  min-width: 0;
   background: none;
   border: 0;
   font: inherit;
@@ -626,5 +680,11 @@ async function handleSubmit() {
 
 @media (max-width: 640px) {
   .cert-form__modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cert-form__modes :deep(.base-segmented__item) { min-height: 2.625rem; }
+  .cert-form__mode-hint, .cert-form__note { font-size: var(--text-xs); }
+  .cert-form__footer { padding-top: var(--space-3); }
+  .cert-form__footer :deep(button) { flex: 1 1 auto; min-width: 0; }
+  .cert-form__submit-error { flex: 1 1 100%; }
+  .cert-form__fix button { min-height: 2rem; }
 }
 </style>

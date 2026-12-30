@@ -392,7 +392,10 @@ const selectAllTotal = computed(() => (props.selectAllCount == null ? props.tota
 // the chips (with their remove buttons) sit outside it.
 const triggerLabel = computed(() => {
   const base = props.ariaLabel || ''
-  if (!selectedKeys.value.length) return base || undefined
+  if (!selectedKeys.value.length) {
+    const hint = props.placeholder || pickerText('placeholder')
+    return base && !base.includes(hint) ? [base, hint].join(' · ') : base || undefined
+  }
   if (props.multiple) {
     const count = pickerText('selectedCount', { count: selectedKeys.value.length })
     return `${base || props.placeholder || pickerText('placeholder')}: ${count}`

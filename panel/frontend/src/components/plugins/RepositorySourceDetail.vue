@@ -5,7 +5,11 @@ import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { useI18n } from '../../i18n'
 import { formatPanelDateTime } from '../../utils/panelDateTime.js'
 import { repositoryRowRiskLabel } from '../../utils/pluginPresentation.js'
-import { repositorySourceStatus } from '../../utils/pluginSourceStatus'
+import BaseBadge from '../base/BaseBadge.vue'
+import BaseCallout from '../base/BaseCallout.vue'
+import CopyField from '../base/CopyField.vue'
+import { repositoryDisplayURL } from './repositorySourceForm'
+import { repositoryStatusBadgeTone, repositorySourceStatus } from '../../utils/pluginSourceStatus'
 import BaseButton from '../base/BaseButton.vue'
 import ManualCopy from '../common/ManualCopy.vue'
 
@@ -16,7 +20,7 @@ const props = defineProps({
 })
 const { t } = useI18n()
 const root = ref(null)
-const url = computed(() => sanitizePluginText(props.source.url).trim())
+const url = computed(() => repositoryDisplayURL(props.source.url))
 const { state: copyState, copy, copyable } = useCopyFeedback(url)
 const status = computed(() => repositorySourceStatus(props.source, { refreshing: props.refreshing }))
 const riskLabel = computed(() => repositoryRowRiskLabel(props.source, t))
@@ -69,7 +73,7 @@ onMounted(() => {
     :aria-label="source.name || source.id"
   >
     <div class="repository-detail__status">
-      <strong :data-tone="status.tone" role="status">{{ status.label }}</strong>
+      <BaseBadge :tone="repositoryStatusBadgeTone(status)" role="status" dot>{{ status.label }}</BaseBadge>
       <span :class="{ 'custom-source': source.kind !== 'official' }">
         {{ source.kind === 'official' ? t('plugins.common.officialSource') : t('plugins.common.customSource') }}<template v-if="riskLabel"> · {{ riskLabel }}</template>
       </span>
@@ -89,9 +93,10 @@ onMounted(() => {
       </BaseButton>
       <ManualCopy v-if="copyState === 'error'" :text="url" />
     </div>
-    <p v-if="source.last_error" class="repository-detail__error">
+    <BaseCallout v-else tone="warning" compact>{{ t('plugins.repositories.addressHidden') }}</BaseCallout>
+    <BaseCallout v-if="source.last_error" tone="danger" compact>
       {{ t('plugins.repositories.lastRefreshFailedPrefix', { error: sanitizePluginText(source.last_error) }) }}
-    </p>
+    </BaseCallout>
     <dl>
       <div v-for="[label, value] in facts" :key="label">
         <dt>{{ label }}</dt>
@@ -106,7 +111,10 @@ onMounted(() => {
       <dl>
         <div v-for="[label, value] in technicalFacts" :key="label">
           <dt>{{ label }}</dt>
-          <dd><code>{{ value }}</code></dd>
+          <dd>
+            <code v-if="value === t('plugins.repositories.notResolved') || typeof value === 'number'">{{ value }}</code>
+            <CopyField v-else :value="value" inline wrap :label="label" />
+          </dd>
         </div>
       </dl>
     </details>
@@ -133,10 +141,15 @@ onMounted(() => {
 }
 
 .repository-detail__status { color: var(--color-text-secondary); }
-.repository-detail__status [data-tone="current"] { color: var(--color-success); }
-.custom-source, [data-tone="pending"] { color: var(--color-warning); }
-.repository-detail__error, [data-tone="error"] { color: var(--color-danger); margin: 0; }
-.repository-detail__url { margin-top: calc(-1 * var(--space-2)); gap: var(--space-1); }
+.custom-source { color: var(--color-warning-text); }
+.repository-detail__url {
+  gap: var(--space-1);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
 .repository-detail__url > span { flex: 1 1 0; min-width: 0; user-select: all; }
 .repository-detail__url .btn { padding-inline: var(--space-2); font-size: 1rem; }
 

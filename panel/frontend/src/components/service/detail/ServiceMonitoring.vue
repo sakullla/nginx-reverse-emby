@@ -89,7 +89,7 @@
             </div>
             <div v-if="target.event_id">
               <dt>{{ t('serviceCenter.monitoring.eventId') }}</dt>
-              <dd><CopyField inline :label="t('serviceCenter.monitoring.eventId')" :value="target.event_id" /></dd>
+              <dd><CopyField inline wrap :label="t('serviceCenter.monitoring.eventId')" :value="target.event_id" /></dd>
             </div>
           </dl>
           <template v-if="target.timeline?.length">
@@ -230,11 +230,18 @@ defineExpose({ focusReport })
   font-weight: var(--font-medium);
   color: var(--color-text-secondary);
 }
-.monitoring [data-tone="warning"] { color: var(--color-warning); }
-.monitoring [data-tone="success"] { color: var(--color-success); }
-.monitoring [data-tone="danger"] { color: var(--color-danger); }
+.monitoring [data-tone="warning"] { color: var(--color-warning-text); --tone-bg: var(--color-warning-soft); }
+.monitoring [data-tone="success"] { color: var(--color-success-text); --tone-bg: var(--color-success-soft); }
+.monitoring [data-tone="danger"] { color: var(--color-danger-text); --tone-bg: var(--color-danger-soft); }
 
-.monitoring code { font-family: var(--font-mono); font-size: var(--text-xs); }
+.monitoring__state [data-tone] {
+  background: var(--tone-bg, var(--color-bg-subtle));
+  padding: 2px var(--space-1-5);
+  border-radius: var(--radius-sm);
+  font-weight: var(--font-semibold);
+}
+
+.monitoring code { font-family: var(--font-mono); font-size: var(--text-xs); text-wrap: balance; }
 .monitoring__waiting { margin: 0; color: var(--color-text-secondary); }
 
 .monitoring__targets { margin-block: calc(-1 * var(--space-2)); }
@@ -268,7 +275,12 @@ defineExpose({ focusReport })
 .monitoring summary:hover .monitoring__identity,
 .monitoring summary:hover .monitoring__expand { color: var(--color-primary); }
 
-.monitoring__report { padding-block: var(--space-2) var(--space-4); }
+.monitoring__report {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
 
 .monitoring__facts {
   display: grid;
@@ -286,6 +298,13 @@ defineExpose({ focusReport })
 }
 .monitoring__report ol { list-style: none; margin: 0; padding: 0; }
 .monitoring__report li { padding-block: var(--space-1); color: var(--color-text-secondary); }
+.monitoring__report li + li { border-top: 1px solid var(--color-border-subtle); }
+
+@container monitoring (width < 28rem) {
+  .monitoring :deep(.section-block__header) { flex-wrap: wrap; gap: var(--space-1); }
+  .monitoring :deep(.section-block__actions) { margin-inline: calc(-1 * var(--space-2-5)); }
+  .monitoring__counts { display: block; margin: var(--space-1) 0 0; }
+}
 
 @container monitoring (max-width: 33rem) {
   .monitoring__state { gap: var(--space-2); }

@@ -57,6 +57,20 @@ describe('TrafficTrendChart', () => {
     expect(wrapper.findAll('thead th').map((cell) => cell.text())).toEqual(['时间', '用量', 'RX', 'TX'])
   })
 
+  it('keeps all values available when chart loading fails and retries with the latest data', async () => {
+    const wrapper = mountChart({ totalOnly: true })
+    wrapper.getComponent(ApexChartStub).vm.$emit('load-error')
+    await wrapper.vm.$nextTick()
+
+    const table = wrapper.get('[role="region"]')
+    expect(table.findAll('tbody td').map(cell => cell.attributes('title'))).toEqual(['1000 B', '600 B', '400 B'])
+    await wrapper.setProps({ points: [{ ...basePoint, accounted_bytes: 1300, rx_bytes: 900 }] })
+    expect(table.get('tbody td').attributes('title')).toBe('1300 B')
+    await table.get('button').trigger('click')
+    expect(wrapper.find('table').exists()).toBe(false)
+    expect(wrapper.getComponent(ApexChartStub).props('series').map(item => item.data)).toEqual([[1300]])
+  })
+
   it('renders a compact EmptyState with caller-provided title and description', () => {
     const wrapper = mountChart({
       points: [],
@@ -307,8 +321,8 @@ describe('TrafficTrendChart', () => {
 
     const options = wrapper.getComponent(ApexChartStub).props('options')
     expect(options.yaxis.min).toBe(0)
-    expect(options.yaxis.tickAmount).toBe(4)
-    expect(options.yaxis.max).toBe(200 * MiB)
+    expect(options.yaxis.tickAmount).toBe(3)
+    expect(options.yaxis.max).toBe(150 * MiB)
     expect(options.yaxis.forceNiceScale).toBe(false)
     expect(options.yaxis.labels.formatter(50 * MiB)).toBe('50 MiB')
     expect(options.yaxis.labels.formatter(100 * MiB)).toBe('100 MiB')
@@ -317,7 +331,17 @@ describe('TrafficTrendChart', () => {
     expect(options.yaxis.labels.formatter(2.5 * 1024 ** 3)).toBe('2.5 GiB')
   })
 
-  it('adds bottom axis padding and reduces y-axis ticks at 390px mobile width', async () => {
+  it('keeps headroom for a peak near the highest grid line', () => {
+    const MiB = 1024 ** 2
+    const wrapper = mountChart({
+      points: [{ bucket_start: '2026-05-01T00:00:00Z', accounted_bytes: 149 * MiB }]
+    })
+    const { yaxis } = wrapper.vm.chartOptions
+    expect(yaxis.tickAmount).toBe(4)
+    expect(yaxis.max).toBe(200 * MiB)
+  })
+
+  it('adds bottom axis padding and limits y-axis ticks at 390px mobile width', async () => {
     const MiB = 1024 ** 2
     const wrapper = mountChart({
       points: [

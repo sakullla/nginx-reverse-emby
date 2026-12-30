@@ -9,36 +9,14 @@
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template v-if="hasNav" #header-extra>
-      <div class="log-detail__nav" role="group" :aria-label="t('logs.detailNavAria')" data-testid="log-detail-nav">
-        <button
-          type="button"
-          class="log-detail__nav-btn"
-          :disabled="!canPrev"
-          :aria-label="t('logs.detailPrev')"
-          :title="t('logs.detailPrevShortcut')"
-          data-testid="log-detail-prev"
-          @click="emit('prev')"
-        >
-          <span class="i-ph-caret-up" aria-hidden="true" />
-        </button>
-        <span
-          class="log-detail__nav-pos"
-          aria-live="polite"
-          :aria-label="t('logs.detailPosition', { current: index + 1, total })"
-          data-testid="log-detail-position"
-        >{{ index + 1 }} / {{ total }}</span>
-        <button
-          type="button"
-          class="log-detail__nav-btn"
-          :disabled="!canNext"
-          :aria-label="t('logs.detailNext')"
-          :title="t('logs.detailNextShortcut')"
-          data-testid="log-detail-next"
-          @click="emit('next')"
-        >
-          <span class="i-ph-caret-down" aria-hidden="true" />
-        </button>
-      </div>
+      <DrawerNavigation
+        :label="t('logs.detailNavAria')"
+        :index="index"
+        :total="total"
+        test-prefix="log-detail"
+        @prev="emit('prev')"
+        @next="emit('next')"
+      />
     </template>
 
     <template v-if="entry">
@@ -50,7 +28,7 @@
             </strong>
             <span v-if="entry.method" class="log-detail__method" :class="methodClass(entry.method, 'log-detail__method')">{{ entry.method }}</span>
             <span v-if="entry.protocol" class="log-detail__proto">{{ entry.protocol.toUpperCase() }}</span>
-            <span v-if="entry.duration_ms != null" class="log-detail__duration" :class="latencyClass(entry.duration_ms, 'log-detail__latency')">{{ entry.duration_ms }} ms</span>
+            <span v-if="entry.duration_ms != null" class="log-detail__duration" :class="latencyClass(httpDuration(entry), 'log-detail__latency')">{{ entry.duration_ms }} ms</span>
           </template>
           <template v-else-if="kind === 'runtime'">
             <strong class="log-detail__pill" :data-tone="runtimeLevelTone(entry.level)">{{ (entry.level || 'info').toUpperCase() }}</strong>
@@ -67,36 +45,60 @@
           class="log-detail__message"
           data-tone="danger"
           data-testid="log-detail-error"
-        >{{ errorText }}</pre>
+        ><LogMatch :value="errorText" :query="keyword" /></pre>
         <pre
           v-if="kind === 'runtime' && entry.message"
           class="log-detail__message"
           data-testid="log-detail-message"
-        >{{ entry.message }}</pre>
+        ><LogMatch :value="entry.message" :query="keyword" /></pre>
+
+        <div v-if="relatedWindow && relatedTabs.length" class="log-detail__related">
+          <span class="log-detail__scope">
+            <span class="i-ph-clock-countdown" aria-hidden="true"></span>
+            {{ t('logs.nearby') }}
+          </span>
+          <BaseButton
+            v-for="tab in relatedTabs"
+            :key="tab.id"
+            type="button"
+            size="sm"
+            variant="secondary"
+            :data-testid="'log-related-' + tab.id"
+            @click="emit('related', tab.id, relatedWindow)"
+          >
+            {{ tab.label }}
+            <span class="i-ph-arrow-right" aria-hidden="true"></span>
+          </BaseButton>
+        </div>
 
         <dl v-if="structuredFields.length" class="log-detail__fields" data-testid="log-detail-fields">
           <template v-for="field in structuredFields" :key="field.key">
             <dt>{{ field.label }}</dt>
-            <dd :class="{ 'log-detail__mono': field.mono }">
-              <a
-                v-if="field.serviceId"
-                :href="resolveServiceHref(router, field.serviceId)"
-                :title="t('logs.openServiceHint')"
-                data-testid="log-detail-service-link"
-                @click="handleServiceLinkClick($event, field.serviceId)"
-              >{{ field.value }}</a>
-              <template v-else-if="field.breakable">
-                <template v-for="(part, partIdx) in breakableUrl(field.value)" :key="partIdx"><wbr v-if="partIdx > 0" />{{ part }}</template>
-              </template>
-              <template v-else>{{ field.value }}</template>
-              <span v-if="field.legacyTag" class="log-detail__legacy">{{ field.legacyTag }}</span>
+            <dd :class="{ 'log-detail__mono': field.mono, 'log-detail__copy-row': canCopyField(field) }">
+              <span>
+                <a
+                  v-if="field.serviceId"
+                  :href="resolveServiceHref(router, field.serviceId)"
+                  :title="t('logs.openServiceHint')"
+                  data-testid="log-detail-service-link"
+                  @click="handleServiceLinkClick($event, field.serviceId)"
+                >{{ field.value }}</a>
+                <LogMatch v-else :value="field.value" :query="keyword" :breakable="field.breakable" />
+                <span v-if="field.legacyTag" class="log-detail__legacy">{{ field.legacyTag }}</span>
+              </span>
+              <CopyButton
+                v-if="canCopyField(field)"
+                :value="field.value"
+                :label="t('logs.copyLogField', { field: field.label })"
+                :data-testid="'log-field-copy-' + field.key"
+              />
             </dd>
           </template>
         </dl>
 
         <section v-if="kind === 'audit' && prettyMetadata" data-testid="log-detail-metadata">
           <h4>{{ t('logs.detailMetadata') }}</h4>
-          <pre class="log-detail__json" tabindex="0">{{ prettyMetadata }}</pre>
+          <pre class="log-detail__json" tabindex="0"><LogMatch :value="prettyMetadata" :query="keyword" /></pre>
         </section>
         <details v-if="kind === 'access' && prettyHeaders" data-testid="log-detail-headers">
           <summary>{{ t('logs.detailHeadersTitle') }}</summary>
@@ -104,7 +106,7 @@
         </details>
         <details data-testid="log-detail-raw-json">
           <summary>{{ t('logs.detailRawJson') }}</summary>
-          <pre class="log-detail__json" tabindex="0">{{ prettyRawJson }}</pre>
+          <pre class="log-detail__json" tabindex="0"><LogMatch :value="prettyRawJson" :query="keyword" /></pre>
         </details>
       </div>
     </template>
@@ -114,10 +116,12 @@
         <ManualCopy v-if="failedText" :text="failedText" />
         <BaseButton
           variant="secondary"
+          :title="kind === 'access' ? t('logs.copyLogHint') : undefined"
           :disabled="!entry"
           data-testid="log-detail-copy-summary"
           @click="copySummary"
         >
+          <span class="i-ph-copy" aria-hidden="true"></span>
           <span aria-live="polite">{{ summaryState === 'copied' ? t('logs.copiedSummary') : t('logs.copySummary') }}</span>
         </BaseButton>
         <BaseButton
@@ -137,15 +141,21 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import DrawerNavigation from '../common/DrawerNavigation.vue'
 import { useRouter } from 'vue-router'
+import { httpDuration } from './logInsights.js'
+import { logNeighborhood } from './useLogView.js'
+import CopyButton from '../common/CopyButton.vue'
+import { safeChangeText } from '../../utils/safeChangeText.js'
+import { sanitizePluginText } from '../../api/pluginSecurity.js'
 import ManualCopy from '../common/ManualCopy.vue'
 import BaseDrawer from '../base/BaseDrawer.vue'
 import { useCopyFeedback } from '../../composables/useCopyFeedback.js'
 import BaseButton from '../base/BaseButton.vue'
 import { useI18n } from '../../i18n'
 import { translateZhText } from '../../i18n/domTranslator'
-import { breakableUrl } from '../../utils/breakableUrl.js'
+import LogMatch from './LogMatch.vue'
 import {
   accessStatusTone,
   auditResultTone,
@@ -173,20 +183,21 @@ const props = defineProps({
     validator: (v) => ['access', 'runtime', 'audit'].includes(v)
   },
   entry: { type: Object, default: null },
+  keyword: { type: String, default: '' },
   index: { type: Number, default: -1 },
   total: { type: Number, default: 0 },
   serviceLabel: { type: String, default: '' },
   /** @deprecated alias for serviceLabel */
   ruleLabel: { type: String, default: '' },
+  relatedTabs: { type: Array, default: () => [] },
   agentName: { type: String, default: '' }
 })
 
-const emit = defineEmits(['update:modelValue', 'prev', 'next'])
+const emit = defineEmits(['update:modelValue', 'prev', 'next', 'related'])
+const relatedWindow = computed(() => logNeighborhood(props.kind === 'audit' ? props.entry?.created_at : props.entry?.timestamp))
 
 const drawerRef = ref(null)
-const hasNav = computed(() => props.total > 0 && props.index >= 0 && props.index < props.total)
-const canPrev = computed(() => hasNav.value && props.index > 0)
-const canNext = computed(() => hasNav.value && props.index < props.total - 1)
+const hasNav = computed(() => props.total > 1 && props.index >= 0 && props.index < props.total)
 
 const resolvedServiceLabel = computed(() => props.serviceLabel || props.ruleLabel || '')
 
@@ -285,6 +296,12 @@ const structuredFields = computed(() => {
   return fields
 })
 
+const copyFields = new Set(['id', 'host', 'path', 'upstream', 'client_ip', 'target_id'])
+
+function canCopyField(field) {
+  return copyFields.has(field.key) && field.value !== '—'
+}
+
 function handleServiceLinkClick(event, serviceId) {
   if (navigateToService(router, event, serviceId)) {
     emit('update:modelValue', false)
@@ -297,6 +314,12 @@ function safePrettyJson(obj) {
   } catch {
     return String(obj)
   }
+}
+
+// Offer a smaller default for sharing. The explicit JSON action still
+// copies the complete record as returned by the server.
+function summaryText(value) {
+  return sanitizePluginText(safeChangeText(value))
 }
 
 function buildSummaryText() {
@@ -312,12 +335,11 @@ function buildSummaryText() {
       (item.protocol || '').toUpperCase(),
       serviceId ? `service=#${serviceId}` : '',
       item.method || '',
-      target,
+      summaryText(target),
       `-> ${status}`,
       item.duration_ms != null ? `(${item.duration_ms}ms)` : '',
-      item.client_ip ? `client=${item.client_ip}` : '',
-      item.upstream ? `upstream=${item.upstream}` : '',
-      item.error ? `error=${item.error}` : ''
+      item.upstream ? `upstream=${summaryText(item.upstream)}` : '',
+      item.error ? `error=${summaryText(item.error)}` : ''
     ].filter(Boolean)
     return pieces.join(' ')
   }
@@ -327,7 +349,7 @@ function buildSummaryText() {
       `[${(item.level || 'info').toUpperCase()}]`,
       props.agentName ? `[${props.agentName}]` : '',
       item.source ? `[${item.source}]` : '',
-      item.message || ''
+      summaryText(item.message)
     ].filter(Boolean)
     return pieces.join(' ')
   }
@@ -373,89 +395,9 @@ watch(
   { flush: 'post' }
 )
 
-function isEditableTarget(el) {
-  if (!el || typeof el !== 'object') return false
-  if (el.isContentEditable) return true
-  const tag = String(el.tagName || '').toUpperCase()
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
-}
-
-function handleNavKeydown(event) {
-  if (!props.modelValue || !hasNav.value) return
-  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return
-  if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
-  const modals = document.querySelectorAll('[aria-modal="true"]')
-  const topModal = modals[modals.length - 1]
-  const ownModal = drawerRef.value?.drawerRef
-  if (topModal && ownModal && topModal !== ownModal) return
-
-  const key = event.key
-  if (key === 'ArrowUp' || key === 'k' || key === 'K') {
-    event.preventDefault()
-    if (canPrev.value) emit('prev')
-  } else if (key === 'ArrowDown' || key === 'j' || key === 'J') {
-    event.preventDefault()
-    if (canNext.value) emit('next')
-  }
-}
-
-onMounted(() => {
-  if (typeof window !== 'undefined') window.addEventListener('keydown', handleNavKeydown)
-})
-
-onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') window.removeEventListener('keydown', handleNavKeydown)
-})
 </script>
 
 <style scoped>
-.log-detail__nav {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.log-detail__nav-pos {
-  min-width: 2.5rem;
-  text-align: center;
-  color: var(--color-text-tertiary);
-}
-
-.log-detail__nav-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-}
-
-.log-detail__nav-btn:hover:not(:disabled) {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
-}
-
-.log-detail__nav-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-  color: var(--color-primary);
-}
-
-.log-detail__nav-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
 .log-detail {
   display: grid;
   gap: var(--space-4);
@@ -542,11 +484,36 @@ onBeforeUnmount(() => {
   background: var(--color-bg-subtle);
 }
 
+.log-detail__related, .log-detail__scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.log-detail__related {
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-50);
+  border: 1px solid var(--color-primary-200);
+}
+.log-detail__scope {
+  margin-inline-end: auto;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
+}
+.log-detail__scope > span { color: var(--color-primary); font-size: var(--text-md); }
+@media (max-width: 500px) {
+  .log-detail__scope { flex-basis: 100%; }
+  .log-detail__related .btn { flex: 1 1 auto; min-height: 2.25rem; }
+}
+
 .log-detail__fields {
   display: grid;
   align-items: baseline;
   grid-template-columns: minmax(4rem, 26%) minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
   margin: 0;
   line-height: 1.5;
   overflow-wrap: break-word;
@@ -558,7 +525,18 @@ onBeforeUnmount(() => {
   color: var(--color-text-tertiary);
 }
 
-.log-detail__fields dd { margin: 0; }
+.log-detail__fields dd { min-width: 0; margin: 0; }
+.log-detail__copy-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-1-5);
+}
+.log-detail__copy-row > span { min-width: 0; }
+.log-detail__copy-row :deep(.copy-button) { margin-top: -2px; }
+@media (pointer: coarse) {
+  .log-detail__copy-row :deep(.copy-button) { margin-top: -5px; width: 2rem; height: 2rem; }
+}
 .log-detail__mono { font-family: var(--font-mono); font-size: 0.8125rem; }
 .log-detail__fields a { color: var(--color-primary); text-decoration: none; }
 .log-detail__fields a:hover { text-decoration: underline; }
@@ -597,9 +575,12 @@ onBeforeUnmount(() => {
 @media (max-width: 480px) {
   .log-detail__footer { gap: var(--space-1); }
   .log-detail__footer .btn { padding-inline: var(--space-2); font-size: var(--text-sm); }
+  .log-detail__footer .i-ph-copy { display: none; }
 }
 
 @media (max-width: 359px) {
   .log-detail__footer .btn:last-child { display: none; }
+  .log-detail__fields { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .log-detail__fields dd + dt { margin-top: var(--space-1); }
 }
 </style>

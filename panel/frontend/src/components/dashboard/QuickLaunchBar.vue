@@ -18,9 +18,7 @@
         :class="`quick-launch__card--${item.id}`"
         :data-testid="`dashboard-empty-add-${item.id}`"
       >
-        <span class="quick-launch__icon-box" aria-hidden="true">
-          <span class="quick-launch__icon" :class="item.icon"></span>
-        </span>
+        <ServiceScenarioArt :kind="item.id" class="quick-launch__art" />
         <span class="quick-launch__text">
           <strong>{{ t(`overview.quickLaunch.${item.id}Title`) }}</strong>
           <span class="quick-launch__hint">{{ t(`overview.quickLaunch.${item.id}Hint`) }}</span>
@@ -35,28 +33,25 @@
 // Publishing templates for a panel without services whose checklist was skipped.
 import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
+import ServiceScenarioArt from '../service/ServiceScenarioArt.vue'
 
 const { t } = useI18n()
 
 const items = [
   {
     id: 'media',
-    icon: 'i-ph-film-strip',
     to: { path: '/services/new', query: { kind: 'web', template: 'webEmby' } }
   },
   {
     id: 'web',
-    icon: 'i-ph-globe',
     to: { path: '/services/new', query: { kind: 'web' } }
   },
   {
     id: 'port',
-    icon: 'i-ph-arrows-left-right',
     to: { path: '/services/new', query: { kind: 'port' } }
   },
   {
     id: 'game',
-    icon: 'i-ph-game-controller',
     to: { path: '/services/new', query: { kind: 'port', template: 'portGameTcp' } }
   }
 ]
@@ -125,8 +120,8 @@ const items = [
 
 .quick-launch__card {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-2-5);
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
   padding: var(--space-3-5);
   border-radius: var(--radius-lg);
@@ -150,32 +145,13 @@ const items = [
   box-shadow: var(--shadow-focus);
 }
 
-.quick-launch__icon-box {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
+.quick-launch__art {
   flex-shrink: 0;
-  border-radius: var(--radius-md);
-  color: var(--color-text-primary);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
-  transition:
-    color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
+  width: clamp(3.5rem, 5.5cqi, 4.5rem);
+  transition: transform var(--duration-normal) var(--ease-default);
 }
 
-.quick-launch__card:hover .quick-launch__icon-box,
-.quick-launch__card:focus-visible .quick-launch__icon-box {
-  color: var(--color-primary);
-  border-color: var(--color-primary-200);
-  background: var(--color-primary-50);
-}
-
-.quick-launch__icon {
-  font-size: 1.0625rem;
-}
+.quick-launch__card:is(:hover, :focus-visible) .quick-launch__art { transform: translateY(-2px); }
 
 .quick-launch__text {
   display: grid;
@@ -206,7 +182,7 @@ const items = [
   flex-shrink: 0;
   color: var(--color-text-muted);
   font-size: 0.875rem;
-  opacity: 0.45;
+  opacity: 0.85;
   transition:
     opacity var(--duration-fast) var(--ease-default),
     color var(--duration-fast) var(--ease-default);
@@ -225,6 +201,7 @@ const items = [
 @container (max-width: 500px) {
   .quick-launch__card {
     flex-direction: column;
+    align-items: flex-start;
     gap: var(--space-2);
     padding: var(--space-3);
   }

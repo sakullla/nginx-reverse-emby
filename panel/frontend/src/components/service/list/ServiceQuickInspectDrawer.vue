@@ -10,15 +10,33 @@
         data-testid="quick-inspect-error"
       >
         {{ t('serviceCenter.quickInspect.loadFailed') }}
+        <button
+          type="button"
+          class="quick-inspect__link-btn"
+          :disabled="serviceQuery.isFetching.value"
+          data-testid="quick-inspect-reload"
+          @click="serviceQuery.refetch()"
+        >{{ t('serviceCenter.quickInspect.reload') }}</button>
       </BaseCallout>
 
       <!-- 1. Diagnostic conclusion & quick controls -->
       <section class="quick-inspect__section" data-testid="quick-inspect-status">
         <div class="quick-inspect__section-head">
-          <h4 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.statusTitle') }}</h4>
+          <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.statusTitle') }}</h3>
           <span v-if="serviceQuery.isFetching.value" class="quick-inspect__syncing" role="status">
             {{ t('serviceCenter.quickInspect.syncingDetails') }}
           </span>
+          <label v-if="resolvedService.status !== 'deleting'" class="quick-inspect__switch-wrap">
+            <BaseSwitch
+              :model-value="resolvedService.enabled === true"
+              size="sm"
+              :disabled="toggling"
+              :aria-label="t('serviceCenter.actions.toggleEnabled', { name: drawerTitle })"
+              data-testid="quick-inspect-toggle"
+              @update:model-value="$emit('toggle-enabled', resolvedService, $event)"
+            />
+            <span>{{ resolvedService.enabled === true ? t('serviceCenter.detail.enabledLabel') : t('serviceCenter.detail.disabledLabel') }}</span>
+          </label>
         </div>
 
         <div class="quick-inspect__guidance" :data-tone="guidance.tone">
@@ -32,87 +50,90 @@
         </div>
 
         <div class="quick-inspect__controls">
-          <label v-if="resolvedService.status !== 'deleting'" class="quick-inspect__switch-wrap">
-            <BaseSwitch
-              :model-value="resolvedService.enabled === true"
-              size="sm"
-              :disabled="toggling"
-              :aria-label="t('serviceCenter.actions.toggleEnabled', { name: drawerTitle })"
-              data-testid="quick-inspect-toggle"
-              @update:model-value="$emit('toggle-enabled', resolvedService, $event)"
-            />
-            <span>{{ resolvedService.enabled === true ? t('serviceCenter.detail.enabledLabel') : t('serviceCenter.detail.disabledLabel') }}</span>
-          </label>
-
-          <div class="quick-inspect__action-btns">
-            <BaseButton
-              v-if="canDiagnose"
-              variant="secondary"
-              size="sm"
-              data-testid="quick-inspect-diagnose"
-              @click="handleDiagnose"
-            >
-              {{ t('serviceCenter.actions.runDiagnostics') }}
-            </BaseButton>
-            <BaseButton
-              v-if="resolvedService.status !== 'deleting'"
-              variant="secondary"
-              size="sm"
-              data-testid="quick-inspect-edit"
-              @click="handleEdit"
-            >
-              {{ t('serviceCenter.actions.edit') }}
-            </BaseButton>
-            <BaseButton
-              variant="secondary"
-              size="sm"
-              data-testid="quick-inspect-logs"
-              @click="handleOpenLogs"
-            >
-              {{ t('serviceCenter.links.viewAccessLogs') }}
-            </BaseButton>
-            <BaseButton
-              v-if="canRetry"
-              variant="secondary"
-              size="sm"
-              :loading="retrying"
-              data-testid="quick-inspect-retry"
-              @click="$emit('retry', resolvedService)"
-            >
-              {{ t('serviceCenter.actions.retry') }}
-            </BaseButton>
-          </div>
+          <BaseButton
+            v-if="canDiagnose"
+            variant="secondary"
+            size="sm"
+            data-testid="quick-inspect-diagnose"
+            @click="handleDiagnose"
+          >
+            <span class="i-ph-stethoscope" aria-hidden="true"></span>
+            {{ t('serviceCenter.quickInspect.diagnose') }}
+          </BaseButton>
+          <BaseButton
+            v-if="resolvedService.status !== 'deleting'"
+            variant="secondary"
+            size="sm"
+            data-testid="quick-inspect-edit"
+            @click="handleEdit"
+          >
+            <span class="i-ph-pencil-simple" aria-hidden="true"></span>
+            {{ t('serviceCenter.actions.edit') }}
+          </BaseButton>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            data-testid="quick-inspect-logs"
+            @click="handleOpenLogs"
+          >
+            <span class="i-ph-list-magnifying-glass" aria-hidden="true"></span>
+            {{ t('serviceCenter.links.viewAccessLogs') }}
+          </BaseButton>
+          <BaseButton
+            v-if="canRetry"
+            variant="secondary"
+            size="sm"
+            :loading="retrying"
+            data-testid="quick-inspect-retry"
+            @click="$emit('retry', resolvedService)"
+          >
+            <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+            {{ t('serviceCenter.actions.retry') }}
+          </BaseButton>
         </div>
       </section>
 
       <!-- 2. Public access address -->
       <section class="quick-inspect__section" data-testid="quick-inspect-access">
-        <h4 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.accessTitle') }}</h4>
-        <div class="quick-inspect__access-row">
+        <div class="quick-inspect__section-head">
+          <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.accessTitle') }}<span v-if="access.loopback"> · {{ t('serviceCenter.guide.loopbackLabel') }}</span></h3>
           <span
             v-if="protocol.label"
             class="quick-inspect__proto"
             :class="`quick-inspect__proto--${protocol.proto}`"
             :data-proto="protocol.proto"
           >{{ protocol.label }}</span>
+        </div>
+        <div class="quick-inspect__access-row">
           <CopyField
             v-if="access.copy"
             :value="access.copy"
             :label="t('serviceCenter.fields.entryAddress')"
             inline
+            wrap
             mono
             data-testid="quick-inspect-copy"
           />
-          <span v-else class="quick-inspect__mono">{{ access.display || t('serviceCenter.common.noAddress') }}</span>
+          <template v-else>
+            <span class="quick-inspect__mono">{{ access.display || t('serviceCenter.common.noAddress') }}</span>
+            <CopyButton
+              v-if="access.ports"
+              :value="access.ports"
+              :label="t('common.copyPort')"
+              :success-message="t('common.portCopied')"
+              data-testid="quick-inspect-copy-port"
+            />
+          </template>
           <a
             v-if="openHref"
             class="quick-inspect__open-link"
             :href="openHref"
             target="_blank"
             rel="noopener noreferrer"
+            :aria-label="t('serviceCenter.actions.openEntry')"
             data-testid="quick-inspect-open-url"
           >
-            {{ t('serviceCenter.actions.open') }}
+            <span class="quick-inspect__open-text">{{ t('serviceCenter.actions.open') }}</span>
             <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
           </a>
         </div>
@@ -120,7 +141,7 @@
 
       <!-- 3. Live link summary & compact forwarding topology -->
       <section class="quick-inspect__section" data-testid="quick-inspect-topology">
-        <h4 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.pathTitle') }}</h4>
+        <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.pathTitle') }}</h3>
 
         <dl v-if="liveSummaryRows.length" class="quick-inspect__live" data-testid="quick-inspect-live-summary">
           <div v-for="row in liveSummaryRows" :key="row.key" class="quick-inspect__live-row">
@@ -151,7 +172,7 @@
 
       <!-- 4. Core attributes key-value table -->
       <section class="quick-inspect__section" data-testid="quick-inspect-meta">
-        <h4 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.metaTitle') }}</h4>
+        <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.metaTitle') }}</h3>
         <dl class="quick-inspect__facts">
           <div>
             <dt>{{ t('serviceCenter.fields.id') }}</dt>
@@ -192,28 +213,64 @@
   </DefineInspectorBody>
 
   <DefineInspectorFooter>
-    <BaseButton
-      variant="ghost"
-      size="sm"
-      data-testid="quick-inspect-close"
-      @click="$emit('update:modelValue', false)"
-    >
-      {{ t('common.close') }}
-    </BaseButton>
-    <BaseButton
-      v-if="resolvedService"
-      variant="primary"
-      size="sm"
-      data-testid="quick-inspect-open-detail"
-      @click="handleOpenDetail"
-    >
-      {{ t('serviceCenter.actions.openFullDetail') }}
-    </BaseButton>
+    <div class="quick-inspect__footer">
+      <div
+        v-if="pageIndex >= 0 && pageLength > 1"
+        role="group"
+        class="quick-inspect__pager"
+        :aria-label="positionLabel"
+        @keydown="onPagerKeydown"
+      >
+        <button
+          type="button"
+          class="quick-inspect__step"
+          :title="t('serviceCenter.quickInspect.previous')"
+          :aria-label="t('serviceCenter.quickInspect.previous')"
+          :aria-disabled="!canStep(-1)"
+          aria-keyshortcuts="ArrowLeft"
+          data-testid="quick-inspect-previous"
+          @click="step(-1)"
+        ><span class="i-ph-caret-left" aria-hidden="true"></span></button>
+        <span role="status" aria-atomic="true">
+          <span aria-hidden="true">{{ pageIndex + 1 }} / {{ pageLength }}</span>
+          <span class="visually-hidden">{{ drawerTitle }} · {{ positionLabel }}</span>
+        </span>
+        <button
+          type="button"
+          class="quick-inspect__step"
+          :title="t('serviceCenter.quickInspect.next')"
+          :aria-label="t('serviceCenter.quickInspect.next')"
+          :aria-disabled="!canStep(1)"
+          aria-keyshortcuts="ArrowRight"
+          data-testid="quick-inspect-next"
+          @click="step(1)"
+        ><span class="i-ph-caret-right" aria-hidden="true"></span></button>
+      </div>
+      <BaseButton
+        class="quick-inspect__close"
+        variant="ghost"
+        size="sm"
+        data-testid="quick-inspect-close"
+        @click="$emit('update:modelValue', false)"
+      >
+        {{ t('common.close') }}
+      </BaseButton>
+      <BaseButton
+        v-if="resolvedService"
+        variant="primary"
+        size="sm"
+        data-testid="quick-inspect-open-detail"
+        @click="handleOpenDetail"
+      >
+        {{ t('serviceCenter.actions.openFullDetail') }}
+      </BaseButton>
+    </div>
   </DefineInspectorFooter>
 
   <!-- Desktop wide viewports: docked non-blocking contextual inspector panel -->
   <aside
     v-if="docked && modelValue"
+    ref="dock"
     class="quick-inspect-dock"
     role="complementary"
     :aria-label="drawerTitle"
@@ -222,7 +279,7 @@
   >
     <header class="quick-inspect-dock__header">
       <div class="quick-inspect-dock__heading">
-        <h3 class="quick-inspect-dock__title" :title="drawerTitle">{{ drawerTitle }}</h3>
+        <h2 class="quick-inspect-dock__title" :title="drawerTitle">{{ drawerTitle }}</h2>
         <p v-if="drawerSubtitle" class="quick-inspect-dock__subtitle" :title="drawerSubtitle">{{ drawerSubtitle }}</p>
       </div>
       <div class="quick-inspect-dock__header-actions">
@@ -238,7 +295,7 @@
       </div>
     </header>
 
-    <div class="quick-inspect-dock__body">
+    <div ref="dockBody" class="quick-inspect-dock__body">
       <ReuseInspectorBody />
     </div>
 
@@ -250,6 +307,7 @@
   <!-- Narrow & mobile viewports: slide-over / bottom-sheet drawer -->
   <BaseDrawer
     v-else-if="!docked"
+    ref="drawer"
     :model-value="modelValue"
     :title="drawerTitle"
     :subtitle="drawerSubtitle"
@@ -271,8 +329,9 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { BaseButton, BaseCallout, BaseDrawer, BaseSwitch, CopyField, SkeletonList } from '../../base'
+import CopyButton from '../../common/CopyButton.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import ServiceTopologyDiagram from '../detail/ServiceTopologyDiagram.vue'
 import {
@@ -318,6 +377,9 @@ const props = defineProps({
   docked: { type: Boolean, default: false },
   serviceId: { type: [String, Number], default: '' },
   initialService: { type: Object, default: null },
+  pageIndex: { type: Number, default: -1 },
+  pageLength: { type: Number, default: 0 },
+  pagingDisabled: { type: Boolean, default: false },
   agents: { type: Array, default: () => [] },
   trafficStatsEnabled: { type: Boolean, default: true },
   toggling: { type: Boolean, default: false },
@@ -327,6 +389,7 @@ const props = defineProps({
 const emit = defineEmits([
   'update:modelValue',
   'open-detail',
+  'step',
   'open-traffic',
   'open-logs',
   'edit',
@@ -339,7 +402,8 @@ const { t, locale } = useI18n()
 
 function onDockedKeydown(event) {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
-  if (hasOpenModal()) return
+  if (hasOpenModal() || event.keyCode === 229) return
+  if (event.target?.closest?.('input, select, textarea, [contenteditable="true"]') && !dock.value?.contains(event.target)) return
   emit('update:modelValue', false)
 }
 
@@ -358,6 +422,59 @@ onBeforeUnmount(() => {
 })
 
 const activeId = computed(() => String(props.serviceId || props.initialService?.id || '').trim())
+const drawer = ref(null)
+const dock = ref(null)
+const dockBody = ref(null)
+const positionLabel = computed(() => t('serviceCenter.quickInspect.position', { current: props.pageIndex + 1, count: props.pageLength }))
+
+function canStep(offset) {
+  const index = props.pageIndex + offset
+  return !props.pagingDisabled && props.pageIndex >= 0 && index >= 0 && index < props.pageLength
+}
+
+function step(offset) {
+  if (canStep(offset)) emit('step', offset)
+}
+
+function onPagerKeydown(event) {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  step(event.key === 'ArrowLeft' ? -1 : 1)
+}
+
+watch(activeId, () => {
+  if (dockBody.value) dockBody.value.scrollTop = 0
+  drawer.value?.resetBodyScroll()
+}, { flush: 'post' })
+
+// The toolbar, filter chips and notices above the list all change height.
+// Measure the actual sticky offset so the footer stays inside the viewport.
+watch(dock, (panel, _, onCleanup) => {
+  if (!panel) return
+  const scrollArea = panel.closest('main') || window
+  let frame = 0
+  function measure() {
+    frame = 0
+    const top = Math.max(0, Math.ceil(panel.getBoundingClientRect().top))
+    panel.style.setProperty('--inspect-top', `${top}px`)
+  }
+  function schedule() {
+    if (!frame) frame = window.requestAnimationFrame(measure)
+  }
+  measure()
+  const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null
+  observer?.observe(panel.closest('.content__inner') || panel.parentElement)
+  scrollArea.addEventListener('scroll', schedule, { passive: true })
+  window.addEventListener('resize', schedule)
+  onCleanup(() => {
+    observer?.disconnect()
+    scrollArea.removeEventListener('scroll', schedule)
+    window.removeEventListener('resize', schedule)
+    if (frame) window.cancelAnimationFrame(frame)
+  })
+})
+
 const serviceQuery = useService(activeId, {
   enabled: computed(() => props.modelValue && Boolean(activeId.value))
 })
@@ -377,7 +494,7 @@ const resolvedService = computed(() => {
     }
     return fetched
   }
-  return initial || fetched || null
+  return initial
 })
 
 const nodeLookup = useAgentLookup(
@@ -405,9 +522,7 @@ const protocol = computed(() => (
 
 const drawerSubtitle = computed(() => {
   if (!resolvedService.value) return ''
-  const proto = protocol.value.label
-  const kind = serviceKindLabel(resolvedService.value, t)
-  return [kind, proto && proto !== kind ? proto : '', `#${resolvedService.value.id}`].filter(Boolean).join(' · ')
+  return [serviceKindLabel(resolvedService.value, t), `#${resolvedService.value.id}`].join(' · ')
 })
 
 const guidance = computed(() => (
@@ -572,7 +687,7 @@ function handleOpenTraffic() {
   top: var(--space-2);
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - var(--header-height, 56px) - 2.5rem);
+  max-height: max(17rem, calc(100dvh - var(--inspect-top, 12rem) - var(--inspect-bottom, var(--space-4))));
   min-width: 0;
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
@@ -672,8 +787,59 @@ function handleOpenTraffic() {
   flex-shrink: 0;
 }
 
+.quick-inspect__footer {
+  container: inspect-actions / inline-size;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.quick-inspect__pager {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline-end: auto;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.quick-inspect__step {
+  display: grid;
+  place-items: center;
+  width: 2.125rem;
+  height: 2.125rem;
+  padding: 0;
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-size: 1rem;
+  cursor: pointer;
+}
+.quick-inspect__step[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.quick-inspect__step[aria-disabled="false"]:is(:hover, :focus-visible) {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+@container inspect-actions (max-width: 22rem) {
+  .quick-inspect__pager + .quick-inspect__close { display: none; }
+  .quick-inspect__pager ~ .btn { padding-inline: var(--space-2); }
+}
+
+@container inspect-actions (max-width: 17rem) {
+  .quick-inspect__pager > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
 /* Shared inspector body styles */
 .quick-inspect {
+  container: service-inspect / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
@@ -704,6 +870,7 @@ function handleOpenTraffic() {
 
 .quick-inspect__section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -711,11 +878,9 @@ function handleOpenTraffic() {
 
 .quick-inspect__heading {
   margin: 0;
-  font-size: 0.6875rem;
+  font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-primary);
 }
 
 .quick-inspect__syncing,
@@ -797,14 +962,25 @@ function handleOpenTraffic() {
 
 .quick-inspect__controls {
   display: flex;
+  gap: var(--space-1-5);
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
+}
+
+.quick-inspect__controls :deep(.btn) {
+  flex: 1 1 auto;
+  padding-inline: var(--space-2);
+  font-size: var(--text-xs);
+  gap: var(--space-1);
+}
+
+.quick-inspect__controls :deep(.btn span) { font-size: 1rem; }
+.quick-inspect__controls:has(> :nth-child(4)) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container service-inspect (width < 20rem) {
+  .quick-inspect__controls:not(:has(> :nth-child(4))) :deep(.btn > span[aria-hidden]) { display: none; }
 }
 
 .quick-inspect__switch-wrap {
@@ -817,23 +993,30 @@ function handleOpenTraffic() {
   cursor: pointer;
 }
 
-.quick-inspect__action-btns {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-
 .quick-inspect__access-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1-5) var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2-5);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
   min-width: 0;
+}
+
+.quick-inspect__access-row :deep(.copy-field) { flex: 1; }
+@container service-inspect (width < 19rem) {
+  .quick-inspect__open-text { display: none; }
+  .quick-inspect__access-row .quick-inspect__open-link {
+    justify-content: center;
+    min-width: 2rem;
+    font-size: var(--text-md);
+  }
+}
+.quick-inspect__access-row :deep(.copy-field__button) {
+  width: 2rem;
+  height: 2rem;
 }
 
 .quick-inspect__proto {
@@ -885,6 +1068,8 @@ function handleOpenTraffic() {
 
 .quick-inspect__open-link {
   display: inline-flex;
+  flex-shrink: 0;
+  min-height: 2rem;
   align-items: center;
   gap: var(--space-1);
   color: var(--color-primary);

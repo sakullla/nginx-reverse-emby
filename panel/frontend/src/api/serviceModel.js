@@ -431,6 +431,14 @@ export function formatServiceProtocol(protocol) {
   return 'TCP'
 }
 
+/** Keep IPv6 unambiguous when displaying a port or a range. */
+export function formatServiceHostPort(host, port) {
+  const name = text(host)
+  if (!name || !port) return name || text(port)
+  const address = name.includes(':') ? `[${name.replace(/^\[|\]$/g, '')}]` : name
+  return `${address}:${port}`
+}
+
 /** Human readable entry: frontend URL (web) or protocol host:port[-end] (port). */
 export function serviceEntryLabel(view = {}) {
   const entry = view.entry || {}
@@ -440,5 +448,6 @@ export function serviceEntryLabel(view = {}) {
   const end = Number(entry.listen_port_end) || 0
   const protocol = formatServiceProtocol(entry.protocol)
   if (!port) return protocol
-  return `${protocol} ${host}:${port}${end > port ? `-${end}` : ''}`
+  const ports = end > port ? `${port}-${end}` : port
+  return `${protocol} ${formatServiceHostPort(host, ports)}`
 }

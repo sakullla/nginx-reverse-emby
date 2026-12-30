@@ -116,6 +116,27 @@ describe('PluginAgentStatusTable', () => {
     expect(wrapper.text()).not.toContain('本地管理面失败')
   })
 
+  it('only offers retries for affected agents when the batch failed', async () => {
+    const shared = { instance_id: 'rpc', operation_status: 'failed', current_state: 'degraded', desired_revision: 5 }
+    const wrapper = mount(PluginAgentStatusTable, {
+      props: {
+        actionable: true,
+        statuses: [
+          { ...shared, agent_id: 'healthy', runtime_state: 'active', current_revision: 5 },
+          { ...shared, agent_id: 'affected', runtime_state: 'prepare_failed', current_revision: 4 },
+          { ...shared, agent_id: 'waiting', runtime_state: 'active', current_revision: 4 }
+        ]
+      }
+    })
+    const cards = wrapper.findAll('[data-test="plugin-agent-execution-status"]')
+    expect(cards[0].text()).toContain('运行正常')
+    expect(cards[2].text()).toContain('配置未同步')
+    const retries = wrapper.findAll('[data-test="plugin-agent-retry"]')
+    expect(retries).toHaveLength(1)
+    await retries[0].trigger('click')
+    expect(wrapper.emitted('retry')[0][0].agent_id).toBe('affected')
+  })
+
   it('shows one card per Agent and prefers the pending projection while targets are applying', () => {
     const wrapper = mount(PluginAgentStatusTable, {
       props: {

@@ -29,6 +29,7 @@
           :data-testid="`help-tab-${tab.id}`"
           @click="selectTab(tab.id)"
         >
+          <span class="help-tab__icon" :class="tab.icon" aria-hidden="true"></span>
           <span class="help-tab__label">{{ t(`help.tabs.${tab.id}`) }}</span>
         </button>
       </div>
@@ -42,8 +43,9 @@
         aria-labelledby="help-tab-quickstart"
         data-testid="help-panel-quickstart"
       >
-        <section class="help-section" data-testid="help-context">
+        <section class="help-section help-section--context" data-testid="help-context">
           <div class="help-section__head">
+            <span class="help-context-icon" aria-hidden="true"><span class="i-ph-lightbulb-filament"></span></span>
             <div class="help-section__heading">
               <h3 class="help-section__title">{{ t(`help.topics.${topic.key}.title`) }}</h3>
               <p class="help-section__desc">{{ t(`help.topics.${topic.key}.hint`) }}</p>
@@ -120,6 +122,7 @@
           data-testid="help-jump-glossary"
           @click="selectTab('glossary')"
         >
+          <span class="help-link-icon" aria-hidden="true"><span class="i-ph-books"></span></span>
           <span class="help-glossary-teaser__body">
             <strong class="help-glossary-teaser__title">{{ t('help.glossaryJumpAction') }}</strong>
             <span class="help-glossary-teaser__desc">{{ t('help.glossaryJumpHint') }}</span>
@@ -140,20 +143,24 @@
               class="help-link-card"
               @click="closeDrawer"
             >
+              <span class="help-link-icon" aria-hidden="true"><span class="i-ph-globe"></span></span>
               <span class="help-link-card__text">
                 <strong class="help-link-card__title">{{ t('help.linkWebTitle') }}</strong>
                 <span class="help-link-card__desc">{{ t('help.linkWebDesc') }}</span>
               </span>
+              <span class="help-link-card__external i-ph-arrow-right" aria-hidden="true"></span>
             </RouterLink>
             <RouterLink
               :to="{ path: '/services/new', query: { kind: 'port' } }"
               class="help-link-card"
               @click="closeDrawer"
             >
+              <span class="help-link-icon" aria-hidden="true"><span class="i-ph-arrows-left-right"></span></span>
               <span class="help-link-card__text">
                 <strong class="help-link-card__title">{{ t('help.linkPortTitle') }}</strong>
                 <span class="help-link-card__desc">{{ t('help.linkPortDesc') }}</span>
               </span>
+              <span class="help-link-card__external i-ph-arrow-right" aria-hidden="true"></span>
             </RouterLink>
             <a
               :href="docsUrl"
@@ -162,6 +169,7 @@
               class="help-link-card"
               data-testid="help-docs-link"
             >
+              <span class="help-link-icon" aria-hidden="true"><span class="i-ph-book-open-text"></span></span>
               <span class="help-link-card__text">
                 <strong class="help-link-card__title">{{ t('help.linkDocsTitle') }}</strong>
                 <span class="help-link-card__desc">{{ t('help.linkDocsDesc') }}</span>
@@ -189,7 +197,14 @@
             </div>
           </div>
 
-          <div class="glossary-list">
+          <HelpSearch
+            v-model="glossaryQuery"
+            test-id="help-glossary-search"
+            :label="t('help.glossaryPlaceholder')"
+            :empty="!glossaryCount"
+            :status="glossaryCount ? t('help.glossaryCount', { count: glossaryCount }, glossaryCount) : t('help.glossaryEmpty')"
+          />
+          <div v-if="glossaryCards.length" class="glossary-list">
             <details
               v-for="(card, index) in glossaryCards"
               :key="card.id"
@@ -222,10 +237,16 @@
         </section>
 
         <!-- Every feature note, reachable from any page -->
-        <section class="help-section" data-testid="help-notes">
+        <section v-if="matchingNotes.length" class="help-section" data-testid="help-notes">
           <h3 class="help-section__title">{{ t('help.notesTitle') }}</h3>
           <div class="glossary-list">
-            <details v-for="note in notes" :key="note.id" class="help-guide" :data-testid="`help-note-${note.id}`">
+            <details
+              v-for="(note, index) in matchingNotes"
+              :key="note.id"
+              class="help-guide"
+              :open="Boolean(glossaryQuery.trim()) && !glossaryCards.length && index === 0"
+              :data-testid="`help-note-${note.id}`"
+            >
               <summary class="help-guide__summary">
                 <span class="help-guide__title">{{ noteTitle(note) }}</span>
                 <span class="help-guide__chevron i-ph-caret-down" aria-hidden="true"></span>
@@ -255,30 +276,14 @@
             </div>
           </div>
 
-          <div class="help-search" role="search">
-            <span class="i-ph-magnifying-glass" aria-hidden="true"></span>
-            <input
-              ref="searchField"
-              v-model="query"
-              type="search"
-              :placeholder="t('help.searchPlaceholder')"
-              :aria-label="t('help.searchPlaceholder')"
-              aria-describedby="help-search-hint"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              maxlength="1200"
-              data-testid="help-search"
-              @keydown.esc="onSearchEscape"
-            />
-            <button v-if="query" type="button" :aria-label="t('help.clearSearch')" @click="clearSearch">
-              <span class="i-ph-x" aria-hidden="true"></span>
-            </button>
-          </div>
-          <p id="help-search-hint" class="help-search__hint">{{ t('help.searchHint') }}</p>
-          <span v-if="query.trim()" role="status" :class="guides.length ? 'visually-hidden' : 'help-search__empty'">
-            {{ guides.length ? t('help.searchCount', { count: guides.length }) : t('help.noResults') }}
-          </span>
+          <HelpSearch
+            v-model="query"
+            test-id="help-search"
+            :label="t('help.searchPlaceholder')"
+            :hint="t('help.searchHint')"
+            :empty="!guides.length"
+            :status="guides.length ? t('help.searchCount', { count: guides.length }, guides.length) : t('help.noResults')"
+          />
           <div class="help-guides">
             <details
               v-for="(guide, idx) in guides"
@@ -328,6 +333,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import HelpSearch from './HelpSearch.vue'
 import BaseDrawer from '../base/BaseDrawer.vue'
 import BaseButton from '../base/BaseButton.vue'
 import StatusPill from '../base/StatusPill.vue'
@@ -348,26 +354,23 @@ const route = useRoute()
 const { locale, t } = useI18n()
 const onboardingPref = useOnboardingPreference()
 
-const tabs = [{ id: 'quickstart' }, { id: 'glossary' }, { id: 'troubleshooting' }]
+const tabs = [
+  { id: 'quickstart', icon: 'i-ph-compass' },
+  { id: 'glossary', icon: 'i-ph-books' },
+  { id: 'troubleshooting', icon: 'i-ph-wrench' }
+]
 const activeTab = ref('quickstart')
 const query = ref('')
-const searchField = ref(null)
+const glossaryQuery = ref('')
 
 watch(() => props.modelValue, (open) => {
-  if (open) activeTab.value = 'quickstart'
-  else query.value = ''
+  if (open) {
+    activeTab.value = 'quickstart'
+  } else {
+    query.value = ''
+    glossaryQuery.value = ''
+  }
 })
-
-function onSearchEscape(event) {
-  if (!query.value || event.isComposing || event.keyCode === 229) return
-  event.preventDefault()
-  clearSearch()
-}
-
-function clearSearch() {
-  query.value = ''
-  searchField.value?.focus({ preventScroll: true })
-}
 
 async function selectTab(id) {
   activeTab.value = id
@@ -461,6 +464,17 @@ const pageNotes = computed(() => notes.filter((note) => note.topic === topic.val
 const noteTitle = (note) => t(`help.notes.${note.id}.title`)
 const noteBody = (note) => t(`help.notes.${note.id}.body`, { count: LOG_WINDOW })
 
+const glossaryWords = computed(() => glossaryQuery.value.toLowerCase().split(/\s+/).filter(Boolean))
+function matchesGlossary(...terms) {
+  const content = terms.join(' ').toLowerCase()
+  return glossaryWords.value.every(word => content.includes(word))
+}
+
+const matchingNotes = computed(() => !glossaryWords.value.length ? notes : notes.filter(note =>
+  matchesGlossary(note.topic, noteTitle(note), noteBody(note))
+))
+const glossaryCount = computed(() => glossaryCards.value.length + matchingNotes.value.length)
+
 const glossaryCards = computed(() => {
   const first = ({
     agents: 'localVsRemote',
@@ -468,7 +482,11 @@ const glossaryCards = computed(() => {
     port: 'webVsPort',
     'relay-listeners': 'relayChain'
   })[topic.value.key]
-  return first ? [...concepts].sort((a, b) => Number(b.id === first) - Number(a.id === first)) : concepts
+  const cards = first ? [...concepts].sort((a, b) => Number(b.id === first) - Number(a.id === first)) : concepts
+  if (!glossaryWords.value.length) return cards
+  return cards.filter(card => matchesGlossary(
+    ...['title', 'tag', 'summary', 'example'].map(key => t('help.glossary.' + card.id + '.' + key))
+  ))
 })
 
 // The search stays in memory. Nothing from pasted errors is included in
@@ -532,7 +550,8 @@ function handleReopenOnboarding() {
 .help-tab {
   position: relative;
   display: inline-flex;
-  flex: 1 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
   align-items: center;
   justify-content: center;
   gap: var(--space-1-5);
@@ -546,14 +565,17 @@ function handleReopenOnboarding() {
   transition: color var(--duration-fast);
 }
 
+.help-tab__icon { font-size: 1rem; flex-shrink: 0; }
 .help-tab:focus-visible { outline-offset: -3px; }
 .help-tab:hover, .help-tab--active { color: var(--color-primary); }
+.help-tab--active { font-weight: var(--font-semibold); }
 .help-tab--active::after {
   content: '';
   position: absolute;
   bottom: -1px;
   inset-inline: 0;
-  height: 2px;
+  height: 3px;
+  border-radius: var(--radius-full);
   background: currentColor;
 }
 .help-panel {
@@ -574,8 +596,24 @@ function handleReopenOnboarding() {
 }
 
 .help-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
-/* Hairlines and space separate the blocks; the drawer is the only surface. */
-.help-panel > * + * { padding-top: var(--space-5); border-top: 1px solid var(--color-border-subtle); }
+.help-panel > .help-section:not(.help-section--context) + .help-section,
+.help-glossary-teaser + .help-section { padding-top: var(--space-4); border-top: 1px solid var(--color-border-subtle); }
+
+.help-section--context {
+  background: var(--color-primary-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  border: 1px solid var(--color-primary-200);
+}
+.help-context-icon {
+  color: var(--color-primary);
+  font-size: 1.25rem;
+  display: grid;
+  height: 1.5rem;
+  align-items: center;
+  flex-shrink: 0;
+}
+.help-section--context .help-section__actions { padding-inline-start: calc(1.25rem + var(--space-2-5)); }
 .help-section__head { display: flex; align-items: flex-start; gap: var(--space-2-5); }
 .help-section__heading { flex: 1; min-width: 0; }
 .help-section__title {
@@ -612,7 +650,27 @@ function handleReopenOnboarding() {
   cursor: pointer;
   transition: color var(--duration-fast);
 }
-.help-links { display: grid; gap: var(--space-1); }
+.help-link-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font-size: 1.125rem;
+  flex-shrink: 0;
+}
+.help-glossary-teaser {
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+}
+.help-glossary-teaser .help-link-icon { background: var(--color-bg-surface); }
+.help-links { display: grid; gap: var(--space-1-5); }
+.help-link-card:nth-child(2) .help-link-icon { background: var(--color-info-subtle); color: var(--color-info-text); }
+.help-link-card:nth-child(3) .help-link-icon { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
+.help-link-card:focus-visible, .help-glossary-teaser:focus-visible { outline-offset: 2px; }
 .help-link-card:hover, .help-glossary-teaser:hover { color: var(--color-primary); }
 .help-link-card__text, .help-glossary-teaser__body {
   display: grid;
@@ -637,8 +695,19 @@ function handleReopenOnboarding() {
 .glossary-list, .help-guides {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
 }
-.glossary-card + .glossary-card, .help-guide + .help-guide { border-top: 1px solid var(--color-border-subtle); }
+.glossary-card, .help-guide {
+  padding-inline: var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+}
+.glossary-card[open], .help-guide[open] {
+  background: color-mix(in srgb, var(--color-primary-subtle) 48%, transparent);
+  border-color: var(--color-primary-200);
+}
+details[open] > summary { color: var(--color-primary); font-weight: var(--font-semibold); }
+summary:focus-visible { outline-offset: 2px; }
 .glossary-card__head, .help-guide__summary {
   box-sizing: border-box;
   display: flex;
@@ -664,7 +733,7 @@ summary:hover { color: var(--color-primary); }
   min-width: 0;
   flex: 1;
 }
-.glossary-card__title { font-weight: var(--font-medium); }
+.glossary-card__title { font-weight: inherit; }
 .glossary-card__tag { font-size: var(--text-xs); color: var(--color-text-tertiary); font-weight: var(--font-normal); }
 .glossary-card__summary, .help-guide__desc {
   margin: 0;
@@ -674,6 +743,9 @@ summary:hover { color: var(--color-primary); }
 }
 .glossary-card__example {
   margin-block: var(--space-2) var(--space-1);
+  padding: var(--space-2) var(--space-2-5);
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
@@ -694,7 +766,7 @@ details[open] .help-guide__chevron { transform: rotate(180deg); }
   font-size: var(--text-sm);
   line-height: 1.6;
 }
-.help-guide__steps > li::marker { color: var(--color-text-tertiary); }
+.help-guide__steps > li::marker { color: var(--color-primary); font-weight: var(--font-semibold); }
 .help-guide__footer {
   display: flex;
   flex-wrap: wrap;
@@ -759,11 +831,18 @@ details[open] .help-guide__chevron { transform: rotate(180deg); }
 @media (max-width: 640px) {
   .help-drawer { --help-pad: var(--space-4); height: calc(var(--overlay-height, 100dvh) - 7rem); }
   .help-tabs { gap: var(--space-1); padding-inline: var(--space-2); }
-  .help-tab { font-size: var(--text-xs); padding: 0 var(--space-1); }
+  .help-tab { font-size: var(--text-sm); padding: 0 var(--space-1); }
+  .help-section--context { padding: var(--space-3); }
+  .help-section--context .help-section__actions { padding-inline-start: 0; }
   .help-panel { scrollbar-gutter: auto; }
   .help-section__actions .btn { white-space: normal; min-height: 2.5rem; padding: var(--space-2); }
-  .help-search input { font-size: 1rem; }
   .help-guide__link, .glossary-card__cta { min-height: 2.5rem; }
+}
+@media (max-width: 480px) {
+  .help-tab__icon { display: none; }
+}
+@media (max-width: 360px) {
+  .help-tab { font-size: var(--text-xs); }
 }
 @media (max-height: 480px) {
   .help-tab { min-height: 2.375rem; }

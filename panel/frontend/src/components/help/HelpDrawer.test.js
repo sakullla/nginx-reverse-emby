@@ -93,6 +93,51 @@ describe('HelpDrawer', () => {
     expect(find('tab-quickstart').getAttribute('aria-selected')).toBe('true')
   })
 
+  it('searches concepts, examples and feature notes independently from troubleshooting, and forgets local terms', async () => {
+    wrapper = mount(HelpHarness, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+    const open = () => wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
+    const find = id => document.querySelector('[data-testid="help-' + id + '"]')
+    await open()
+    find('tab-glossary').click()
+    await flushPromises()
+    const field = find('glossary-search')
+    async function search(text) {
+      field.value = text
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      await nextTick()
+    }
+
+    await search('EMBY 8096')
+    expect(find('glossary-reverseProxy').open).toBe(true)
+    expect(find('glossary-relayChain')).toBeNull()
+    expect(find('notes')).toBeNull()
+    await search('备份 sqlite')
+    expect(find('note-pkiArchive').open).toBe(true)
+    expect(find('note-certUpload')).toBeNull()
+    expect(find('glossary-reverseProxy')).toBeNull()
+    find('tab-troubleshooting').click()
+    await nextTick()
+    expect(find('search').value).toBe('')
+    find('tab-glossary').click()
+    await nextTick()
+    expect(field.value).toBe('备份 sqlite')
+    await search('unknown.help.query')
+    expect(find('glossary-section').querySelector('details')).toBeNull()
+    expect(find('glossary-section').querySelector('[role="status"]').textContent).toContain('没有匹配')
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(field.value).toBe('')
+    expect(document.activeElement).toBe(field)
+    expect(find('glossary-relayChain')).toBeTruthy()
+    await search('unknown.help.query')
+    find('drawer').querySelector('.drawer__close').click()
+    await flushPromises()
+    await open()
+    expect(find('glossary-search').value).toBe('')
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(JSON.stringify(localStorage)).not.toContain('unknown.help.query')
+  })
+
   it('focuses the selected tab after using the glossary shortcut and forwards arrow navigation', async () => {
     mocks.routePath = '/agents'
     wrapper = mount(HelpHarness, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })

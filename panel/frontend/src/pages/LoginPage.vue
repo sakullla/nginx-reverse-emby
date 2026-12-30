@@ -1,11 +1,15 @@
 <template>
   <AuthShell :title="t('login.title', { brand: BRAND_NAME })">
+    <template #subtitle>
+      <p>{{ t('login.instructions') }}</p>
+    </template>
     <form class="login-form" @submit.prevent="handleLogin">
       <AuthField
         id="token-input"
         ref="tokenField"
         v-model="tokenInput"
         :label="t('login.tokenLabel')"
+        icon="i-ph-key"
         :placeholder="t('login.tokenPlaceholder')"
         :disabled="loading"
         :error="invalidToken ? t(errorKey) : ''"
@@ -20,6 +24,7 @@
       </FieldError>
       <BaseButton type="submit" variant="primary" size="lg" :loading="loading">
         {{ t('login.submit') }}
+        <span v-if="!loading" class="i-ph-arrow-right-bold" aria-hidden="true"></span>
       </BaseButton>
     </form>
 
@@ -31,6 +36,7 @@
         :aria-controls="showTokenHelp ? 'token-help-panel' : undefined"
         @click="showTokenHelp = !showTokenHelp"
       >
+        <span class="i-ph-question" aria-hidden="true"></span>
         {{ t('login.helpToggle') }}
         <span class="i-ph-caret-down" aria-hidden="true"></span>
       </button>
@@ -134,13 +140,11 @@ async function handleLogin() {
 <style scoped>
 .login-form {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-5);
 }
 
 .token-help {
-  margin-top: var(--space-5);
-  padding-top: var(--space-3-5);
-  border-top: 1px solid var(--color-border-subtle);
+  margin-top: var(--space-4);
   font-size: var(--text-sm);
   line-height: 1.65;
   color: var(--color-text-secondary);
@@ -152,7 +156,7 @@ async function handleLogin() {
   justify-content: center;
   gap: var(--space-1-5);
   width: 100%;
-  min-height: 2.25rem;
+  min-height: var(--control-height-icon);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-md);
@@ -175,10 +179,11 @@ async function handleLogin() {
 }
 
 .token-help__toggle span {
+  font-size: 1rem;
   transition: transform var(--duration-fast) var(--ease-default);
 }
 
-.token-help__toggle[aria-expanded="true"] span {
+.token-help__toggle[aria-expanded="true"] .i-ph-caret-down {
   transform: rotate(180deg);
 }
 
@@ -192,7 +197,7 @@ async function handleLogin() {
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   line-height: 1.65;
 }
 

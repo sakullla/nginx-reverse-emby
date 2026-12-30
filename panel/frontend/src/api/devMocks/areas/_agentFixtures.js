@@ -1,4 +1,5 @@
 // Mock agent fleet shared by every DEV mock area.
+import { isEnglishLocale } from './_shared.js'
 import { keepOnlyLocalAgent, makeAgentHealthy, readMockScenario } from './_scenarios.js'
 import { defaultScaleFixtures } from '../../../../scripts/capture/scale.mjs'
 
@@ -18,7 +19,7 @@ const mockAgentRegions = [
 const mockAgents = [
   {
     id: 'local',
-    name: '本机 Agent',
+    name: isEnglishLocale() ? 'Local Agent' : '本机 Agent',
     agent_url: '',
     version: '1.0.0',
     platform: 'linux/amd64',

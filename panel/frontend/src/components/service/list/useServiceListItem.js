@@ -1,4 +1,5 @@
 import { computed } from 'vue'
+import { formatBytes } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
 import {
   formatShortDate,
@@ -12,10 +13,23 @@ import {
   serviceCycleTraffic,
   serviceDisplayName,
   serviceNeedsUpgradeNodes,
-  serviceNodeName,
   serviceNodesRouteText,
   servicePathBadge
 } from './servicePresenter.js'
+
+const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="menu"], [role="switch"], .base-switch, .svc-row__actions, .svc-card__head-actions'
+
+function isInteractiveTarget(event) {
+  if (typeof event.composedPath === 'function') {
+    for (const node of event.composedPath()) {
+      if (node === event.currentTarget) break
+      if (node instanceof Element && node.matches(INTERACTIVE)) return true
+    }
+  }
+  return event.target instanceof Element && (
+    !event.target.isConnected || Boolean(event.target.closest(INTERACTIVE))
+  )
+}
 
 export const serviceListItemProps = {
   service: { type: Object, required: true },
@@ -24,6 +38,7 @@ export const serviceListItemProps = {
   // Services entering here directly do not repeat the node name in the list.
   defaultAgentId: { type: String, default: '' },
   trafficStatsEnabled: { type: Boolean, default: true },
+  trafficPeak: { type: Number, default: null },
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false },
   toggling: { type: Boolean, default: false },
@@ -42,6 +57,7 @@ export const serviceListItemEvents = [
   'delete',
   'select-tag',
   'select-node',
+  'select-via',
   'open-traffic'
 ]
 
@@ -69,13 +85,7 @@ export function useServiceListItem(props, emit) {
     !isSimpleDirect.value || !props.defaultAgentId || props.service?.entry_agent_id !== props.defaultAgentId
   ))
 
-  const entryAgentLabel = computed(() => serviceNodeName(props.service, props.service?.entry_agent_id, props.entryAgents) || '—')
   const nodesText = computed(() => serviceNodesRouteText(props.service, props.entryAgents))
-  const nodesTitle = computed(() => (
-    props.service?.entry_agent_id
-      ? `${nodesText.value} · ${t('serviceCenter.filters.filterByNode', { node: entryAgentLabel.value })}`
-      : nodesText.value
-  ))
 
   const upgradeNodeLink = computed(() => {
     const nodes = serviceNeedsUpgradeNodes(props.service)
@@ -95,7 +105,10 @@ export function useServiceListItem(props, emit) {
 
   const trafficTitle = computed(() => {
     const range = [formatShortDate(traffic.value?.cycleStart), formatShortDate(traffic.value?.cycleEnd)].filter(Boolean).join(' – ')
-    return range ? `${t('serviceCenter.fields.cycleTraffic')}: ${range}` : t('serviceCenter.fields.cycleTraffic')
+    const period = [t('serviceCenter.fields.cycleTraffic'), range].filter(Boolean).join(' · ')
+    return props.trafficPeak
+      ? [period, t('serviceCenter.traffic.comparePage', { peak: formatBytes(props.trafficPeak) })].join('\n')
+      : period
   })
 
   const attentionRoute = computed(() => {
@@ -132,6 +145,38 @@ export function useServiceListItem(props, emit) {
     return items
   })
 
+  // Native checkbox change events omit the mouse/keyboard modifiers.
+  let extendRange = false
+  function rememberSelectionModifier(event) {
+    extendRange = event.shiftKey
+  }
+  function toggleCheckbox() {
+    emit('toggle-select', props.service.id, extendRange)
+    extendRange = false
+  }
+
+  // Shift + click on a row normally extends the browser text selection
+  // before click fires. Suppress only that gesture on non-interactive space.
+  function onRangeMouseDown(event) {
+    if (props.selectable && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !isInteractiveTarget(event)) {
+      event.preventDefault()
+    }
+  }
+
+  function onItemClick(event) {
+    if (event.defaultPrevented) return
+    if (event.button && event.button !== 0) return
+    if (event.metaKey || event.ctrlKey || (event.shiftKey && !props.selectable) || event.altKey) return
+    if (isInteractiveTarget(event)) return
+    const selection = window.getSelection?.()
+    if (selection && !selection.isCollapsed && (
+      event.currentTarget?.contains?.(selection.anchorNode) ||
+      event.currentTarget?.contains?.(selection.focusNode)
+    )) return
+    if (props.selectable) emit('toggle-select', props.service.id, event.shiftKey)
+    else emit('open', props.service)
+  }
+
   function handleMenuSelect(item) {
     const id = typeof item === 'string' ? item : item?.id
     if (id) emit(id, props.service)
@@ -139,6 +184,7 @@ export function useServiceListItem(props, emit) {
 
   return {
     t, detailRoute, displayName, pathBadge, backendSegments, backendsSummary, backendTitle, notices, traffic,
-    showRouteInfo, routeNotable, nodesText, nodesTitle, trafficTitle, menuItems, handleMenuSelect
+    showRouteInfo, routeNotable, trafficTitle, menuItems, handleMenuSelect,
+    onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
   }
 }

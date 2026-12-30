@@ -408,7 +408,7 @@ export function validateComposerDraft(draft, t) {
     if (draft.listen_mode === 'proxy') {
       if (draft.protocol === 'tcp_udp') errors['entry.protocol'] = t('serviceWizard.validation.proxyTcpUdpUnsupported')
       if (draft.proxy_entry_auth?.enabled && !String(draft.proxy_entry_auth.username || '').trim()) {
-        errors['entry.proxy_entry_auth.username'] = t('serviceWizard.validation.proxyAuthUsernameRequired')
+        need('entry.proxy_entry_auth.username', 'proxyUsername')
       }
     }
 

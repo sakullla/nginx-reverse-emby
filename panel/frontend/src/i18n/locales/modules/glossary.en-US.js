@@ -68,8 +68,11 @@ export default {
         body: 'They are the sources of the marketplace. After you add a Git repository and refresh it, its plugins appear in the marketplace. Adding a repository installs nothing. Check the source and permissions before installing a plugin.'
       }
     },
+    glossaryPlaceholder: 'Find a term or feature',
+    glossaryCount: '{count} matching entry | {count} matching entries',
+    glossaryEmpty: 'No matching entries. Try “certificate”, “relay” or “backup”.',
     glossaryTitle: 'Key Concepts in Plain Language',
-    glossaryDesc: 'No networking jargon required—each entry explains what it does and where to use it.',
+    glossaryDesc: 'Look up a feature, see an example and find where to use it.',
     glossaryJumpHint: 'Unsure about Reverse Proxy, DNS-01, or Relay Chains?',
     glossaryJumpAction: 'Browse Beginner Glossary',
     glossary: {

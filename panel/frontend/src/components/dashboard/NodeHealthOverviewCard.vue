@@ -1,21 +1,20 @@
 <template>
-  <section class="node-overview" data-testid="dashboard-node-health" :aria-labelledby="headingId">
-    <header class="node-overview__header">
-      <div class="node-overview__heading">
-        <h2 :id="headingId">{{ t('overview.nodeHealth.title') }}</h2>
-        <span
-          v-if="ratioLabel"
-          class="node-overview__ratio tabular-nums"
-          :class="`node-overview__ratio--${ratioTone}`"
-        >
-          {{ ratioLabel }}
-        </span>
-      </div>
-      <RouterLink to="/agents" class="node-overview__all" data-testid="node-health-view-all">
-        <span>{{ t('overview.nodeHealth.viewAll') }}</span>
-        <span class="i-ph-arrow-right" aria-hidden="true"></span>
-      </RouterLink>
-    </header>
+  <OverviewList
+    v-model="order"
+    class="node-overview"
+    data-testid="dashboard-node-health"
+    icon="i-ph-hard-drives"
+    :title="t('overview.nodeHealth.title')"
+    to="/agents"
+    :link-label="t('overview.nodeHealth.viewAll')"
+    link-test-id="node-health-view-all"
+    :sortable="canRank"
+  >
+    <template v-if="ratioLabel" #meta>
+      <span class="node-overview__ratio tabular-nums" :class="`node-overview__ratio--${ratioTone}`">
+        {{ ratioLabel }}
+      </span>
+    </template>
 
     <SkeletonList
       v-if="loading && !rows.length"
@@ -34,14 +33,17 @@
       @retry="emit('retry')"
     />
 
-    <ul v-else-if="rows.length" class="node-overview__list">
+    <ul v-else-if="rows.length" class="overview-list__items">
       <li v-for="node in rows" :key="node.id">
         <RouterLink
           :to="`/agents/${encodeURIComponent(node.id)}`"
-          class="node-overview__row"
+          class="overview-list__row"
           data-testid="node-snapshot-row"
           :data-status="node.status"
         >
+          <span class="overview-list__glyph" aria-hidden="true">
+            <span class="i-ph-hard-drive-duotone"></span>
+          </span>
           <span class="node-overview__main">
             <span class="node-overview__identity">
               <span class="node-overview__name" :title="node.name">{{ node.name }}</span>
@@ -72,23 +74,23 @@
             </span>
           </span>
 
-          <span v-if="showTraffic && node.usedBytes != null" class="node-overview__traffic">
+          <span v-if="showTraffic && node.usedBytes != null" class="overview-list__value">
             <span class="node-overview__usage tabular-nums" :title="trafficTitle(node)">
               {{ formatBytes(node.usedBytes) }}
               <span v-if="node.quotaBytes != null" class="node-overview__quota">
                 / {{ formatBytes(node.quotaBytes) }}
               </span>
             </span>
-            <span class="node-overview__bar" aria-hidden="true">
+            <span class="overview-list__bar" aria-hidden="true">
               <span
-                class="node-overview__bar-fill"
-                :class="`node-overview__bar-fill--${barTone(node)}`"
+                class="overview-list__bar-fill"
+                :class="`overview-list__bar-fill--${barTone(node)}`"
                 :style="{ width: `${barWidth(node)}%` }"
               ></span>
             </span>
           </span>
 
-          <span class="node-overview__chevron i-ph-caret-right" aria-hidden="true"></span>
+          <span class="overview-list__chevron i-ph-caret-right" aria-hidden="true"></span>
         </RouterLink>
       </li>
     </ul>
@@ -110,11 +112,12 @@
     >
       <template #icon><span class="i-ph-hard-drives" aria-hidden="true"></span></template>
     </EmptyState>
-  </section>
+  </OverviewList>
 </template>
 
 <script setup>
-import { computed, useId } from 'vue'
+import { computed, ref } from 'vue'
+import OverviewList from './OverviewList.vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
 import { connectedAgentCount } from '../../utils/agentHelpers'
@@ -148,7 +151,7 @@ const props = defineProps({
 
 const emit = defineEmits(['retry'])
 const { t } = useI18n()
-const headingId = `node-overview-${useId()}`
+const order = ref('priority')
 
 const totalCount = computed(() => Number(props.counts?.all) || 0)
 const onlineCount = computed(() => connectedAgentCount(props.counts) ?? 0)
@@ -185,7 +188,7 @@ function extractMetrics(source) {
   return patch
 }
 
-const rows = computed(() => {
+const nodes = computed(() => {
   const map = new Map()
   const upsert = (id, patch) => {
     const key = String(id || '').trim()
@@ -214,14 +217,16 @@ const rows = computed(() => {
 
   for (const agent of props.trafficAgents || []) {
     if (!agent?.agent_id) continue
-    const used = Number.isFinite(Number(agent.used_bytes)) ? Math.max(0, Number(agent.used_bytes)) : 0
+    const used = agent.used_bytes != null && Number.isFinite(Number(agent.used_bytes))
+      ? Math.max(0, Number(agent.used_bytes))
+      : null
     const quota = agent.quota_bytes != null && Number.isFinite(Number(agent.quota_bytes)) ? Math.max(0, Number(agent.quota_bytes)) : null
     upsert(agent.agent_id, {
       name: agent.name || agent.agent_id,
       status: agent.blocked ? 'blocked' : 'online',
       usedBytes: used,
       quotaBytes: quota,
-      quotaPercent: quota != null ? usagePercent(used, quota) : null,
+      quotaPercent: quota != null && used != null ? usagePercent(used, quota) : null,
       ...extractMetrics(agent)
     })
   }
@@ -246,6 +251,19 @@ const rows = computed(() => {
   }
 
   return [...map.values()]
+})
+
+const canRank = computed(() => props.showTraffic && nodes.value.some(node => node.usedBytes > 0))
+const rankByTraffic = computed(() => canRank.value && order.value === 'traffic')
+
+const rows = computed(() => {
+  if (rankByTraffic.value) {
+    return nodes.value
+      .filter(node => node.usedBytes != null)
+      .sort((a, b) => b.usedBytes - a.usedBytes || a.name.localeCompare(b.name))
+      .slice(0, MAX_ROWS)
+  }
+  return [...nodes.value]
     .sort((a, b) => {
       const byStatus = STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]
       if (byStatus !== 0) return byStatus
@@ -288,7 +306,7 @@ function barTone(node) {
 }
 
 function barWidth(node) {
-  if (node.quotaPercent != null) return Math.max(4, Math.min(100, Math.round(node.quotaPercent)))
+  if (!rankByTraffic.value && node.quotaPercent != null) return Math.min(100, Math.round(node.quotaPercent))
   if (!maxUsedBytes.value || !node.usedBytes) return 0
   return Math.max(4, Math.min(100, Math.round((node.usedBytes / maxUsedBytes.value) * 100)))
 }
@@ -306,56 +324,16 @@ function trafficTitle(node) {
 </script>
 
 <style scoped>
-.node-overview {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
-  min-width: 0;
-  padding: var(--space-3-5) var(--space-4);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
-  box-sizing: border-box;
-  container-type: inline-size;
-}
-
-.node-overview__header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 1.75rem;
-}
-
-.node-overview__heading {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.node-overview h2 {
-  margin: 0;
-  color: var(--color-text-primary);
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  letter-spacing: var(--tracking-tight);
-  line-height: var(--leading-tight);
-}
-
 .node-overview__ratio {
   display: inline-flex;
   align-items: center;
   height: 1.25rem;
   padding: 0 var(--space-1-5);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
   white-space: nowrap;
 }
@@ -372,68 +350,6 @@ function trafficTitle(node) {
   border-color: var(--color-danger-border);
   color: var(--color-danger-text);
   font-weight: var(--font-semibold);
-}
-
-.node-overview__all {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex-shrink: 0;
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  text-decoration: none;
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid transparent;
-  transition:
-    color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default);
-}
-
-.node-overview__all:hover {
-  color: var(--color-primary);
-  background: var(--color-bg-hover);
-  border-color: var(--color-border-default);
-}
-
-.node-overview__all:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.node-overview__list {
-  display: grid;
-  margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-1-5));
-  padding: 0;
-  list-style: none;
-}
-
-.node-overview__list > li + li {
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.node-overview__row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  min-width: 0;
-  padding: var(--space-2) var(--space-4);
-  color: var(--color-text-primary);
-  text-decoration: none;
-  transition: background-color var(--duration-fast) var(--ease-default);
-}
-
-.node-overview__row:hover,
-.node-overview__row:focus-visible {
-  background: var(--color-bg-hover);
-}
-
-.node-overview__row:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--color-focus-ring);
 }
 
 .node-overview__main {
@@ -459,12 +375,12 @@ function trafficTitle(node) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: var(--font-medium);
   color: var(--color-text-primary);
 }
 
-.node-overview__row:hover .node-overview__name {
+.overview-list__row:hover .node-overview__name {
   color: var(--color-primary);
 }
 
@@ -474,8 +390,7 @@ function trafficTitle(node) {
   align-items: center;
   gap: 0.125rem var(--space-2);
   min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   line-height: 1.35;
 }
 
@@ -494,61 +409,9 @@ function trafficTitle(node) {
 .node-overview__metric-val--warning { color: var(--color-warning-text); font-weight: var(--font-semibold); }
 .node-overview__metric-val--danger { color: var(--color-danger-text); font-weight: var(--font-semibold); }
 
-.node-overview__traffic {
-  display: grid;
-  justify-items: end;
-  gap: 0.25rem;
-  flex-shrink: 0;
-  min-width: 5.25rem;
-}
-
-.node-overview__usage {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-primary);
-  white-space: nowrap;
-}
-
 .node-overview__quota {
   font-weight: var(--font-normal);
   color: var(--color-text-muted);
-}
-
-.node-overview__bar {
-  width: 5rem;
-  height: 3px;
-  border-radius: var(--radius-full);
-  background: var(--color-meter-track);
-  overflow: hidden;
-}
-
-.node-overview__bar-fill {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  transition: width var(--duration-normal) var(--ease-default);
-}
-
-.node-overview__bar-fill--primary,
-.node-overview__bar-fill--neutral { background: var(--color-primary); }
-.node-overview__bar-fill--success { background: var(--color-success-solid); }
-.node-overview__bar-fill--warning { background: var(--color-warning-solid); }
-.node-overview__bar-fill--danger { background: var(--color-danger-solid); }
-
-.node-overview__chevron {
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-  font-size: 0.8125rem;
-  opacity: 0.45;
-  transition: opacity var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-}
-
-.node-overview__row:hover .node-overview__chevron,
-.node-overview__row:focus-visible .node-overview__chevron {
-  opacity: 1;
-  transform: translateX(2px);
-  color: var(--color-text-primary);
 }
 
 .node-overview__healthy {
@@ -603,39 +466,9 @@ function trafficTitle(node) {
   }
 }
 
-/* Narrow split cards (~1200px 2-col desktop) & mobile: drop inline "/ quota"
-   (kept in usage title tooltip & progress bar) so node name + status never clip. */
 @container (max-width: 470px) {
-  .node-overview__traffic {
-    min-width: 4rem;
-  }
-  .node-overview__quota {
-    display: none;
-  }
-  .node-overview__bar {
-    width: 3.75rem;
-  }
-}
-
-@container (max-width: 370px) {
-  .node-overview__row {
-    gap: var(--space-2);
-  }
-  .node-overview__chevron {
-    display: none;
-  }
-}
-
-@media (max-width: 640px) {
-  .node-overview {
-    padding: var(--space-3-5);
-  }
-  .node-overview__list {
-    margin-inline: calc(-1 * var(--space-3-5));
-  }
-  .node-overview__row {
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3-5);
-  }
+  .node-overview__ratio { display: none; }
+  .node-overview__quota { display: block; text-align: end; }
+  .node-overview__identity { flex-wrap: wrap; gap: var(--space-1); }
 }
 </style>

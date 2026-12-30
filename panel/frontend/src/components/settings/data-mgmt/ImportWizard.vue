@@ -1,5 +1,16 @@
 <template>
   <div class="import-wizard">
+    <ol class="restore-steps" :aria-label="t('settings.backup.wizard.restoreFlow')">
+      <li
+        v-for="(key, i) in ['file', 'review', 'results']"
+        :key="key"
+        :class="{ completed: stage > i }"
+        :aria-current="stage === i ? 'step' : undefined"
+      >
+        <span aria-hidden="true"><span v-if="stage > i" class="i-ph-check-bold" /><template v-else>{{ i + 1 }}</template></span>
+        {{ t('settings.backup.wizard.' + key) }}
+      </li>
+    </ol>
     <template v-if="!preview">
       <p class="upload-hint">{{ t('settings.backup.importHint') }}</p>
       <input
@@ -12,7 +23,7 @@
       >
       <div
         class="dropzone"
-        :class="{ active: dragging }"
+        :class="{ active: dragging, selected: selectedFile }"
         @dragover.prevent="dragging = true"
         @dragleave="dragging = false"
         @drop.prevent="handleDrop"
@@ -24,7 +35,7 @@
           data-testid="backup-dropzone"
           @click="fileInput?.click()"
         >
-          <span class="i-ph-file-arrow-up" aria-hidden="true"></span>
+          <span :class="selectedFile ? 'i-ph-file-zip' : 'i-ph-file-arrow-up'" aria-hidden="true"></span>
           <template v-if="selectedFile">
             <bdi data-testid="backup-selected-file">{{ selectedFile.name }}</bdi>
             <span>{{ formatBytes(selectedFile.size) }} · {{ t('settings.backup.wizard.replaceFile') }}</span>
@@ -40,6 +51,7 @@
       </div>
       <p v-if="errorMessage" class="import-error" role="alert">{{ errorMessage }}</p>
       <div v-if="selectedFile" class="import-actions">
+        <small class="import-reassurance">{{ t('settings.backup.wizard.noWrite') }}</small>
         <BaseButton
           variant="primary"
           :loading="previewing"
@@ -51,8 +63,9 @@
       </div>
     </template>
     <template v-else>
-      <div class="import-stage">
+      <div class="import-stage" :class="{ 'is-report': report }">
         <h3 ref="heading" tabindex="-1">
+          <span v-if="report" class="i-ph-check-circle-fill" aria-hidden="true" />
           {{ t(report ? 'settings.backup.wizard.stepReport' : 'settings.backup.wizard.stepPreview') }}
         </h3>
         <span><bdi>{{ preview.file.name }}</bdi> · {{ formatBytes(preview.file.size) }}</span>
@@ -64,7 +77,16 @@
           {{ t('settings.backup.wizard.doneBtn') }}
         </BaseButton>
       </div>
-      <div v-else class="import-actions">
+      <div v-else-if="nothingToRestore" class="import-actions import-actions--review">
+        <p class="import-reassurance" role="status">{{ t('settings.backup.wizard.nothingToRestore') }}</p>
+        <BaseButton variant="secondary" data-testid="backup-cancel-btn" @click="resetImport">
+          {{ t('settings.backup.wizard.useAnother') }}
+        </BaseButton>
+        <BaseButton variant="secondary" data-testid="backup-recheck-btn" @click="checkAgain">
+          {{ t('settings.backup.wizard.checkAgain') }}
+        </BaseButton>
+      </div>
+      <div v-else class="import-actions import-actions--review">
         <BaseButton variant="secondary" :disabled="importing" data-testid="backup-cancel-btn" @click="resetImport">
           {{ t('settings.backup.wizard.cancelBtn') }}
         </BaseButton>
@@ -82,10 +104,11 @@
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { BaseButton } from '../../base'
 import { importBackup, importBackupPreview } from '../../../api'
 import { formatBytes } from '../../../utils/trafficStats'
+import { redactText } from '../../../utils/redactText'
 import { useI18n } from '../../../i18n'
 import ImportSummary from './ImportSummary.vue'
 
@@ -100,6 +123,11 @@ const previewing = ref(false)
 const importing = ref(false)
 const preview = shallowRef(null)
 const report = shallowRef(null)
+const nothingToRestore = computed(() => {
+  const counts = preview.value?.result.summary.imported
+  return counts && !Object.values(counts).some(value => Number(value) > 0)
+})
+const stage = computed(() => report.value ? 2 : preview.value ? 1 : 0)
 const selectedFile = shallowRef(null)
 const errorMessage = ref('')
 let revision = 0
@@ -132,12 +160,13 @@ function handleDrop(event) {
 
 function failureText(error, key) {
   if (error?.response?.status === 413) return t('settings.backup.wizard.tooLarge')
-  const reason = error?.response?.data?.message || error?.message
+  const reason = redactText(error?.response?.data?.message || error?.message)
   return [t('settings.backup.wizard.' + key), reason].filter(Boolean).join(' · ')
 }
 
 function hasSummary(result) {
-  return result?.ok !== false && result?.summary?.imported && typeof result.summary.imported === 'object'
+  const counts = result?.summary?.imported
+  return result?.ok !== false && counts && typeof counts === 'object' && !Array.isArray(counts)
 }
 
 async function handlePreview() {
@@ -163,9 +192,15 @@ async function handlePreview() {
   }
 }
 
+function checkAgain() {
+  if (!nothingToRestore.value || importing.value || report.value) return
+  preview.value = null
+  handlePreview()
+}
+
 async function handleConfirmImport() {
   const file = preview.value?.file
-  if (!file || file !== selectedFile.value || importing.value || report.value) return
+  if (!file || file !== selectedFile.value || importing.value || report.value || nothingToRestore.value) return
   importing.value = true
   errorMessage.value = ''
   const request = revision
@@ -214,7 +249,9 @@ onBeforeUnmount(() => { revision++ })
 <style scoped>
 .import-wizard {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
+  container: backup-restore / inline-size;
   min-width: 0;
   font-size: var(--text-sm);
   line-height: 1.6;
@@ -225,7 +262,36 @@ onBeforeUnmount(() => { revision++ })
 .import-stage h3 { margin: 0; }
 .upload-hint,
 .import-stage span { color: var(--color-text-secondary); }
-.import-error { color: var(--color-danger-text); }
+.restore-steps {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.restore-steps li { display: flex; align-items: center; gap: var(--space-1-5); }
+.restore-steps li:not(:last-child) { flex: 1; }
+.restore-steps li:not(:last-child)::after { content: ''; height: 1px; background: var(--color-border-default); flex: 1; }
+.restore-steps li > span {
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 50%;
+  font-weight: var(--font-semibold);
+  background: var(--color-bg-sunken);
+}
+.restore-steps li[aria-current] { color: var(--color-primary); font-weight: var(--font-semibold); }
+.restore-steps li[aria-current] > span { color: var(--color-button-ink); background: var(--color-button-bg); }
+.restore-steps li.completed > span { color: var(--color-success-text); background: var(--color-success-soft); }
+.import-error { color: var(--color-danger-text); border-radius: var(--radius-md); background: var(--color-danger-soft); padding: var(--space-2) var(--space-3); }
+.import-stage.is-report h3 { display: flex; gap: var(--space-1-5); align-items: center; }
+.import-stage.is-report h3 > span { font-size: 1.25rem; color: var(--color-success-text); }
+.import-reassurance { color: var(--color-text-secondary); margin-right: auto; align-self: center; font-size: var(--text-xs); }
 .import-stage h3 {
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
@@ -244,10 +310,12 @@ onBeforeUnmount(() => { revision++ })
   justify-items: center;
   min-width: 0;
   padding: var(--space-3);
+  background: var(--color-bg-subtle);
   border: 1px dashed var(--color-border-strong);
   border-radius: var(--radius-lg);
 }
 
+.dropzone.selected { border-style: solid; border-color: var(--color-primary-300); }
 .dropzone:hover,
 .dropzone.active {
   border-color: var(--color-primary);
@@ -272,7 +340,7 @@ onBeforeUnmount(() => { revision++ })
 
 .file-picker > * { pointer-events: none; }
 .file-picker span:first-child {
-  font-size: 1.5rem;
+  font-size: 2rem;
   color: var(--color-primary);
   margin-bottom: var(--space-1);
 }
@@ -282,5 +350,24 @@ onBeforeUnmount(() => { revision++ })
   gap: var(--space-2);
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+.file-picker:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.import-actions--review > .import-reassurance {
+  flex: 1 1 15rem;
+  align-self: center;
+  margin: 0;
+}
+
+.import-actions--review {
+  background: var(--color-bg-surface);
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-3);
+}
+@container backup-restore (max-width: 29rem) {
+  .import-actions:not(.import-actions--review) > .btn { flex: 1 0 100%; justify-content: center; }
+  .import-actions--review > .btn { flex: 1 1 auto; }
+  .restore-steps, .restore-steps li { gap: var(--space-1); }
+  .restore-steps li > span { width: 1.375rem; height: 1.375rem; }
+  .file-picker { padding: var(--space-3); }
 }
 </style>

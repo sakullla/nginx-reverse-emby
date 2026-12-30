@@ -9,7 +9,7 @@ export function pluginOperationKindLabel(kind) {
 
 export function pluginOperationStatusLabel(status) {
   if (locale.value === 'en-US') {
-    return ({ pending: 'Pending', running: 'Running', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled', superseded: 'Superseded' })[status] || status || 'Unknown'
+    return ({ pending: 'Pending', running: 'Running', applying: 'Applying', preparing: 'Preparing', queued: 'Queued', in_progress: 'In progress', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled', superseded: 'Superseded' })[status] || status || 'Unknown'
   }
-  return ({ pending: '等待执行', running: '执行中', succeeded: '已完成', failed: '失败', cancelled: '已取消', superseded: '已被新操作替代' })[status] || status || '未知状态'
+  return ({ pending: '等待执行', running: '执行中', applying: '应用中', preparing: '准备中', queued: '排队中', in_progress: '执行中', succeeded: '已完成', failed: '失败', cancelled: '已取消', superseded: '已被新操作替代' })[status] || status || '未知状态'
 }

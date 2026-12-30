@@ -15,7 +15,8 @@ import {
   fetchAlertRules,
   retryAlertDelivery,
   testAlertRule,
-  updateAlertRule
+  updateAlertRule,
+  updateAlertChannel
 } from '../../api/alerts'
 import * as clipboard from '../../utils/clipboard'
 import SettingsAlerts from './SettingsAlerts.vue'
@@ -31,6 +32,7 @@ vi.mock('../../api/alerts', async importOriginal => ({
   fetchAlertRules: vi.fn(),
   createAlertRule: vi.fn(),
   updateAlertRule: vi.fn(),
+  updateAlertChannel: vi.fn(),
   deleteAlertRule: vi.fn(),
   testAlertRule: vi.fn(),
   fetchAlertDeliveries: vi.fn(),
@@ -56,6 +58,7 @@ beforeEach(() => {
   fetchAlertDeliveries.mockReset().mockResolvedValue([])
   createAlertRule.mockReset()
   updateAlertRule.mockReset()
+  updateAlertChannel.mockReset()
   deleteAlertRule.mockReset()
   testAlertRule.mockReset()
   retryAlertDelivery.mockReset()
@@ -99,6 +102,42 @@ it('uses names in node history, expanded details, error and copied report withou
   expect(JSON.parse(report)).toMatchObject({ agent_name: 'West Relay', affected_services: [{ id: 2, name: 'Media' }] })
   await detail.get('[data-testid="delivery-detail-retry-btn"]').trigger('click')
   expect(retryAlertDelivery).toHaveBeenCalledWith(63)
+})
+
+it('redacts endpoint secrets, limits log navigation to the selected incident and blocks retry on a disabled channel', async () => {
+  const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue({ ok: true })
+  const delivery = {
+    id: 3, status: 'failed', event_type: 'node.offline', agent_name: 'East', target_id: 'east&other',
+    channel_id: 'muted', channel_name: 'Disabled', created_at: '2026-04-01T00:00:00Z',
+    first_seen_at: '2026-03-31T23:59:30Z',
+    error_message: 'POST https://admin:example@hooks.example.org/send/private-path?key=queryvalue HTTP 429 token=privatetoken',
+    summary: 'Failed with Bearer privatebearer'
+  }
+  fetchAlertChannels.mockResolvedValue([{ id: 'muted', name: 'Disabled', type: 'webhook', enabled: false }])
+  fetchAlertDeliveries.mockResolvedValue([delivery, { id: 4, status: 'sent', title: 'Test sent' }])
+  wrapper = mount(SettingsAlerts, { props: { initialView: 'deliveries' }, global: { stubs: { teleport: true } } })
+  await flushPromises()
+  const row = wrapper.get('[data-testid="alert-delivery-row"]')
+  expect(row.get('[data-testid="delivery-reason"]').text()).toContain('HTTP 429')
+  expect(row.html()).not.toMatch(/admin:|private-path|queryvalue|privatetoken/)
+  expect(row.find('[data-testid="delivery-retry-btn"]').exists()).toBe(false)
+  await row.get('[data-testid="delivery-review-btn"]').trigger('click')
+  const detail = wrapper.get('[data-testid="delivery-detail-drawer"]')
+  expect(detail.text()).toContain('限流')
+  expect(detail.find('[data-testid="delivery-detail-retry-btn"]').exists()).toBe(false)
+  const link = detail.get('[data-testid="delivery-node-logs"]').attributes('href')
+  expect(Object.fromEntries(new URL(link, 'https://panel.example.org').searchParams)).toEqual({
+    tab: 'runtime', agent_id: 'east&other', since: '2026-03-31T23:44:30.000Z', until: '2026-04-01T00:14:30.000Z'
+  })
+  await detail.get('[data-testid="delivery-copy-detail-btn"]').trigger('click')
+  expect(copy.mock.calls.at(-1)[0]).not.toMatch(/admin:|private|queryvalue/)
+  await detail.get('[data-testid="delivery-detail-next"]').trigger('click')
+  const nextDetail = wrapper.get('[data-testid="delivery-detail-drawer"]')
+  expect(nextDetail.find('[data-testid="delivery-node-logs"]').exists()).toBe(false)
+  expect(nextDetail.text()).not.toContain('HTTP 429')
+  await nextDetail.get('[data-testid="delivery-copy-detail-btn"]').trigger('click')
+  expect(JSON.parse(copy.mock.calls.at(-1)[0]).id).toBe(4)
+  expect(retryAlertDelivery).not.toHaveBeenCalled()
 })
 
 it('keeps quota amounts and non-node targets intact when rendering historical deliveries', async () => {
@@ -741,4 +780,149 @@ it('renders independent KPI cards, severity accents, and color-coded channel bad
   expect(summaryStripSource).not.toContain('summary-card::before')
   expect(summaryStripSource).not.toContain('--color-success-glow')
   expect(summaryStripSource).not.toContain('--color-danger-glow')
+})
+
+it('uses a one-row failed delivery query when the first page cannot establish the 24-hour total', async () => {
+  fetchAlertDeliveries.mockImplementation(async params => {
+    if (params.status === 'failed') return { deliveries: [{ id: 4, status: 'failed' }], total: 67, has_more: true }
+    return { deliveries: [{ id: 3, status: 'sent' }], page: 1, total: 99, has_more: true }
+  })
+  wrapper = mount(SettingsAlerts, { props: { embedded: false } })
+  await flushPromises()
+  const count = () => wrapper.get('[data-testid="alert-summary-failed"] strong').text()
+  expect(count()).toBe('67')
+  expect(fetchAlertDeliveries).toHaveBeenCalledWith({ status: 'failed', from: expect.any(String), limit: 1 })
+  await wrapper.get('[data-testid="alert-summary-failed"]').trigger('click')
+  await flushPromises()
+  expect(fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'failed', limit: 50 }))
+  expect(count()).toBe('67')
+  await wrapper.get('[data-testid="delivery-status-filter"] [data-value="sent"]').trigger('click')
+  await flushPromises()
+  expect(count()).toBe('67')
+  expect(fetchAlertDeliveries).toHaveBeenCalledTimes(4)
+})
+
+it('never overwrites another service’s failure count with a late response and recovers on retry', async () => {
+  let finish
+  let failed = true
+  fetchAlertDeliveries.mockImplementation(async params => {
+    if (params.limit === 1) {
+      if (params.service_id === '12') return new Promise(resolve => { finish = resolve })
+      if (failed) throw new Error('timeout')
+      return { deliveries: [], total: 19 }
+    }
+    return { deliveries: [{ id: 3, status: 'sent' }], page: 1, total: 92, has_more: true }
+  })
+  wrapper = mount(SettingsAlerts, { props: { embedded: false, initialServiceId: '12' } })
+  await flushPromises()
+  await wrapper.setProps({ initialServiceId: '20' })
+  await flushPromises()
+  const metric = () => wrapper.get('[data-testid="alert-summary-failed"]')
+  expect(metric().get('strong').text()).toBe('—')
+  expect(metric().text()).toContain('重试')
+  failed = false
+  await metric().trigger('click')
+  await flushPromises()
+  expect(metric().get('strong').text()).toBe('19')
+  finish({ deliveries: [], total: 456 })
+  await flushPromises()
+  expect(metric().get('strong').text()).toBe('19')
+  expect(metric().text()).toContain('#20')
+})
+
+it('drills into channel assignments and guards the last enabled route before disabling it', async () => {
+  const primary = { id: 'one', name: 'Primary', enabled: true, type: 'webhook', config: { url: 'https://host.test/events' } }
+  const fallback = { id: 'two', name: 'Secondary', enabled: false, type: 'webhook', config: { url: 'https://other.test/' } }
+  fetchAlertChannels.mockResolvedValue([primary, fallback])
+  fetchAlertRules.mockResolvedValue([
+    { name: 'Customer outage', id: 'r1', enabled: true, channel_ids: ['one', 'two'], trigger_type: 'node.offline' },
+    { name: 'Already paused', id: 'r2', enabled: false, channel_ids: ['one'], trigger_type: 'node.offline' },
+    { name: 'Other alert', id: 'r3', enabled: false, channel_ids: ['two'], trigger_type: 'node.offline' }
+  ])
+  updateAlertChannel.mockResolvedValue({ enabled: false })
+  wrapper = mount(SettingsAlerts, { props: { embedded: false }, global: { stubs: { teleport: true } } })
+  await flushPromises()
+  const channels = () => wrapper.get('[data-testid="alert-summary-channels"]')
+  await channels().trigger('click')
+  expect(wrapper.findAll('[data-testid="alert-channel-card"]')).toHaveLength(1)
+  await wrapper.get('[data-testid="alert-channel-rules"]').trigger('click')
+  expect(wrapper.findAll('[data-testid="alert-rule-card"]')).toHaveLength(2)
+  expect(wrapper.get('[data-testid="filter-chip-channel"]').text()).toContain('Primary')
+  await wrapper.get('[data-testid="filter-chip-channel"] button').trigger('click')
+  expect(wrapper.findAll('[data-testid="alert-rule-card"]')).toHaveLength(3)
+  await channels().trigger('click')
+  const toggle = () => wrapper.get('[data-testid="alert-toggle-switch"] [role="switch"]')
+  await toggle().trigger('click')
+  const impact = wrapper.get('[data-testid="alert-channel-impact"]')
+  expect(impact.text()).toContain('Customer outage')
+  expect(impact.text()).not.toContain('Already paused')
+  await wrapper.get('[data-test="confirm-dialog-cancel"]').trigger('click')
+  expect(updateAlertChannel).not.toHaveBeenCalled()
+  expect(toggle().attributes('aria-checked')).toBe('true')
+  await toggle().trigger('click')
+  await wrapper.get('[data-test="confirm-dialog-confirm"]').trigger('click')
+  await flushPromises()
+  expect(updateAlertChannel).toHaveBeenCalledWith('one', expect.objectContaining({ enabled: false }))
+  await wrapper.get('[data-testid="alerts-view-switcher"] [data-value="rules"]').trigger('click')
+  await wrapper.get('[data-testid="rules-unserved"] button').trigger('click')
+  expect(wrapper.findAll('[data-testid="alert-rule-card"]')).toHaveLength(1)
+  expect(wrapper.get('[data-testid="alert-rule-card"]').text()).toContain('Customer outage')
+})
+
+it('returns to the same unsaved rule after cancellation or creation, even when the channel list is stale', async () => {
+  const channel = { id: 'created-1', name: 'New Hook', type: 'webhook', enabled: true }
+  fetchAlertChannels.mockResolvedValue([])
+  fetchAlertDeliveries.mockResolvedValue([])
+  createAlertChannel.mockResolvedValue(channel)
+  wrapper = mount(SettingsAlerts, { props: { embedded: false }, global: { stubs: { teleport: true } } })
+  await flushPromises()
+  const get = id => wrapper.get('[data-testid="' + id + '"]')
+  await get('alert-create-btn').trigger('click')
+  await get('rule-drawer-template').trigger('click')
+  await get('rule-name-input').get('input').setValue('My draft name')
+  await get('rule-drawer-add-channel-btn').trigger('click')
+  await get('alert-channel-drawer').get('.drawer__close').trigger('click')
+  await flushPromises()
+  expect(get('rule-name-input').get('input').element.value).toBe('My draft name')
+  await get('rule-drawer-add-channel-btn').trigger('click')
+  await get('channel-name-input').get('input').setValue(channel.name)
+  await get('webhook-url-input').get('input').setValue('https://hooks.example.org/test')
+  await get('alert-submit-btn').trigger('click')
+  await flushPromises()
+  expect(createAlertChannel).toHaveBeenCalledOnce()
+  expect(get('rule-channel-option').get('input').element.checked).toBe(true)
+  expect(get('rule-name-input').get('input').element.value).toBe('My draft name')
+  await wrapper.get('#alert-rule-form').trigger('submit')
+  await flushPromises()
+  expect(createAlertRule).toHaveBeenCalledWith(expect.objectContaining({ name: 'My draft name', channel_ids: [channel.id] }))
+})
+
+it('restores only structured history filters when returning through the browser history', async () => {
+  fetchAlertChannels.mockResolvedValue([])
+  fetchAlertDeliveries.mockResolvedValue([])
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/notifications', component: NotificationsPage }]
+  })
+  const filters = { view: 'deliveries', channel_id: 'hook-7', event_type: 'node.offline', status: 'failed', range: '24h' }
+  await router.push({ path: '/notifications', query: filters })
+  wrapper = mount(NotificationsPage, { global: { plugins: [router], stubs: { teleport: true } } })
+  await flushPromises()
+  expect(fetchAlertDeliveries).toHaveBeenCalledWith(expect.objectContaining({
+    channel_id: 'hook-7', event_type: 'node.offline', status: 'failed', from: expect.any(String)
+  }))
+  await wrapper.get('[data-testid="delivery-search-input"] input').setValue('private content')
+  await wrapper.get('[data-testid="delivery-status-filter"] button[data-value="sent"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({ ...filters, status: 'sent' })
+  await wrapper.get('[data-testid="alerts-view-switcher"] button[data-value="channels"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({ view: 'channels' })
+  router.back()
+  await flushPromises()
+  expect(wrapper.get('[data-testid="filter-chip-channel"]').text()).toContain('hook-7')
+  expect(router.currentRoute.value.query).toEqual({ ...filters, status: 'sent' })
+  await wrapper.get('[data-testid="delivery-reset-filters-btn"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({ view: 'deliveries' })
 })

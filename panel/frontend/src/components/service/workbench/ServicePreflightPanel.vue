@@ -1,11 +1,16 @@
 <template>
   <section
     v-if="showPanel"
+    ref="panelRef"
     class="preflight"
     :class="{ 'preflight--port': draft.kind === 'port' }"
     :aria-label="t('serviceWizard.workbench.preflight.title')"
     data-testid="service-preflight-panel"
   >
+    <h3 class="preflight__title">
+      <span class="i-ph-pulse" aria-hidden="true"></span>
+      {{ t('serviceWizard.workbench.preflight.title') }}
+    </h3>
     <div v-if="hasQuickCheck" class="preflight__bar">
       <BaseButton
         type="button"
@@ -78,13 +83,13 @@
       </div>
     </div>
 
-    <div v-if="requestError" class="preflight__item preflight__item--warning" role="status" data-testid="preflight-error">
+    <div v-if="requestError" ref="errorRef" class="preflight__item preflight__item--warning" role="status" data-testid="preflight-error">
       <span class="i-ph-warning-circle preflight__icon" aria-hidden="true"></span>
       <span>{{ requestError }}</span>
     </div>
 
     <template v-if="canTestBackend && targets.length">
-      <div v-if="results.length" class="preflight__results" role="status">
+      <div v-if="results.length" ref="resultsRef" class="preflight__results" role="status">
         <p v-if="targets.length > 1" class="preflight__sub" data-testid="preflight-coverage">
           <span>{{ label('coverage', coverage) }}</span>
           <span v-if="coverage.unverified">{{ label('unverifiedCount', coverage) }}</span>
@@ -137,6 +142,7 @@
     <!-- Domain DNS result -->
     <div
       v-if="dnsResult"
+      ref="dnsRef"
       class="preflight__item"
       :class="`preflight__item--${dnsTone}`"
       role="status"
@@ -197,9 +203,10 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { BaseButton, CopyField } from '../../base'
 import * as panelApi from '../../../api'
+import { isLoopbackHost } from '../serviceHosts.js'
 import { formatPreflightBackendReason } from '../serviceBackendMessages.js'
 import { formatServiceTimestamp } from '../list/servicePresenter.js'
 import { useI18n } from '../../../i18n'
@@ -210,7 +217,11 @@ const props = defineProps({
   entryAgent: { type: Object, default: null }
 })
 
-defineEmits(['locate'])
+const emit = defineEmits(['locate', 'checked'])
+const panelRef = ref(null)
+const errorRef = ref(null)
+const resultsRef = ref(null)
+const dnsRef = ref(null)
 
 const { t, locale } = useI18n()
 function label(key, params) {
@@ -335,7 +346,7 @@ const localPortFirewallCommand = computed(() => {
 })
 
 const firewallCommand = computed(() => {
-  if (props.draft.kind === 'port' && !localPortFirewallCommand.value) return ''
+  if (props.draft.kind === 'port' && (isLoopbackHost(props.draft.listen_host) || !localPortFirewallCommand.value)) return ''
   return serverFirewallCommand.value || localPortFirewallCommand.value
 })
 
@@ -388,6 +399,7 @@ const firewallKey = computed(() => JSON.stringify([
   props.input?.kind,
   props.input?.entry_agent_id,
   props.draft.port_range_enabled,
+  props.draft.listen_host,
   props.input?.entry?.frontend_url,
   props.input?.entry?.protocol,
   props.input?.entry?.listen_port,
@@ -415,6 +427,7 @@ async function runQuickCheck() {
 }
 
 async function runPreflight({ checkBackend = false, checkDns = false, index = null } = {}) {
+  const origin = panelRef.value?.getBoundingClientRect().top
   requestError.value = ''
   const entryAtRequest = firewallKey.value
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
@@ -485,6 +498,15 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
       if (dnsController === controller) dnsController = null
     }
   }
+
+  // A retry for an individual target already has its result in view.
+  if (index !== null) return
+  await nextTick()
+  const panel = panelRef.value
+  const result = errorRef.value || (checkBackend && resultsRef.value) || (checkDns && dnsRef.value)
+  if (!panel || !result || Math.abs(panel.getBoundingClientRect().top - origin) > 4) return
+  if (document.activeElement !== document.body && !panel.contains(document.activeElement)) return
+  emit('checked', result)
 }
 
 function targetLabel(target) {
@@ -587,7 +609,35 @@ const hasNonBlockingFailure = computed(() => (
   min-width: 0;
 }
 
-.preflight--port:has(> .preflight__firewall:nth-child(2):not([open])) {
+.preflight__title {
+  display: none;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0;
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  font-size: var(--text-sm);
+}
+
+.preflight__title span {
+  color: var(--color-primary);
+  font-size: 1rem;
+}
+
+@container workbench-page (width >= 59rem) {
+  .preflight {
+    padding: var(--space-3-5);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-lg);
+  }
+
+  .preflight__title {
+    display: flex;
+    width: 100%;
+  }
+}
+
+.preflight--port:has(> .preflight__firewall:nth-child(3):not([open])) {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;

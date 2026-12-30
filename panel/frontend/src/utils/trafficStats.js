@@ -10,8 +10,8 @@ function normalizePositiveInteger(value, fallback) {
   return Number.isInteger(number) && number > 0 ? number : fallback
 }
 
-function normalizeNullableBytes(value) {
-  if (value == null || value === '') return null
+export function normalizeNullableBytes(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null
   const number = Number(value)
   return Number.isFinite(number) && number >= 0 ? number : null
 }
@@ -54,33 +54,20 @@ export function accountedBytes(bytes, direction = 'both') {
   }
 }
 
-function hasByteField(value, key) {
-  return value != null && Object.prototype.hasOwnProperty.call(value, key) && value[key] != null && value[key] !== ''
+// Keep a node's measured usage separate from used_bytes, which can include
+// a calibration or the usage of a shared quota. Older summaries and the
+// lightweight batch endpoint may only supply used_bytes.
+export function agentTrafficBytes(summary) {
+  if (!summary || typeof summary !== 'object') return null
+  const direction = String(summary.policy?.direction || summary.direction || 'both').toLowerCase()
+  return normalizeNullableBytes(summary.accounted_bytes)
+    ?? reportedTrafficBucket(summary.host_total, direction).accounted_bytes
+    ?? reportedTrafficBucket(summary, direction).accounted_bytes
+    ?? normalizeNullableBytes(summary.used_bytes)
 }
 
-function trafficDirection(summary = {}) {
-  return summary.policy?.direction || summary.direction || 'both'
-}
-
-// Agent-page totals must use this agent's own accounted traffic, not a shared
-// resource-group used_bytes overlay.
-export function agentTrafficBytes(summary = {}) {
-  if (summary == null || typeof summary !== 'object') return 0
-  if (hasByteField(summary, 'accounted_bytes')) {
-    return normalizeBytes(summary.accounted_bytes)
-  }
-  const host = summary.host_total
-  if (host && hasByteField(host, 'accounted_bytes')) {
-    return normalizeBytes(host.accounted_bytes)
-  }
-  if (host && (hasByteField(host, 'rx_bytes') || hasByteField(host, 'tx_bytes'))) {
-    return accountedBytes(host, trafficDirection(summary))
-  }
-  if (hasByteField(summary, 'rx_bytes') || hasByteField(summary, 'tx_bytes')) {
-    const fromIo = accountedBytes(summary, trafficDirection(summary))
-    if (fromIo > 0) return fromIo
-  }
-  return normalizeBytes(summary.used_bytes)
+export function quotaUsageBytes(summary) {
+  return normalizeNullableBytes(summary?.used_bytes) ?? agentTrafficBytes(summary)
 }
 
 export function normalizeTrafficPolicy(policy = {}) {
@@ -111,7 +98,7 @@ export function summaryBucketForObject(summary, mapName, id) {
 }
 
 export function formatBytes(value) {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB']
   let size = normalizeBytes(value)
   let unitIndex = 0
   while (size >= 1024 && unitIndex < units.length - 1) {
@@ -131,17 +118,29 @@ export function formatQuota(value, unlimitedLabel) {
   return formatBytes(bytes)
 }
 
+// An absent counter is different from a measured zero. Only derive a total
+// when the accounting policy's inputs were actually reported.
+export function reportedTrafficBucket(point, direction = 'both') {
+  const rx = normalizeNullableBytes(point?.rx_bytes)
+  const tx = normalizeNullableBytes(point?.tx_bytes)
+  const bucket = { rx_bytes: rx, tx_bytes: tx, accounted_bytes: normalizeNullableBytes(point?.accounted_bytes) }
+  if (bucket.accounted_bytes == null && (rx != null || direction === 'tx') && (tx != null || direction === 'rx')) {
+    bucket.accounted_bytes = accountedBytes(bucket, direction)
+  }
+  return bucket
+}
+
 export function normalizeTrafficTrendPoint(point = {}, direction = 'both') {
-  const bucket = normalizeTrafficBucket(point)
   return {
     bucket_start: String(point.bucket_start || ''),
     bucket_local_start: String(point.bucket_local_start || ''),
-    rx_bytes: bucket.rx_bytes,
-    tx_bytes: bucket.tx_bytes,
-    accounted_bytes: hasByteField(point, 'accounted_bytes') && Number.isFinite(Number(point.accounted_bytes))
-      ? normalizeBytes(point.accounted_bytes)
-      : accountedBytes(bucket, direction)
+    ...reportedTrafficBucket(point, direction)
   }
+}
+
+export function trafficRangeTotal(points) {
+  if (!points?.length || points.some(point => point.accounted_bytes == null)) return null
+  return points.reduce((sum, point) => sum + point.accounted_bytes, 0)
 }
 
 // Keep the node's local calendar boundaries when a bucket supplies them.

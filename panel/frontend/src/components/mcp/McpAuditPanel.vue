@@ -1,7 +1,7 @@
 <template>
   <div class="mcp-audit" data-testid="mcp-audit-panel">
     <p v-if="settings && !settings.enabled" class="audit-note">{{ t('mcpCenter.audit.disabledNote') }}</p>
-    <form class="audit-form" novalidate @submit.prevent="submitSearch">
+    <form ref="form" class="audit-form" novalidate @submit.prevent="submitSearch">
       <div class="audit-search" :class="{ filtered: hasFilters }">
         <BaseSelect
           :model-value="clientSelectValue"
@@ -85,11 +85,12 @@
           @update:model-value="selectTimePreset"
         />
         <div v-if="timePreset === 'custom'" class="custom-time">
+          <span class="audit-note">{{ t('mcpCenter.audit.localInput', { zone: localZone }) }}</span>
           <label v-for="field in ['from', 'to']" :key="field" class="audit-field">
             {{ t('mcpCenter.audit.' + field + 'Label') }}
             <input
               type="datetime-local"
-              :value="filters[field] || ''"
+              :value="displayTime(filters[field])"
               :data-testid="'mcp-query-' + field"
               @input="updateFilter(field, $event.target.value)"
             >
@@ -104,12 +105,29 @@
       </div>
     </form>
 
+    <div v-if="!advanced && activeFilters.length" class="audit-chips">
+      <button
+        v-for="filter in activeFilters"
+        :key="filter.key"
+        type="button"
+        :aria-label="t('mcpCenter.audit.remove', { label: filter.label })"
+        :data-testid="'mcp-clear-' + filter.key"
+        @click="removeFilter(filter.key)"
+      >
+        {{ filter.label }}
+        <span class="i-ph-x" aria-hidden="true"></span>
+      </button>
+    </div>
     <div v-if="error" class="audit-error" role="alert">
       {{ error }}
-      <BaseButton size="sm" variant="ghost" :loading="searching" @click="submitSearch">{{ t('common.retry') }}</BaseButton>
+      <BaseButton size="sm" variant="ghost" :loading="searching" data-testid="mcp-audit-retry" @click="$emit('retry')">{{ t('common.retry') }}</BaseButton>
     </div>
     <SkeletonList v-else-if="searching" :count="3" />
     <div v-else-if="records.length" class="audit-rows">
+      <div class="audit-note audit-stats">
+        <span role="status">{{ t('mcpCenter.audit.totalResults', { total }) }}</span>
+        <span>{{ t('mcpCenter.audit.panelZone', { zone: panelTimeZone }) }}</span>
+      </div>
       <article
         v-for="item in records"
         :key="item.id || [item.created_at, item.client_id, item.tool].join('-')"
@@ -118,7 +136,7 @@
       >
         <button type="button" class="audit-record" data-testid="mcp-audit-inspect" @click="selectedRecord = item">
           <span class="audit-line">
-            <strong>{{ item.tool || actionLabel(item.action) }}</strong>
+            <strong>{{ mcpAuditText(item.tool || actionLabel(item.action)) }}</strong>
             <span v-if="item.service_id">#{{ item.service_id }}</span>
             <span :data-tone="auditStatusTone(item.status)" :title="item.status">{{ auditStatusLabel(item.status, t) }}</span>
             <span v-if="item.decision === 'denied' && item.status !== 'permission_denied'" data-tone="danger">
@@ -126,7 +144,7 @@
             </span>
           </span>
           <span class="audit-subject">
-            {{ clientNameMap[item.client_id] || item.client_name || item.client_id || item.actor_id }}
+            {{ mcpAuditText(clientNames.get(item.client_id) || item.client_name || item.client_id || item.actor_id) }}
           </span>
           <time :datetime="item.created_at" :title="formatDate(item.created_at)">{{ formatDate(item.created_at, true) }}</time>
         </button>
@@ -134,28 +152,31 @@
     </div>
     <p v-else class="audit-note" role="status">{{ t('mcpCenter.audit.empty') }}</p>
 
-    <div v-if="totalPages > 1 && !error" class="audit-pager">
-      <span>{{ t('mcpCenter.audit.totalResults', { total }) }} · {{ t('mcpCenter.audit.pageInfo', { page, totalPages }) }}</span>
-      <BaseButton size="sm" variant="ghost" :disabled="page <= 1 || searching" data-testid="mcp-audit-prev" @click="$emit('page', page - 1)">
-        {{ t('mcpCenter.audit.prev') }}
-      </BaseButton>
-      <BaseButton size="sm" variant="ghost" :disabled="page >= totalPages || searching" data-testid="mcp-audit-next" @click="$emit('page', page + 1)">
-        {{ t('mcpCenter.audit.next') }}
-      </BaseButton>
-    </div>
+    <ListPagination
+      v-if="total > pageSize && !error"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      :busy="searching"
+      test-prefix="mcp-audit"
+      @update:page="openPage"
+    />
     <McpAuditDetailDrawer
       :record="selectedRecord"
       :client-name-map="clientNameMap"
+      @trace="traceCall"
       @close="selectedRecord = null"
     />
   </div>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { BaseButton, BaseInput, BaseSegmented, BaseSelect, SkeletonList } from '../base'
 import { useI18n } from '../../i18n'
-import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, AUDIT_STATUS_KEYS, auditStatusLabel, auditStatusTone, clientChoices, localTime } from '../settings/mcpModel'
+import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime'
+import ListPagination from '../common/ListPagination.vue'
+import { ACTION_KEYS, AUDIT_ADMIN_ACTION_KEYS, AUDIT_STATUS_KEYS, auditStatusLabel, auditStatusTone, clientChoices, localTime, mcpAuditText, mcpInstant } from '../settings/mcpModel'
 import McpAuditDetailDrawer from './McpAuditDetailDrawer.vue'
 
 const MANUAL_CLIENT = '__manual__'
@@ -173,9 +194,11 @@ const props = defineProps({
   syncRevision: { type: Number, default: 0 }
 })
 
-const emit = defineEmits(['update:filters', 'search', 'page', 'reset'])
+const emit = defineEmits(['update:filters', 'search', 'page', 'reset', 'retry'])
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const form = ref(null)
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const advanced = ref(false)
 const dirty = ref(false)
 const extraCount = computed(() => {
@@ -188,7 +211,7 @@ const manualClientSelected = ref(false)
 const validationError = ref('')
 const selectedRecord = ref(null)
 
-const totalPages = computed(() => Math.max(1, Math.ceil((props.total || 0) / props.pageSize)))
+const clientNames = computed(() => new Map(clientChoices(props.clients).map(item => [item.value, item.label])))
 
 const clientNameMap = computed(() => {
   const map = Object.create(null)
@@ -305,9 +328,8 @@ function selectTimePreset(preset) {
   }
   const next = { ...props.filters, from: '', to: '' }
   const now = Date.now()
-  if (preset === 'h1') next.from = localTime(new Date(now - 3600 * 1000).toISOString())
-  else if (preset === 'h24') next.from = localTime(new Date(now - 24 * 3600 * 1000).toISOString())
-  else if (preset === 'd7') next.from = localTime(new Date(now - 7 * 24 * 3600 * 1000).toISOString())
+  const hours = { h1: 1, h24: 24, d7: 168 }[preset]
+  if (hours) next.from = new Date(now - hours * 3600000).toISOString()
   const err = validateFilters(next)
   if (err) {
     validationError.value = err
@@ -323,7 +345,7 @@ function validateFilters(current) {
   if (sid && (!/^[1-9]\d*$/.test(sid) || !Number.isSafeInteger(Number(sid)))) {
     return t('mcpCenter.errors.invalidAuditServiceId')
   }
-  if ([current.from, current.to].some(value => value && !Number.isFinite(Date.parse(value)))) {
+  if ([current.from, current.to].some(value => value && !mcpInstant(value))) {
     return t('mcpCenter.errors.invalidAuditDate')
   }
   if (current.from && current.to && new Date(current.from) > new Date(current.to)) {
@@ -357,13 +379,67 @@ function resetFilters() {
 }
 
 function formatDate(iso, compact = false) {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  if (compact && d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString(locale.value)
-  return d.toLocaleString(locale.value, compact ? { dateStyle: 'short', timeStyle: 'short' } : undefined)
+  if (!iso || !Number.isFinite(Date.parse(iso))) return '—'
+  const stamp = formatPanelDateTime(iso)
+  if (!compact) return stamp + ' · ' + panelTimeZone.value
+  return stamp.slice(0, 10) === formatPanelDateTime(Date.now()).slice(0, 10) ? stamp.slice(11) : stamp.slice(0, 16)
 }
 
+function displayTime(value) {
+  return value?.endsWith('Z') ? localTime(value) : value || ''
+}
+
+const activeFilters = computed(() => {
+  const { operation_id, service_id, action, status, from, to } = props.filters
+  const chips = []
+  if (operation_id) chips.push({ key: 'operation_id', label: mcpAuditText(operation_id) })
+  if (service_id) chips.push({ key: 'service_id', label: t('mcpCenter.audit.serviceIdLabel') + ' #' + service_id })
+  if (action) chips.push({ key: 'action', label: actionLabel(action) })
+  if (status) chips.push({ key: 'status', label: auditStatusLabel(status, t) })
+  if (from || to) {
+    const preset = timePresetOptions.value.find(item => item.value === timePreset.value)
+    const custom = [
+      from && t('mcpCenter.audit.fromTime', { time: displayTime(from).replace('T', ' ') }),
+      to && t('mcpCenter.audit.toTime', { time: displayTime(to).replace('T', ' ') })
+    ].filter(Boolean).join(' · ')
+    chips.push({ key: 'time', label: timePreset.value === 'custom' ? custom + ' · ' + localZone : preset.label })
+  }
+  return chips
+})
+
+function removeFilter(key) {
+  const next = { ...props.filters }
+  if (key === 'time') {
+    delete next.from
+    delete next.to
+    timePreset.value = 'all'
+  } else {
+    delete next[key]
+  }
+  applyFilters(next)
+}
+
+function scrollToFilters() {
+  nextTick(() => {
+    form.value?.querySelector('[data-testid="mcp-audit-filter-toggle"]')?.focus({ preventScroll: true })
+    form.value?.scrollIntoView?.({ block: 'nearest' })
+  })
+}
+
+function openPage(page) {
+  emit('page', page)
+  scrollToFilters()
+}
+
+function traceCall(id) {
+  selectedRecord.value = null
+  advanced.value = false
+  manualClientSelected.value = false
+  timePreset.value = 'all'
+  validationError.value = ''
+  applyFilters({ operation_id: id })
+  scrollToFilters()
+}
 </script>
 
 <style scoped>
@@ -394,7 +470,7 @@ function formatDate(iso, compact = false) {
 .custom-time { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .audit-field { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
 .filter-panel > .base-segmented { justify-self: start; flex-wrap: wrap; max-width: 100%; }
-.audit-field, .audit-note, .audit-pager {
+.audit-field, .audit-note {
   margin: 0;
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
@@ -413,7 +489,8 @@ function formatDate(iso, compact = false) {
 }
 
 .audit-line,
-.audit-pager,
+.audit-chips,
+.audit-stats,
 .filter-footer {
   display: flex;
   flex-wrap: wrap;
@@ -422,7 +499,29 @@ function formatDate(iso, compact = false) {
 }
 
 .filter-footer button { margin-inline-start: auto; }
-.audit-pager span { margin-inline-end: auto; }
+.audit-stats { justify-content: space-between; padding-bottom: var(--space-1); }
+.audit-form { scroll-margin-block: 5rem; }
+.audit-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2);
+  max-width: 100%;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.audit-chips button span { flex-shrink: 0; }
+.audit-chips button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.custom-time .audit-note { grid-column: 1 / -1; }
+.audit-line [data-tone] { font-weight: var(--font-medium); }
+[data-tone="success"] { color: var(--color-success-text); }
 .audit-record {
   display: grid;
   width: 100%;
@@ -473,5 +572,12 @@ function formatDate(iso, compact = false) {
   .custom-time { grid-template-columns: minmax(0, 1fr); }
   .filter-panel > .base-segmented { justify-self: stretch; }
   .filter-panel :deep(.base-segmented__item) { flex: 1 1 auto; padding-inline: var(--space-1); }
+}
+@container mcp (max-width: 395px) {
+  .audit-search.filtered { grid-template-columns: 1fr auto; }
+  .audit-search.filtered > :first-child { grid-column: 1 / -1; }
+  .audit-search.filtered > .btn:first-of-type { justify-self: start; }
+  .audit-record { grid-template-columns: minmax(0, 1fr) auto; }
+  .audit-record time { max-width: 9rem; text-align: end; }
 }
 </style>

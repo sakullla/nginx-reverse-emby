@@ -360,12 +360,12 @@ export default {
         }
       },
       cutover: {
-        title: 'Cross-Node Entry Cutover Mode',
-        desc: 'Entry node changed. Choose how to transition traffic between the old and new entry nodes.',
-        replace: 'Automatic Replace (Default)',
-        replaceDesc: 'Retire the old entry automatically once the new entry is live; keeps the old entry if the new one fails.',
-        parallel: 'Smooth Cutover (Parallel)',
-        parallelDesc: 'Keep both old and new entries running until you manually confirm retirement in Service Details.'
+        title: 'Switch traffic',
+        desc: 'Choose when to retire the old entry.',
+        replace: 'Automatic switch (default)',
+        replaceDesc: 'The old entry stays live until the new one is ready. If the switch fails, the old entry keeps serving.',
+        parallel: 'Run both entries',
+        parallelDesc: 'Both entries stay live until you retire the old one in Service Details.'
       },
       diff: {
         modalTitle: 'Review Configuration Changes',
@@ -374,9 +374,9 @@ export default {
         beforeCol: 'Before',
         afterCol: 'After',
         empty: 'No field differences detected.',
-        metaOnlyNotice: 'Only name or tags changed; no node revision or certificate renewal will be triggered.',
-        entryChangeNotice: 'Entry node changed; nodes will apply the migration using the selected cross-node cutover mode.',
-        sameNodeEntryNotice: 'Entry configuration changed on the same node; it will be updated atomically in a single revision without cross-node cutover.'
+        metaOnlyNotice: 'Only the name or tags changed. Node settings and certificates will stay as they are.',
+        entryChangeNotice: 'Clients may need a new address or DNS update. Check how they connect before switching.',
+        sameNodeEntryNotice: 'The same node will apply the new entry in a single update. Check the address your clients use.'
       },
       confirm: {
         changesTitle: 'Confirm changes',
@@ -398,7 +398,7 @@ export default {
       enabled: 'Enabled State',
       entryAgent: 'Entry Node',
       serviceAgent: 'Service Node',
-      entry: 'Public Entry',
+      entry: 'Service Entry',
       backends: 'Backend Targets',
       loadBalancing: 'Load Balancing',
       routing: 'Forwarding & Relay Path',

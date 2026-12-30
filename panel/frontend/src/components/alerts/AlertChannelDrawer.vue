@@ -2,6 +2,7 @@
   <BaseDrawer
     :model-value="modelValue"
     :title="drawerTitle"
+    :subtitle="fromRule ? t('settings.alerts.rules.returnDraft') : ''"
     :before-close="guard.guardBeforeClose"
     :prevent-close="busy"
     mobile-full
@@ -50,17 +51,36 @@
             <FieldHint :id="presetHintId" :text="t(`settings.alerts.webhookPresets.${form.webhook.preset}.hint`)" data-testid="webhook-preset-hint" />
           </div>
 
-          <BaseInput
-            v-model="form.webhook.url"
+          <BaseField
+            v-slot="{ id, invalid, describedBy }"
             :label="t('settings.alerts.webhookUrlLabel')"
             :error="errors.url"
-            input-type="url"
             required
-            mono
-            autocomplete="off"
-            :placeholder="WEBHOOK_PRESET_META[form.webhook.preset].urlPlaceholder"
-            data-testid="webhook-url-input"
-          />
+          >
+            <SensitiveInput
+              :id="id"
+              v-model="form.webhook.url"
+              :field="t('settings.alerts.webhookUrlLabel')"
+              :invalid="invalid"
+              :aria-describedby="describedBy"
+              required
+              mono
+              inputmode="url"
+              :placeholder="WEBHOOK_PRESET_META[form.webhook.preset].urlPlaceholder"
+              data-testid="webhook-url-input"
+            />
+            <div
+              v-if="webhookTarget"
+              class="alert-target"
+              :class="{ 'alert-target--plain': plainHttp }"
+              data-testid="webhook-destination"
+            >
+              <span :class="plainHttp ? 'i-ph-warning' : 'i-ph-lock-simple'" aria-hidden="true"></span>
+              {{ t('settings.alerts.webhookDestination') }}
+              <strong>{{ webhookTarget }}</strong>
+              <span v-if="plainHttp">{{ t('settings.alerts.webhookPlain') }}</span>
+            </div>
+          </BaseField>
 
           <details ref="advancedWebhook" class="alert-more" :open="showWebhookOptions">
             <summary>
@@ -104,8 +124,10 @@
                     :placeholder="t('settings.alerts.webhookHeaderKeyPlaceholder')"
                     data-testid="webhook-header-key-input"
                   />
-                  <BaseInput
+                  <SensitiveInput
                     v-model="row.value"
+                    :field="t('settings.alerts.webhookHeaderValuePlaceholder') + ' ' + (index + 1)"
+                    :sensitive="privateHeader(row.key)"
                     mono
                     :invalid="invalidHeader(row, 'value')"
                     :aria-describedby="invalidHeader(row, 'value') ? headerErrorId : ''"
@@ -484,6 +506,10 @@
         >
           {{ draftTestResult.message }}
         </BaseCallout>
+        <div v-else class="alert-test-note">
+          <span class="i-ph-paper-plane-tilt" aria-hidden="true"></span>
+          {{ t('settings.alerts.draftTestWarning') }}
+        </div>
         <div class="alert-buttons">
           <BaseButton
             variant="secondary"
@@ -544,18 +570,21 @@ import {
 import FieldHint from '../base/FieldHint.vue'
 import { focusInvalidField } from '../common/focusInvalidField'
 import AlertChannelIcon from './AlertChannelIcon.vue'
+import SensitiveInput from '../common/SensitiveInput.vue'
 import AlertSecretField from './AlertSecretField.vue'
 import AlertTelegramChat from './AlertTelegramChat.vue'
 import {
   EVENT_GROUP_DEFINITIONS,
   WEBHOOK_PRESET_META,
   buildChannelPayload,
+  channelTargetSummary,
   channelTypeLabel,
   createChannelFormState,
   eventDescription,
   eventLabel,
   formatCooldown,
   nextHeaderRowId,
+  redactDeliveryText,
   validateChannelForm,
   webhookPresetLabel
 } from './alertModel'
@@ -564,6 +593,7 @@ const DEFAULT_TELEGRAM_API = 'https://api.telegram.org'
 const DEFAULT_BARK_SERVER = 'https://api.day.app'
 
 const props = defineProps({
+  fromRule: Boolean,
   modelValue: { type: Boolean, default: false },
   editingChannel: { type: Object, default: null },
   cloningFrom: { type: Object, default: null },
@@ -616,6 +646,13 @@ const drawerTitle = computed(() => {
   if (props.cloningFrom) return t('settings.alerts.modalCloneTitle')
   return t('settings.alerts.modalCreateTitle')
 })
+
+const webhookTarget = computed(() => channelTargetSummary({ type: 'webhook', config: form.webhook }, t))
+const plainHttp = computed(() => /^http:\/\//i.test(form.webhook.url.trim()))
+
+function privateHeader(key) {
+  return /auth|cookie|token|secret|password|credential|api[-_]?key|signature/i.test(key)
+}
 
 const webhookMethodOptions = [
   { value: 'POST', label: 'POST' },
@@ -870,14 +907,14 @@ async function handleDraftTest() {
     draftTestResult.value = {
       ok,
       title: t(ok ? 'settings.alerts.draftTestSentTitle' : 'settings.alerts.draftTestFailedTitle'),
-      message: ok ? t('settings.alerts.draftTestSentDesc') : delivery?.error_message || t('settings.alerts.feedbackTestCheckConfig')
+      message: ok ? t('settings.alerts.draftTestSentDesc') : redactDeliveryText(delivery?.error_message) || t('settings.alerts.feedbackTestCheckConfig')
     }
   } catch (err) {
     if (tested !== revision) return
     draftTestResult.value = {
       ok: false,
       title: t('settings.alerts.draftTestFailedTitle'),
-      message: err?.message || t('settings.alerts.draftTestError')
+      message: redactDeliveryText(err?.message) || t('settings.alerts.draftTestError')
     }
   } finally {
     testingDraft.value = false
@@ -895,6 +932,20 @@ async function handleDraftTest() {
 }
 
 .alert-compact { gap: var(--space-1-5); }
+.alert-target, .alert-test-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.alert-target { flex-wrap: wrap; margin-top: var(--space-1-5); }
+.alert-target > span:first-child, .alert-test-note > span { flex-shrink: 0; font-size: 1rem; }
+.alert-target > span:first-child { color: var(--color-success-text); }
+.alert-target--plain, .alert-target--plain > span:first-child { color: var(--color-warning-text); }
+.alert-target strong { font-family: var(--font-mono); font-weight: var(--font-medium); }
 .alert-pair, .alert-address, .alert-header-row, .alert-name-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -949,14 +1000,30 @@ async function handleDraftTest() {
 .alert-choices label:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .alert-choices label:has(input:checked) { background: var(--color-primary-50); color: var(--color-primary); }
 .alert-choices label:has(input:focus-visible) { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
+.alert-form fieldset.alert-types {
+  padding: 4px;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
 .alert-types label { flex: 1 1 0; min-height: var(--control-height-lg); }
 .alert-types label:has(input:checked) {
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--color-border-default);
   color: var(--color-primary);
   font-weight: var(--font-semibold);
 }
 .alert-platforms label, .alert-cooldown label { min-height: var(--control-height-sm); padding-inline: var(--space-2); }
-.alert-platforms label { padding-inline: var(--space-1-5); }
-.alert-more { min-width: 0; }
+.alert-platforms label { padding-inline: var(--space-2); }
+.alert-platforms label:has(input:checked) {
+  background: var(--color-primary-subtle);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+.alert-more {
+  min-width: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-3);
+}
+.alert-more + .alert-more { margin-top: calc(-1 * var(--space-2)); }
 .alert-more summary {
   display: flex;
   align-items: center;
@@ -977,6 +1044,20 @@ async function handleDraftTest() {
 .alert-rules > :not(summary) { margin-block-start: var(--space-3); }
 .alert-rules > .alert-stack { padding-top: 0; }
 .alert-rules > .alert-compact { gap: var(--space-1-5); }
+.alert-target, .alert-test-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.alert-target { flex-wrap: wrap; margin-top: var(--space-1-5); }
+.alert-target > span:first-child, .alert-test-note > span { flex-shrink: 0; font-size: 1rem; }
+.alert-target > span:first-child { color: var(--color-success-text); }
+.alert-target--plain, .alert-target--plain > span:first-child { color: var(--color-warning-text); }
+.alert-target strong { font-family: var(--font-mono); font-weight: var(--font-medium); }
 .alert-rules small {
   margin-inline-start: auto;
   color: var(--color-text-muted);

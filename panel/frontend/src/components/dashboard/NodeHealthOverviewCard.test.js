@@ -49,6 +49,24 @@ describe('NodeHealthOverviewCard', () => {
     expect(rows[2].text()).toContain('1.00 GiB')
   })
 
+  it('can rank known usage without losing incident status, then returns to priority order when traffic is hidden', async () => {
+    const wrapper = mountCard()
+    await wrapper.get('[role="radio"][data-value="traffic"]').trigger('click')
+    const rows = () => wrapper.findAll('[data-testid="node-snapshot-row"]')
+    expect(rows().map(row => row.attributes('href'))).toEqual(['/agents/n-hot', '/agents/n-off', '/agents/n-low'])
+    expect(rows()[1].attributes('data-status')).toBe('offline')
+    await wrapper.setProps({ showTraffic: false })
+    expect(wrapper.find('[role="radiogroup"]').exists()).toBe(false)
+    expect(rows()[0].attributes('href')).toBe('/agents/n-off')
+    expect(rows()[0].text()).not.toContain('MiB')
+  })
+
+  it('does not show a ranking or zero bytes for missing node measurements', () => {
+    const wrapper = mountCard({ trafficAgents: [{ agent_id: 'n-off', used_bytes: null }] })
+    expect(wrapper.find('[role="radiogroup"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="node-snapshot-row"]').text()).not.toContain('0 B')
+  })
+
   it('shows a positive all-online card when traffic is disabled and all nodes are healthy', () => {
     const wrapper = mountCard({
       counts: { all: 3, online: 3, offline: 0, failed: 0, pending: 0, upgrade: 0 },

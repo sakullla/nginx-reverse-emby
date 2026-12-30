@@ -11,7 +11,7 @@
       class="base-tags__chip"
       data-testid="tag-chip"
     >
-      <span class="base-tags__chip-text">#{{ tag }}</span>
+      <span class="base-tags__chip-text" :title="tag">#{{ tag }}</span>
       <button
         v-if="!disabled"
         type="button"
@@ -26,6 +26,7 @@
 
     <input
       :id="id || undefined"
+      :data-testid="inputTestId || undefined"
       ref="inputRef"
       :value="inputText"
       type="text"
@@ -37,6 +38,7 @@
       @focus="focused = true"
       @blur="handleBlur"
       @input="handleInput"
+      @paste="handlePaste"
       @compositionend="handleInput"
       @keydown="handleKeydown"
     >
@@ -51,6 +53,7 @@ const props = defineProps({
   modelValue: { type: [Array, String], default: () => [] },
   placeholder: { type: String, default: '' },
   ariaLabel: { type: String, default: '' },
+  inputTestId: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
   id: { type: String, default: '' }
 })
@@ -114,6 +117,18 @@ function handleInput(event) {
     return
   }
   emitValue()
+}
+
+// A one-line input strips line breaks before the input event. Keep pasted
+// lists separate and respect any text already selected in the field.
+function handlePaste(event) {
+  if (props.disabled || event.isComposing) return
+  const text = event.clipboardData?.getData('text/plain')
+  if (!text || !/[\r\n]/.test(text)) return
+  const { value, selectionStart, selectionEnd } = event.target
+  event.preventDefault()
+  inputText.value = value.slice(0, selectionStart) + text + value.slice(selectionEnd)
+  commitInput()
 }
 
 function handleKeydown(event) {
@@ -238,5 +253,10 @@ function focusInput() {
 
 .base-tags__input::placeholder {
   color: var(--color-text-muted);
+}
+
+@media (pointer: coarse) {
+  .base-tags__chip-remove { flex-basis: 1.875rem; width: 1.875rem; height: 1.875rem; }
+  .base-tags__input { font-size: 1rem; }
 }
 </style>

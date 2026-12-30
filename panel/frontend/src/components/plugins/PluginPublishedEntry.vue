@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { useI18n } from '../../i18n'
 import { sanitizePluginText } from '../../api/pluginSecurity'
+import { publishedEntryHref } from '../../utils/pluginPresentation'
+import { breakableUrl } from '../../utils/breakableUrl.js'
 import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
 import BaseButton from '../base/BaseButton.vue'
@@ -17,15 +19,12 @@ const props = defineProps({
 })
 const emit = defineEmits(['edit', 'remove'])
 const { t } = useI18n()
-const address = computed(() => sanitizePluginText(props.entry.frontend_url).trim())
-const href = computed(() => {
-  if (!/^https?:\/\//i.test(address.value) || address.value.includes('[REDACTED]')) return ''
-  try {
-    const url = new URL(address.value)
-    return url.username || url.password ? '' : address.value
-  } catch {
-    return ''
-  }
+const href = computed(() => publishedEntryHref(props.entry.frontend_url))
+const address = computed(() => href.value)
+const unavailableLabel = computed(() => {
+  const safe = sanitizePluginText(props.entry.frontend_url).trim()
+  if (/^https?:\/\/[^\s/:@]+:\[REDACTED\]@[^\s/@?#]+$/i.test(safe)) return safe
+  return t('plugins.list.missingAddress')
 })
 const menuItems = computed(() => [
   { id: 'edit', label: t('plugins.detail.editEntry'), disabled: props.busy },
@@ -39,10 +38,10 @@ const { copyable, state, copy } = useCopyFeedback(address)
     <div class="plugin-http-entry__main">
       <div class="plugin-http-entry__address">
         <a v-if="href" class="plugin-http-entry__url" :href="href" target="_blank" rel="noopener noreferrer">
-          {{ address }}
+          <template v-for="(part, index) in breakableUrl(address)" :key="index"><wbr v-if="index" />{{ part }}</template>
           <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
         </a>
-        <strong v-else class="plugin-http-entry__url">{{ address || '—' }}</strong>
+        <strong v-else class="plugin-http-entry__url entry-warning">{{ unavailableLabel }}</strong>
         <BaseButton
           v-if="copyable"
           variant="ghost"
@@ -100,7 +99,7 @@ const { copyable, state, copy } = useCopyFeedback(address)
 .plugin-http-entry__url {
   color: var(--color-text-primary);
   font-size: var(--text-base);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   line-height: 1.55;
   text-decoration: none;
 }
@@ -118,5 +117,9 @@ const { copyable, state, copy } = useCopyFeedback(address)
 .plugin-http-entry a:hover { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
 .plugin-http-entry .plugin-entry-icon { color: var(--color-text-secondary); padding-inline: var(--space-2); font-size: 1rem; }
 .plugin-http-entry__address .plugin-entry-icon { margin-block: -0.25rem; }
-.entry-warning { color: var(--color-warning); }
+.entry-warning { color: var(--color-warning-text); }
+@media (max-width: 365px) {
+  .plugin-http-entry__url { font-size: var(--text-sm); }
+  .plugin-http-entry__url span { display: none; }
+}
 </style>

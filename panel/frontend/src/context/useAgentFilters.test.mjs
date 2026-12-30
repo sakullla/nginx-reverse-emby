@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { effectScope, nextTick } from 'vue'
+import { effectScope, nextTick, reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentSortParam, normalizeAgentSortField, useAgentFilters as createAgentFilters } from '../hooks/useAgentFilters.js'
 
@@ -25,7 +25,7 @@ function useAgentFilters(options) {
 describe('useAgentFilters (server-side list inputs)', () => {
   beforeEach(() => {
     activeScopes.length = 0
-    routerState.route.query = {}
+    routerState.route = reactive({ path: '/agents', query: {} })
     routerState.router.replace.mockClear()
     localStorage.clear()
     vi.useFakeTimers()
@@ -63,6 +63,42 @@ describe('useAgentFilters (server-side list inputs)', () => {
     expect(normalizeAgentSortField('l4_rules_count')).toBe('port_services_count')
     expect(normalizeAgentSortField('bogus')).toBe('last_seen_at')
     expect(agentSortParam('last_seen_at', 'desc')).toBe('-last_seen_at')
+  })
+
+  it('preserves page and unrelated query keys on layout changes and resets only when search settles', async () => {
+    routerState.route.query = { page: '3', view: 'list', from: 'services' }
+    const filters = useAgentFilters()
+    expect(filters.page.value).toBe(3)
+    filters.view.value = 'monitor'
+    await nextTick()
+    expect(routerState.router.replace).toHaveBeenLastCalledWith({ query: expect.objectContaining({
+      page: '3', view: 'monitor', from: 'services'
+    }) })
+    filters.searchQuery.value = 'berlin'
+    await nextTick()
+    expect(filters.page.value).toBe(3)
+    vi.advanceTimersByTime(250)
+    await nextTick()
+    expect(filters.page.value).toBe(1)
+    expect(routerState.router.replace.mock.calls.at(-1)[0].query).not.toHaveProperty('page')
+  })
+
+  it('follows navigation to another filtered page without replaying a pending search', async () => {
+    const filters = useAgentFilters()
+    filters.searchQuery.value = 'old'
+    await nextTick()
+    routerState.router.replace.mockClear()
+    routerState.route.query = { search: 'new', view: 'list', page: '4', status: 'offline', tag: 'hk' }
+    await nextTick()
+    vi.advanceTimersByTime(300)
+    await nextTick()
+    expect(filters.listParams.value).toMatchObject({ q: 'new', tag: 'hk', status: 'offline' })
+    expect(filters.page.value).toBe(4)
+    expect(routerState.router.replace).not.toHaveBeenCalled()
+    routerState.route.query = { view: 'list', page: '-5', status: 'bogus' }
+    await nextTick()
+    expect(filters.listParams.value).toMatchObject({ q: '', tag: '', status: '' })
+    expect(filters.page.value).toBe(1)
   })
 
   it('debounces the search before it reaches the list params and syncs the URL', async () => {

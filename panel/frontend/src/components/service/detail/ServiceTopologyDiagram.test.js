@@ -45,6 +45,33 @@ afterEach(() => {
 })
 
 describe('ServiceTopologyDiagram', () => {
+  it('locates failures beyond the first three targets and collapses the list on service change', async () => {
+    const service = {
+      id: 45,
+      kind: 'web',
+      entry_agent_id: 'edge-1',
+      entry: { frontend_url: 'https://emby.example.com' },
+      backends: [1, 2, 3, 4, 5].map(n => ({ url: 'http://[2001:db8:1:2:3:4:5:' + n + ']:8096' })),
+      health: { targets: [
+        { backend: 3, state: 'unhealthy', reason: 'unexpected_status', status_code: 503 },
+        { backend: 4, state: 'unhealthy', stale: true }
+      ] }
+    }
+    const wrapper = mountDiagram(service)
+    const more = wrapper.get('.svc-topo__more')
+    expect(more.text()).toContain('其中 1 个异常')
+    await more.trigger('click')
+    const targets = wrapper.findAll('[data-testid="topology-backend-item"]')
+    expect(targets).toHaveLength(5)
+    expect(targets[3].text()).toContain('http://[2001:db8:1:2:3:4:5:4]:8096')
+    expect(targets[3].text()).toContain('HTTP 503')
+    expect(targets[4].attributes('data-health')).toBe('unknown')
+    await wrapper.setProps({ service: { ...service, id: 46, health: null } })
+    expect(more.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.findAll('[data-testid="topology-backend-item"]')).toHaveLength(3)
+    expect(more.text()).not.toContain('异常')
+  })
+
   it.each([
     [
       'primary (relay)',
@@ -292,26 +319,7 @@ describe('ServiceTopologyDiagram', () => {
     expect(certWarnNode.attributes('data-state')).toBe('warning')
   })
 
-  it('renders engineering dot-grid canvas, true SVG Bezier fork/merge edges for parallel cutover, and prevents backend IP:port line wrapping', () => {
-    const sfcPath = resolve(import.meta.dirname, 'ServiceTopologyDiagram.vue')
-    const source = readFileSync(sfcPath, 'utf8')
-    const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)
-    expect(styleMatch).not.toBeNull()
-    const css = styleMatch[1].replace(/\/\*[\s\S]*?\*\//g, '')
-
-    // Engineering dot-grid canvas in non-compact mode
-    expect(css).toMatch(/\.svc-topo:not\(\.svc-topo--compact\)\s*\{[^}]*radial-gradient/)
-
-    // Non-breaking backend IP:port and role header (prevents :8096 orphan wrap & squeezed parallel label)
-    const backendRule = css.match(/\.svc-topo__backend\s*\{([^}]*)\}/)?.[1] || ''
-    expect(backendRule).toMatch(/white-space:\s*nowrap/)
-    expect(backendRule).not.toMatch(/overflow-wrap:\s*anywhere/)
-    const roleRule = css.match(/\.svc-topo__role\s*\{([^}]*)\}/)?.[1] || ''
-    expect(roleRule).toMatch(/white-space:\s*nowrap/)
-
-    // Reduced motion stops SVG flow dash animation too
-    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.svc-topo__svg-flow[\s\S]*animation:\s*none/)
-
+  it('connects direct nodes and switches to parallel branches while both entries are active', () => {
     // Single-entry direct service renders straight SVG vector edges
     const directWrapper = mountDiagram({
       id: 31,

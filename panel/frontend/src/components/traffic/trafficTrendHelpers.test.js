@@ -23,6 +23,18 @@ describe('trafficTrendHelpers', () => {
     })
   })
 
+  it('compares complete billing cycles across months of unequal lengths', () => {
+    expect(previousPeriodRange('2024-03-01', '2024-03-31', 'month')).toEqual({
+      from: '2024-02-01T00:00:00.000Z',
+      to: '2024-02-29T23:59:59.999Z'
+    })
+    expect(previousPeriodRange('2026-01-13', '2026-02-06', 'month', 15)).toEqual({
+      from: '2025-10-15T00:00:00.000Z',
+      to: '2025-12-14T23:59:59.999Z'
+    })
+    expect(previousPeriodRange('2026-03-02', '2026-03-01', 'month', 15)).toEqual({ from: '', to: '' })
+  })
+
   it('aligns comparison series by bucket position instead of timestamp equality', () => {
     const current = [
       { bucket_start: '2026-05-04T00:00:00Z' },
@@ -87,6 +99,9 @@ describe('trafficTrendHelpers', () => {
       tickAmount: 4,
       step: 2
     })
+    for (const unit of [1024 ** 5, 1024 ** 6]) {
+      expect(computeNiceByteAxis(3 * unit, 4)).toEqual({ max: 4 * unit, tickAmount: 4, step: unit })
+    }
     expect(computeNiceByteAxis(3 * TiB, 4)).toEqual({
       max: 4 * TiB,
       tickAmount: 4,

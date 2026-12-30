@@ -376,11 +376,37 @@ describe('PluginMarketplaceDetailPage', () => {
     expect(permissionList.text()).toContain('使用已授权的密钥')
     expect(permissionList.text()).toContain('secret.use')
 
+    expect(wrapper.get('.marketplace-technical').element.open).toBe(false)
+    await wrapper.get('[data-test="marketplace-permission-compare"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.marketplace-technical').element.open).toBe(true)
+    expect(mocks.fetchPluginPackageDetail).toHaveBeenCalledTimes(1)
+    expect(mocks.upgradePlugin).not.toHaveBeenCalled()
+
     const summaryPermissions = wrapper.get('.package-summary__permissions')
     expect(summaryPermissions.text()).toContain('使用已授权的密钥')
     expect(summaryPermissions.text()).toContain('secret.use')
     expect(summaryPermissions.text()).toContain('管理 DNS 记录')
     expect(summaryPermissions.text()).toContain('dns.manage')
+  })
+
+  it('keeps incomplete comparisons distinct from no changes while reviewing a package', async () => {
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.0.0', active_package_digest: 'c'.repeat(64) }])
+    mocks.fetchPluginPackageDetail.mockResolvedValue({ ...packageDetail, permission_diff: { added: [] } })
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-test="marketplace-detail-inspect-permissions"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.permission-review').text()).toContain('没有提供完整的权限对比')
+    expect(wrapper.get('.permission-review').text()).toContain('http.inspect')
+    expect(wrapper.text()).not.toContain('相对当前授权无变化')
+    expect(wrapper.find('[data-test="marketplace-permission-compare"]').exists()).toBe(false)
+    await wrapper.get('[data-test="marketplace-detail-action"]').trigger('click')
+    await flushPromises()
+    const modal = wrapper.get('[data-test="marketplace-confirm-modal"]')
+    expect(modal.text()).toContain('没有提供完整的权限对比')
+    expect(modal.get('[data-test="package-origin-digest"]').text()).toContain(packageDetail.digest)
+    expect(mocks.upgradePlugin).not.toHaveBeenCalled()
   })
 
   it('supports pre-inspecting permissions on demand before installing', async () => {

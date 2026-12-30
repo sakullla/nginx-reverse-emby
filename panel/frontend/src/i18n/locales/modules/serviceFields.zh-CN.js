@@ -360,10 +360,10 @@ export default {
         }
       },
       cutover: {
-        title: '跨节点入口切换方式',
-        desc: '检测到入口节点发生变化，请选择新旧入口节点的切换方式。',
+        title: '切换方式',
+        desc: '选择何时停用旧入口。',
         replace: '自动替换（默认）',
-        replaceDesc: '新入口生效并就绪后自动停用旧入口；新入口失败时保留旧入口。',
+        replaceDesc: '新入口就绪后自动停用旧入口。若切换失败，旧入口继续提供服务。',
         parallel: '平滑切换（并行观察）',
         parallelDesc: '新旧入口同时运行，待你在服务详情页手动确认后再停用旧入口。'
       },
@@ -375,8 +375,8 @@ export default {
         afterCol: '变更后',
         empty: '未检测到字段变化。',
         metaOnlyNotice: '本次仅修改名称或标签，不会触发配置重新下发或证书重签。',
-        entryChangeNotice: '本次迁移了入口节点，保存后将按所选跨节点切换方式应用到相关节点。',
-        sameNodeEntryNotice: '本次在当前入口节点内修改了入口配置，将在单次 revision 中原子替换，无需跨节点切换。'
+        entryChangeNotice: '迁移后可能需要修改客户端地址或域名解析，请先确认客户端的连接方式。',
+        sameNodeEntryNotice: '当前节点会一次性更新入口配置，请确认客户端使用的访问地址。'
       },
       confirm: {
         changesTitle: '确认保存修改',
@@ -398,7 +398,7 @@ export default {
       enabled: '启停状态',
       entryAgent: '入口节点',
       serviceAgent: '服务侧节点',
-      entry: '对外访问入口',
+      entry: '服务入口',
       backends: '后端目标',
       loadBalancing: '负载均衡策略',
       routing: '转发与中转路径',

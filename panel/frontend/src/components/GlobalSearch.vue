@@ -28,11 +28,12 @@
             :placeholder="t(touchLayout ? 'globalSearch.placeholderShort' : 'globalSearch.placeholder')"
             :aria-label="t('globalSearch.dialogAria')"
             role="combobox"
+            :aria-haspopup="hasQuery ? 'grid' : 'listbox'"
             :aria-busy="isLoading"
-            :aria-expanded="hasListbox ? 'true' : 'false'"
-            :aria-controls="hasListbox ? 'global-search-results' : undefined"
+            :aria-expanded="hasResults ? 'true' : 'false'"
+            :aria-controls="hasResults ? 'global-search-results' : undefined"
             aria-autocomplete="list"
-            :aria-activedescendant="hasListbox && activeIndex >= 0 ? `gs-item-${activeIndex}` : undefined"
+            :aria-activedescendant="hasResults && activeIndex >= 0 ? `gs-item-${activeIndex}` : undefined"
           >
           <button
             v-if="query"
@@ -51,8 +52,16 @@
           </button>
         </div>
 
+        <div v-if="commandsOnly" class="gs-mode">
+          <span class="i-ph-command" aria-hidden="true"></span>
+          <strong>{{ t('globalSearch.commandsOnly') }}</strong>
+          <button type="button" data-testid="gs-all-resources" @click="applyRecentSearch(searchTerm)">
+            {{ t('globalSearch.searchAll') }}
+            <span class="i-ph-arrow-right" aria-hidden="true"></span>
+          </button>
+        </div>
         <div
-          v-if="showScopeBar"
+          v-else-if="showScopeBar"
           class="gs-scopes"
           role="group"
           :aria-label="t('globalSearch.scopesAria')"
@@ -66,7 +75,7 @@
             :class="{ 'gs-scope-pill--active': activeScope === scope.id }"
             :aria-pressed="activeScope === scope.id ? 'true' : 'false'"
             :data-testid="`gs-scope-${scope.id}`"
-            @click="selectScope(scope.id)"
+            @click="selectScope(scope.id, $event.currentTarget)"
           >
             <span>{{ scope.label }}</span>
             <span class="gs-scope-pill__count">{{ scope.count }}</span>
@@ -75,7 +84,7 @@
 
         <span class="visually-hidden" role="status">
           <template v-if="copiedServiceId != null">{{ t('globalSearch.actions.copied') }}</template>
-          <template v-else-if="hasQuery && hasListbox">{{ t('globalSearch.matchCount', { count: flatEntries.length }) }}</template>
+          <template v-else-if="hasQuery && hasResults && !isLoading">{{ t('globalSearch.matchCount', { count: flatEntries.length }) }}</template>
         </span>
         <div v-if="manualCopy" class="gs-manual-copy" role="status">
           <label for="gs-address">{{ t('ui.copy.failed') }}</label>
@@ -88,17 +97,26 @@
           >
         </div>
         <div ref="bodyRef" class="global-search-body">
-          <div v-if="hasFetchFailures" class="global-search-partial" role="status">
-            <span class="global-search-partial__text">{{ t('globalSearch.partialWarning') }}</span>
+          <div
+            v-if="failedResources.length"
+            class="global-search-partial"
+            :class="{ 'global-search-partial--empty': !indexedResults.length }"
+            role="status"
+          >
+            <span class="i-ph-warning-circle" aria-hidden="true"></span>
+            <span class="global-search-partial__text">
+              <strong>{{ t('globalSearch.partialWarning') }}</strong>
+              <span>{{ failedResources.map(name => t('globalSearch.groups.' + name)).join(' · ') }}</span>
+            </span>
             <button type="button" class="global-search-partial__retry" @click="refreshSearch">
               {{ t('globalSearch.retry') }}
             </button>
           </div>
-          <div v-if="isLoading" class="global-search-state" role="status">
+          <div v-if="isLoading" class="gs-loading" role="status">
             <div class="spinner" aria-hidden="true"></div>
             <span>{{ t('globalSearch.searching') }}</span>
           </div>
-          <template v-else-if="!hasQuery">
+          <template v-if="!hasQuery">
             <div v-if="recentSearches.length" class="gs-recent" data-testid="global-search-recent">
               <div class="gs-recent__head">
                 <span class="gs-recent__title">{{ t('globalSearch.recentTitle') }}</span>
@@ -131,7 +149,13 @@
               :aria-label="t('globalSearch.quickActionsAria')"
               data-testid="global-search-quick-actions"
             >
-              <div class="gs-quick-actions__title">{{ t('globalSearch.quickActionsTitle') }}</div>
+              <div class="gs-quick-actions__title">
+                {{ t('globalSearch.quickActionsTitle') }}
+                <button type="button" class="gs-command-hint" data-testid="gs-commands-only" @click="applyRecentSearch('> ')">
+                  <kbd>&gt;</kbd>
+                  {{ t('globalSearch.commandsOnly') }}
+                </button>
+              </div>
               <div class="gs-quick-actions__grid">
                 <button
                   v-for="action in quickActions"
@@ -207,7 +231,12 @@
               </div>
             </div>
           </template>
-          <div v-else-if="!indexedResults.length" class="global-search-state" role="status" data-testid="global-search-empty">
+          <div
+            v-else-if="!indexedResults.length && !isLoading && !failedResources.length"
+            class="global-search-state"
+            role="status"
+            data-testid="global-search-empty"
+          >
             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               <circle cx="11" cy="11" r="8" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
@@ -216,27 +245,32 @@
             <p class="global-search-state__hint">{{ t(commandsOnly ? 'globalSearch.commandEmpty' : 'globalSearch.emptyHint') }}</p>
             <button class="gs-reset" type="button" @click="clearQuery">{{ t('globalSearch.clearAria') }}</button>
           </div>
-          <div v-else id="global-search-results" class="global-search-results" role="listbox" :aria-label="t('globalSearch.resultsAria')">
-            <div v-for="group in indexedResults" :key="group.key" class="result-group">
-              <div v-if="group.type === 'quick-nav'" class="result-group__title">{{ group.label }}</div>
-              <div v-else class="result-group__header-row">
-                <button
-                  type="button"
-                  class="result-group__header"
-                  @click="navigateToResult(group)"
-                >
-                  <span class="result-group__name">{{ group.label }}</span>
-                  <span v-if="!showScopeBar" class="result-group__count">{{ t('globalSearch.countSuffix', { count: group.items.length }) }}</span>
-                </button>
-                <button
-                  v-if="group.type === 'service' && hasQuery"
-                  type="button"
-                  class="result-group__filter-btn"
-                  data-testid="gs-filter-in-services"
-                  @click="filterInServicesPage"
-                >
-                  {{ t('globalSearch.filterInServices') }} →
-                </button>
+          <!-- A result can offer its own copy and open actions. Keep those controls
+               in a separate cell instead of nesting them inside a listbox option. -->
+          <div v-else-if="indexedResults.length" id="global-search-results" class="global-search-results" role="grid" :aria-label="t('globalSearch.resultsAria')">
+            <div v-for="group in indexedResults" :key="group.key" class="result-group" role="rowgroup" :aria-label="group.label">
+              <div role="row">
+                <div v-if="group.type === 'quick-nav'" role="columnheader" class="result-group__title">{{ group.label }}</div>
+                <div v-else role="columnheader" class="result-group__header-row">
+                  <button
+                    type="button"
+                    class="result-group__header"
+                    @click="navigateToResult(group)"
+                  >
+                    <span class="result-group__name">{{ group.label }}</span>
+                    <span class="i-ph-caret-right" aria-hidden="true"></span>
+                    <span v-if="!showScopeBar" class="result-group__count">{{ t('globalSearch.countSuffix', { count: group.items.length }) }}</span>
+                  </button>
+                  <button
+                    v-if="group.type === 'service' && hasQuery"
+                    type="button"
+                    class="result-group__filter-btn"
+                    data-testid="gs-filter-in-services"
+                    @click="filterInServicesPage"
+                  >
+                    {{ t('globalSearch.filterInServices') }} →
+                  </button>
+                </div>
               </div>
               <div
                 v-for="entry in group.items"
@@ -249,7 +283,7 @@
                   'result-item--service': group.type === 'service'
                 }"
                 :data-theme-preset="entry.item.accent || undefined"
-                role="option"
+                role="row"
                 :aria-selected="entry.flatIndex === activeIndex"
                 @click="navigateToItem(entry.item)"
                 @mousemove="activeIndex = entry.flatIndex"
@@ -278,23 +312,22 @@
                   <span class="gs-item-tray" :class="`gs-item-tray--${resourceTone(entry.item)}`" aria-hidden="true">
                     <NavIcon :name="resourceIcon(entry.item)" />
                   </span>
-                  <span class="visually-hidden">{{ typeLabel(entry.item) }}</span>
                 </template>
-                <div class="result-item__info">
+                <div class="result-item__info" role="gridcell">
+                  <span v-if="group.type !== 'quick-nav'" class="visually-hidden">{{ typeLabel(entry.item) }}</span>
                   <div class="result-item__top">
-                    <span
-                      v-if="entry.status"
-                      class="result-item__status-dot"
-                      :class="`result-item__status-dot--${entry.status.tone}`"
-                      :title="entry.status.label"
-                      data-testid="gs-status-dot"
-                    ><span class="visually-hidden">{{ entry.status.label }}</span></span>
                     <div class="result-item__url" :title="entry.primary">
                       <template v-for="(seg, sIdx) in highlightSegments(entry.primary)" :key="sIdx">
                         <mark v-if="seg.match" class="gs-mark">{{ seg.text }}</mark>
                         <template v-else>{{ seg.text }}</template>
                       </template>
                     </div>
+                    <span
+                      v-if="entry.status"
+                      class="result-item__status-dot"
+                      :class="'result-item__status-dot--' + entry.status.tone"
+                      data-testid="gs-status-dot"
+                    >{{ entry.status.label }}</span>
                     <span
                       v-if="entry.node"
                       class="result-item__node"
@@ -320,6 +353,7 @@
                 <span v-if="group.type === 'quick-nav'" class="result-item__enter i-ph-arrow-elbow-down-left" aria-hidden="true"></span>
                 <div
                   v-else-if="entry.copy"
+                  role="gridcell"
                   class="result-item__actions"
                 >
                   <button
@@ -366,10 +400,11 @@
           <span class="gs-hint"><kbd>↑</kbd><kbd>↓</kbd> {{ t('globalSearch.hintSelect') }}</span>
           <span class="gs-hint"><kbd>Enter</kbd> {{ t('globalSearch.hintOpen') }}</span>
           <span class="gs-hint"><kbd>Esc</kbd> {{ t('globalSearch.hintClose') }}</span>
-          <button v-if="!hasQuery" class="gs-hint gs-command-hint" type="button" @click="applyRecentSearch('> ')">
-            <kbd>&gt;</kbd> {{ t('globalSearch.commandsOnly') }}
-          </button>
-          <span v-else-if="indexedResults.length > 1" class="gs-hint gs-group-hint">
+          <span v-if="selectedService" class="gs-hint gs-copy-hint">
+            <kbd>{{ copyShortcut }}</kbd>
+            {{ copiedServiceId === selectedService.id ? t('globalSearch.actions.copied') : t(selectedService._access.portOnly ? 'common.copyPort' : 'globalSearch.actions.copyAddress') }}
+          </span>
+          <span v-if="indexedResults.length > 1" class="gs-hint gs-group-hint">
             <kbd>PgDn</kbd> {{ t('globalSearch.nextGroup') }}
           </span>
         </div>
@@ -384,7 +419,7 @@ import { useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import { parseIdQuery } from '../hooks/useIdSearch'
 import { useModalStack, hasOpenModal } from '../composables/useModalStack'
-import { trapTab } from '../composables/useDialogFocus'
+import { restoreDialogOpener, trapTab } from '../composables/useDialogFocus'
 import { useOverlayViewport } from '../composables/useOverlayViewport'
 import { getAgentEndpointLabel, splitDdnsDomains } from '../utils/agentHelpers.js'
 import { copyText } from '../utils/clipboard.js'
@@ -470,7 +505,7 @@ const props = defineProps({
 const emit = defineEmits(['update:open', 'select', 'open-help', 'create-resource'])
 
 const router = useRouter()
-const touchLayout = useMediaQuery('(max-width: 640px), (pointer: coarse)')
+const touchLayout = useMediaQuery('(max-width: 640px), (pointer: coarse), (max-height: 480px)')
 const viewport = useOverlayViewport(() => props.open)
 const { locale, toggleLocale, t } = useI18n()
 const themeContext = useOptionalTheme()
@@ -754,7 +789,8 @@ const isLoading = ref(false)
 const searchDebounceTimer = ref(null)
 const searchId = ref(0)
 const activeIndex = ref(0)
-const hasFetchFailures = ref(false)
+const failedResources = ref([])
+const copyShortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '') ? '⌘C' : 'Ctrl C'
 const copiedServiceId = ref(null)
 
 let searchCache = null
@@ -830,11 +866,14 @@ const showScopeBar = computed(() => (
   && scopeOptions.value.length > 2
 ))
 
+const matchingActions = computed(() => {
+  if (!hasQuery.value || (!commandsOnly.value && parseIdQuery(searchTerm.value))) return []
+  const commands = navigationMatches(searchTerm.value.toLowerCase(), commandsOnly.value)
+  return commands.length ? [makeResult('quick-nav', '__nav', t('globalSearch.quickNavTitle'), commands)] : []
+})
+
 const filteredResults = computed(() => {
-  if (commandsOnly.value) {
-    const commands = navigationMatches(searchTerm.value.toLowerCase(), true)
-    return commands.length ? [makeResult('quick-nav', '__nav', t('globalSearch.quickNavTitle'), commands)] : []
-  }
+  if (commandsOnly.value || (isLoading.value && !results.value.length)) return matchingActions.value
   if (activeScope.value === 'all') return results.value
   return results.value.filter((group) => groupScopeId(group) === activeScope.value)
 })
@@ -869,13 +908,17 @@ const flatEntries = computed(() => {
   )
 })
 
-const hasListbox = computed(() => !isLoading.value && flatEntries.value.length > 0)
+const hasResults = computed(() => flatEntries.value.length > 0)
+const selectedService = computed(() => {
+  const item = flatEntries.value[activeIndex.value]?.item
+  return item?._type === 'service' && item._access.copy ? item : null
+})
 
 watch(flatEntries, (entries) => {
   if (!entries.length) {
     activeIndex.value = -1
   } else if (activeIndex.value < 0 || activeIndex.value >= entries.length) {
-    activeIndex.value = 0
+    activeIndex.value = isLoading.value ? -1 : 0
   }
 }, { immediate: true })
 
@@ -896,7 +939,8 @@ function invalidateCache() {
 
 defineExpose({ invalidateCache })
 
-function selectScope(scopeId) {
+function selectScope(scopeId, button) {
+  button?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
   activeScope.value = scopeId
   resetCopyFeedback()
   if (bodyRef.value) bodyRef.value.scrollTop = 0
@@ -938,14 +982,26 @@ function handlePanelKeydown(e) {
     trapTab(e, panelRef.value)
     return
   }
-  if (!hasListbox.value || e.target === manualCopyRef.value) return
+  if (!hasResults.value || e.target === manualCopyRef.value) return
   const count = flatEntries.value.length
+  if (
+    e.target === inputRef.value && selectedService.value
+    && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key?.toLowerCase() === 'c'
+    && e.target.selectionStart === e.target.selectionEnd && !window.getSelection()?.toString()
+  ) {
+    e.preventDefault()
+    if (!e.repeat) {
+      const item = selectedService.value
+      handleCopyService({ item, copy: item._access.copy })
+    }
+    return
+  }
   if (e.key === 'ArrowDown') {
     e.preventDefault()
     activeIndex.value = (activeIndex.value + 1) % count
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
-    activeIndex.value = (activeIndex.value - 1 + count) % count
+    activeIndex.value = activeIndex.value < 0 ? count - 1 : (activeIndex.value - 1 + count) % count
   } else if ((e.key === 'PageDown' || e.key === 'PageUp') && indexedResults.value.length > 1) {
     e.preventDefault()
     const starts = indexedResults.value.map(group => group.items[0].flatIndex)
@@ -971,6 +1027,10 @@ function handlePanelKeydown(e) {
     return
   }
   inputRef.value?.focus({ preventScroll: true })
+  scrollToActiveItem()
+}
+
+function scrollToActiveItem() {
   document.getElementById(`gs-item-${activeIndex.value}`)?.scrollIntoView?.({ block: 'nearest' })
 }
 
@@ -1187,9 +1247,7 @@ watch(() => props.open, (isOpen) => {
     query.value = ''
     clearTimeout(searchDebounceTimer.value)
     unregister()
-    if (previousActiveElement instanceof HTMLElement && document.contains(previousActiveElement)) {
-      previousActiveElement.focus({ preventScroll: true })
-    }
+    restoreDialogOpener(previousActiveElement)
     previousActiveElement = null
   }
 }, { immediate: true })
@@ -1201,17 +1259,15 @@ watch(query, (val) => {
   searchId.value += 1
   results.value = []
   resetCopyFeedback()
-  hasFetchFailures.value = false
+  failedResources.value = []
   if (bodyRef.value) bodyRef.value.scrollTop = 0
   lastMatchedAgents.value = []
   activeScope.value = 'all'
-  activeIndex.value = flatEntries.value.length ? 0 : -1
-  if (!val?.trim() || commandsOnly.value) {
-    isLoading.value = false
-    hasFetchFailures.value = false
-    return
-  }
-  isLoading.value = true
+  // A local action can be selected immediately. Never preselect it while
+  // waiting for resource results, which have priority for an unmodified Enter.
+  isLoading.value = Boolean(val?.trim()) && !commandsOnly.value
+  activeIndex.value = !isLoading.value && flatEntries.value.length ? 0 : -1
+  if (!isLoading.value) return
   searchDebounceTimer.value = setTimeout(() => {
     doSearch(val)
   }, 250)
@@ -1304,14 +1360,14 @@ async function doSearch(val, { force = false } = {}) {
   if (!trimmed) {
     results.value = []
     lastMatchedAgents.value = []
-    hasFetchFailures.value = false
+    failedResources.value = []
     isLoading.value = false
     return
   }
 
   const currentSearchId = ++searchId.value
   isLoading.value = true
-  hasFetchFailures.value = false
+  failedResources.value = []
   const idQuery = parseIdQuery(trimmed)
   const q = trimmed.toLowerCase()
 
@@ -1325,7 +1381,8 @@ async function doSearch(val, { force = false } = {}) {
       loadAlertRules({ force })
     ])
     if (currentSearchId !== searchId.value) return
-    hasFetchFailures.value = settled.some((entry) => entry.status === 'rejected')
+    const groups = ['services', 'agents', 'plugins', 'certs', 'relays', 'alertRules']
+    failedResources.value = groups.filter((_, index) => settled[index].status === 'rejected')
     const [services, agents, plugins, certs, relays, alertRules] = settled.map((entry) => (
       entry.status === 'fulfilled' && Array.isArray(entry.value) ? entry.value : []
     ))
@@ -1369,11 +1426,13 @@ async function doSearch(val, { force = false } = {}) {
       groupResults.push(makeResult('relay', '__relays', t('globalSearch.groups.relays'),
         relays.map((listener) => ({ ...listener, _type: 'relay' }))))
     }
-    const commands = idQuery ? [] : navigationMatches(q)
-    if (commands.length) {
-      groupResults.push(makeResult('quick-nav', '__nav', t('globalSearch.quickNavTitle'), commands))
-    }
-    results.value = groupResults
+    const selected = flatEntries.value[activeIndex.value]?.item
+    results.value = [...groupResults, ...matchingActions.value]
+    const selectedIndex = selected
+      ? flatEntries.value.findIndex(({ item }) => item._type === selected._type && item.id === selected.id)
+      : -1
+    activeIndex.value = selectedIndex >= 0 ? selectedIndex : (flatEntries.value.length ? 0 : -1)
+    if (selectedIndex >= 0) nextTick(scrollToActiveItem)
   } finally {
     if (currentSearchId === searchId.value) isLoading.value = false
   }
@@ -1386,13 +1445,8 @@ function close() {
 
 function openBeginnerGuide() {
   close()
-  emit('open-help')
-  void nextTick(() => {
-    const trigger = document.querySelector('[data-testid="help-entry-btn"]')
-    if (trigger instanceof HTMLElement) {
-      trigger.click()
-    }
-  })
+  // Let the palette release focus before the help drawer takes it.
+  nextTick(() => emit('open-help'))
 }
 
 function runQuickAction(action) {
@@ -1563,7 +1617,7 @@ onUnmounted(() => {
 
 .global-search-panel {
   width: min(720px, 94vw);
-  height: min(43rem, 100% - 2rem);
+  height: min(44rem, 100% - 2rem);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1649,6 +1703,7 @@ onUnmounted(() => {
 }
 
 .gs-scopes .gs-scope-pill {
+  scroll-margin-inline: var(--space-2);
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -1668,6 +1723,7 @@ onUnmounted(() => {
 .gs-scopes .gs-scope-pill--active {
   background: var(--color-primary-subtle);
   color: var(--color-primary);
+  font-weight: var(--font-semibold);
 }
 
 .gs-scope-pill--active .gs-scope-pill__count { color: inherit; }
@@ -1705,16 +1761,67 @@ onUnmounted(() => {
 }
 
 .global-search-partial {
-  justify-content: space-between;
-  padding-block: var(--space-1);
+  padding: var(--space-3);
   border-radius: var(--radius-md);
+  color: var(--color-warning-text);
+}
+
+.global-search-partial__text {
+  flex: 1;
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.global-search-partial--empty {
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  min-height: min(14rem, 80%);
+}
+
+.global-search-partial--empty .global-search-partial__text { flex: 0; }
+
+.global-search-partial > [class^="i-ph"] {
+  flex-shrink: 0;
+  font-size: var(--text-lg);
 }
 
 .global-search-partial .global-search-partial__retry {
   flex-shrink: 0;
-  padding: var(--space-2);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-warning-border);
+}
+
+.gs-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.gs-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--color-primary-subtle);
+  padding: var(--space-1) var(--space-4);
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+}
+
+.gs-mode > span { font-size: var(--text-lg); }
+.gs-mode button, .gs-quick-actions__title .gs-command-hint {
+  margin-inline-start: auto;
+  padding: var(--space-1-5) var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-primary);
+  font-weight: var(--font-medium);
 }
 
 .global-search-state {
@@ -1748,6 +1855,10 @@ onUnmounted(() => {
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-tertiary);
+}
+
+.gs-quick-actions__title {
+  margin-block: calc(-1 * var(--space-1)) var(--space-1-5);
 }
 
 .gs-recent__head {
@@ -1797,7 +1908,7 @@ onUnmounted(() => {
 }
 
 .gs-quick-actions__grid .gs-quick-action--accent {
-  background: var(--color-bg-surface);
+  background: var(--color-primary-subtle);
   border-color: var(--color-primary-200);
 }
 
@@ -1828,15 +1939,6 @@ onUnmounted(() => {
   color: var(--color-warning-text);
 }
 
-.gs-quick-action__icon--info,
-.gs-quick-action__icon--purple,
-.gs-quick-action__icon--teal,
-.gs-quick-action__icon--success {
-  border-color: var(--color-border-default);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-}
-
 .gs-item-tray {
   display: inline-flex;
   align-items: center;
@@ -1859,16 +1961,29 @@ onUnmounted(() => {
   height: 1rem;
 }
 
-.gs-item-tray--primary,
+.gs-quick-action__icon--info,
+.gs-item-tray--info {
+  background: var(--color-info-subtle);
+  border-color: transparent;
+  color: var(--color-info-text);
+}
+
+.gs-quick-action__icon--success,
+.gs-quick-action__icon--teal,
 .gs-item-tray--success,
-.gs-item-tray--info,
-.gs-item-tray--indigo,
+.gs-item-tray--teal {
+  background: var(--color-success-soft);
+  border-color: transparent;
+  color: var(--color-success-text);
+}
+
+.gs-quick-action__icon--purple,
 .gs-item-tray--purple,
-.gs-item-tray--teal,
-.gs-item-tray--neutral {
-  border-color: var(--color-border-default);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
+.gs-item-tray--indigo,
+.gs-item-tray--primary {
+  background: var(--color-primary-subtle);
+  border-color: transparent;
+  color: var(--color-primary);
 }
 
 .gs-item-tray--warning {
@@ -1912,6 +2027,7 @@ onUnmounted(() => {
 .result-group + .result-group { margin-top: var(--space-2-5); }
 .result-group__title { padding-inline: var(--space-2-5); }
 .result-group__header-row { justify-content: space-between; gap: var(--space-1-5); }
+.result-group__header .i-ph-caret-right { color: var(--color-text-tertiary); font-size: 0.75rem; }
 
 .result-group .result-group__header {
   display: flex;
@@ -1925,17 +2041,26 @@ onUnmounted(() => {
 }
 
 .result-item__status-dot {
+  display: inline-flex;
   flex-shrink: 0;
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
 
-.result-item__status-dot--muted { background: var(--color-text-muted); }
-.result-item__status-dot--ok { background: var(--color-success-solid); }
-.result-item__status-dot--warn { background: var(--color-warning-solid); }
-.result-item__status-dot--danger { background: var(--color-danger-solid); }
+.result-item__status-dot::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.result-item__status-dot--muted { color: var(--color-text-tertiary); }
+.result-item__status-dot--ok { color: var(--color-success-text); }
+.result-item__status-dot--warn { color: var(--color-warning-text); }
+.result-item__status-dot--danger { color: var(--color-danger-text); }
 
 .result-item {
   display: flex;
@@ -1949,10 +2074,11 @@ onUnmounted(() => {
 
 .result-item--active {
   background: var(--color-primary-subtle);
+  box-shadow: inset 0 0 0 1px var(--color-primary-200);
 }
 
 .result-item__info { flex: 1; min-width: 0; }
-.result-item__top { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
+.result-item__top { display: flex; align-items: center; gap: var(--space-2-5); min-width: 0; }
 
 .result-item__url,
 .result-item__backend,
@@ -1967,21 +2093,20 @@ onUnmounted(() => {
 .result-item__url {
   color: var(--color-text-primary);
   font-size: var(--text-base);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
 }
 
 .result-item__node {
   flex-shrink: 0;
-  max-width: 44%;
-  margin-inline-start: var(--space-1);
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
+  margin-inline-start: auto;
+  max-width: 38%;
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
 
 .result-item__backend {
   margin-top: 2px;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font: var(--text-xs)/1.5 var(--font-mono);
 }
 
@@ -2041,18 +2166,19 @@ onUnmounted(() => {
 
 .global-search-footer {
   flex-shrink: 0;
+  background: var(--color-bg-subtle);
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--space-5);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
   min-height: 3rem;
   border-top: 1px solid var(--color-border-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
 
-.gs-hint { display: inline-flex; align-items: center; gap: var(--space-1); }
-.gs-hint kbd {
+.gs-hint { white-space: nowrap; display: inline-flex; align-items: center; gap: var(--space-1); }
+.gs-hint kbd, .gs-command-hint kbd {
   min-width: var(--space-5);
   padding: 1px var(--space-1);
   text-align: center;
@@ -2065,7 +2191,6 @@ onUnmounted(() => {
   line-height: 1.35;
 }
 
-.global-search-footer .gs-command-hint,
 .gs-group-hint {
   margin-inline-start: auto;
   padding: var(--space-1) var(--space-2);
@@ -2084,15 +2209,16 @@ onUnmounted(() => {
   }
 }
 
-@media (min-width: 641px) and (pointer: fine) {
+@media (min-width: 641px) and (height > 480px) and (pointer: fine) {
   .global-search-panel { max-height: 80vh; max-height: 80dvh; }
 }
 
 @media (max-width: 740px) {
   .gs-quick-actions__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gs-copy-hint + .gs-group-hint { display: none; }
 }
 
-@media (max-width: 640px), (pointer: coarse) {
+@media (max-width: 640px), (pointer: coarse), (max-height: 480px) {
   .global-search-overlay { padding: 0; align-items: center; }
   .global-search-input-wrap { padding: var(--space-1) var(--space-3); min-height: 3.5rem; gap: var(--space-2); }
   .global-search-input-wrap .clear-btn { width: 2.375rem; height: 2.375rem; }
@@ -2138,8 +2264,12 @@ onUnmounted(() => {
   .result-item__actions { gap: 0; }
   .result-item__top { flex-wrap: wrap; row-gap: 2px; }
   .result-item__url { max-width: 100%; }
-  .result-item__status-dot + .result-item__url { max-width: calc(100% - 14px); }
-  .result-item__node { max-width: 100%; margin: 0; }
+  .result-item__node { max-width: 100%; margin: 0; color: var(--color-text-tertiary); }
+  .result-item--service .result-item__url { width: 100%; }
+  .result-item--service .result-item__node { flex: 1 1 0; }
+  .result-item--service + .result-item--service:not(.result-item--active) { border-top: 1px solid var(--color-border-subtle); }
+  .result-item--service .result-item__backend { margin-top: var(--space-1); -webkit-line-clamp: 3; }
+  .gs-mode button, .gs-quick-actions__title .gs-command-hint { min-height: 2.5rem; }
   .result-item__backend { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   :is(.result-item--quick-nav, .result-item--command) .result-item__info {
     grid-template-columns: minmax(0, 1fr);
@@ -2149,9 +2279,26 @@ onUnmounted(() => {
   .gs-manual-copy input { min-width: 11rem; }
 }
 
+@media (max-height: 480px) {
+  .global-search-panel {
+    height: 100%;
+    border-radius: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .global-search-input-wrap { min-height: 3rem; padding-block: var(--space-1); }
+  .gs-scopes { padding-block: var(--space-0-5); }
+  .gs-quick-actions__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .gs-quick-action__desc { display: none; }
+  .gs-quick-actions__grid .gs-quick-action { min-height: 3rem; align-items: center; }
+}
+
+@media (max-width: 567px) and (max-height: 480px) {
+  .gs-quick-actions__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .spinner {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   border: 2px solid var(--color-border-default);
   border-top-color: var(--color-primary);
   border-radius: 50%;

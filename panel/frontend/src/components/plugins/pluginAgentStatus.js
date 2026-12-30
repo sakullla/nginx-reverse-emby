@@ -2,6 +2,7 @@
 export function uniqueAgentStatuses(statuses = []) {
   const byTarget = new Map()
   for (const status of statuses || []) {
+    if (!status || typeof status !== 'object') continue
     const key = `${String(status.instance_id || '').trim()}\u0000${String(status.agent_id || '').trim()}`
     const current = byTarget.get(key)
     if (!current || targetScopePriority(status) >= targetScopePriority(current)) byTarget.set(key, status)
@@ -17,13 +18,18 @@ export function executionState(status, agent) {
   const agentState = String(agent?.status || '').trim().toLowerCase()
   if (status.available === false || ['offline', 'unreachable', 'disconnected'].includes(agentState)) return 'offline'
   const runtimeState = String(status.runtime_state || '').trim().toLowerCase()
-  if (isFailureState(runtimeState)) return runtimeState
-  const operationStatus = String(status.operation_status || '').trim().toLowerCase()
-  if (isFailureState(operationStatus)) return operationStatus
-  const applyStatus = String(status.last_apply_status || '').trim().toLowerCase()
-  if (isFailureState(applyStatus)) return applyStatus
+  const currentState = String(status.current_state || '').trim().toLowerCase()
+  // A single failed target can mark the whole operation or instance as failed.
+  if (runtimeState) {
+    if (executionTone(runtimeState) === 'danger') return runtimeState
+  } else {
+    for (const state of [status.last_apply_status, status.operation_status, currentState]) {
+      const value = String(state || '').trim().toLowerCase()
+      if (executionTone(value) === 'danger') return value
+    }
+  }
   if (desiredRevision(status) > (Number(status.current_revision) || 0)) return 'unsynced'
-  return runtimeState || String(status.current_state || '').trim().toLowerCase()
+  return runtimeState || currentState
 }
 
 export function isFailureState(value) {

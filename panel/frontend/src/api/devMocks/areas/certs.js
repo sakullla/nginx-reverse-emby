@@ -88,6 +88,15 @@ export async function fetchCertificates(agentId) {
   return data.certificates || []
 }
 
+// List and edit responses contain metadata only, even after a local upload.
+function certificateMetadata(payload) {
+  const item = { ...payload }
+  delete item.certificate_pem
+  delete item.private_key_pem
+  delete item.ca_pem
+  return item
+}
+
 export async function createCertificate(agentId, payload) {
   if (isDev) {
     await sleep()
@@ -97,7 +106,7 @@ export async function createCertificate(agentId, payload) {
       tags.push(SYSTEM_RELAY_TUNNEL_TAG)
     }
     const item = {
-      ...payload,
+      ...certificateMetadata(payload),
       tags,
       id: ++mockCertIdCounter,
       status: payload.certificate_type === 'uploaded' || isSystemManagedRelayListener ? 'active' : 'pending',
@@ -121,7 +130,7 @@ export async function updateCertificate(agentId, id, payload) {
       if (isMockSystemRelayCA(list[idx])) {
         return list[idx]
       }
-      const next = { ...list[idx], ...payload }
+      const next = { ...list[idx], ...certificateMetadata(payload) }
       if (isMockSystemManagedRelayListenerPayload(next)) {
         const tags = Array.isArray(next.tags) ? [...next.tags] : []
         if (!tags.includes(SYSTEM_RELAY_TUNNEL_TAG)) {

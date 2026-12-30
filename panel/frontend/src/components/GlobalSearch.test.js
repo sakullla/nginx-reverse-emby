@@ -1,10 +1,8 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { parse } from '@vue/compiler-sfc'
 import { QueryClient } from '@tanstack/vue-query'
 import GlobalSearch from './GlobalSearch.vue'
-import globalSearchSource from './GlobalSearch.vue?raw'
 import { pushModal, removeModal, resetModalStack } from '../composables/useModalStack'
 import { locale, setLocale } from '../i18n'
 import { ThemeProvider } from '../context/ThemeContext'
@@ -70,13 +68,13 @@ function serverSearch(rows, fields) {
   }
 }
 
-function mountSearch(props = { open: true }) {
+function mountSearch(props = { open: true }, { teleport = false } = {}) {
   activeWrapper = mount(GlobalSearch, {
     props,
     attachTo: document.body,
     global: {
       stubs: {
-        Teleport: true
+        Teleport: !teleport
       }
     }
   })
@@ -447,9 +445,14 @@ describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US ze
     const counts = wrapper.findAll('[data-testid="global-search-scopes"] .gs-scope-pill__count')
     expect(counts.map(count => Number(count.text()))).toEqual([2, 1, 1])
     await wrapper.get('[data-testid="gs-scope-command"]').trigger('click')
-    expect(wrapper.findAll('[role="option"]')).toHaveLength(1)
-    expect(input.attributes('aria-activedescendant')).toBe('gs-item-0')
-    await input.trigger('keydown', { key: 'Enter' })
+    const filteredInput = wrapper.get('input[name="global-search"]')
+    expect(filteredInput.attributes('aria-haspopup')).toBe('grid')
+    const results = wrapper.get('[role="grid"]')
+    const rows = results.findAll('[role="row"][aria-selected]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].attributes('aria-selected')).toBe('true')
+    expect(filteredInput.attributes('aria-activedescendant')).toBe('gs-item-0')
+    await filteredInput.trigger('keydown', { key: 'Enter' })
     expect(mocks.push).toHaveBeenCalledWith('/services/new?kind=web&template=webEmby')
     expect(mocks.fetchServicesPage).toHaveBeenCalledTimes(1)
     expect(mocks.fetchAgentOptions).toHaveBeenCalledTimes(1)
@@ -471,6 +474,98 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     expect(mocks.push).not.toHaveBeenCalled()
     await input.trigger('keydown', { key: 'Enter' })
     expect(mocks.push).toHaveBeenCalledWith('/logs')
+  })
+
+  it('previews matching actions while loading but reserves the default Enter for the best resource', async () => {
+    mocks.services = [sampleServices[0]]
+    mountSearch({ open: true }, { teleport: true })
+    const wrapper = new DOMWrapper(document.body)
+    const input = wrapper.get('input[name="global-search"]')
+    await input.setValue('emby')
+    expect(input.attributes('aria-busy')).toBe('true')
+    expect(wrapper.text()).toContain('发布 Emby / Jellyfin')
+    expect(input.attributes('aria-activedescendant')).toBeUndefined()
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(input.attributes('aria-busy')).toBe('false')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).toHaveBeenCalledWith('/services/101')
+  })
+
+  it('keeps an explicitly selected action as remote resources arrive, ignoring late responses for an older term', async () => {
+    let finish
+    mocks.fetchServicesPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    mountSearch({ open: true }, { teleport: true })
+    const wrapper = new DOMWrapper(document.body)
+    const input = wrapper.get('input[name="global-search"]')
+    await input.setValue('old')
+    await vi.advanceTimersByTimeAsync(250)
+    await input.setValue('emby')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(input.attributes('aria-activedescendant')).toBe('gs-item-0')
+    mocks.services = [sampleServices[0]]
+    await vi.advanceTimersByTimeAsync(250)
+    finish({ items: [sampleServices[1]] })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Minecraft')
+    expect(wrapper.get('[aria-selected="true"]').text()).toContain('发布 Emby / Jellyfin')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).toHaveBeenCalledWith('/services/new?kind=web&template=webEmby')
+  })
+
+  it('switches into and out of command mode by touch without losing what was typed', async () => {
+    mountSearch({ open: true }, { teleport: true })
+    const wrapper = new DOMWrapper(document.body)
+    const input = wrapper.get('input[name="global-search"]')
+    await wrapper.get('[data-testid="gs-commands-only"]').trigger('click')
+    expect(input.element.value).toBe('> ')
+    expect(document.activeElement).toBe(input.element)
+    await input.setValue('> emby')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(mocks.fetchServicesPage).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="gs-all-resources"]').trigger('click')
+    expect(input.element.value).toBe('emby')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(mocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ q: 'emby' }))
+  })
+
+  it('copies the selected service without overriding native selection or composition shortcuts', async () => {
+    mocks.services = [sampleServices[0]]
+    mountSearch({ open: true }, { teleport: true })
+    const wrapper = new DOMWrapper(document.body)
+    const input = wrapper.get('input[name="global-search"]')
+    await input.setValue('emby')
+    await vi.advanceTimersByTimeAsync(250)
+    input.element.select()
+    await input.trigger('keydown', { key: 'c', ctrlKey: true })
+    expect(mocks.copyText).not.toHaveBeenCalled()
+    input.element.setSelectionRange(4, 4)
+    await input.trigger('keydown', { key: 'c', ctrlKey: true, isComposing: true })
+    await input.trigger('keydown', { key: 'c', ctrlKey: true, shiftKey: true })
+    expect(mocks.copyText).not.toHaveBeenCalled()
+    await input.trigger('keydown', { key: 'c', metaKey: true })
+    expect(mocks.copyText).toHaveBeenCalledExactlyOnceWith('https://emby.example.com')
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(activeWrapper.emitted('update:open')).toBeUndefined()
+  })
+
+  it('distinguishes an unsuccessful lookup from zero matches and retries with the same term', async () => {
+    mocks.fetchServicesPage.mockRejectedValueOnce(new Error('offline'))
+    mountSearch({ open: true }, { teleport: true })
+    const wrapper = new DOMWrapper(document.body)
+    const input = wrapper.get('input[name="global-search"]')
+    await input.setValue('zz-nothing')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(wrapper.find('[data-testid="global-search-empty"]').exists()).toBe(false)
+    const warning = wrapper.get('.global-search-partial')
+    expect(warning.text()).toContain('服务')
+    await warning.get('button').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchServicesPage).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'zz-nothing' }))
+    expect(wrapper.find('[data-testid="global-search-empty"]').exists()).toBe(true)
   })
 
   it('opens node creation from its quick action and cert creation from command search without encoding it in history', async () => {
@@ -766,12 +861,6 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
   it('shows curated system Quick Actions (publish, alertRule, node, toggleTheme, toggleLocale, guide) and executes them cleanly', async () => {
     setLocale('en-US', { persist: false })
     localStorage.setItem('theme', 'light')
-    const helpBtn = document.createElement('button')
-    helpBtn.dataset.testid = 'help-entry-btn'
-    const helpClickSpy = vi.fn()
-    helpBtn.addEventListener('click', helpClickSpy)
-    document.body.appendChild(helpBtn)
-
     const openState = ref(true)
     const openHelpSpy = vi.fn()
     activeWrapper = mount(defineComponent({
@@ -820,7 +909,7 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     await qa().get('[data-testid="gs-quick-action-guide"]').trigger('click')
     await flushPromises()
     expect(openHelpSpy).toHaveBeenCalledTimes(1)
-    expect(helpClickSpy).toHaveBeenCalledTimes(1)
+    expect(openState.value).toBe(false)
     localStorage.removeItem('theme')
   })
 
@@ -1026,12 +1115,6 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     }
     expect(collectLeakedChinese(activeWrapper.element)).toEqual([])
     localStorage.removeItem('theme_accent')
-  })
-
-  it('uses a clean raised precision surface without aurora atmosphere gradient on .global-search-panel', () => {
-    const css = parse(globalSearchSource).descriptor.styles.map((style) => style.content).join('\n')
-    expect(css).not.toMatch(/--gradient-atmosphere/)
-    expect(css).toMatch(/\.global-search-panel\s*\{[^}]*background:\s*var\(--color-bg-surface-raised\)/)
   })
 
   it('syncs fetched alert rules into the shared Vue Query cache under ["alert-rules"] for passive shell telemetry', async () => {

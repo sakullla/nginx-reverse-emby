@@ -2,6 +2,7 @@
   <BaseModal
     :model-value="modelValue"
     :title="isEditing ? t('plugins.repositories.form.titleEdit') : t('plugins.repositories.form.titleCreate')"
+    :subtitle="isEditing ? source.id + (source.config_revision ? ' · ' + t('plugins.repositories.revisionTarget', { revision: source.config_revision }) : '') : ''"
     fit-content-on-mobile
     size="md"
     :close-on-click-modal="false"
@@ -12,23 +13,29 @@
     @update:model-value="handleModalUpdate"
   >
     <form :id="idPrefix" ref="formRef" class="repository-form" novalidate @submit.prevent="submit">
-      <BaseInput
-        id="repository-url"
-        v-model="form.url"
-        :label="t('plugins.repositories.form.urlLabel')"
-        :error="errors.url"
-        input-type="url"
-        autocomplete="off"
-        placeholder="https://git.example.com/repo.git"
-        :disabled="saving"
-        @update:model-value="clearError('url')"
-        @blur="suggestIdentity"
-      />
+      <div>
+        <BaseInput
+          id="repository-url"
+          required
+          v-model="form.url"
+          :label="t('plugins.repositories.form.urlLabel')"
+          :error="errors.url"
+          input-type="url"
+          :aria-describedby="!isEditing && !errors.url ? 'repository-url-hint' : ''"
+          autocomplete="off"
+          placeholder="https://git.example.com/repo.git"
+          :disabled="saving"
+          @update:model-value="clearError('url')"
+          @blur="suggestIdentity"
+        />
+        <p v-if="!isEditing && !errors.url" id="repository-url-hint" class="repository-form__hint">{{ t('plugins.repositories.identityHint') }}</p>
+      </div>
 
       <div class="repository-form__pair">
         <BaseInput
           v-if="!isEditing"
           id="repository-id"
+          required
           v-model="form.id"
           :label="t('plugins.repositories.form.idLabel')"
           :error="errors.id"
@@ -39,6 +46,7 @@
         />
         <BaseInput
           id="repository-name"
+          required
           v-model="form.name"
           :label="t('plugins.repositories.form.nameLabel')"
           :error="errors.name"
@@ -68,6 +76,7 @@
         </label>
         <BaseInput
           id="repository-ref"
+          required
           v-model="form.ref_name"
           :label="form.ref_kind === 'tag' ? t('plugins.repositories.form.tagName') : t('plugins.repositories.form.branchName')"
           :error="errors.ref_name"
@@ -82,6 +91,7 @@
         <div class="repository-form__pair">
           <BaseInput
             id="repository-signer-key"
+            :required="!isEditing"
             v-model="form.signer_key_id"
             :label="t('plugins.repositories.form.signerKeyLabel')"
             :error="errors.signer_key_id"
@@ -92,6 +102,7 @@
           />
           <BaseInput
             id="repository-signer-secret"
+            :required="!isEditing"
             v-model="form.signer_secret_ref"
             :label="t('plugins.repositories.form.signerSecretLabel')"
             :error="errors.signer_secret_ref"
@@ -101,7 +112,8 @@
             @update:model-value="clearError('signer_secret_ref')"
           />
         </div>
-        <p v-if="isEditing && source?.signer_fingerprint" class="repository-form__hint">{{ t('plugins.repositories.form.signerHint') }}</p>
+        <p v-if="!isEditing || form.signer_secret_ref" class="repository-form__hint">{{ t('plugins.repositories.signingHelp') }}</p>
+        <p v-if="isEditing && source?.signer_fingerprint && !form.signer_secret_ref" class="repository-form__hint">{{ t('plugins.repositories.form.signerHint') }}</p>
       </div>
 
       <details ref="optionalRef" class="repository-form__optional">
@@ -142,10 +154,24 @@
               :disabled="saving"
               @update:model-value="clearError('refresh_interval')"
             />
+            <div class="repository-form__presets" role="group" :aria-label="t('plugins.repositories.intervalPresets')">
+              <button
+                v-for="option in ['', '15m', '1h', '6h']"
+                :key="option"
+                type="button"
+                :data-test="'refresh-preset-' + (option || 'manual')"
+                :aria-pressed="form.refresh_interval === option"
+                :disabled="saving"
+                @click="setIntervalPreset(option)"
+              >{{ option || t('plugins.repositories.manualShort') }}</button>
+            </div>
             <FieldHint id="repository-refresh-hint" :text="t('plugins.repositories.form.refreshIntervalHint')" :show="Boolean(errors.refresh_interval)" />
           </div>
         </div>
       </details>
+      <BaseCallout v-if="form.clear_credential" tone="warning" compact live>
+        {{ t('plugins.repositories.credentialRemoval') }}
+      </BaseCallout>
     </form>
 
     <template #footer>
@@ -188,7 +214,8 @@
 import { computed, ref, reactive, useId, watch } from 'vue'
 import BaseInput from '../base/BaseInput.vue'
 import { focusInvalidField } from '../common/focusInvalidField'
-import { repositorySourcePayload, suggestedRepositoryIdentity, validateRepositorySource } from './repositorySourceForm'
+import { repositoryDisplayURL, repositorySourcePayload, suggestedRepositoryIdentity, validateRepositorySource } from './repositorySourceForm'
+import BaseCallout from '../base/BaseCallout.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
@@ -273,7 +300,7 @@ function resetForm(source = props.source) {
   Object.assign(form, defaultForm(), source ? {
     id: source.id || '',
     name: source.name || '',
-    url: source.url || '',
+    url: repositoryDisplayURL(source.url),
     purpose: source.purpose || 'market',
     ref_kind: source.ref_kind || 'branch',
     ref_name: source.ref_name || '',
@@ -315,6 +342,11 @@ function durationFromNanoseconds(value) {
   if (nanoseconds % 60_000_000_000 === 0) return `${nanoseconds / 60_000_000_000}m`
   if (nanoseconds % 1_000_000_000 === 0) return `${nanoseconds / 1_000_000_000}s`
   return `${nanoseconds}ns`
+}
+
+function setIntervalPreset(value) {
+  form.refresh_interval = value
+  clearError('refresh_interval')
 }
 
 function selectRefKind(value) {
@@ -403,7 +435,50 @@ async function submit() {
   flex-shrink: 0;
 }
 
-.repository-form__choice { line-height: 1.5; }
+.repository-form__choice {
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: var(--space-2-5);
+  line-height: 1.5;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.repository-form__choice:has(:checked) {
+  background: var(--color-primary-50);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.repository-form__choice:has(:focus-visible) { box-shadow: var(--shadow-focus); }
+.repository-form__choices { align-items: stretch; gap: var(--space-2); }
+.repository-form__presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+}
+.repository-form__presets button {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  font: inherit;
+  font-size: var(--text-xs);
+  min-height: 1.875rem;
+  cursor: pointer;
+}
+.repository-form__presets button:hover,
+.repository-form__presets button[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+}
+.repository-form__presets button:disabled { opacity: 0.6; cursor: default; }
+@media (pointer: coarse) {
+  .repository-form__presets button { min-height: 2.375rem; min-width: 2.5rem; }
+}
 .repository-form__choice small { display: block; margin-top: 0.15rem; }
 .repository-form small, .repository-form__hint { color: var(--color-text-secondary); font-size: var(--text-xs); }
 .repository-form__reference { grid-template-columns: minmax(6rem, 32%) minmax(0, 1fr); }
@@ -458,5 +533,8 @@ async function submit() {
 
 @container source-form (max-width: 420px) {
   .repository-form__pair { grid-template-columns: minmax(0, 1fr); }
+}
+@container source-form (max-width: 300px) {
+  .repository-form__choices { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

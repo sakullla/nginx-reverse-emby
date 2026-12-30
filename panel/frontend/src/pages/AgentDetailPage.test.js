@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick, reactive } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import AgentDetailPage from './AgentDetailPage.vue'
 import AgentStatusBadge from '../components/AgentStatusBadge.vue'
@@ -20,6 +20,7 @@ let currentAgentStats
 let mockServices = []
 let servicesQueryOptions = []
 let mockCertificates = []
+let certificateQueryOverride
 let mockRelayListeners = []
 const routerPush = vi.fn()
 const routerReplace = vi.fn((location) => {
@@ -152,7 +153,7 @@ vi.mock('../hooks/useRelayListeners', async () => {
 vi.mock('../hooks/useCertificates', async () => {
   const { ref } = await import('vue')
   return {
-    useCertificates: () => ({ data: ref(mockCertificates) })
+    useCertificates: () => certificateQueryOverride || { data: ref(mockCertificates) }
   }
 })
 
@@ -239,6 +240,7 @@ beforeEach(() => {
   mockServices = []
   servicesQueryOptions = []
   mockCertificates = []
+  certificateQueryOverride = null
   mockRelayListeners = []
   agentRecord = {
     id: 'edge-1',
@@ -488,9 +490,9 @@ describe('AgentDetailPage', () => {
 
     const tagInput = wrapper.find('[data-testid="detail-edit-tag-input"]')
     await tagInput.setValue('edge')
-    await tagInput.trigger('keydown.enter')
+    await tagInput.trigger('keydown', { key: 'Enter' })
     await tagInput.setValue('hk')
-    await tagInput.trigger('keydown.enter')
+    await tagInput.trigger('keydown', { key: 'Enter' })
 
     await wrapper.find('[data-testid="detail-edit-save"]').trigger('click')
     await flushPromises()
@@ -877,6 +879,42 @@ describe('AgentDetailPage', () => {
     expect(wrapper.text()).toContain('没有匹配的资源')
   })
 
+  it('retries a failed resource independently and keeps cached rows labeled on refresh failure', async () => {
+    const query = certificateQueryOverride = {
+      data: ref(undefined), isError: ref(true), isFetching: ref(false), refetch: vi.fn()
+    }
+    const wrapper = await mountPage()
+    const button = wrapper.get('[data-testid="detail-count-certificates"]')
+    expect(button.text()).toContain('重试')
+    expect(button.text()).not.toContain('0')
+    await button.trigger('click')
+    expect(query.refetch).toHaveBeenCalledOnce()
+    expect(refetchAgentsMock).not.toHaveBeenCalled()
+    expect(routerReplace).not.toHaveBeenCalled()
+
+    query.isError.value = false
+    query.isFetching.value = true
+    await nextTick()
+    expect(button.attributes('aria-busy')).toBe('true')
+    expect(button.element.disabled).toBe(true)
+    await openTab(wrapper, 'related')
+    const section = wrapper.get('[data-testid="detail-certificates-section"]')
+    expect(section.find('[data-testid="detail-certificates-empty"]').exists()).toBe(false)
+    query.data.value = [{ id: 99, domain: 'docs.example.com', status: 'valid' }]
+    query.isFetching.value = false
+    await nextTick()
+    expect(section.text()).toContain('docs.example.com')
+    expect(section.find('[data-testid="detail-retry-certificates"]').exists()).toBe(false)
+
+    query.isError.value = true
+    await nextTick()
+    expect(section.text()).toContain('上次的结果')
+    expect(section.text()).toContain('docs.example.com')
+    await section.get('[data-testid="detail-retry-certificates"]').trigger('click')
+    expect(query.refetch).toHaveBeenCalledTimes(2)
+    expect(refetchAgentsMock).not.toHaveBeenCalled()
+  })
+
   it('limits long service lists to 10 rows with an expand-all / collapse entry', async () => {
     mockServices = Array.from({ length: 12 }, (_, i) => ({
       id: i + 1,
@@ -897,8 +935,13 @@ describe('AgentDetailPage', () => {
     const more = wrapper.find('[data-testid="detail-services-more"]')
     expect(more.exists()).toBe(true)
     expect(more.text()).toContain('查看全部 12 条')
+    const search = wrapper.get('[data-testid="detail-related-search"] input')
+    await search.setValue('#id=1')
+    expect(rows(wrapper, 'detail-services-list')).toHaveLength(1)
+    expect(rows(wrapper, 'detail-services-list')[0].attributes('data-testid')).toBe('detail-service-row-1')
+    await search.setValue('')
 
-    await more.trigger('click')
+    await wrapper.get('[data-testid="detail-services-more"]').trigger('click')
     await nextTick()
     expect(wrapper.findAll('[data-testid="detail-services-list"] .resource-row').length).toBe(12)
     expect(wrapper.find('[data-testid="detail-services-more"]').text()).toContain('收起')
@@ -906,6 +949,21 @@ describe('AgentDetailPage', () => {
     await wrapper.find('[data-testid="detail-services-more"]').trigger('click')
     await nextTick()
     expect(wrapper.findAll('[data-testid="detail-services-list"] .resource-row').length).toBe(10)
+  })
+
+  it.each(['success', 'failed'])('keeps the previous %s in history while a new revision is pending', async (status) => {
+    Object.assign(agentRecord, {
+      desired_revision: 7, current_revision: 5, last_apply_revision: 5,
+      last_apply_status: status, last_apply_message: 'Attempt on revision 5'
+    })
+    const wrapper = await mountPage()
+    expect(wrapper.get('[data-testid="detail-header-sync"]').text()).toBe('待同步')
+    expect(wrapper.find('[data-testid="detail-sync-failed"]').exists()).toBe(false)
+    await openTab(wrapper, 'system')
+    const events = wrapper.get('[data-testid="detail-sync-events"]')
+    expect(events.text()).toContain('待同步')
+    expect(events.text()).toContain('上次尝试 · 配置 5 · ' + (status === 'failed' ? '同步失败' : '已同步'))
+    expect(events.text()).toContain('Attempt on revision 5')
   })
 
   it('surfaces a failed sync above the tabs with a link to the sync events', async () => {
@@ -1065,6 +1123,31 @@ describe('AgentDetailPage', () => {
     expect(apiCalls.fetchTrafficSummary).toHaveBeenCalledTimes(2)
   })
 
+  it('rejects an empty host report and handles a real zero without inventing a missing direction', async () => {
+    apiCalls.fetchTrafficSummary
+      .mockResolvedValueOnce({ host_total: {}, accounted_bytes: '', used_bytes: 'not reported' })
+      .mockResolvedValueOnce({ host_total: { rx_bytes: 0 }, policy: { direction: 'rx' }, monthly_quota_bytes: null })
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="traffic-summary-used"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="traffic-summary-error"] button').trigger('click')
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="traffic-summary-used"]').text()).toBe('0 B'))
+    expect(wrapper.get('[data-testid="traffic-summary-up"]').text()).toContain('—')
+    expect(wrapper.get('[data-testid="traffic-summary-down"]').text()).toContain('0 B')
+    await wrapper.get('[data-testid="detail-overview-calibrate"]').trigger('click')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { tab: 'traffic' } })
+    expect(wrapper.get('.agent-traffic__management').element.open).toBe(true)
+    expect(apiCalls.updateTrafficPolicy).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes calibrated quota progress from node measurements', async () => {
+    apiCalls.fetchTrafficSummary.mockResolvedValue({ used_bytes: 500, accounted_bytes: 300, monthly_quota_bytes: 1000 })
+    const wrapper = await mountPage()
+    expect(wrapper.get('[data-testid="traffic-summary-used"]').text()).toBe('300 B')
+    expect(wrapper.get('[data-testid="traffic-summary-remaining"]').text()).toBe('500 B')
+    expect(wrapper.get('[data-testid="detail-overview-quota-bar"]').text()).toContain('50%')
+  })
+
   it('keeps draft retention separate from the saved cleanup policy and preserves exact quota bytes', async () => {
     const preciseQuota = 1024 ** 4 + 101
     const policy = {
@@ -1090,6 +1173,33 @@ describe('AgentDetailPage', () => {
     expect(apiCalls.updateAgent).not.toHaveBeenCalled()
     expect(wrapper.get('.traffic-history-manager__summary').text()).toContain('15 天')
     expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
+  })
+
+  it('links policy validation to the exact field and keeps a zero limit distinct from clearing it', async () => {
+    const wrapper = await mountPage()
+    await openTab(wrapper, 'traffic')
+    const form = wrapper.get('.traffic-policy-form')
+    const quota = form.get('[data-testid="traffic-policy-card-quota"] input[type="text"]')
+    const cycle = form.get('[data-testid="traffic-policy-card-quota"] input[type="number"]')
+    await cycle.setValue('29')
+    await form.trigger('submit')
+    expect(cycle.attributes('aria-invalid')).toBe('true')
+    expect(cycle.attributes('aria-errormessage')).toBe(form.get('[role="alert"]').attributes('id'))
+    await cycle.setValue('2')
+    expect(cycle.attributes('aria-invalid')).toBeUndefined()
+    await quota.setValue('0x12')
+    await form.trigger('submit')
+    expect(quota.attributes('aria-invalid')).toBe('true')
+    expect(apiCalls.updateTrafficPolicy).not.toHaveBeenCalled()
+    await quota.setValue('0')
+    expect(form.get('[role="status"]').text()).toContain('没有可用额度')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(apiCalls.updateTrafficPolicy).toHaveBeenLastCalledWith('edge-1', expect.objectContaining({ monthly_quota_bytes: 0 }))
+    await quota.setValue('')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(apiCalls.updateTrafficPolicy).toHaveBeenLastCalledWith('edge-1', expect.objectContaining({ monthly_quota_bytes: null }))
   })
 
   it('validates the reporting interval before saving and retries only the failed part', async () => {
@@ -1231,6 +1341,21 @@ describe('AgentDetailPage', () => {
     expect(apiCalls.cleanupTraffic).toHaveBeenCalledWith('edge-1')
   })
 
+  it('requires the same destructive confirmation for zero typed into the calibration field', async () => {
+    const wrapper = await mountPage()
+    await openTab(wrapper, 'traffic')
+    await wrapper.get('[data-testid="traffic-history-actions-main"] button').trigger('click')
+    const input = wrapper.get('.traffic-calibrate-modal__input')
+    await input.setValue('0 B')
+    await input.trigger('keydown.enter')
+    expect(apiCalls.calibrateTraffic).not.toHaveBeenCalled()
+    await wrapper.get('.delete-dialog-confirm').trigger('click')
+    await flushPromises()
+    expect(apiCalls.calibrateTraffic).toHaveBeenCalledOnce()
+    expect(apiCalls.calibrateTraffic).toHaveBeenCalledWith('edge-1', { used_bytes: 0 })
+    expect(wrapper.find('.traffic-calibrate-modal').exists()).toBe(false)
+  })
+
   it('calibrates traffic current usage to zero after confirmation', async () => {
     const wrapper = await mountPage()
     await openTab(wrapper, 'traffic')
@@ -1331,6 +1456,37 @@ describe('AgentDetailPage', () => {
         ipv6: expect.objectContaining({ enabled: true, source: 'interface', interface: 'eth0' })
       }) }
     })
+  })
+
+  it('keeps a dirty DDNS draft across cancel and failure, then saves the original domain input', async () => {
+    agentRecord.ddns_config = {
+      enabled: true, domain: 'old.example.test',
+      ipv4: { enabled: true, source: 'public_api' },
+      ipv6: { enabled: true, source: 'public_api' }
+    }
+    const wrapper = await mountPage()
+    await selectHeaderMenu(wrapper, 'ddns')
+    const domain = wrapper.get('[data-testid="agent-ddns-form-domain"]')
+    const save = wrapper.get('[data-testid="agent-ddns-form-save"]')
+    await domain.setValue('，, ...\n')
+    expect(save.element.disabled).toBe(true)
+    const raw = 'Test.example.test.，test.EXAMPLE.test\ncdn.example.test'
+    await domain.setValue(raw)
+    expect(wrapper.findAll('[data-testid="ddns-preview"] li')).toHaveLength(2)
+    expect(wrapper.get('[data-testid="ddns-preview"]').text()).toContain('4 条记录')
+    await wrapper.get('[data-testid="agent-ddns-form-cancel"]').trigger('click')
+    await wrapper.get('[data-test="ddns-unsaved-confirm"] [data-test="confirm-dialog-cancel"]').trigger('click')
+    expect(domain.element.value).toBe(raw)
+    apiCalls.updateAgent.mockRejectedValueOnce(new Error('api_key=not-for-display'))
+    await save.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('not-for-display')
+    expect(wrapper.get('[data-testid="detail-ddns-modal-body"]').text()).toContain('修改已保留')
+    expect(domain.element.value).toBe(raw)
+    await save.trigger('click')
+    await flushPromises()
+    expect(apiCalls.updateAgent.mock.calls.at(-1)[0].payload.ddns_config.domain).toBe(raw)
+    expect(wrapper.find('[data-testid="detail-ddns-modal-body"]').exists()).toBe(false)
   })
 
   it('derives the master switch from family state for legacy configs without enabled', async () => {

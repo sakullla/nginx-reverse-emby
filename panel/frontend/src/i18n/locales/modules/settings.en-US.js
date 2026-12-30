@@ -9,6 +9,8 @@ export default {
       system: 'System'
     },
     general: {
+      systemMode: 'System',
+      resetAppearance: 'Reset appearance',
       themeDesc: 'Light, dark, or follow your system',
       accentTitle: 'Accent Colour',
       accentDesc: 'Keeps neutral surfaces constant; tunes primary actions, active bars, focus rings, and chart palettes',
@@ -27,6 +29,43 @@ export default {
       cleared: 'Token cleared'
     },
     backup: {
+      reasons: {
+        conflicts: {
+          domain: 'Service #{id} already uses this entry address.',
+          redirect: 'Service #{id} uses port 80. Check HTTPS and redirect settings.',
+          port: 'Service #{id} already uses {address}.',
+          sni: 'The SNI route on {address} overlaps with service #{id}.',
+          relayPort: 'Service #{id} already uses relay port {address}.'
+        },
+        agentName: 'Agent name already exists',
+        agentId: 'Agent ID already exists',
+        local: 'Local agent remapped to target',
+        certMissing: 'Certificate material missing from backup',
+        certDomain: 'Certificate domain already exists',
+        certAgent: 'Certificate references unknown agent',
+        relay: 'Relay listener already exists',
+        relayAgent: 'Relay listener references unknown agent',
+        relayCert: 'Referenced certificate was not imported',
+        relayCa: 'Referenced trusted CA certificate was not imported',
+        version: 'Version policy already exists',
+        trafficPolicy: 'Traffic policy references unknown agent',
+        trafficBaseline: 'Traffic baseline references unknown agent',
+        frontend: 'The entry URL already exists',
+        httpAgent: 'The HTTP rule references an unknown agent',
+        l4Agent: 'The L4 rule references an unknown agent',
+        entryAgent: 'Service references unknown entry agent',
+        serviceAgent: 'Service references unknown service agent',
+        egress: 'Egress profile was not imported',
+        relayReference: 'Relay listener reference not available',
+        alertId: 'Alert rule ID already exists',
+        alertName: 'Alert rule name already exists',
+        unmapped: 'Preserved in options.legacy_unmapped',
+        missingTarget: 'Missing target agent',
+        host: 'Fallback public host inferred',
+        cutover: 'Only the target entry was imported. The in-progress cutover was skipped.',
+      },
+      nonempty: 'Select non-empty',
+      records: '{count} records',
       title: 'Backup & Restore',
       pkiBoundaryPrefix: 'Back up internal PKI separately. Configuration backups omit backup passphrases.',
       pkiBoundaryLink: 'Back up internal PKI',
@@ -47,6 +86,7 @@ export default {
       exportSuccess: 'Configuration backup exported',
       exportFailed: 'Failed to export backup',
       resources: {
+        alert_rules: 'Alert Rules',
         agents: 'Nodes',
         services: 'Services',
         http_rules: 'HTTP Rules (Legacy)',
@@ -59,6 +99,7 @@ export default {
         traffic_baselines: 'Traffic Baselines'
       },
       kinds: {
+        alert_rule: 'Alert Rule',
         agent: 'Node',
         service: 'Service',
         web: 'Web Service',
@@ -73,6 +114,17 @@ export default {
         traffic_baseline: 'Traffic Baseline'
       },
       wizard: {
+        file: 'File',
+        review: 'Review',
+        results: 'Result',
+        restoreFlow: 'Restore progress',
+        reviewSkips: 'Review skipped items',
+        onlySkipped: 'Skipped only',
+        searchReport: 'Search resources, names or reasons',
+        emptyDetails: 'No matching entries.',
+        showMore: 'Show more ({count} left)',
+        origin: 'Source version',
+        noWrite: 'Preview makes no changes',
         stepPreview: 'Review changes',
         stepReport: 'Restore results',
         dropPrompt: 'Choose or drop a backup file',
@@ -88,6 +140,9 @@ export default {
         previewFailed: 'Failed to preview backup',
         cancelBtn: 'Cancel',
         importing: 'Restoring…',
+        nothingToRestore: 'This backup has no new items to restore. Your configuration is unchanged.',
+        checkAgain: 'Preview again',
+        useAnother: 'Choose another file',
         confirmImportBtn: 'Confirm Restore',
         importFailed: 'Failed to import backup',
         doneBtn: 'Done'

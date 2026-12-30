@@ -61,27 +61,15 @@
             data-testid="mcp-picker-copy"
           />
         </div>
-        <div v-if="pages > 1" class="mcp-picker__pages">
-          <BaseButton
-            size="sm"
-            variant="ghost"
-            :disabled="page === 1"
-            data-testid="mcp-picker-prev"
-            @click="page--"
-          >
-            {{ t('mcpCenter.audit.prev') }}
-          </BaseButton>
-          <span role="status">{{ page }} / {{ pages }}</span>
-          <BaseButton
-            size="sm"
-            variant="ghost"
-            :disabled="page === pages"
-            data-testid="mcp-picker-next"
-            @click="page++"
-          >
-            {{ t('mcpCenter.audit.next') }}
-          </BaseButton>
-        </div>
+        <ListPagination
+          v-if="pages > 1"
+          :page="page"
+          :page-size="pageSize"
+          :total="matches.length"
+          :busy="disabled"
+          test-prefix="mcp-picker"
+          @update:page="changePage"
+        />
       </div>
       <div v-else class="mcp-picker__empty" role="status">
         {{ t(search.trim() ? 'mcpCenter.grant.noMatches' : 'mcpCenter.grant.noOptions') }}
@@ -95,6 +83,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { BaseButton, BaseInput } from '../base'
 import CopyButton from '../common/CopyButton.vue'
+import ListPagination from '../common/ListPagination.vue'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
@@ -152,6 +141,14 @@ watch(() => selected.value.size, count => {
   }
 })
 
+function changePage(next) {
+  page.value = next
+  nextTick(() => {
+    list.value?.scrollIntoView?.({ block: 'nearest' })
+    focusOption(0)
+  })
+}
+
 function toggleSelected() {
   selectedOnly.value = !selectedOnly.value
   search.value = ''
@@ -198,8 +195,7 @@ function focusOption(index) {
 .mcp-picker__batch,
 .mcp-picker__row,
 .mcp-picker__option,
-.mcp-picker__batch label,
-.mcp-picker__pages {
+.mcp-picker__batch label {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -210,13 +206,6 @@ function focusOption(index) {
   flex-wrap: wrap;
   justify-content: space-between;
   padding-inline: var(--space-1);
-}
-
-.mcp-picker__pages {
-  justify-content: center;
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  font-variant-numeric: tabular-nums;
 }
 
 .mcp-picker__filter {

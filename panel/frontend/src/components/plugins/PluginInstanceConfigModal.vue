@@ -7,12 +7,13 @@ import { messageStore } from '../../stores/messages'
 import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
 import { useOptionalSystemInfo } from '../../hooks/useSystemInfo'
 import { useI18n } from '../../i18n'
-import BaseBadge from '../base/BaseBadge.vue'
+import PluginBindingServices from './PluginBindingServices.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
 import BaseTabs from '../base/BaseTabs.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
+import PluginEntryField from './PluginEntryField.vue'
 import FieldError from '../base/FieldError.vue'
 import FieldHint from '../base/FieldHint.vue'
 import NodePicker from '../pickers/NodePicker.vue'
@@ -21,7 +22,8 @@ import {
   bindServiceOptionsToDocument,
   documentHasEmptyServiceSelect,
   documentNeedsServiceOptions,
-  fetchVisibleServices,
+  fetchVisibleServicePage,
+  bindingServicesForTargets,
   filterAndNormalizeBindings,
   hasMissingRequiredService,
   packageExtensionPoints,
@@ -29,7 +31,6 @@ import {
   packageSupportedBindingKinds,
   packageSupportsAgentRPCBindings,
   runtimeDeclaresHostScope,
-  serviceEntrySummary,
   serviceToBinding,
   PLUGIN_SERVICE_PICKER_KEY,
   documentServiceKind,
@@ -56,6 +57,7 @@ const props = defineProps({
   initialFace: { type: String, default: '' },
   targetEligibility: { type: Object, default: null },
   services: { type: Array, default: null },
+  serviceSeed: { type: Object, default: null },
   httpRules: { type: Array, default: null },
   intent: { type: String, default: 'configure' }
 })
@@ -69,6 +71,9 @@ const publishHTTPS = ref(true)
 const publishTarget = ref('')
 const editingServiceID = ref(0)
 const loadedServices = ref([])
+const loadedSeed = ref(null)
+let servicesRequest = 0
+const servicesInfo = computed(() => props.serviceSeed || loadedSeed.value)
 const boundServiceIds = ref([])
 const boundServicesTouched = ref(false)
 const activeFace = ref('')
@@ -79,9 +84,7 @@ const publishError = ref('')
 const declarativeDirty = ref(false)
 const declarativeWrapRef = ref(null)
 const declarativeUIRef = ref(null)
-const publishHostInputId = `plugin-publish-host-${useId()}`
 const targetsHintId = `plugin-config-targets-hint-${useId()}`
-const publishHostErrorId = `plugin-publish-host-error-${useId()}`
 const editableTargets = ref([...new Set((props.instance?.targets || []).map((target) => String(target || '').trim()).filter(Boolean))])
 const anyBusy = computed(() => busy.value || publishBusy.value || actionBusy.value)
 
@@ -270,11 +273,10 @@ const rawServicesSource = computed(() => {
 // Services picked through PluginServicePicker beyond the seeded page join
 // the bound document's options, so the picked value passes option checks.
 const pickedServices = ref([])
-provide(PLUGIN_SERVICE_PICKER_KEY, {
-  remember(service) {
-    if (service && typeof service === 'object') pickedServices.value = mergeServiceRows(pickedServices.value, [service])
-  }
-})
+function rememberService(service) {
+  if (service && typeof service === 'object') pickedServices.value = mergeServiceRows(pickedServices.value, [service])
+}
+provide(PLUGIN_SERVICE_PICKER_KEY, { remember: rememberService })
 const documentServicesSource = computed(() => mergeServiceRows(rawServicesSource.value, pickedServices.value))
 const boundDocument = computed(() => bindServiceOptionsToDocument(props.document || {}, documentServicesSource.value, {
   config: props.config,
@@ -287,17 +289,7 @@ const serviceOptionsBlocker = computed(() => {
 })
 const bindableServices = computed(() => {
   if (!supportsPolicyServiceBindings.value) return []
-  const targetSet = new Set(instanceTargets.value)
-  if (targetSet.size === 0) return []
-  const kinds = supportedBindingKinds.value
-  return (Array.isArray(rawServicesSource.value) ? rawServicesSource.value : []).filter((service) => {
-    const id = Number(service?.id ?? service?.service_id)
-    if (!Number.isInteger(id) || id <= 0) return false
-    const kind = String(service?.kind || 'web').trim().toLowerCase()
-    if (kinds.size && !kinds.has(kind)) return false
-    const agentID = String(service?.entry_agent_id || service?.agent_id || '').trim()
-    return Boolean(agentID) && targetSet.has(agentID)
-  })
+  return bindingServicesForTargets(documentServicesSource.value, instanceTargets.value, supportedBindingKinds.value)
 })
 
 const { isDirty: localDirty, markClean } = useDirtySnapshot(() => ({
@@ -383,9 +375,7 @@ watch(() => props.modelValue, (open) => {
   void loadVisibleServices()
 }, { immediate: true })
 
-watch(publishHost, (value) => {
-  if (/^https:\/\//i.test(value)) publishHTTPS.value = true
-  else if (/^http:\/\//i.test(value)) publishHTTPS.value = false
+watch([publishHost, publishHTTPS, publishTarget], () => {
   if (publishError.value) publishError.value = ''
 })
 
@@ -420,13 +410,18 @@ function packageDeclaresHTTPBackend(pkg) {
 }
 
 async function loadVisibleServices() {
+  const request = ++servicesRequest
+  loadedSeed.value = null
   loadedServices.value = []
   pickedServices.value = []
   if ((!needsServiceOptions.value && !packageEligibleForServiceBindings.value) || Array.isArray(props.services) || Array.isArray(props.httpRules)) return
   try {
-    loadedServices.value = await fetchVisibleServices({ kind: needsServiceOptions.value ? documentServiceKind(props.document) : '' })
+    const page = await fetchVisibleServicePage({ kind: needsServiceOptions.value ? documentServiceKind(props.document) : '' })
+    if (request !== servicesRequest) return
+    loadedServices.value = page.items
+    loadedSeed.value = { more: page.more }
   } catch {
-    loadedServices.value = []
+    if (request === servicesRequest) loadedSeed.value = { failed: true }
   }
 }
 
@@ -537,6 +532,7 @@ function resetPublishForm() {
 }
 
 function applyEntry(entry) {
+  publishHostTouched.value = false
   const parsed = parseFrontendURL(entry?.frontend_url)
   publishHost.value = parsed.href || parsed.host || ''
   publishHTTPS.value = parsed.host ? parsed.https : true
@@ -545,6 +541,7 @@ function applyEntry(entry) {
 }
 
 function startNewPublish() {
+  publishHostTouched.value = false
   publishHost.value = ''
   publishHTTPS.value = true
   editingServiceID.value = 0
@@ -739,35 +736,23 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         />
       </fieldset>
       <fieldset
-        v-if="supportsPolicyServiceBindings && bindableServices.length"
+        v-if="supportsPolicyServiceBindings && (bindableServices.length || servicesInfo?.more || servicesInfo?.failed || instance?.bindings?.length)"
         class="plugin-execution-targets"
         data-test="plugin-config-bound-services"
       >
         <legend>{{ t('plugins.deploy.boundServicesLegend') }}</legend>
-        <div class="plugin-service-picker">
-          <label
-            v-for="service in bindableServices"
-            :key="service.id"
-            class="plugin-service-picker__item"
-            :class="{ 'plugin-service-picker__item--selected': boundServiceIds.includes(Number(service.id)) }"
-          >
-            <input
-              v-model="boundServiceIds"
-              type="checkbox"
-              :value="Number(service.id)"
-              data-test="plugin-config-service"
-              :disabled="!canWrite || busy"
-              @change="boundServicesTouched = true"
-            >
-            <div class="plugin-service-picker__copy">
-              <strong>{{ service.name || t('plugins.common.servicePrefix', { id: service.id }) }}</strong>
-              <small v-if="serviceEntrySummary(service)">{{ serviceEntrySummary(service) }}</small>
-            </div>
-            <BaseBadge tone="neutral" size="sm">
-              {{ service.kind === 'port' ? t('plugins.deploy.boundServicesKindPort') : t('plugins.deploy.boundServicesKindWeb') }}
-            </BaseBadge>
-          </label>
-        </div>
+        <PluginBindingServices
+          v-model="boundServiceIds"
+          :services="bindableServices"
+          :seed="servicesInfo"
+          :targets="instanceTargets"
+          :kinds="supportedBindingKinds"
+          :bindings="instance?.bindings"
+          :disabled="!canWrite || busy"
+          item-test="plugin-config-service"
+          @pick="rememberService"
+          @update:model-value="boundServicesTouched = true"
+        />
       </fieldset>
       <FieldError v-if="targetAuthorityBlocker" block data-test="plugin-target-authority-error">{{ targetAuthorityBlocker }}</FieldError>
       <FieldError v-if="!isPublishSectionActive && saveError && saveError !== targetAuthorityBlocker" block data-test="plugin-config-save-error">{{ saveError }}</FieldError>
@@ -789,7 +774,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         <ul v-if="instanceEntries.length" class="plugin-published-entries" data-test="plugin-published-entries">
           <li v-for="entry in instanceEntries" :key="`${entry.agent_id}:${entryServiceID(entry)}`" class="plugin-published-entry" data-test="plugin-published-entry">
             <div>
-              <strong>{{ entry.frontend_url }}</strong>
+              <strong>{{ sanitizePluginText(entry.frontend_url) }}</strong>
               <small>{{ agentLabel(entry.agent_id) }} · {{ entry.frontend_url.startsWith('https:') ? 'HTTPS' : 'HTTP' }} · {{ entryStatus(entry) }}</small>
             </div>
             <div class="plugin-published-entry__actions">
@@ -826,26 +811,14 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           </fieldset>
           <p v-else-if="publishTarget" class="plugin-publish__node">{{ t('plugins.common.nodePrefix', { name: agentLabel(publishTarget) }) }}</p>
 
-          <label :for="publishHostInputId" class="plugin-publish__host">
-            <span>{{ t('plugins.deploy.entryLegend') }}</span>
-            <input
-              :id="publishHostInputId"
-              v-model="publishHost"
-              type="text"
-              autocomplete="off"
-              :placeholder="t('plugins.deploy.hostPlaceholder')"
-              data-test="plugin-publish-domain"
-              :aria-invalid="publishHostError ? 'true' : undefined"
-              :aria-describedby="publishHostError ? publishHostErrorId : undefined"
-              :disabled="!canPublish || publishBusy"
-              @blur="publishHostTouched = true"
-            >
-          </label>
-          <FieldError v-if="publishHostError" :id="publishHostErrorId" data-test="plugin-publish-host-error">{{ publishHostError }}</FieldError>
-          <label class="plugin-publish__https">
-            <input v-model="publishHTTPS" type="checkbox" data-test="plugin-publish-https" :disabled="!canPublish || publishBusy">
-            <span>{{ t('plugins.deploy.useHttps') }}</span>
-          </label>
+          <PluginEntryField
+            v-model="publishHost"
+            v-model:https="publishHTTPS"
+            :error="publishHostError"
+            :disabled="!canPublish || publishBusy"
+            test-prefix="plugin-publish"
+            @blur="publishHostTouched = true"
+          />
           <FieldError v-if="publishError" block data-test="plugin-publish-error">{{ publishError }}</FieldError>
 
           <div v-if="canPublish && instanceEntries.length" class="plugin-publish__actions">
@@ -956,25 +929,6 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 }
 .plugin-execution-targets { display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
 .plugin-execution-targets legend { color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
-.plugin-service-picker {
-  display: grid;
-  max-height: 11.5rem;
-  overflow: auto;
-}
-.plugin-service-picker__item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  padding: var(--space-2);
-  border-radius: var(--radius-control);
-  cursor: pointer;
-}
-.plugin-service-picker__item:hover { background: var(--color-bg-hover); }
-.plugin-service-picker__item--selected { background: color-mix(in srgb, var(--color-primary) 8%, transparent); }
-.plugin-service-picker__item input { flex-shrink: 0; accent-color: var(--color-primary); }
-.plugin-service-picker__copy { display: grid; gap: 0.1rem; min-width: 0; flex: 1; }
-.plugin-service-picker__copy strong { color: var(--color-text-primary); font-size: var(--text-sm); font-weight: var(--font-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugin-service-picker__copy small { color: var(--color-text-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-config-section { display: grid; gap: var(--space-4); min-width: 0; }
 .plugin-publish { display: grid; gap: var(--space-4); min-width: 0; }
 .plugin-next-step { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
@@ -997,15 +951,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
   background: var(--color-bg-surface); cursor: pointer;
 }
 .plugin-publish__target--selected { border-color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 6%, var(--color-bg-surface)); }
-.plugin-publish__node, .plugin-publish__host { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
-.plugin-publish__host { display: grid; gap: var(--space-2); }
-.plugin-publish__host input {
-  min-width: 0; padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font: inherit;
-}
-.plugin-publish__host input:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle)); }
-.plugin-publish__host input[aria-invalid="true"] { border-color: var(--color-danger); }
-.plugin-publish__https { display: flex; align-items: center; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
+.plugin-publish__node { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-publish__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .plugin-instance-config__declarative--footer-submit :deep(.declarative-actions .btn--primary) { display: none; }
 .plugin-instance-config__declarative--hide-actions :deep(.declarative-actions) { display: none; }

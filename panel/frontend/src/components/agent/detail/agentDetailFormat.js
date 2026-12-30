@@ -1,5 +1,6 @@
 // Pure formatting helpers for the node detail page and its tabs.
 // Functions that produce user-visible text take the i18n `t` (and `locale`).
+import { reportedTrafficBucket } from '../../../utils/trafficStats.js'
 
 export function listTags(tags) {
   if (!Array.isArray(tags)) return []
@@ -291,22 +292,21 @@ export function bytesToQuotaInput(bytes) {
 export function quotaInputToBytes(value, unitValue) {
   const rawValue = String(value ?? '').trim()
   if (rawValue === '') return null
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(rawValue)) return undefined
   const number = Number(rawValue)
   const unit = QUOTA_UNITS.find((item) => item.value === unitValue)
   if (!Number.isFinite(number) || number < 0 || !unit) return undefined
   const bytes = number * unit.factor
-  if (!Number.isSafeInteger(Math.round(bytes)) || bytes < 0) return undefined
+  if (!Number.isSafeInteger(Math.round(bytes)) || (bytes < 0.5 && /[1-9]/.test(rawValue))) return undefined
   return Math.round(bytes)
 }
 
-export function normalizeTrafficBreakdownRows(rows) {
+export function normalizeTrafficBreakdownRows(rows, direction) {
   if (!Array.isArray(rows)) return []
   return rows.map((row) => ({
     scope_type: String(row?.scope_type || ''),
-    scope_id: String(row?.scope_id || ''),
-    rx_bytes: Number(row?.rx_bytes) || 0,
-    tx_bytes: Number(row?.tx_bytes) || 0,
-    accounted_bytes: Number(row?.accounted_bytes) || 0,
+    scope_id: String(row?.scope_id ?? ''),
+    ...reportedTrafficBucket(row, direction),
   })).filter((row) => row.accounted_bytes > 0 || row.rx_bytes > 0 || row.tx_bytes > 0)
 }
 

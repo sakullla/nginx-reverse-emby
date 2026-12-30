@@ -10,6 +10,12 @@ const KEY_ORDER = ['services', 'offline', 'blocked', 'sync', 'upgrade', 'certs']
 
 const ATTENTION_SERVICE_STATUS_KEYS = ['failed', 'degraded', 'blocked']
 
+export function attentionServiceCount(summary) {
+  const listed = Array.isArray(summary?.attention) ? summary.attention.length : 0
+  const total = ATTENTION_SERVICE_STATUS_KEYS.reduce((n, key) => n + (Number(summary?.by_status?.[key]) || 0), 0)
+  return Math.max(listed, total)
+}
+
 function groupedServiceTarget(byStatus, keys) {
   if (!byStatus || typeof byStatus !== 'object') return '/services'
   const nonZero = keys.filter((key) => Number(byStatus[key]) > 0)
@@ -64,11 +70,12 @@ export function buildAttentionItems(attention, fleet = {}) {
   const list = []
 
   const attentionServices = Array.isArray(a?.services?.attention) ? a.services.attention : []
-  if (attentionServices.length > 0) {
-    const to = attentionServices.length === 1 && attentionServices[0]?.id != null
+  const serviceCount = attentionServiceCount(a?.services)
+  if (serviceCount > 0) {
+    const to = serviceCount === 1 && attentionServices[0]?.id != null
       ? `/services/${encodeURIComponent(attentionServices[0].id)}`
       : groupedServiceTarget(a?.services?.by_status, ATTENTION_SERVICE_STATUS_KEYS)
-    list.push({ key: 'services', severity: 'danger', count: attentionServices.length, affected: 0, to, nodes: [] })
+    list.push({ key: 'services', severity: 'danger', count: serviceCount, affected: 0, to, nodes: [] })
   }
 
   const addNodes = (key, severity, group, listed, fallback) => {

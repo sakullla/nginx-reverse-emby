@@ -144,11 +144,12 @@ onBeforeUnmount(() => {
 .field-hint-line__link {
   margin-left: var(--space-1-5);
   color: var(--color-primary);
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
   white-space: nowrap;
 }
 
 .field-hint-line__link:hover {
-  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 </style>

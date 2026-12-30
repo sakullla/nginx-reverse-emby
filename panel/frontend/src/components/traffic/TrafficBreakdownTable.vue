@@ -1,23 +1,51 @@
 <template>
-  <div class="traffic-breakdown">
+  <div ref="root" class="traffic-breakdown" tabindex="-1">
     <div v-if="computedTabs.length > 1" class="traffic-breakdown__tabs">
       <button
         v-for="tab in computedTabs"
         :key="tab.id"
         type="button"
         class="traffic-breakdown__tab"
-        :class="{ 'traffic-breakdown__tab--active': activeTabId === tab.id }"
+        :class="{ 'traffic-breakdown__tab--active': currentTab.id === tab.id }"
+        :aria-pressed="currentTab.id === tab.id"
         @click="activeTabId = tab.id"
       >
         {{ tab.label }}
         <span v-if="tab.rows.length" class="traffic-breakdown__tab-count">{{ tab.rows.length }}</span>
       </button>
     </div>
-    <div class="traffic-breakdown__table-header">
+    <div v-if="currentRows.length" class="traffic-breakdown__controls">
+      <FilterToolbar
+        v-if="currentRows.length > 6 || search"
+        v-model:search="search"
+        :search-label="t('overview.traffic.breakdown.search')"
+        :search-placeholder="t('overview.traffic.breakdown.search')"
+        data-testid="breakdown-search"
+      />
+      <div v-if="currentRows.length > 1" class="traffic-breakdown__sort" role="group" :aria-label="t('ui.listMore.sort')">
+        <button
+          v-for="option in sortOptions"
+          :key="option.key"
+          type="button"
+          :class="{ 'is-active': sortKey === option.key }"
+          :aria-pressed="sortKey === option.key"
+          :aria-label="sortLabel(option)"
+          :title="sortLabel(option)"
+          :data-testid="'breakdown-sort-' + option.key"
+          @click="setSort(option.key)"
+        >
+          {{ option.label }}
+          <span
+            v-if="sortKey === option.key"
+            :class="sortAsc ? 'i-ph-arrow-up' : 'i-ph-arrow-down'"
+            aria-hidden="true"
+          ></span>
+        </button>
+      </div>
+    </div>
+    <div v-if="sortedRows.length" class="traffic-breakdown__table-header">
       <span class="traffic-breakdown__th traffic-breakdown__th--name">{{ t('overview.traffic.breakdown.name') }}</span>
-      <button type="button" class="traffic-breakdown__th traffic-breakdown__th--usage traffic-breakdown__th--sortable" @click="setSort('accounted_bytes')">
-        {{ t('overview.traffic.breakdown.usage') }} {{ sortIcon('accounted_bytes') }}
-      </button>
+      <span class="traffic-breakdown__th traffic-breakdown__th--usage">{{ t('overview.traffic.breakdown.usage') }}</span>
       <span class="traffic-breakdown__th traffic-breakdown__th--share">{{ t('overview.traffic.breakdown.share') }}</span>
       <span class="traffic-breakdown__th traffic-breakdown__th--io">{{ t('overview.traffic.breakdown.io') }}</span>
     </div>
@@ -26,14 +54,18 @@
       :key="rowKey(row)"
       class="traffic-breakdown__row"
       :class="{ 'traffic-breakdown__row--clickable': clickable }"
+      :title="clickable ? t('overview.traffic.breakdown.trend', { name: rowLabel(row) }) : rowLabel(row)"
       :role="clickable ? 'button' : undefined"
       :tabindex="clickable ? 0 : undefined"
       @click="clickable && $emit('click-row', row)"
       @keydown.enter.prevent="clickable && $emit('click-row', row)"
       @keydown.space.prevent="clickable && $emit('click-row', row)"
     >
-      <span class="traffic-breakdown__name">{{ rowLabel(row) }}</span>
-      <span class="traffic-breakdown__value">{{ formatBytes(row.accounted_bytes) }}</span>
+      <span class="traffic-breakdown__name">
+        <span v-if="clickable" class="i-ph-chart-line-up" aria-hidden="true"></span>
+        <span>{{ rowLabel(row) }}</span>
+      </span>
+      <span class="traffic-breakdown__value">{{ byteLabel(row.accounted_bytes) }}</span>
       <div class="traffic-breakdown__share">
         <span class="traffic-breakdown__percent">{{ rowPercentLabel(row) }}</span>
         <div class="traffic-breakdown__share-track" aria-hidden="true">
@@ -46,47 +78,43 @@
       <span class="traffic-breakdown__io">
         <span class="traffic-breakdown__io-pair">
           <span class="traffic-breakdown__io-label">RX</span>
-          <span class="traffic-breakdown__io-value">{{ formatBytes(row.rx_bytes) }}</span>
+          <span class="traffic-breakdown__io-value">{{ byteLabel(row.rx_bytes) }}</span>
         </span>
         <span class="traffic-breakdown__io-pair">
           <span class="traffic-breakdown__io-label">TX</span>
-          <span class="traffic-breakdown__io-value">{{ formatBytes(row.tx_bytes) }}</span>
+          <span class="traffic-breakdown__io-value">{{ byteLabel(row.tx_bytes) }}</span>
         </span>
       </span>
     </div>
-    <p v-if="sortedRows.length === 0" class="traffic-breakdown__empty">{{ t('overview.traffic.breakdown.empty') }}</p>
-    <div v-if="totalPages > 1" class="traffic-breakdown__pagination">
-      <button
-        type="button"
-        class="traffic-breakdown__page-btn"
-        :disabled="currentPage <= 1"
-        @click="currentPage--"
-      >
-        ←
-      </button>
-      <span class="traffic-breakdown__page-info">{{ currentPage }} / {{ totalPages }}</span>
-      <button
-        type="button"
-        class="traffic-breakdown__page-btn"
-        :disabled="currentPage >= totalPages"
-        @click="currentPage++"
-      >
-        →
-      </button>
-      <BaseSelect
-        v-model="pageSize"
-        :options="pageSizeOptions"
-        size="sm"
-        align="end"
-        :aria-label="t('overview.traffic.breakdown.perPageAria')"
-        class="traffic-breakdown__page-size"
-      />
-    </div>
+    <p v-if="!sortedRows.length" class="traffic-breakdown__empty" role="status">
+      {{ t(search.trim() ? 'overview.traffic.breakdown.noResult' : 'overview.traffic.breakdown.empty') }}
+    </p>
+    <ListPagination
+      v-if="sortedRows.length > 10"
+      :page="currentPage"
+      :page-size="pageSize"
+      :total="sortedRows.length"
+      test-prefix="breakdown"
+      @update:page="goToPage"
+    >
+      <template #settings>
+        <BaseSelect
+          v-model="pageSize"
+          :options="pageSizeOptions"
+          size="sm"
+          align="end"
+          :aria-label="t('overview.traffic.breakdown.perPageAria')"
+          class="traffic-breakdown__page-size"
+        />
+      </template>
+    </ListPagination>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import FilterToolbar from '../base/FilterToolbar.vue'
+import ListPagination from '../common/ListPagination.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import { formatBytes } from '../../utils/trafficStats.js'
 import { useI18n } from '../../i18n/index.js'
@@ -107,6 +135,13 @@ const props = defineProps({
 
 defineEmits(['click-row'])
 
+const root = ref(null)
+const search = ref('')
+const sortOptions = computed(() => [
+  { key: 'accounted_bytes', label: t('overview.traffic.breakdown.usage') },
+  { key: 'rx_bytes', label: 'RX' },
+  { key: 'tx_bytes', label: 'TX' }
+])
 const activeTabId = ref('')
 const sortKey = ref('accounted_bytes')
 const sortAsc = ref(false)
@@ -120,28 +155,29 @@ const computedTabs = computed(() => {
   return [{ id: 'all', label: t('overview.traffic.breakdown.all'), rows: props.rows || [] }]
 })
 
-const currentTab = computed(() => {
-  const found = computedTabs.value.find((t) => t.id === activeTabId.value)
-  if (found) return found
-  activeTabId.value = computedTabs.value[0]?.id || ''
-  return computedTabs.value[0]
-})
-
+const currentTab = computed(() => computedTabs.value.find(tab => tab.id === activeTabId.value) || computedTabs.value[0])
 const currentRows = computed(() => currentTab.value?.rows || [])
 
+// Search only changes the visible rows. A host summary already includes
+// its interfaces and must not be added to the same bytes a second time.
 const tabTotal = computed(() => {
-  return currentRows.value.reduce((sum, r) => sum + (r.accounted_bytes || 0), 0)
+  const host = currentRows.value.find(row => row.scope_type === 'host_total')
+  if (host) return host.accounted_bytes
+  if (currentRows.value.some(row => row.accounted_bytes == null)) return null
+  return currentRows.value.reduce((sum, row) => sum + row.accounted_bytes, 0)
 })
 
 const sortedRows = computed(() => {
   const key = sortKey.value
-  const rows = [...currentRows.value]
-  rows.sort((a, b) => {
-    const av = a[key] || 0
-    const bv = b[key] || 0
-    return sortAsc.value ? av - bv : bv - av
+  const term = search.value.trim().toLowerCase()
+  const id = term.match(/^#(?:id=)?([0-9]+)$/)?.[1]
+  const rows = currentRows.value.filter(row => id
+    ? String(row.scope_id) === id
+    : !term || rowLabel(row).toLowerCase().includes(term) || String(row.scope_id).toLowerCase().includes(term))
+  return rows.sort((a, b) => {
+    if (a[key] == null || b[key] == null) return Number(a[key] == null) - Number(b[key] == null)
+    return sortAsc.value ? a[key] - b[key] : b[key] - a[key]
   })
-  return rows
 })
 
 const totalPages = computed(() => Math.max(1, Math.ceil(sortedRows.value.length / pageSize.value)))
@@ -151,9 +187,24 @@ const paginatedRows = computed(() => {
   return sortedRows.value.slice(start, start + pageSize.value)
 })
 
-watch(() => currentTab.value?.id, () => { currentPage.value = 1 })
-watch(() => [sortKey.value, sortAsc.value], () => { currentPage.value = 1 })
-watch(pageSize, () => { currentPage.value = 1 })
+watch(() => currentTab.value.id, () => {
+  search.value = ''
+  currentPage.value = 1
+})
+watch([sortKey, sortAsc, search, pageSize], () => { currentPage.value = 1 })
+watch(totalPages, pages => { currentPage.value = Math.min(pages, currentPage.value) })
+
+async function goToPage(page) {
+  currentPage.value = page
+  await nextTick()
+  const first = root.value?.querySelector('.traffic-breakdown__row')
+  if (props.clickable) first?.focus({ preventScroll: true })
+  if (first?.getBoundingClientRect().top < 0) root.value.scrollIntoView?.({ block: 'start' })
+}
+
+function byteLabel(value) {
+  return value == null ? '—' : formatBytes(value)
+}
 
 function setSort(key) {
   if (sortKey.value === key) {
@@ -164,9 +215,10 @@ function setSort(key) {
   }
 }
 
-function sortIcon(key) {
-  if (sortKey.value !== key) return '⇅'
-  return sortAsc.value ? '↑' : '↓'
+function sortLabel(option) {
+  const label = t('overview.traffic.breakdown.sort', { field: option.label })
+  if (option.key !== sortKey.value) return label
+  return label + ' · ' + t(sortAsc.value ? 'ui.listMore.ascending' : 'ui.listMore.descending')
 }
 
 function rowKey(row) {
@@ -199,7 +251,7 @@ function rowPercentValue(row) {
 
 function rowPercentLabel(row) {
   const total = tabTotal.value
-  if (!total) return '—'
+  if (!total || row.accounted_bytes == null) return '—'
   const pct = Math.round(rowPercentValue(row))
   return pct < 1 && (row.accounted_bytes || 0) > 0 ? '<1%' : `${pct}%`
 }
@@ -215,7 +267,54 @@ function rowPercentWidth(row) {
 </script>
 
 <style scoped>
-.traffic-breakdown { display: flex; flex-direction: column; }
+.traffic-breakdown {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  scroll-margin-block: var(--space-4);
+}
+.traffic-breakdown__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.traffic-breakdown__controls > .filter-toolbar { flex: 1 1 14rem; min-width: 0; }
+.traffic-breakdown__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
+}
+.traffic-breakdown__sort button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  min-width: 2.75rem;
+  padding: 0 var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+.traffic-breakdown__sort button.is-active {
+  background: var(--color-bg-surface);
+  color: var(--color-primary);
+  box-shadow: var(--shadow-surface);
+}
+.traffic-breakdown__sort button:hover { color: var(--color-primary); }
+.traffic-breakdown__sort button:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.traffic-breakdown__sort button span { margin-left: var(--space-1); }
+
 .traffic-breakdown__tabs {
   display: flex;
   gap: 0.3rem;
@@ -259,25 +358,6 @@ function rowPercentWidth(row) {
   font-weight: var(--font-medium);
   border-bottom: 1px solid var(--color-border-subtle);
 }
-.traffic-breakdown__th--sortable {
-  cursor: pointer;
-  user-select: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.2rem;
-  border-radius: var(--radius-sm, 4px);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  transition: color 0.15s, background 0.15s;
-}
-.traffic-breakdown__th--sortable:hover {
-  color: var(--color-text-primary);
-}
-.traffic-breakdown__th--sortable:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .traffic-breakdown__th--usage,
 .traffic-breakdown__th--share { text-align: right; }
 .traffic-breakdown__th--io { text-align: right; font-weight: 500; color: var(--color-text-muted); }
@@ -302,13 +382,15 @@ function rowPercentWidth(row) {
   box-shadow: inset 0 0 0 2px var(--color-primary);
 }
 .traffic-breakdown__name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
   color: var(--color-text-primary);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
 }
+.traffic-breakdown__name .i-ph-chart-line-up { flex: none; color: var(--color-primary); font-size: 1rem; }
 .traffic-breakdown__value {
   color: var(--color-text-primary);
   font-weight: var(--font-medium);
@@ -337,7 +419,7 @@ function rowPercentWidth(row) {
   flex: 1;
   height: 0.25rem;
   border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
+  background: var(--color-meter-track);
   overflow: hidden;
 }
 .traffic-breakdown__share-bar {
@@ -376,45 +458,8 @@ function rowPercentWidth(row) {
   font-size: var(--text-sm);
   margin: 0;
 }
-.traffic-breakdown__pagination {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.45rem;
-  margin-top: 0.15rem;
-  padding: 0.55rem 0 0;
-  font-size: var(--text-sm);
-}
-.traffic-breakdown__page-btn {
-  min-width: 2rem;
-  padding: 0.3rem 0.55rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: 0.8125rem;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-.traffic-breakdown__page-btn:hover:not(:disabled) {
-  background: var(--color-bg-hover);
-  border-color: color-mix(in srgb, var(--color-border-default) 60%, var(--color-primary-100));
-}
-.traffic-breakdown__page-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.traffic-breakdown__page-info {
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  min-width: 3.25rem;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-.traffic-breakdown__page-size {
-  min-width: 6.25rem;
-}
-@media (max-width: 720px) {
+.traffic-breakdown__page-size { width: 7.25rem; max-width: 100%; }
+@container (max-width: 42rem) {
   .traffic-breakdown__table-header { display: none; }
   .traffic-breakdown__row {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -430,5 +475,10 @@ function rowPercentWidth(row) {
     display: flex;
     flex-wrap: wrap;
   }
+}
+@container (max-width: 28rem) {
+  .traffic-breakdown__controls > .filter-toolbar { flex-basis: 100%; }
+  .traffic-breakdown__sort { width: 100%; }
+  .traffic-breakdown__sort button { flex: 1; }
 }
 </style>

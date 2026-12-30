@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { unref, watch, onScopeDispose } from 'vue'
 import * as api from '../api'
+import { t } from '../i18n/index.js'
 import { messageStore } from '../stores/messages'
 import { invalidateResourceList, useResourceListQuery } from './useResourceListQuery'
 
@@ -111,12 +112,13 @@ export function useCreateCertificate(agentId) {
       if (!id) return Promise.reject(missingAgentError())
       return api.createCertificate(id, body)
     },
-    onSuccess: () => {
+    onSuccess: (_, payload) => {
       invalidateCertificates(qc)
-      messageStore.success('证书已创建，签发任务已提交')
+      if (payload?.enabled === false) messageStore.success(t('infra.certForm.createDisabled'))
+      else messageStore.success(t(payload?.certificate_type === 'uploaded' ? 'infra.certForm.uploadSuccess' : 'infra.certForm.createSuccess'))
     },
     onError: (error) => {
-      messageStore.error(error, '创建证书失败')
+      messageStore.error(error, t('infra.certForm.createFailed'))
     }
   })
 }
@@ -131,10 +133,10 @@ export function useUpdateCertificate(agentId) {
     },
     onSuccess: () => {
       invalidateCertificates(qc)
-      messageStore.success('证书已更新，变更已提交')
+      messageStore.success(t('infra.certForm.updateSuccess'))
     },
     onError: (error) => {
-      messageStore.error(error, '更新证书失败')
+      messageStore.error(error, t('infra.certForm.updateFailed'))
     }
   })
 }
@@ -167,12 +169,12 @@ export function useIssueCertificate(agentId) {
       if (!target) return Promise.reject(missingAgentError())
       return api.issueCertificate(target, certId)
     },
-    onSuccess: () => {
+    onSuccess: (_, input) => {
       invalidateCertificates(qc)
-      messageStore.success('证书签发申请已提交')
+      messageStore.success(t(input?.sync ? 'infra.certs.syncSubmitted' : 'infra.certs.issueSubmitted'))
     },
-    onError: (error) => {
-      messageStore.error(error, '证书签发失败')
+    onError: (error, input) => {
+      messageStore.error(error, t(input?.sync ? 'infra.certs.syncFailed' : 'infra.certs.issueFailed'))
     }
   })
 }

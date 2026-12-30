@@ -137,6 +137,30 @@ describe('PluginOperationTimeline', () => {
     expect(summary).not.toContain('prepare_failed')
   })
 
+  it('finds older operations by node, operator, id and revision without matching a secret', async () => {
+    const operations = Array.from({ length: 8 }, (_, index) => ({
+      id: 'op-' + index,
+      target_revision: index + 80,
+      status: index ? 'succeeded' : 'failed',
+      actor_id: index ? 'admin' : 'operator-zhang',
+      agent_results: index ? {} : { 'hk-01/media': { state: 'failed', token: 'never-match' } }
+    }))
+    const wrapper = mount(PluginOperationTimeline, {
+      props: { operations, agents: [{ id: 'hk-01', name: 'Edge East' }] }
+    })
+    const search = wrapper.get('input[type="search"]')
+    for (const term of ['edge EAST', 'operator-zhang', 'op-0', '80', 'hk-01', 'media']) {
+      await search.setValue(term)
+      expect(wrapper.findAll('li')).toHaveLength(1)
+      expect(wrapper.get('li').text()).toContain('operator-zhang')
+    }
+    await search.setValue('never-match')
+    expect(wrapper.find('li').exists()).toBe(false)
+    await wrapper.get('[data-test="plugin-operation-filter-reset"]').trigger('click')
+    expect(search.element.value).toBe('')
+    expect(wrapper.findAll('li')).toHaveLength(5)
+  })
+
   it('shows only the five newest lifecycle operations', () => {
     const operations = Array.from({ length: 7 }, (_, index) => ({
       id: `op-${index + 1}`,

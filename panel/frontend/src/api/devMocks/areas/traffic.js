@@ -150,16 +150,29 @@ function buildMockTrafficSummary(agentId) {
 function buildMockTrafficTrend(agentId, params = {}) {
   const policy = ensureMockTrafficPolicy(agentId)
   const granularity = params.granularity || 'day'
-  const now = new Date('2026-05-03T00:00:00Z')
-  const count = granularity === 'hour' ? 24 : granularity === 'month' ? 6 : 14
-  const stepMs = granularity === 'hour'
-    ? 60 * 60 * 1000
-    : granularity === 'month'
-      ? 30 * 24 * 60 * 60 * 1000
-      : 24 * 60 * 60 * 1000
+  const hour = 3600000
+  const unit = granularity === 'hour' ? hour : hour * 24
+  const start = Date.parse(params.from)
+  const end = Date.parse(params.to)
+  const last = Number.isFinite(end) ? end : Date.parse('2026-05-03T00:00:00Z')
+  const requested = Number.isFinite(start) && Number.isFinite(end)
+  const month = granularity === 'month'
+  const cycle = time => {
+    const date = new Date(time)
+    return date.getUTCFullYear() * 12 + date.getUTCMonth() - Number(date.getUTCDate() < policy.cycle_start_day)
+  }
+  const span = month ? cycle(last) - cycle(start) : Math.floor(last / unit) - Math.floor(start / unit)
+  const defaultCount = granularity === 'hour' ? 24 : month ? 6 : 14
+  // Bound the fixture in case a partially edited date spans many years.
+  const count = requested ? Math.max(0, Math.min(span + 1, 1000)) : defaultCount
   return Array.from({ length: count }, (_, index) => {
-    const scale = index + 1
-    const bucketStart = new Date(now.getTime() - (count - index - 1) * stepMs).toISOString()
+    const offset = count - index - 1
+    const bucketMonth = cycle(last) - offset
+    const stamp = month
+      ? Date.UTC(Math.floor(bucketMonth / 12), bucketMonth % 12, policy.cycle_start_day)
+      : (Math.floor(last / unit) - offset) * unit
+    const bucketStart = new Date(stamp).toISOString()
+    const scale = requested ? 2 + Math.abs(Math.round(9 * Math.sin(stamp / unit * 0.41))) : index + 1
     const point = {
       agent_id: String(agentId || 'local'),
       scope_type: params.scope_type || '',

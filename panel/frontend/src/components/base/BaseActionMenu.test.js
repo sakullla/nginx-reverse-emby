@@ -27,6 +27,25 @@ async function keydownOn(el, key) {
 }
 
 describe('BaseActionMenu keyboard support', () => {
+  it('ignores a queued scroll from before opening and closes when the trigger moves', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const wrapper = mount(BaseActionMenu, { props: { items }, attachTo: host })
+    const trigger = wrapper.get('.base-action-menu__trigger')
+    let top = 200
+    trigger.element.getBoundingClientRect = () => ({ top, bottom: top + 32, left: 50, right: 82, height: 32 })
+    await openMenu(wrapper)
+    host.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(document.activeElement).toBe(panelItems()[0])
+    top = 180
+    host.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    wrapper.unmount()
+    host.remove()
+  })
+
   it('opens with the trigger, focuses the first enabled item and supports arrow keys', async () => {
     const wrapper = mount(BaseActionMenu, { props: { items }, attachTo: document.body })
     const trigger = wrapper.get('.base-action-menu__trigger')

@@ -7,6 +7,7 @@
     ]"
   >
     <div class="agent-monitor-card__header">
+      <AgentPlatformMark v-if="!selectable" :agent="agent" aria-hidden="true" />
       <div class="agent-monitor-card__identity">
         <div class="agent-monitor-card__title-row">
           <label v-if="selectable" class="agent-monitor-card__selection">
@@ -20,11 +21,6 @@
             <span class="agent-monitor-card__name" data-testid="monitor-card-name" :title="nameTitle">{{ displayName }}</span>
           </label>
           <template v-else>
-            <span
-              class="agent-monitor-card__dot"
-              :class="`agent-monitor-card__dot--${statusTone}`"
-              aria-hidden="true"
-            />
             <button
               type="button"
               class="agent-monitor-card__open agent-monitor-card__name"
@@ -34,27 +30,34 @@
               @click="$emit('details', agent)"
             >{{ displayName }}</button>
           </template>
-          <span v-if="agent.is_local" class="agent-monitor-card__local" data-testid="monitor-card-local">{{ t('agents.table.localBadge') }}</span>
-        </div>
-
-        <div v-if="metaItems.length" class="agent-monitor-card__meta" data-testid="monitor-card-meta" :title="metaTitle">
-          <template v-for="(item, index) in metaItems" :key="item.key">
-            <span v-if="index > 0" class="agent-monitor-card__meta-sep" aria-hidden="true">·</span>
-            <span
-              class="agent-monitor-card__meta-item"
-              :class="{ 'agent-monitor-card__meta-item--mono': item.mono, 'agent-monitor-card__meta-item--endpoint': item.key === 'endpoint' }"
-            >{{ item.text }}</span>
-          </template>
         </div>
       </div>
-
-      <AgentStatusBadge :agent="agent" hide-dot />
+      <AgentStatusBadge :agent="agent" />
+      <AgentRowActions
+        v-if="actionsEnabled"
+        class="agent-monitor-card__actions"
+        :agent="agent"
+        @rename="$emit('rename', agent)"
+        @upgrade="$emit('upgrade', agent)"
+        @delete="$emit('delete', agent)"
+      />
+      <div v-if="metaTitle || agent.is_local" class="agent-monitor-card__meta" data-testid="monitor-card-meta" :title="metaTitle">
+        <span v-if="buildLabel" class="agent-monitor-card__build">{{ buildLabel }}</span>
+        <div v-if="agent.is_local || endpoint.primary !== '—'" class="agent-monitor-card__address">
+          <span v-if="agent.is_local" class="agent-monitor-card__local" data-testid="monitor-card-local">{{ t('agents.table.localBadge') }}</span>
+          <CopyField
+            v-if="actionsEnabled && endpoint.primary !== '—'"
+            :value="endpoint.primary"
+            inline
+            mono
+            wrap
+            :label="t('agents.card.address')"
+          />
+          <span v-else-if="endpoint.primary !== '—'">{{ endpoint.primary }}</span>
+          <span v-if="endpoint.extraCount"> +{{ endpoint.extraCount }}</span>
+        </div>
+      </div>
     </div>
-
-    <p v-if="needsUpgrade" class="agent-monitor-card__upgrade" data-testid="monitor-card-needs-upgrade">
-      <span class="i-ph-arrow-circle-up agent-monitor-card__upgrade-icon" aria-hidden="true" />
-      <span>{{ t('agents.card.upgradeHint') }}</span>
-    </p>
 
     <div class="agent-monitor-card__metrics" :class="{ 'agent-monitor-card__metrics--empty': showOfflinePanel }">
       <AgentMetricTile
@@ -63,6 +66,7 @@
         metric-kind="cpu"
         variant="compact"
         display-mode="bar"
+        details
         :value="showOfflinePanel ? null : cpuUsage(metrics, { compact: true })"
         :percent="showOfflinePanel ? null : metrics.cpu_usage_percent"
         :tone="showOfflinePanel ? 'neutral' : barTone(metrics.cpu_usage_percent)"
@@ -73,6 +77,7 @@
         metric-kind="memory"
         variant="compact"
         display-mode="bar"
+        details
         :value="showOfflinePanel ? null : bytesPair(metrics.memory_used_bytes, metrics.memory_total_bytes, { compact: true })"
         :percent="showOfflinePanel ? null : metrics.memory_usage_percent"
         :tone="showOfflinePanel ? 'neutral' : barTone(metrics.memory_usage_percent)"
@@ -83,13 +88,26 @@
         metric-kind="disk"
         variant="compact"
         display-mode="bar"
+        details
         :value="showOfflinePanel ? null : bytesPair(metrics.disk_used_bytes, metrics.disk_total_bytes, { compact: true })"
         :percent="showOfflinePanel ? null : metrics.disk_usage_percent"
         :tone="showOfflinePanel ? 'neutral' : barTone(metrics.disk_usage_percent)"
       />
     </div>
 
-    <footer v-if="showFooter" class="agent-monitor-card__footer" data-testid="monitor-card-footer">
+    <footer v-if="showFooter || needsUpgrade" class="agent-monitor-card__footer" data-testid="monitor-card-footer">
+      <component
+        :is="actionsEnabled ? 'button' : 'p'"
+        v-if="needsUpgrade"
+        :type="actionsEnabled ? 'button' : undefined"
+        class="agent-monitor-card__upgrade"
+        data-testid="monitor-card-needs-upgrade"
+        @click="actionsEnabled && $emit('upgrade', agent)"
+      >
+        <span class="i-ph-arrow-circle-up agent-monitor-card__upgrade-icon" aria-hidden="true" />
+        <span>{{ t('agents.card.upgradeHint') }}</span>
+        <span v-if="actionsEnabled" class="i-ph-caret-right" aria-hidden="true"></span>
+      </component>
       <div class="agent-monitor-card__footer-row">
         <div
           v-if="showOfflinePanel"
@@ -102,36 +120,48 @@
           <span data-testid="monitor-card-last-seen">{{ lastSeenText }}</span>
         </div>
 
-        <AgentMetricTile
-          v-else-if="hasNetworkRates"
-          data-testid="monitor-card-network"
-          class="agent-monitor-card__network"
-          :label="t('agents.card.network')"
-          variant="compact"
-          :network-down="rate(network?.rx_bytes_per_second)"
-          :network-up="rate(network?.tx_bytes_per_second)"
-        />
+        <div v-else-if="hasNetworkRates" class="agent-monitor-card__network">
+          <AgentMetricTile
+            data-testid="monitor-card-network"
+            :label="t('agents.card.network')"
+            variant="compact"
+            :network-down="rate(network?.rx_bytes_per_second)"
+            :network-up="rate(network?.tx_bytes_per_second)"
+          />
+          <AgentNetworkTrend v-if="live" :key="agent.id" :network="network" />
+        </div>
 
         <div v-if="hasServicesData || trafficInfo" class="agent-monitor-card__summary">
-          <span
+          <component
+            :is="actionsEnabled ? 'button' : 'span'"
             v-if="hasServicesData"
+            :type="actionsEnabled ? 'button' : undefined"
             class="agent-monitor-card__services"
+            @click="actionsEnabled && $emit('open-tab', 'related')"
             :title="servicesDetail"
             data-testid="monitor-card-services"
           >
             <span class="agent-monitor-card__services-num">{{ totalServices }}</span>
             <span class="agent-monitor-card__services-unit">{{ t('agents.table.servicesUnit') }}</span>
             <span class="visually-hidden">{{ servicesDetail }}</span>
-          </span>
+            <span v-if="actionsEnabled" class="i-ph-caret-right" aria-hidden="true"></span>
+          </component>
 
-          <span v-if="hasServicesData && trafficInfo" class="agent-monitor-card__footer-sep" aria-hidden="true">·</span>
-
-          <span v-if="trafficInfo" class="agent-monitor-card__traffic" data-testid="monitor-card-traffic">
+          <component
+            :is="actionsEnabled ? 'button' : 'span'"
+            v-if="trafficInfo"
+            :type="actionsEnabled ? 'button' : undefined"
+            class="agent-monitor-card__traffic"
+            data-testid="monitor-card-traffic"
+            @click="actionsEnabled && $emit('open-tab', 'traffic')"
+          >
+            <span class="visually-hidden">{{ t('agents.table.colTraffic') }}</span>
             <span class="agent-monitor-card__traffic-used">{{ trafficInfo.usedLabel }}</span>
             <span v-if="trafficInfo.blocked" class="agent-monitor-card__traffic-blocked" data-testid="monitor-card-traffic-blocked">{{ t('agents.table.quotaBlocked') }}</span>
             <span v-else-if="trafficInfo.quotaLabel" class="agent-monitor-card__traffic-quota">/ {{ trafficInfo.quotaLabel }}</span>
             <span v-else class="agent-monitor-card__traffic-quota">{{ t('agents.table.unlimitedShort') }}</span>
-          </span>
+            <span v-if="actionsEnabled" class="i-ph-caret-right" aria-hidden="true"></span>
+          </component>
         </div>
       </div>
 
@@ -154,10 +184,14 @@
 <script setup>
 import { computed } from 'vue'
 import AgentMetricTile from './AgentMetricTile.vue'
+import AgentPlatformMark from './agent/AgentPlatformMark.vue'
+import AgentRowActions from './agent/AgentRowActions.vue'
+import AgentNetworkTrend from './agent/AgentNetworkTrend.vue'
+import CopyField from './base/CopyField.vue'
 import AgentStatusBadge from './AgentStatusBadge.vue'
 import { canDeleteAgent, getAgentStatus, getAgentEndpointDisplay, timeAgoLong } from '../utils/agentHelpers.js'
-import { barTone, bytesPair, clamp, cpuUsage, rate } from '../utils/agentMetrics.js'
-import { agentTrafficBytes, formatBytes, usagePercent } from '../utils/trafficStats.js'
+import { barTone, bytesPair, cpuUsage, rate } from '../utils/agentMetrics.js'
+import { agentPlatform, agentTrafficInfo, agentVersionLabel } from './agent/agentPresentation.js'
 import {
   getAgentPortServiceCount,
   getAgentTotalServiceCount,
@@ -170,11 +204,14 @@ const props = defineProps({
   agent: { type: Object, required: true },
   trafficSummary: { type: Object, default: null },
   showTraffic: { type: Boolean, default: true },
+  live: Boolean,
+  showActions: Boolean,
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false }
 })
 
-defineEmits(['details'])
+defineEmits(['details', 'open-tab', 'rename', 'delete', 'upgrade'])
+const actionsEnabled = computed(() => props.showActions && !props.selectable)
 
 const { t } = useI18n()
 
@@ -186,40 +223,11 @@ const nameTitle = computed(() => {
   return address === '—' ? displayName.value : `${displayName.value} · ${address}`
 })
 
-const versionLabel = computed(() => {
-  const raw = String(props.agent.runtime_package_version || props.agent.version || '').trim()
-  if (!raw) return ''
-  return raw.startsWith('v') ? raw : `v${raw}`
-})
+const versionLabel = computed(() => agentVersionLabel(props.agent, t))
+const platformLabel = computed(() => agentPlatform(props.agent))
 
-const platformLabel = computed(() => {
-  const platform = String(props.agent.runtime_package_platform || props.agent.platform || '').trim()
-  const arch = String(props.agent.runtime_package_arch || '').trim()
-  return [platform, arch].filter(Boolean).join('/')
-})
-
-const metaItems = computed(() => {
-  const items = []
-  if (endpoint.value.primary !== '—') {
-    const suffix = endpoint.value.extraCount ? ` +${endpoint.value.extraCount}` : ''
-    items.push({ key: 'endpoint', text: `${endpoint.value.primary}${suffix}`, mono: true })
-  }
-  if (versionLabel.value) {
-    items.push({ key: 'version', text: versionLabel.value, mono: true })
-  }
-  if (platformLabel.value) {
-    items.push({ key: 'platform', text: platformLabel.value, mono: true })
-  }
-  return items
-})
-
-const metaTitle = computed(() => {
-  const parts = []
-  if (endpoint.value.full !== '—') parts.push(endpoint.value.full)
-  if (versionLabel.value) parts.push(versionLabel.value)
-  if (platformLabel.value) parts.push(platformLabel.value)
-  return parts.join(' · ') || undefined
-})
+const buildLabel = computed(() => [versionLabel.value, platformLabel.value].filter(Boolean).join(' · '))
+const metaTitle = computed(() => [buildLabel.value, endpoint.value.full === '—' ? '' : endpoint.value.full].filter(Boolean).join(' · '))
 
 const metrics = computed(() => props.agent.monitor?.metrics || props.agent.metrics || {})
 const network = computed(() => metrics.value.network || null)
@@ -238,7 +246,7 @@ function hasValue(value) {
 
 const hasNetworkRates = computed(() => {
   const net = network.value
-  return Boolean(net && (hasValue(net.rx_bytes_per_second) || hasValue(net.tx_bytes_per_second)))
+  return Boolean(net && net.rate_available !== false && (hasValue(net.rx_bytes_per_second) || hasValue(net.tx_bytes_per_second)))
 })
 
 // No CPU/memory/disk reading and no network rate means there is nothing to chart.
@@ -277,27 +285,7 @@ const servicesDetail = computed(() => t('agents.card.servicesSummary', {
   port: portCount.value,
 }))
 
-const trafficInfo = computed(() => {
-  if (!props.showTraffic || !props.trafficSummary) return null
-  const summary = props.trafficSummary
-  const used = agentTrafficBytes(summary)
-  const rawQuota = summary.quota_bytes ?? summary.monthly_quota_bytes
-  const quotaNum = rawQuota == null || rawQuota === '' ? null : Number(rawQuota)
-  const hasQuota = quotaNum !== null && Number.isFinite(quotaNum) && quotaNum >= 0
-  const pct = hasQuota ? usagePercent(used, quotaNum) : null
-  const blocked = Boolean(summary.blocked || summary.quota_blocked)
-  const tone = blocked || (pct != null && pct >= 95)
-    ? 'danger'
-    : (pct != null && pct >= 80 ? 'warning' : 'success')
-  return {
-    usedLabel: formatBytes(used),
-    hasQuota,
-    quotaLabel: hasQuota ? formatBytes(quotaNum) : '',
-    percentWidth: pct != null ? clamp(pct) : 0,
-    blocked,
-    tone,
-  }
-})
+const trafficInfo = computed(() => props.showTraffic ? agentTrafficInfo(props.trafficSummary) : null)
 
 const showFooter = computed(() => Boolean(
   showOfflinePanel.value
@@ -326,6 +314,16 @@ const showFooter = computed(() => Boolean(
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-fast) var(--ease-default),
     transform var(--duration-fast) var(--ease-default);
+}
+
+@supports (grid-template-rows: subgrid) {
+  .agent-monitor-card {
+    display: grid;
+    grid-row: span 3;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+    align-items: start;
+  }
 }
 
 .agent-monitor-card--danger {
@@ -357,45 +355,29 @@ const showFooter = computed(() => Boolean(
 }
 
 .agent-monitor-card__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.agent-monitor-card__identity {
   display: grid;
-  gap: 2px;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px var(--space-2);
   min-width: 0;
-  flex: 1;
 }
 
+.agent-monitor-card__header > .agent-platform {
+  grid-row: 1 / span 2;
+  align-self: start;
+  width: 2.375rem;
+  height: 2.375rem;
+  font-size: 1.375rem;
+  margin-top: 1px;
+}
+.agent-monitor-card__header:has(.agent-monitor-card__selection) { grid-template-columns: minmax(0, 1fr) auto; }
+.agent-monitor-card__actions { z-index: 2; margin: -6px -5px -6px 0; }
+.agent-monitor-card__identity { min-width: 0; }
 .agent-monitor-card__title-row {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
-}
-
-.agent-monitor-card__dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--color-text-muted);
-}
-
-.agent-monitor-card__dot--success {
-  background: var(--color-success-solid);
-}
-
-.agent-monitor-card__dot--warning {
-  background: var(--color-warning-solid);
-}
-
-.agent-monitor-card__dot--danger {
-  background: var(--color-danger-solid);
 }
 
 .agent-monitor-card__selection {
@@ -420,10 +402,8 @@ const showFooter = computed(() => Boolean(
 .agent-monitor-card__open::after { content: ''; position: absolute; inset: 0; z-index: 1; }
 
 .agent-monitor-card__name {
-  overflow: hidden;
   min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--color-text-primary);
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
@@ -448,40 +428,39 @@ const showFooter = computed(() => Boolean(
 }
 
 .agent-monitor-card__meta {
+  display: contents;
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.agent-monitor-card__build {
+  grid-column: 2 / -1;
+  grid-row: 2;
+}
+
+.agent-monitor-card__header:has(.agent-monitor-card__selection) .agent-monitor-card__build { grid-column: 1 / -1; }
+
+.agent-monitor-card__address {
+  grid-column: 1 / -1;
+  min-height: var(--control-height-icon-sm);
   display: flex;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  overflow: hidden;
-  color: var(--color-text-muted);
-  font-size: 0.71875rem;
-  line-height: 1.35;
+  color: var(--color-text-secondary);
 }
 
-.agent-monitor-card__meta-item {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.agent-monitor-card__meta-item--endpoint {
-  min-width: 0;
-  flex-shrink: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.agent-monitor-card__meta-item--mono {
-  font-family: var(--font-mono);
-}
-
-.agent-monitor-card__meta-sep {
-  color: var(--color-text-muted);
-  opacity: 0.65;
-  flex-shrink: 0;
-}
+.agent-monitor-card__address :deep(.copy-field__button),
+.agent-monitor-card__address :deep(.copy-field__manual) { z-index: 2; position: relative; }
 
 .agent-monitor-card__upgrade {
   display: flex;
+  text-align: left;
+  font: inherit;
   align-items: center;
   gap: var(--space-1-5);
   margin: calc(-1 * var(--space-0-5)) 0 0;
@@ -494,15 +473,22 @@ const showFooter = computed(() => Boolean(
   font-weight: var(--font-medium);
 }
 
+button.agent-monitor-card__upgrade {
+  cursor: pointer;
+  position: relative;
+  z-index: 2;
+}
+button.agent-monitor-card__upgrade:hover { border-color: var(--color-warning); }
+button.agent-monitor-card__upgrade .i-ph-caret-right { margin-left: auto; flex-shrink: 0; }
 .agent-monitor-card__upgrade-icon {
   width: 0.875rem;
   height: 0.875rem;
   flex-shrink: 0;
 }
 
-/* Beszel-style 3-row compact horizontal CPU/MEM/DSK telemetry stack */
 .agent-monitor-card__metrics {
   display: grid;
+  width: 100%;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
@@ -514,6 +500,7 @@ const showFooter = computed(() => Boolean(
 
 .agent-monitor-card__footer {
   display: grid;
+  width: 100%;
   gap: var(--space-1-5);
   margin-top: auto;
   padding-top: var(--space-2-5);
@@ -548,6 +535,12 @@ const showFooter = computed(() => Boolean(
 }
 
 .agent-monitor-card__network {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 1.375rem;
   min-width: 0;
 }
 
@@ -556,7 +549,8 @@ const showFooter = computed(() => Boolean(
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-1-5);
-  margin-left: auto;
+  justify-content: space-between;
+  width: 100%;
   min-width: 0;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -577,6 +571,19 @@ const showFooter = computed(() => Boolean(
   white-space: nowrap;
 }
 
+.agent-monitor-card__summary button {
+  z-index: 2;
+  padding: var(--space-1) 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.agent-monitor-card__summary button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.agent-monitor-card__summary button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+.agent-monitor-card__summary button > [aria-hidden] { align-self: center; color: var(--color-text-muted); }
 .agent-monitor-card__services-num {
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
@@ -642,4 +649,10 @@ const showFooter = computed(() => Boolean(
 .agent-monitor-card__quota-fill--danger {
   background: var(--color-danger-solid);
 }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .agent-monitor-card__address, .agent-monitor-card__summary button,
+  button.agent-monitor-card__upgrade { min-height: 2.25rem; align-items: center; }
+}
+
 </style>

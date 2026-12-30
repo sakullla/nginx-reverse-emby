@@ -4,6 +4,8 @@
     :title="client ? t('mcpCenter.grant.restrictTitle') : t('mcpCenter.grant.createTitle')"
     :subtitle="client ? t('mcpCenter.grant.restrictSubtitle') : ''"
     size="md"
+    mobile-full
+    :before-close="guard.guardBeforeClose"
     :prevent-close="busy"
     show-footer
     data-testid="mcp-grant-drawer"
@@ -34,6 +36,11 @@
           block
           @update:model-value="choosePreset"
         />
+        <div v-if="preset !== 'custom'" class="mcp-grant__included" data-testid="mcp-service-preview">
+          <span v-for="action in selectedServiceActions" :key="action">
+            <span class="i-ph-check" aria-hidden="true"></span>{{ t('mcpCenter.actions.' + action) }}
+          </span>
+        </div>
         <McpResourceSelector
           v-if="preset === 'custom'"
           :model-value="selectedServiceActions"
@@ -93,12 +100,12 @@
         </p>
         <template v-if="isSelected">
           <BaseCallout v-if="optionsLoadError || staleCount" tone="danger" live compact>
-            {{ optionsLoadError ? t('mcpCenter.errors.loadOptionsFallback') : t('mcpCenter.grant.stale', { count: staleCount }) }}
+            {{ optionsLoadError ? loadMessage : t('mcpCenter.grant.stale', { count: staleCount }) }}
             <template #actions>
               <BaseButton v-if="staleCount" variant="secondary" size="sm" data-testid="mcp-remove-stale" :disabled="busy" @click="removeStale">
                 {{ t('mcpCenter.grant.removeStale') }}
               </BaseButton>
-              <BaseButton variant="ghost" size="sm" data-testid="mcp-reload" :disabled="busy" @click="loadOptions">
+              <BaseButton variant="ghost" size="sm" data-testid="mcp-reload" :disabled="busy" @click="loadOptions(failedKeys)">
                 {{ t('common.retry') }}
               </BaseButton>
             </template>
@@ -106,6 +113,10 @@
           <BaseTabs v-model="resourceTab" :tabs="resourceTabs" :aria-label="t('mcpCenter.grant.scopeTitle')" />
           <BaseCallout v-if="missingNodes.length" compact live tone="warning">
             {{ t('mcpCenter.grant.missingNodes', { count: missingNodes.length, nodes: missingNames }) }}
+            <details v-if="missingNodes.length > 4" class="mcp-grant__missing">
+              <summary>{{ t('mcpCenter.grant.requiredNodes') }}</summary>
+              <span v-for="id in missingNodes" :key="id">{{ nodeLabel(id) }}</span>
+            </details>
             <template v-if="canIncludeNodes" #actions>
               <BaseButton size="sm" variant="secondary" data-testid="mcp-include-nodes" :disabled="busy" @click="includeNodes">
                 {{ t('mcpCenter.grant.includeNodes') }}
@@ -163,6 +174,7 @@
           />
         </label>
         <p v-if="message('expiry')" class="mcp-grant__error" role="alert">{{ message('expiry') }}</p>
+        <p v-else-if="expiryTime" data-testid="mcp-expiry-time">{{ expiryTime }}</p>
       </section>
 
       <details ref="limits">
@@ -215,17 +227,46 @@
     </div>
 
     <template #footer>
-      <BaseButton variant="ghost" :disabled="busy" @click="emit('cancel')">{{ t('common.cancel') }}</BaseButton>
-      <BaseButton variant="primary" data-testid="mcp-grant-save" :loading="busy" :disabled="blocked" @click="save">
-        {{ client ? t('mcpCenter.grant.saveRestrict') : t('mcpCenter.grant.saveCreate') }}
-      </BaseButton>
+      <div class="mcp-grant-footer">
+        <div class="mcp-review" role="group" :aria-label="t('mcpCenter.grant.review')" data-testid="mcp-grant-review">
+          <button type="button" :disabled="busy" @click="jumpTo('actions')">
+            <span class="i-ph-shield-check" aria-hidden="true"></span>
+            {{ t('mcpCenter.grant.actionsCount', { count: draft.actions.length }) }}
+          </button>
+          <button type="button" :disabled="busy" @click="jumpTo('scope')">
+            <span class="i-ph-squares-four" aria-hidden="true"></span>
+            {{ scopeSummary }}
+          </button>
+          <button type="button" :disabled="busy" :title="expiryTime" @click="jumpTo('expiry')">
+            <span class="i-ph-clock" aria-hidden="true"></span>
+            {{ expirySummary }}
+          </button>
+        </div>
+        <div class="mcp-grant-footer__actions">
+          <BaseButton variant="ghost" data-testid="mcp-grant-cancel" :disabled="busy" @click="guard.requestLeave(() => emit('cancel'))">{{ t('common.cancel') }}</BaseButton>
+          <BaseButton variant="primary" data-testid="mcp-grant-save" :loading="busy" :disabled="blocked" @click="save">
+            {{ client ? t('mcpCenter.grant.saveRestrict') : t('mcpCenter.grant.saveCreate') }}
+          </BaseButton>
+        </div>
+      </div>
     </template>
   </BaseDrawer>
+  <ConfirmDialog
+    v-model="guard.confirmOpen.value"
+    :title="t('infra.common.unsavedTitle')"
+    :message="t('infra.common.unsavedMessage')"
+    :confirm-text="t('infra.common.unsavedConfirm')"
+    :cancel-text="t('infra.common.unsavedCancel')"
+    data-test="mcp-unsaved-confirm"
+    @confirm="guard.confirmLeave"
+    @cancel="guard.cancelLeave"
+  />
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { BaseButton, BaseCallout, BaseDrawer, BaseField, BaseInput, BaseSegmented, BaseTabs } from '../base'
+import { BaseButton, BaseCallout, BaseDrawer, BaseField, BaseInput, BaseSegmented, BaseTabs, ConfirmDialog } from '../base'
+import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
 import McpResourceSelector from '../mcp/McpResourceSelector.vue'
 import { indexNodeNames } from '../mcp/nodeNames'
 import { fetchServicesPage, fetchAgentOptions } from '../../api'
@@ -256,6 +297,9 @@ const maxDiagnostics = props.client ? props.client.max_diagnostics || 2 : 16
 const loadingOptions = ref(false)
 const failedKeys = ref([])
 const optionsLoadError = computed(() => Boolean(failedKeys.value.length))
+const loadMessage = computed(() => failedKeys.value.length === 1
+  ? t('mcpCenter.grant.loadProblem', { label: t('mcpCenter.scope.' + failedKeys.value[0] + '.label') })
+  : t('mcpCenter.errors.loadOptionsFallback'))
 const rawServices = shallowRef([])
 const rawAgents = shallowRef([])
 const expiryPreset = ref(props.client?.expires_at ? 'custom' : 'never')
@@ -462,7 +506,11 @@ const missingNodes = computed(() => {
 const canIncludeNodes = computed(() => missingNodes.value.every(id =>
   validIds.value.agent_ids.has(id) && (!props.client?.agent_ids?.length || props.client.agent_ids.includes(id))
 ))
-const missingNames = computed(() => missingNodes.value.map(nodeLabel).join(locale.value === 'zh-CN' ? '、' : ', '))
+const missingNames = computed(() => {
+  const names = missingNodes.value.slice(0, 4).map(nodeLabel)
+  if (missingNodes.value.length > 4) names.push(t('mcpCenter.grant.groupMissing', { count: missingNodes.value.length - 4 }))
+  return names.join(locale.value === 'zh-CN' ? '、' : ', ')
+})
 function includeNodes() {
   if (canIncludeNodes.value) draft.value.agent_ids = [...draft.value.agent_ids, ...missingNodes.value]
 }
@@ -482,16 +530,22 @@ async function loadPages(fetchPage, request) {
   }
 }
 
-async function loadOptions() {
+async function loadOptions(retryKeys = []) {
   if (loadingOptions.value) return
   const request = ++revision
   loadingOptions.value = true
+  const keys = retryKeys.length ? retryKeys : SCOPE_KEYS
   failedKeys.value = []
-  const results = await Promise.allSettled([loadPages(fetchServicesPage, request), loadPages(fetchAgentOptions, request)])
+  const results = await Promise.allSettled(keys.map(key =>
+    loadPages(key === 'service_ids' ? fetchServicesPage : fetchAgentOptions, request)
+  ))
   if (request !== revision) return
-  rawServices.value = results[0].value || []
-  rawAgents.value = results[1].value || []
-  failedKeys.value = SCOPE_KEYS.filter((key, index) => results[index].status === 'rejected')
+  for (const [index, result] of results.entries()) {
+    const key = keys[index]
+    const rows = key === 'service_ids' ? rawServices : rawAgents
+    rows.value = result.value || []
+    if (result.status === 'rejected') failedKeys.value.push(key)
+  }
   if (failedKeys.value.includes(resourceTab.value)) resourceTab.value = SCOPE_KEYS.find(key => !failedKeys.value.includes(key)) || 'service_ids'
   loadingOptions.value = false
 }
@@ -506,6 +560,43 @@ watch(isSelected, selected => {
     loadingOptions.value = false
   }
 }, { immediate: true })
+
+const { isDirty } = useDirtySnapshot(() => ({ draft: draft.value, expiry: expiryPreset.value }))
+const guard = useUnsavedGuard({ isDirty })
+const scopeSummary = computed(() => {
+  if (!isSelected.value) return t('mcpCenter.grant.all')
+  const services = draft.value.service_ids.length
+  const nodes = draft.value.agent_ids.length
+  if (services && nodes) return t('mcpCenter.grant.scopeSummary', { services, nodes })
+  if (services) return t('mcpCenter.grant.serviceScope', { count: services })
+  if (nodes) return t('mcpCenter.grant.nodeScope', { count: nodes })
+  return t('mcpCenter.grant.noTargets')
+})
+
+const expiryTime = computed(() => {
+  const value = draft.value.expires_at
+  if (!value || localTime(value) !== value) return ''
+  const formatter = new Intl.DateTimeFormat(locale.value, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    hourCycle: 'h23', timeZoneName: 'shortOffset'
+  })
+  const original = props.client?.expires_at
+  const date = original && value === localTime(original) ? new Date(original) : new Date(value)
+  return t('mcpCenter.grant.previewTimezone', {
+    time: formatter.format(date), timezone: formatter.resolvedOptions().timeZone
+  })
+})
+const expirySummary = computed(() => {
+  if (expiryPreset.value !== 'custom') return t('mcpCenter.grant.expiryPresets.' + expiryPreset.value)
+  return expiryTime.value ? draft.value.expires_at.replace('T', ' ') : t('mcpCenter.grant.noDeadline')
+})
+
+function jumpTo(field) {
+  const group = form.value?.querySelector('[data-field="' + field + '"]')
+  const target = group?.querySelector('[aria-checked="true"]:not(:disabled)') || group?.querySelector('input:not(:disabled), button:not(:disabled)')
+  target?.focus({ preventScroll: true })
+  group?.scrollIntoView?.({ block: 'start' })
+}
 
 watch(() => props.error, async error => {
   if (error) {
@@ -556,6 +647,51 @@ async function save() {
 
 .mcp-grant {
   gap: var(--space-5);
+}
+
+.mcp-grant__included, .mcp-review, .mcp-grant-footer__actions, .mcp-grant__included > span, .mcp-review > button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+.mcp-grant__included {
+  padding: var(--space-2-5) var(--space-3);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.mcp-grant__included > span { flex-wrap: nowrap; gap: var(--space-1); line-height: 1.6; }
+.mcp-grant__included [aria-hidden] { color: var(--color-primary); flex-shrink: 0; }
+.mcp-grant__missing { max-height: 8rem; overflow: auto; overflow-wrap: anywhere; }
+.mcp-grant__missing span { display: inline-block; margin-inline-end: var(--space-2); }
+.mcp-grant-footer { display: grid; gap: var(--space-1-5); width: 100%; min-width: 0; }
+.mcp-grant-footer__actions { justify-content: flex-end; gap: var(--space-2); }
+.mcp-review { gap: 0 var(--space-3); line-height: 1.35; }
+.mcp-review button {
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  min-height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.mcp-review [aria-hidden] { flex-shrink: 0; font-size: 0.95rem; }
+.mcp-review button:hover { color: var(--color-primary); text-decoration: underline; text-underline-offset: 0.2em; }
+@media (max-width: 480px) {
+  .mcp-grant-footer__actions .btn { flex: 1 1 auto; }
+  .mcp-review { justify-content: space-between; gap: 0 var(--space-1); }
+  .mcp-review button { min-height: 2rem; }
+  .mcp-review [aria-hidden] { display: none; }
+}
+@media (max-height: 480px) {
+  .mcp-review { display: none; }
 }
 
 .mcp-grant [data-field] {

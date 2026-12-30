@@ -21,6 +21,7 @@
         data-bulk-action="select-all"
         @click="$emit('toggle-all')"
       >{{ allSelected ? t('common.deselectAll') : t('common.selectAllPage') }}</BaseButton>
+      <slot name="hint" />
     </div>
     <div class="bulk-action-bar__actions">
       <template v-if="hasDeclarativeActions">

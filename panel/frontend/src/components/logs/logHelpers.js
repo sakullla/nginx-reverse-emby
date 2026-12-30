@@ -66,7 +66,10 @@ export function logTimeLabel(t, filter) {
   }
   const since = filter.since?.replace('T', ' ')
   const until = filter.until?.replace('T', ' ')
-  if (since && until) return `${since} – ${until}`
+  if (since && until) {
+    const end = since.slice(0, 10) === until.slice(0, 10) ? until.slice(11) : until
+    return [since, end].join(' – ')
+  }
   return t(since ? 'logs.sinceTime' : 'logs.untilTime', { time: since || until })
 }
 

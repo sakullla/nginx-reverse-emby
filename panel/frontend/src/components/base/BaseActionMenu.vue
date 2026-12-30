@@ -47,6 +47,7 @@
           :data-testid="`base-action-menu-item-${item.id}`"
           @click.stop="choose(item)"
         >
+          <span v-if="item.iconClass" :class="item.iconClass" aria-hidden="true"></span>
           {{ item.label }}
         </button>
       </div>
@@ -128,7 +129,9 @@ const { open, panelStyle, toggle, choose, onKeydown, onFocusOut } = useActionMen
 }
 
 .base-action-menu__item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   width: 100%;
   flex-shrink: 0;
   overflow-wrap: anywhere;
@@ -144,6 +147,8 @@ const { open, panelStyle, toggle, choose, onKeydown, onFocusOut } = useActionMen
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
+
+.base-action-menu__item > [aria-hidden] { flex-shrink: 0; font-size: 1rem; }
 
 .base-action-menu__item:hover:not(:disabled),
 .base-action-menu__item:focus-visible:not(:disabled) {
@@ -174,7 +179,7 @@ const { open, panelStyle, toggle, choose, onKeydown, onFocusOut } = useActionMen
   color: var(--color-success);
 }
 
-@media (pointer: coarse) {
+@media (max-width: 640px), (pointer: coarse) {
   .base-action-menu__item { min-height: 2.625rem; }
 }
 

@@ -12,6 +12,16 @@ export default {
       refreshBtn: 'Refresh status'
     },
     bots: {
+      filterLabel: 'Filter bots by status',
+      all: 'All bots',
+      pending: 'Pending',
+      issues: 'Needs review',
+      disabled: 'Disabled',
+      inactive: 'Not running',
+      unknown: 'Awaiting status',
+      polling: 'Long polling',
+      displayName: 'Display name',
+      statusHint: 'Verify the connection, then pair chats and set permissions.',
       search: 'Find by name or @username',
       noMatches: 'No matching bots',
       loading: 'Loading bots…',
@@ -106,6 +116,11 @@ export default {
       tokenRequired: 'Enter a bot token'
     },
     bindings: {
+      search: 'Find a chat by name or ID',
+      operatorsOnly: 'Operators only',
+      searchEmpty: 'No matching chats',
+      sendPrivate: 'Send only in the intended chat',
+      timeLeft: '{duration} left',
       drawerTitle: 'Chats and permissions',
       drawerSubtitle: '{name} · Verify the requester and chat',
       refreshBtn: 'Refresh',
@@ -185,6 +200,7 @@ export default {
       deletingBtn: 'Deleting…'
     },
     audit: {
+      clearFilter: 'Clear filter {label}',
       title: 'Activity log',
       description: 'Review commands, access changes and denied requests',
       botLabel: 'Bot',
@@ -203,7 +219,7 @@ export default {
       filters: 'Filters',
       searchBtn: 'Search',
       resetBtn: 'Reset',
-      totalResults: '{total} record(s)',
+      totalResults: '{total} total',
       pageInfo: 'Page {page} / {totalPages}',
       prev: 'Previous',
       next: 'Next',

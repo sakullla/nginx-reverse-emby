@@ -539,7 +539,8 @@ export const steps = [
       await page.getByRole('dialog').waitFor()
       await capture('relays-create')
       await page.locator('[data-test="relay-form-advanced"] .workbench-section__trigger').click()
-      await page.getByRole('button', { name: L('传输协议', 'Transport'), exact: true }).last().scrollIntoViewIfNeeded()
+      // The trigger's accessible name also includes the current protocol.
+      await page.getByRole('dialog').locator('#relay-transport-mode').scrollIntoViewIfNeeded()
       await capture('relays-transport')
       await page.locator('#relay-tags').scrollIntoViewIfNeeded()
       await capture('relays-trust')

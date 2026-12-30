@@ -9,7 +9,7 @@ export default {
     designSystem: 'Design System'
   },
   topbar: {
-    searchPlaceholder: 'Search services, nodes, certs, commands…'
+    searchPlaceholder: 'Quick search'
   },
   shell: {
     nav: {
@@ -120,6 +120,13 @@ export default {
     }
   },
   ui: {
+    revealInput: 'Show {field}',
+    maskInput: 'Hide {field}',
+    detailPrev: 'Previous',
+    detailNext: 'Next',
+    detailPrevShortcut: 'Previous (↑ / K)',
+    detailNextShortcut: 'Next (↓ / J)',
+    detailPosition: 'Entry {current} of {total}',
     dismiss: 'Dismiss',
     loading: 'Loading…',
     field: {
@@ -148,6 +155,11 @@ export default {
       jump: 'Enter a page from 1 to {pages}.'
     },
     copy: {
+      copyCommand: 'Copy command',
+      showCommand: 'Show command',
+      hideCommand: 'Hide command',
+      revealToCopy: 'Copy failed. Show the command to copy it manually.',
+      commandPrivacy: 'Contains a private token.',
       copy: 'Copy',
       copyNamed: 'Copy {name}',
       errorTitle: 'Copy failed',

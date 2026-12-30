@@ -6,7 +6,10 @@
     </div>
     <div v-if="overview.pki_domain_id" class="pki-health__domain">
       <dt>{{ t('infra.pki.domainId') }}</dt>
-      <dd>{{ overview.pki_domain_id }}</dd>
+      <dd>
+        <span>{{ overview.pki_domain_id }}</span>
+        <CopyButton :value="overview.pki_domain_id" :label="t('infra.pki.copyDomain')" />
+      </dd>
     </div>
     <div>
       <dt>{{ t('infra.pki.statVersionLabel') }}</dt>
@@ -24,6 +27,7 @@
 </template>
 
 <script setup>
+import CopyButton from '../common/CopyButton.vue'
 import { useI18n } from '../../i18n'
 
 defineProps({
@@ -40,6 +44,9 @@ const { t } = useI18n()
   display: flex;
   align-items: start;
   gap: var(--space-4) var(--space-6);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-lg);
   flex-wrap: wrap;
   margin: 0;
 }
@@ -57,6 +64,10 @@ const { t } = useI18n()
 }
 
 .pki-health__domain dd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-sm);
 }

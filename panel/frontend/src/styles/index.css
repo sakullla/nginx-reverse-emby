@@ -29,6 +29,14 @@ body {
   color: inherit;
 }
 
+:where(html:lang(zh)) :is(h1, h2, h3, h4) {
+  --tracking-tight: -0.01em;
+}
+
+:where(input, textarea, select, button, a) {
+  -webkit-tap-highlight-color: transparent;
+}
+
 :where(input[type="checkbox"], input[type="radio"], progress) {
   accent-color: var(--color-primary);
 }
@@ -38,7 +46,7 @@ body {
 }
 
 h1, h2, h3, h4 {
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
   font-weight: var(--font-semibold);
 }
 
@@ -104,7 +112,7 @@ html[data-theme] .apexcharts-tooltip .apexcharts-tooltip-text {
   border: 0;
 }
 
-/* Scrollbar — clean minimal */
+/* Scrollbars */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -115,14 +123,14 @@ html[data-theme] .apexcharts-tooltip .apexcharts-tooltip-text {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border-default);
+  background: color-mix(in srgb, var(--color-text-muted) 34%, transparent);
   border: 3px solid transparent;
   background-clip: padding-box;
   border-radius: var(--radius-full);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-border-strong);
+  background: color-mix(in srgb, var(--color-text-muted) 65%, transparent);
   background-clip: padding-box;
 }
 

@@ -1045,7 +1045,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
       expect(document.body.textContent).toContain('Shared resources kept')
       expect(exportPanel.get('[data-testid="backup-export-btn"]').text()).toBe('Export All')
       await exportPanel.get('[data-resource="traffic_baselines"] input').setValue(false)
-      expect(exportPanel.get('[role="status"]').text()).toBe('Selected 7 / 8 items')
+      expect(exportPanel.get('[role="status"]').text()).toBe('Selected 8 / 9 items')
       expect(exportPanel.get('[data-testid="backup-select-all"]').element.indeterminate).toBe(true)
       expect(document.body.textContent).toContain('Relay Listeners')
       expect(document.body.textContent).toContain('Version Policies')

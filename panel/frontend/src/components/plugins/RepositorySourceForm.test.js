@@ -101,6 +101,27 @@ describe('RepositorySourceForm', () => {
     expect(document.activeElement).toBe(wrapper.get('#repository-url').element)
   })
 
+  it('uses interval presets and sends a credential removal only while checked', async () => {
+    const wrapper = mountForm({ source: {
+      id: 'team', name: 'Team', url: 'https://git.example.com/team.git', ref_name: 'main',
+      config_revision: 4, refresh_interval_ns: 3600000000000, credential_configured: true, signer_key_id: 'team-release'
+    } })
+    await wrapper.get('#repository-refresh').setValue('oops')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await wrapper.get('[data-test="refresh-preset-15m"]').trigger('click')
+    expect(wrapper.find('#repository-refresh-error').exists()).toBe(false)
+    await wrapper.get('.repository-form__check input').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ config_revision: 4, credential_ref: '', refresh_interval: '15m' })
+    expect(wrapper.emitted('save')[0][0]).not.toHaveProperty('signer_secret_ref')
+    await wrapper.get('.repository-form__check input').setValue(false)
+    await wrapper.get('[data-test="refresh-preset-manual"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')[1][0].refresh_interval).toBe('0s')
+    expect(wrapper.emitted('save')[1][0]).not.toHaveProperty('credential_ref')
+  })
+
   it('opens optional settings to focus a bad duration and submits zero when disabling automatic refresh', async () => {
     const wrapper = mountForm({ source: {
       id: 'team', name: 'Team', url: 'https://git.example.com/team.git',

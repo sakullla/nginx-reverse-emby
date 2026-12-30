@@ -7,7 +7,7 @@
 
     <div class="topbar__actions">
       <ShellSearch icon-only @open-search="$emit('open-search')" />
-      <HelpEntry />
+      <HelpEntry :open="helpOpen" @open="$emit('open-help')" />
       <AccountMenu compact />
     </div>
   </header>
@@ -24,8 +24,8 @@ import ShellSearch from './ShellSearch.vue'
 import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 
-defineProps({ scrolled: { type: Boolean, default: false } })
-defineEmits(['open-search'])
+defineProps({ scrolled: Boolean, helpOpen: Boolean })
+defineEmits(['open-search', 'open-help'])
 
 const { t } = useI18n()
 </script>
@@ -36,14 +36,15 @@ const { t } = useI18n()
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  height: calc(3.5rem + env(safe-area-inset-top, 0px));
+  height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
   padding-top: env(safe-area-inset-top, 0px);
   padding-inline: max(var(--content-gutter), env(safe-area-inset-left)) max(var(--space-2), env(safe-area-inset-right));
-  background: var(--color-bg-sidebar);
-  border-bottom: 1px solid var(--color-sidebar-border);
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
   position: sticky;
   top: 0;
-  z-index: var(--z-sticky);
+  /* A short viewport can put the account popover over the bottom bar. */
+  z-index: calc(var(--z-fixed) + 1);
   flex-shrink: 0;
   box-sizing: border-box;
   transition:
@@ -53,7 +54,8 @@ const { t } = useI18n()
 }
 
 .topbar--scrolled {
-  background: var(--color-bg-surface);
+  background: var(--color-glass-bg);
+  backdrop-filter: blur(var(--chrome-blur));
   border-bottom-color: var(--color-border-default);
   box-shadow: var(--shadow-xs);
 }
@@ -82,8 +84,8 @@ const { t } = useI18n()
 
 .topbar__name {
   font-size: var(--text-xl);
-  font-weight: var(--font-bold);
-  letter-spacing: -0.025em;
+  font-weight: 750;
+  letter-spacing: -0.045em;
   white-space: nowrap;
 }
 
@@ -113,5 +115,9 @@ const { t } = useI18n()
 .topbar__actions :deep(.topbar__search-icon) {
   width: 1.25rem;
   height: 1.25rem;
+}
+
+@media (568px <= width < 768px) and (max-height: 480px) {
+  .topbar__name { display: none; }
 }
 </style>

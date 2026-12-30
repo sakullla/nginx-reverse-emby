@@ -15,10 +15,23 @@
           v-for="item in summary"
           :key="item.key"
           class="svc-confirm__summary-row"
+          :class="{ 'svc-confirm__summary-row--warning': item.warning }"
           :data-summary-key="item.key"
         >
-          <dt>{{ item.label }}</dt>
-          <dd :class="{ 'svc-confirm__mono': item.mono }">{{ item.value || '—' }}</dd>
+          <dt>
+            <span v-if="item.warning" class="i-ph-warning" aria-hidden="true"></span>
+            <span v-else-if="item.key === 'mapping'" class="i-ph-flow-arrow" aria-hidden="true"></span>
+            {{ item.label }}
+          </dt>
+          <dd :class="{ 'svc-confirm__mono': item.mono }">
+            {{ item.value || '—' }}
+            <details v-if="item.targets?.length > 1" class="svc-confirm__targets">
+              <summary>{{ t('serviceWizard.workbench.confirmBackends', { count: item.targets.length }) }}</summary>
+              <ol>
+                <li v-for="(target, index) in item.targets" :key="index">{{ target }}</li>
+              </ol>
+            </details>
+          </dd>
         </div>
       </dl>
 
@@ -41,7 +54,12 @@
         <fieldset v-if="!conflict && diff.hasNodeMove" class="svc-cutover" data-testid="confirm-cutover-picker">
           <legend>{{ t('serviceFields.editor.cutover.title') }}</legend>
           <p class="svc-confirm__note">{{ t('serviceFields.editor.cutover.desc') }}</p>
-          <label v-for="option in ['replace', 'parallel']" :key="option" class="svc-cutover__option">
+          <label
+            v-for="option in ['replace', 'parallel']"
+            :key="option"
+            class="svc-cutover__option"
+            :class="{ 'svc-cutover__option--selected': cutoverMode === option }"
+          >
             <input
               type="radio"
               name="cutover-mode"
@@ -57,20 +75,7 @@
           </label>
         </fieldset>
 
-        <ul v-if="changes.length" class="svc-confirm__list" data-testid="confirm-human-changes">
-          <li v-for="item in changes" :key="item.key" class="svc-confirm__row" :data-change-key="item.key">
-            <div class="svc-confirm__row-head">
-              <strong>{{ item.label }}</strong>
-              <span v-if="item.highRisk" class="svc-confirm__risk">{{ t('serviceWizard.workbench.confirmHighRiskBadge') }}</span>
-            </div>
-            <dl class="svc-confirm__values">
-              <dt>{{ t('serviceWizard.workbench.currentValue') }}</dt>
-              <dd>{{ item.beforeText }}</dd>
-              <dt>{{ t(conflict ? 'serviceWizard.workbench.draftValue' : 'serviceWizard.workbench.newValue') }}</dt>
-              <dd>{{ item.afterText }}</dd>
-            </dl>
-          </li>
-        </ul>
+        <ServiceChangeList :changes="changes" :draft="Boolean(conflict)" data-testid="confirm-human-changes" />
         <p v-if="!conflict && diff.isMetaOnly" class="svc-confirm__note" data-testid="confirm-meta-only-note">
           {{ t('serviceFields.editor.diff.metaOnlyNotice') }}
         </p>
@@ -78,12 +83,23 @@
 
       <BaseCallout v-if="checkError && !conflict" tone="warning" role="alert" data-testid="workbench-check-error">
         {{ checkError }}
+        <RouterLink
+          v-if="checkServiceId"
+          class="svc-confirm__owner"
+          :to="{ name: 'service-detail', params: { id: checkServiceId } }"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="workbench-conflict-service"
+        >
+          {{ t('serviceWizard.workbench.occupied.open', { id: checkServiceId }) }}
+          <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+        </RouterLink>
       </BaseCallout>
       <div v-else-if="checking" class="svc-confirm__checking" role="status">
         <span class="i-ph-circle-notch" aria-hidden="true" />
         {{ t('serviceWizard.workbench.checkingImpact') }}
       </div>
-      <ServiceImpact v-else-if="!conflict" :impact="impact" />
+      <ServiceImpact v-else-if="!conflict" :impact="impact" :agents="agents" />
     </div>
 
     <template #footer>
@@ -126,6 +142,8 @@
 
 <script setup>
 import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
+import ServiceChangeList from '../editor/ServiceChangeList.vue'
 import ServiceImpact from '../editor/ServiceImpact.vue'
 import { BaseButton, BaseCallout, BaseModal } from '../../base'
 import { buildHumanReadableChanges } from '../editor/serviceDiff'
@@ -136,6 +154,7 @@ const props = defineProps({
   checking: Boolean,
   checkError: String,
   checkField: String,
+  checkServiceId: String,
   conflict: Array,
   chooseBackends: Boolean,
   modelValue: { type: Boolean, required: true },
@@ -169,7 +188,8 @@ const modalTitle = computed(() => {
 const modalSubtitle = computed(() => {
   if (props.conflict) return ''
   if (isCreate.value) return t('serviceWizard.workbench.confirmCreateSubtitle')
-  if (props.diff?.hasNodeMove || props.diff?.hasEntryChange || props.diff?.hasPublicAddressChange) return t('serviceFields.editor.confirm.subtitle')
+  if (props.diff?.hasNodeMove) return ''
+  if (props.diff?.hasEntryChange || props.diff?.hasPublicAddressChange) return t('serviceFields.editor.confirm.subtitle')
   return ''
 })
 
@@ -183,6 +203,18 @@ const changes = computed(() => props.conflict || (
 </script>
 
 <style scoped>
+.svc-confirm__owner {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  gap: var(--space-1);
+  min-height: 1.75rem;
+  color: inherit;
+  font-weight: var(--font-semibold);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
 .svc-confirm__checking {
   display: flex;
   align-items: center;
@@ -222,7 +254,7 @@ const changes = computed(() => props.conflict || (
   padding: 0;
 }
 
-.svc-cutover legend, .svc-confirm__row-head strong {
+.svc-cutover legend {
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
   padding: 0;
@@ -231,19 +263,35 @@ const changes = computed(() => props.conflict || (
 .svc-cutover__option {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-2) 0;
+  gap: var(--space-2-5);
+  margin-top: var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2-5) var(--space-3);
   cursor: pointer;
 }
+
+.svc-cutover__option:hover {
+  border-color: var(--color-primary-300);
+}
+
+.svc-cutover__option--selected,
+.svc-cutover__option--selected:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-50);
+}
+
+.svc-cutover__option--selected strong { color: var(--color-primary); }
 
 .svc-cutover__option input {
   width: 1rem;
   height: 1rem;
   margin: 0.2em 0 0;
+  accent-color: var(--color-primary);
   flex: none;
 }
 
-.svc-confirm__summary, .svc-confirm__list {
+.svc-confirm__summary {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -255,41 +303,71 @@ const changes = computed(() => props.conflict || (
   gap: var(--space-3);
 }
 
-.svc-confirm__summary-row + .svc-confirm__summary-row { margin-top: var(--space-3); }
-.svc-confirm dt { color: var(--color-text-tertiary); }
+.svc-confirm__summary-row + .svc-confirm__summary-row { margin-top: var(--space-2-5); }
+.svc-confirm dt { color: var(--color-text-secondary); }
 .svc-confirm dd { min-width: 0; margin: 0; color: var(--color-text-primary); }
 .svc-confirm__mono { font-family: var(--font-mono); }
-.svc-confirm__summary-row[data-summary-key='mapping'] dd { font-weight: var(--font-semibold); }
 
-.svc-confirm__row + .svc-confirm__row {
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border-subtle);
+.svc-confirm__summary-row:is([data-summary-key="mapping"], [data-summary-key="address"], .svc-confirm__summary-row--warning) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--color-primary-50);
+  border: 1px solid var(--color-primary-200);
+  border-radius: var(--radius-lg);
 }
 
-.svc-confirm__row-head {
+.svc-confirm__summary-row:is([data-summary-key="mapping"], [data-summary-key="address"]) dt {
+  display: flex;
+  gap: var(--space-1-5);
+  align-items: center;
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
+}
+
+.svc-confirm__summary-row:is([data-summary-key="mapping"], [data-summary-key="address"]) dd {
+  font-weight: var(--font-semibold);
+  text-wrap: pretty;
+}
+
+.svc-confirm__summary-row.svc-confirm__summary-row--warning {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+}
+
+.svc-confirm__summary-row--warning dt {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.svc-confirm__risk {
+  gap: var(--space-1-5);
+  font-weight: var(--font-semibold);
   color: var(--color-warning-text);
+}
+
+.svc-confirm__targets {
   font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
 
-.svc-confirm__values {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-1) var(--space-4);
-  margin: var(--space-1-5) 0 0;
+.svc-confirm__targets summary {
+  cursor: pointer;
+  color: var(--color-primary);
+  padding-top: var(--space-1);
+  line-height: 2;
 }
 
-.svc-confirm__values dd:last-child { font-weight: var(--font-medium); }
+.svc-confirm__targets ol {
+  padding-inline-start: var(--space-5);
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-mono);
+  line-height: 1.8;
+}
+
+.svc-confirm :deep(.impact) {
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-3);
+}
 
 @media (max-width: 480px) {
   .svc-confirm__summary-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .svc-confirm__values { column-gap: var(--space-2-5); }
 }
 </style>

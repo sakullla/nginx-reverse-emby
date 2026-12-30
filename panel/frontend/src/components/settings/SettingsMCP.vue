@@ -24,6 +24,18 @@
                   @update:model-value="toggle"
                 />
                 <BaseButton
+                  variant="ghost"
+                  size="sm"
+                  class="mcp-reload"
+                  :aria-label="t('mcpCenter.hero.reload')"
+                  :title="t('mcpCenter.hero.reload')"
+                  :loading="busy"
+                  data-testid="mcp-refresh"
+                  @click="load"
+                >
+                  <span v-if="!busy" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+                </BaseButton>
+                <BaseButton
                   variant="primary"
                   :disabled="!settings?.enabled || !settings?.actions?.length || !secure || busy"
                   data-testid="mcp-add"
@@ -34,8 +46,22 @@
                 </BaseButton>
               </div>
               <p v-if="settings && !can('*')" class="mcp-hint">{{ t('mcpCenter.hero.globalSwitchReadOnly') }}</p>
-              <p v-else-if="settings && !settings.enabled && clients.length" class="mcp-hint">{{ t('mcpCenter.hero.subtitle') }}</p>
+              <p v-if="settings && !settings.enabled && activeClients.length" class="mcp-hint">
+                {{ t('mcpCenter.hero.activeHint', { count: activeClients.length }) }}
+              </p>
+              <div v-if="settings?.enabled" class="mcp-endpoint">
+                <span class="i-ph-plugs-connected" aria-hidden="true"></span>
+                <span class="mcp-endpoint-label">{{ t('mcpCenter.hero.endpoint') }}</span>
+                <CopyField :value="endpoint" :label="t('mcpCenter.hero.endpointLabel')" inline wrap data-testid="mcp-endpoint-copy" />
+              </div>
             </div>
+            <SettingsListFilters
+              v-if="clients.length"
+              v-model="clientFilter"
+              :options="filterOptions"
+              :label="t('mcpCenter.hero.filterLabel')"
+              data-testid="mcp-client-filters"
+            />
             <BaseInput
               v-if="clients.length > 6 || search"
               v-model="search"
@@ -53,6 +79,9 @@
                 v-for="client in filteredClients"
                 :key="client.id"
                 :client="client"
+                :show-id="duplicateNames.has(client.name)"
+                :has-catalog="Boolean(settings?.tools?.length)"
+                @tools="showClientTools"
                 :global-enabled="settings?.enabled === true"
                 :secure="secure"
                 :busy="busy"
@@ -63,9 +92,9 @@
                 @revoke="ask('revoke', $event)"
               />
             </div>
-            <p v-else-if="search" class="mcp-empty" role="status">
+            <p v-else-if="search || clientFilter !== 'all'" class="mcp-empty" role="status">
               {{ t('mcpCenter.clients.noMatches') }}
-              <BaseButton size="sm" variant="ghost" @click="search = ''">{{ t('mcpCenter.clients.clear') }}</BaseButton>
+              <BaseButton size="sm" variant="ghost" @click="clearFilters">{{ t('mcpCenter.hero.clearFilters') }}</BaseButton>
             </p>
             <p v-else-if="!initialLoading && settings" class="mcp-empty">
               {{ t(settings.enabled ? 'mcpCenter.clients.emptyEnabledDesc' : 'mcpCenter.clients.emptyDisabledDesc') }}
@@ -94,6 +123,8 @@
           <McpToolCatalog
             v-if="visited.has('catalog')"
             v-show="view === 'catalog'"
+            v-model:client-id="catalogClient"
+            :sync-revision="catalogSyncRevision"
             :settings="settings"
             :clients="clients"
             :now="now"
@@ -114,6 +145,7 @@
             @update:filters="params = $event"
             @search="searchAudit"
             @page="query"
+            @retry="query(requestedPage)"
             @reset="resetAudit"
           />
         </div>
@@ -133,6 +165,9 @@
         :model-value="Boolean(pending)"
         :title="pendingTitle"
         :message="pendingMessage"
+        :detail="selected?.id || ''"
+        :confirm-text="pendingLabel"
+        :tone="pending === 'rotate' ? 'warning' : 'danger'"
         :loading="busy"
         :error="error"
         @cancel="cancel"
@@ -152,7 +187,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
-import { BaseButton, BaseCallout, BaseInput, BaseSwitch, BaseTabs, ConfirmDialog, SectionCard, SkeletonList } from '../base'
+import { BaseButton, BaseCallout, BaseInput, BaseSwitch, BaseTabs, ConfirmDialog, CopyField, SectionCard, SkeletonList } from '../base'
 import McpConnectWizard from '../mcp/McpConnectWizard.vue'
 import McpToolCatalog from '../mcp/McpToolCatalog.vue'
 import McpClientCard from '../mcp/McpClientCard.vue'
@@ -162,7 +197,8 @@ import McpGrantDialog from './McpGrantDialog.vue'
 import { mcpAdmin } from '../../api'
 import { useAccessControl } from '../../context/useAccessControl'
 import { useI18n } from '../../i18n'
-import { isInactiveClient, isSecureOrigin } from './mcpModel'
+import { NON_WRITE_ACTIONS, activeClientActions, isExpiringClient, isInactiveClient, isSecureOrigin } from './mcpModel'
+import SettingsListFilters from './SettingsListFilters.vue'
 
 const AUDIT_PAGE_SIZE = 20
 
@@ -176,6 +212,7 @@ const clients = ref([])
 const records = ref([])
 const total = ref(0)
 const page = ref(1)
+const requestedPage = ref(1)
 const busy = ref(false)
 const searching = ref(false)
 const error = ref('')
@@ -186,6 +223,8 @@ const selected = ref(null)
 const pending = ref('')
 const params = ref({})
 const auditSyncRevision = ref(0)
+const catalogSyncRevision = ref(0)
+const catalogClient = ref('')
 const view = ref('clients')
 const configClient = ref('claude-code')
 const navigation = ref(null)
@@ -204,14 +243,44 @@ const tabs = computed(() => ['clients', 'audit', 'connect', 'catalog'].map(id =>
 })))
 const activeClients = computed(() => clients.value.filter(client => !isInactiveClient(client, now.value)))
 const inactiveCount = computed(() => clients.value.length - activeClients.value.length)
-const canFoldInactive = computed(() => inactiveCount.value > 0 && activeClients.value.length > 0 && !search.value.trim())
-const filteredClients = computed(() => {
+const clientFilter = ref('all')
+const filters = [
+  { key: 'all', icon: 'i-ph-key', match: () => true },
+  { key: 'writing', icon: 'i-ph-pencil-simple', tone: 'warning',
+    match: client => activeClientActions(client, now.value, settings.value?.enabled).some(key => !NON_WRITE_ACTIONS.has(key)) },
+  { key: 'expiring', icon: 'i-ph-timer', tone: 'warning', match: client => isExpiringClient(client, now.value) },
+  { key: 'unlimited', icon: 'i-ph-infinity', match: client => !client.expires_at && !client.revoked_at }
+]
+const canFoldInactive = computed(() => clientFilter.value === 'all' && inactiveCount.value > 0 && activeClients.value.length > 0 && !search.value.trim())
+const matchingClients = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return canFoldInactive.value && !showInactive.value ? activeClients.value : clients.value
+  if (!q) return clients.value
   return clients.value.filter(client => [client.name, client.id, client.issuer_id].some(value =>
     String(value || '').toLowerCase().includes(q)
   ))
 })
+const filterOptions = computed(() => filters.map(({ key, icon, tone, match }) => ({
+  key, icon, tone, label: t('mcpCenter.hero.' + key), count: matchingClients.value.filter(match).length
+})))
+const filteredClients = computed(() => {
+  if (canFoldInactive.value && !showInactive.value) return activeClients.value
+  const selected = filters.find(filter => filter.key === clientFilter.value)
+  return matchingClients.value.filter(selected.match)
+})
+const duplicateNames = computed(() => {
+  const seen = new Set()
+  const duplicates = new Set()
+  for (const client of clients.value) {
+    if (seen.has(client.name)) duplicates.add(client.name)
+    seen.add(client.name)
+  }
+  return duplicates
+})
+
+function clearFilters() {
+  search.value = ''
+  clientFilter.value = 'all'
+}
 
 const endpoint = new URL('/mcp', location.origin).href
 const secure = isSecureOrigin(location)
@@ -220,18 +289,22 @@ const grantActions = computed(() => (settings.value?.actions || []).filter(actio
   !selected.value || (selected.value.actions?.includes(action) && selected.value.effective_actions?.includes(action))
 ))
 
+const pendingLabel = computed(() => {
+  if (pending.value === 'pause') return t('mcpCenter.hero.pause')
+  return t(pending.value === 'rotate' ? 'mcpCenter.clients.rotateBtn' : 'mcpCenter.clients.revokeBtn')
+})
 const pendingTitle = computed(() => {
+  if (pending.value === 'pause') return t('mcpCenter.hero.pauseTitle')
   const name = selected.value?.name || ''
   return pending.value === 'rotate'
     ? t('mcpCenter.clients.confirmRotateTitle', { name })
     : t('mcpCenter.clients.confirmRevokeTitle', { name })
 })
 
-const pendingMessage = computed(() => (
-  pending.value === 'rotate'
-    ? t('mcpCenter.clients.confirmRotateMessage')
-    : t('mcpCenter.clients.confirmRevokeMessage')
-))
+const pendingMessage = computed(() => {
+  if (pending.value === 'pause') return t('mcpCenter.hero.pauseMessage', { count: activeClients.value.length })
+  return t(pending.value === 'rotate' ? 'mcpCenter.clients.confirmRotateMessage' : 'mcpCenter.clients.confirmRevokeMessage')
+})
 
 let active = true
 
@@ -251,6 +324,7 @@ function openView(next) {
 async function query(nextPage) {
   if (!active || denied.value) return
   const revision = ++queryRevision
+  requestedPage.value = nextPage
   searching.value = true
   auditError.value = ''
   try {
@@ -287,16 +361,27 @@ function resetAudit() {
   searchAudit({})
 }
 
+function focusView(viewId) {
+  nextTick(() => {
+    const tab = navigation.value?.$el?.querySelector('[data-value="' + viewId + '"]')
+    tab?.focus({ preventScroll: true })
+    tab?.scrollIntoView?.({ block: 'nearest' })
+  })
+}
+
 function auditClient(id) {
   view.value = 'audit'
   visited.add('audit')
   auditSyncRevision.value++
   searchAudit({ client_id: id })
-  nextTick(() => {
-    const tab = navigation.value?.$el?.querySelector('[data-value="audit"]')
-    tab?.focus({ preventScroll: true })
-    tab?.scrollIntoView?.({ block: 'nearest' })
-  })
+  focusView('audit')
+}
+
+function showClientTools(id) {
+  catalogClient.value = id
+  catalogSyncRevision.value++
+  openView('catalog')
+  focusView('catalog')
 }
 
 async function run(action) {
@@ -336,7 +421,20 @@ async function load() {
 function toggle(enabled) {
   if (busy.value || !can('*') || !settings.value) return
   forget()
-  run(() => mcpAdmin('settings', { method: 'PUT', data: { enabled } }))
+  if (!enabled && activeClients.value.length) {
+    ask('pause', null)
+    return
+  }
+  setEnabled(enabled)
+}
+
+function setEnabled(enabled) {
+  if (!can('*')) return
+  run(async () => {
+    await mcpAdmin('settings', { method: 'PUT', data: { enabled } })
+    cancel()
+    clearFilters()
+  })
 }
 
 function edit(client) {
@@ -364,7 +462,7 @@ function issue(result, expectedToken = false) {
   forget()
   if (expectedToken) {
     secret.value = typeof result?.token === 'string' ? result.token.trim() : ''
-    search.value = ''
+    clearFilters()
     if (!secret.value) error.value = t('mcpCenter.errors.noToken')
   }
 }
@@ -376,6 +474,8 @@ function save(data) {
 }
 
 function confirm() {
+  if (pending.value === 'pause') return setEnabled(false)
+  if (!selected.value || !pending.value) return
   const path = 'clients/' + encodeURIComponent(selected.value.id) + '/' + pending.value
   const rotating = pending.value === 'rotate'
   run(async () => issue(await mcpAdmin(path, { method: 'POST' }), rotating))
@@ -400,6 +500,7 @@ onBeforeUnmount(() => {
 
 .mcp-hero {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
   font-size: var(--text-sm);
@@ -418,7 +519,20 @@ onBeforeUnmount(() => {
   font-weight: var(--font-semibold);
 }
 
-.mcp-heading > .btn { margin-inline-start: auto; }
+.mcp-heading .mcp-reload { margin-inline-start: auto; font-size: 1.1rem; }
+.mcp-endpoint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.mcp-endpoint > [aria-hidden] { font-size: 1rem; }
+.mcp-endpoint > .copy-field { min-width: 0; max-width: 100%; }
+.mcp-hero + .settings-filters { margin-bottom: var(--space-1); }
+.settings-filters + .base-input { margin-top: var(--space-3); }
 .mcp-hint, .mcp-empty {
   margin: 0;
   font-size: var(--text-sm);
@@ -436,7 +550,15 @@ onBeforeUnmount(() => {
 .mcp-panel > :is(.mcp-error, .base-callout) { margin-bottom: var(--space-3); }
 
 @container mcp (max-width: 420px) {
+  .mcp-heading { gap: var(--space-1-5); }
   .mcp-heading h2 { font-size: var(--text-base); }
   .mcp-heading > .btn { padding-inline: var(--space-2); }
+}
+@container mcp (max-width: 350px) {
+  .mcp-heading { gap: var(--space-1); }
+  .mcp-heading [data-testid="mcp-add"] span,
+  .mcp-endpoint-label { display: none; }
+  .mcp-heading .mcp-reload { padding-inline: var(--space-1); min-width: 2rem; }
+  .mcp-heading [data-testid="mcp-add"] { font-size: var(--text-sm); }
 }
 </style>

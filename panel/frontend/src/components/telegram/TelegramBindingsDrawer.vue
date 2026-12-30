@@ -109,6 +109,10 @@
               test-prefix="telegram-approve"
             />
             <div class="tg-claimed-card__actions">
+              <time :datetime="item.expires_at" class="tg-pairing-code-card__expiry">
+                <span class="i-ph-timer" aria-hidden="true"></span>
+                {{ expiryLabel(item) }}
+              </time>
               <BaseButton
                 variant="primary"
                 size="sm"
@@ -143,28 +147,36 @@
           </p>
           <div class="tg-pairing-list">
             <div
-              v-for="item in pendingCodes"
+              v-for="(item, index) in pendingCodes"
               :key="item.code"
               class="tg-pairing-code-card"
               data-testid="telegram-pairing-code-item"
             >
-              <CopyField
-                inline
-                :value="item.bind_command || `/bind ${item.code}`"
-                :label="t('telegramCenter.bindings.bindCommandLabel')"
-                @error="feedback = { ok: false, message: t('telegramCenter.bindings.copyFailed') }"
+              <CommandSnippet
+                sensitive
+                prompt=""
+                :command="item.bind_command || '/bind ' + item.code"
+                :label="t('telegramCenter.bindings.bindCommandLabel') + (pendingCodes.length > 1 ? ' ' + (index + 1) : '')"
+                :privacy-hint="t('telegramCenter.bindings.sendPrivate')"
+                :before-copy="() => canCopyCode(item)"
               />
               <time :datetime="item.expires_at" class="tg-pairing-code-card__expiry">
-                {{ t('telegramCenter.bindings.codeExpiresAt', { time: formatTelegramDateTime(item.expires_at, locale) }) }}
+                <span class="i-ph-timer" aria-hidden="true"></span>
+                {{ expiryLabel(item) }}
               </time>
             </div>
           </div>
         </div>
       </section>
 
-      <section class="tg-bindings__section" data-testid="telegram-whitelist-section">
+      <section class="tg-bindings__section" :class="{ 'tg-bindings__section--split': !showManualForm }" data-testid="telegram-whitelist-section">
         <div class="tg-bindings__section-head">
-          <h3 class="tg-bindings__title">{{ bindingTitle }}</h3>
+          <h3 class="tg-bindings__title">
+            {{ bindingTitle }}
+            <span v-if="!showManualForm && bindings.length" class="tg-bindings__count">
+              {{ visibleBindings.length }}<template v-if="visibleBindings.length !== bindings.length"> / {{ bindings.length }}</template>
+            </span>
+          </h3>
           <BaseButton
             v-if="!showManualForm"
             variant="ghost"
@@ -274,8 +286,26 @@
 
         <SkeletonList v-else-if="loading && !bindings.length" :count="2" />
         <div v-else-if="bindings.length" class="tg-whitelist-list">
+          <div v-if="bindings.length > 5 || bindingSearch || operatorsOnly" class="tg-binding-tools">
+            <BaseInput
+              v-model="bindingSearch"
+              size="sm"
+              input-type="search"
+              :placeholder="t('telegramCenter.bindings.search')"
+              :aria-label="t('telegramCenter.bindings.search')"
+              data-testid="telegram-binding-search"
+            />
+            <label>
+              <input v-model="operatorsOnly" type="checkbox" data-testid="telegram-binding-operators" />
+              {{ t('telegramCenter.bindings.operatorsOnly') }}
+            </label>
+          </div>
+          <p v-if="!visibleBindings.length" class="tg-bindings__muted" role="status">
+            {{ t('telegramCenter.bindings.searchEmpty') }}
+            <BaseButton variant="ghost" size="sm" @click="resetBindingSearch">{{ t('telegramCenter.audit.resetBtn') }}</BaseButton>
+          </p>
           <article
-            v-for="item in bindings"
+            v-for="item in visibleBindings"
             :key="item.id"
             class="tg-binding-row"
             :class="{ 'tg-binding-row--disabled': !item.enabled }"
@@ -363,16 +393,19 @@ import {
   BaseInput,
   BaseSelect,
   BaseSwitch,
+  CommandSnippet,
   ConfirmDialog,
   CopyField,
   SkeletonList
 } from '../base'
 import { useI18n } from '../../i18n'
+import { panelTimeZone } from '../../utils/panelDateTime'
 import {
   botChatUrl,
   buildBindingPayload,
   createBindingFormState,
   formatTelegramDateTime,
+  telegramDiagnostic,
   validOperators
 } from './telegramModel'
 
@@ -382,11 +415,26 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'changed'])
 
-const { locale, t } = useI18n()
+const { t } = useI18n()
 const chatUrl = computed(() => botChatUrl(props.bot?.bot_username))
 
 const loading = ref(false)
 const bindings = ref([])
+const bindingSearch = ref('')
+const operatorsOnly = ref(false)
+const visibleBindings = computed(() => {
+  const term = bindingSearch.value.trim().toLowerCase()
+  return bindings.value.filter(item =>
+    (!operatorsOnly.value || item.role === 'operator') &&
+    (!term || [item.chat_title, item.chat_id].some(value => String(value || '').toLowerCase().includes(term)))
+  )
+})
+
+function resetBindingSearch() {
+  bindingSearch.value = ''
+  operatorsOnly.value = false
+}
+
 const bindingByChat = computed(() => new Map(bindings.value.map(binding => [binding.chat_id, binding])))
 const pairingCodes = ref([])
 const feedback = ref(null)
@@ -459,7 +507,26 @@ function claimKey(item) {
   return JSON.stringify([item.code, item.claimed_chat_id, item.claimed_chat_type, item.claimed_user_id, binding?.id, binding?.version])
 }
 
+const now = ref(Date.now())
+function expiryLabel(item) {
+  const seconds = Math.max(0, Math.ceil((Date.parse(item.expires_at) - now.value) / 1000))
+  if (seconds <= 3600) {
+    const duration = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+    return t('telegramCenter.bindings.timeLeft', { duration })
+  }
+  return t('telegramCenter.bindings.codeExpiresAt', { time: formatTelegramDateTime(item.expires_at) + ' · ' + panelTimeZone.value })
+}
+
+function canCopyCode(item) {
+  if (Date.parse(item.expires_at) <= Date.now()) {
+    updateCodes(pairingCodes.value)
+    return false
+  }
+  return pendingCodes.value.some(code => code.code === item.code)
+}
+
 function updateCodes(list) {
+  now.value = Date.now()
   const previous = [...pendingCodes.value, ...claimedCodes.value]
   const active = list.filter((item) => ['pending', 'claimed'].includes(item.status) && Date.parse(item.expires_at) > Date.now())
   expired.value ||= previous.some((old) => Date.parse(old.expires_at) <= Date.now() ||
@@ -512,7 +579,7 @@ async function loadAll(background = false) {
     updateCodes(codeList)
     if (background && previous !== claimedCodes.value.length) emit('changed')
   } catch (err) {
-    if (request === sequence) loadError.value = err?.message || t('telegramCenter.feedback.actionFailed')
+    if (request === sequence) loadError.value = telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed')
   } finally {
     if (background) polling = false
     else if (request === sequence) loading.value = false
@@ -530,18 +597,25 @@ watch(
     showManualForm.value = false
     editingBinding.value = null
     deletingBinding.value = null
+    resetBindingSearch()
     bindings.value = []
     pairingCodes.value = []
     for (const code of Object.keys(approvalDrafts)) delete approvalDrafts[code]
     if (!botId) return
     loadAll()
+    now.value = Date.now()
+    let tick = 0
     const timer = setInterval(() => {
-      if (!pairingCodes.value.length || mutating.value || loading.value) return
-      const previousClaimCount = claimedCodes.value.length
-      updateCodes(pairingCodes.value)
-      if (previousClaimCount !== claimedCodes.value.length) emit('changed')
-      if (!polling && !document.hidden && pairingCodes.value.length) loadAll(true)
-    }, 3000)
+      if (!pairingCodes.value.length) return
+      now.value = Date.now()
+      if (mutating.value || loading.value) return
+      if (pairingCodes.value.some(item => Date.parse(item.expires_at) <= now.value)) {
+        const previousClaimCount = claimedCodes.value.length
+        updateCodes(pairingCodes.value)
+        if (previousClaimCount !== claimedCodes.value.length) emit('changed')
+      }
+      if (++tick % 3 === 0 && !polling && !document.hidden && pairingCodes.value.length) loadAll(true)
+    }, 1000)
     onCleanup(() => {
       sequence++
       clearInterval(timer)
@@ -581,7 +655,7 @@ async function handleGenerateCode() {
     codeList.value?.scrollIntoView?.({ block: 'nearest' })
     emit('changed')
   } catch (err) {
-    feedback.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+    feedback.value = { ok: false, message: telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed') }
   } finally {
     generatingCode.value = false
   }
@@ -621,7 +695,7 @@ async function handleApprove(item) {
     if ([404, 409].includes(err?.status ?? err?.response?.status)) {
       await refreshStaleAccess(item.claimed_chat_id)
     } else {
-      feedback.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+      feedback.value = { ok: false, message: telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed') }
     }
   } finally {
     actingCode.value = ''
@@ -644,7 +718,7 @@ async function handleReject(item) {
     await loadAll()
     emit('changed')
   } catch (err) {
-    feedback.value = { ok: false, message: err?.message || t('telegramCenter.feedback.actionFailed') }
+    feedback.value = { ok: false, message: telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed') }
   } finally {
     actingCode.value = ''
     actingKind.value = ''
@@ -701,6 +775,7 @@ async function submitManualBinding() {
       await createTelegramBinding(props.bot.id, payload)
     }
     feedback.value = { ok: true, message: t('telegramCenter.bindings.feedbackSaved') }
+    resetBindingSearch()
     closeManualForm()
     await loadAll()
     emit('changed')
@@ -711,7 +786,7 @@ async function submitManualBinding() {
       return
     }
     if (!editingBinding.value && status === 409) await loadAll()
-    if (!existingChat.value) manualError.value = err?.message || t('telegramCenter.feedback.actionFailed')
+    if (!existingChat.value) manualError.value = telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed')
   } finally {
     savingBinding.value = false
   }
@@ -734,7 +809,7 @@ async function executeDeleteBinding() {
     await loadAll()
     emit('changed')
   } catch (err) {
-    deleteError.value = err?.message || t('telegramCenter.feedback.actionFailed')
+    deleteError.value = telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed')
   } finally {
     deletingInFlight.value = false
   }
@@ -764,11 +839,40 @@ async function executeDeleteBinding() {
   container: bindings / inline-size;
 }
 
-.tg-claimed-card + .tg-claimed-card {
-  border-top: 1px solid var(--color-border-subtle);
-  padding-top: var(--space-3);
+.tg-claimed-card {
+  padding: var(--space-4);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
 }
-.tg-bindings__section + .tg-bindings__section { margin-top: var(--space-2); }
+.tg-bindings__section--split {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
+}
+.tg-bindings__count {
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-full);
+}
+.tg-binding-tools,
+.tg-binding-tools label,
+.tg-pairing-code-card__expiry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.tg-binding-tools > :first-child { min-width: 0; flex: 1 1 10rem; }
+.tg-binding-tools label { min-height: var(--control-height-md); cursor: pointer; font-size: var(--text-sm); }
+.tg-binding-tools input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--color-primary); }
+.tg-pairing-code-card__expiry { flex-wrap: nowrap; min-width: 0; font-variant-numeric: tabular-nums; }
+.tg-pairing-code-card__expiry [aria-hidden] { flex-shrink: 0; font-size: 1rem; }
+.tg-claimed-card__actions time { margin-inline-end: auto; }
+
 .tg-manual-form__actions { margin-inline-start: auto; }
 
 .tg-bindings__section-head,
@@ -829,13 +933,8 @@ async function executeDeleteBinding() {
   font-size: var(--text-sm);
 }
 .tg-direct-chat:hover { text-decoration: underline; }
-.tg-pairing-code-card {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-1);
-  padding-block: var(--space-1);
-}
-.tg-pairing-code-card :deep(.copy-field) { justify-self: start; }
+.tg-pairing-code-card { gap: var(--space-1); }
+.tg-pairing-code-card time { justify-self: end; }
 .tg-manual-form__duplicate { color: var(--color-text-secondary); }
 .tg-manual-form__duplicate .btn { color: var(--color-primary); }
 .tg-manual-form__grid {
@@ -844,7 +943,9 @@ async function executeDeleteBinding() {
   gap: var(--space-3);
 }
 
-.tg-whitelist-list { display: grid; gap: var(--space-4); }
+.tg-whitelist-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.tg-binding-row { padding-block: var(--space-1); }
+.tg-binding-row + .tg-binding-row { padding-top: var(--space-3); border-top: 1px solid var(--color-border-subtle); }
 .tg-binding-row__main { min-width: 0; flex: 1 1 12rem; }
 .tg-binding-row__actions { gap: 0; }
 .tg-binding-row__actions .btn { width: var(--control-height-md); min-height: var(--control-height-md); padding: 0; }
@@ -858,7 +959,8 @@ async function executeDeleteBinding() {
 }
 
 @container bindings (max-width: 380px) {
-  .tg-pairing-code-card { grid-template-columns: minmax(0, 1fr); }
-  .tg-pairing-code-card :deep(.copy-field) { justify-self: stretch; }
+  .tg-claimed-card { padding: var(--space-3); }
+  .tg-claimed-card__actions time { flex-basis: 100%; }
+  .tg-claimed-card__actions { gap: var(--space-1); }
 }
 </style>

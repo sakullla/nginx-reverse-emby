@@ -21,6 +21,8 @@
       <div>
         <AuthField
           id="setup-code-input"
+          icon="i-ph-ticket"
+          secret
           ref="codeField"
           v-model="setupCode"
           :label="t('setup.codeLabel')"
@@ -37,6 +39,7 @@
         <p id="setup-code-hint" class="setup-hint">{{ t('setup.codeHint') }}</p>
         <details ref="commandHelp" class="setup-command">
           <summary>
+            <span class="i-ph-terminal-window" aria-hidden="true"></span>
             {{ t('setup.dockerCmdLabel') }}
             <span class="i-ph-caret-down" aria-hidden="true"></span>
           </summary>
@@ -73,6 +76,7 @@
           :ref="el => customFields[token.key] = el"
           v-model="customTokens[token.key]"
           :label="t(token.label)"
+          :icon="token.key === 'panel' ? 'i-ph-key' : 'i-ph-hard-drives'"
           :placeholder="t('setup.customTokenPlaceholder')"
           :error="fieldError(token.key)"
           error-id="setup-error"
@@ -94,9 +98,27 @@
 
     <section v-else class="setup-complete" data-testid="setup-complete-card">
       <FieldError v-if="!allReceived">{{ t('setup.errorIncomplete') }}</FieldError>
-      <div v-for="token in receivedTokens" :key="token.key" class="token-row">
+      <div class="setup-complete__tools">
+        <span class="setup-complete__progress" :class="{ 'is-saved': allSaved }" role="status">
+          <span :class="allSaved ? 'i-ph-check-circle-fill' : 'i-ph-checks'" aria-hidden="true"></span>
+          {{ t('setup.savedCount', { count: savedCount, total: receivedTokens.length }) }}
+        </span>
+        <BaseButton
+          size="sm"
+          variant="ghost"
+          data-testid="setup-toggle-secrets"
+          @click="masked = !masked"
+        >
+          <span :class="masked ? 'i-ph-eye' : 'i-ph-eye-slash'" aria-hidden="true"></span>
+          {{ t(masked ? 'setup.revealTokens' : 'setup.hideTokens') }}
+        </BaseButton>
+      </div>
+      <div v-for="token in receivedTokens" :key="token.key" class="token-row" :class="{ 'token-row--saved': saved[token.key] }">
         <div class="token-row__head">
-          <strong :id="token.key + '-token-label'">{{ t(token.label) }}</strong>
+          <strong :id="token.key + '-token-label'">
+            <span :class="token.key === 'panel' ? 'i-ph-key' : 'i-ph-hard-drives'" aria-hidden="true"></span>
+            {{ t(token.label) }}
+          </strong>
           <label>
             <input
               v-model="saved[token.key]"
@@ -108,10 +130,13 @@
           </label>
         </div>
         <div class="token-row__value">
-          <code :data-testid="'generated-' + token.key + '-token'">{{ completedTokens[token.key] }}</code>
+          <span v-if="masked" class="token-row__mask" :aria-label="t('setup.maskedTokens')" role="img">•••• •••• •••• ••••</span>
+          <code v-else :data-testid="'generated-' + token.key + '-token'">{{ completedTokens[token.key] }}</code>
           <CopyButton
             size="sm"
             :value="completedTokens[token.key]"
+            :allow-manual-copy="!masked"
+            :error-message="masked ? t('setup.maskedCopyFailed') : ''"
             :label="t('ui.copy.copyNamed', { name: t(token.label) })"
             :data-testid="'copy-' + token.key + '-token'"
             @copied="saved[token.key] = true"
@@ -124,6 +149,8 @@
           show-label
           :label="t('setup.copyBoth')"
           :value="bothTokens"
+          :allow-manual-copy="!masked"
+          :error-message="masked ? t('setup.maskedCopyFailed') : ''"
           data-testid="copy-both-tokens"
           @copied="saved.panel = saved.register = true"
         />
@@ -166,6 +193,7 @@ const errorKey = ref('')
 const errorField = ref('')
 const completedTokens = ref(null)
 const saved = reactive({ panel: false, register: false })
+const masked = ref(false)
 const retrySeconds = ref(0)
 const tokenTypes = [
   { key: 'panel', label: 'setup.panelTokenLabel' },
@@ -173,6 +201,8 @@ const tokenTypes = [
 ]
 const receivedTokens = computed(() => tokenTypes.filter(({ key }) => completedTokens.value?.[key]))
 const allReceived = computed(() => receivedTokens.value.length === tokenTypes.length)
+const savedCount = computed(() => receivedTokens.value.filter(({ key }) => saved[key]).length)
+const allSaved = computed(() => allReceived.value && savedCount.value === tokenTypes.length)
 const bothTokens = computed(() => receivedTokens.value.map(({ key, label }) =>
   t(label) + ': ' + completedTokens.value[key]
 ).join('\n'))
@@ -322,7 +352,7 @@ async function handleSubmit() {
 }
 
 .setup-command summary {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   min-height: var(--control-height-dense);
   gap: var(--space-1);
@@ -333,8 +363,9 @@ async function handleSubmit() {
 }
 
 .setup-command summary::-webkit-details-marker { display: none; }
-.setup-command summary span { transition: transform var(--duration-fast) var(--ease-default); }
-.setup-command[open] summary span { transform: rotate(180deg); }
+.setup-command summary .i-ph-terminal-window { font-size: var(--text-md); }
+.setup-command summary .i-ph-caret-down { transition: transform var(--duration-fast) var(--ease-default); }
+.setup-command[open] summary .i-ph-caret-down { transform: rotate(180deg); }
 .setup-command .copy-field { margin-top: var(--space-2); border: 1px solid var(--color-border-default); background: var(--color-bg-surface); }
 .setup-command :deep(.copy-field__value) { white-space: normal; overflow-wrap: anywhere; }
 
@@ -354,6 +385,7 @@ async function handleSubmit() {
 
 .setup-mode legend {
   margin-bottom: var(--space-2);
+  font-weight: var(--font-semibold);
 }
 
 .setup-mode label, .token-row label, .token-row__head, .token-row__value {
@@ -394,8 +426,8 @@ async function handleSubmit() {
 
 .setup-mode label:has(input:checked) {
   border-color: var(--color-primary);
-  background: var(--color-bg-surface);
-  box-shadow: inset 0 0 0 1px var(--color-primary);
+  background: var(--color-primary-50);
+  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
 }
@@ -417,8 +449,46 @@ async function handleSubmit() {
 .setup-mode:disabled label { cursor: default; opacity: 0.6; }
 .setup-custom-fields { gap: var(--space-4); }
 
+.setup-complete__tools,
+.setup-complete__progress,
+.token-row strong {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.setup-complete__tools {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-bottom: var(--space-2-5);
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
+}
+
+.setup-complete__progress > span,
+.token-row strong > span {
+  font-size: var(--text-md);
+  color: var(--color-text-tertiary);
+}
+
+.setup-complete__progress.is-saved,
+.setup-complete__progress.is-saved > span,
+.token-row--saved label {
+  color: var(--color-success-text);
+}
+
+.token-row .token-row__mask {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  letter-spacing: 0.1em;
+  color: var(--color-text-tertiary);
+}
+
 .token-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1-5);
 }
 
@@ -446,7 +516,18 @@ async function handleSubmit() {
   font-size: var(--text-xs);
 }
 
-.token-row code { user-select: all; }
+.token-row code { user-select: all; min-width: 0; }
+.token-row__value :deep(.copy-button) {
+  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  background: var(--color-bg-surface);
+}
+
+.token-row--saved .token-row__value {
+  border-color: var(--color-success-border);
+  background: var(--color-success-50);
+}
 .setup-complete { gap: var(--space-4); }
 
 .setup-actions {
@@ -460,7 +541,14 @@ async function handleSubmit() {
 .setup-actions :deep(.btn--sm) { font-size: var(--text-base); min-height: 2.75rem; }
 
 @media (max-width: 420px) {
-  .setup-actions,
-  .setup-mode__options { grid-template-columns: minmax(0, 1fr); }
+  .setup-actions { grid-template-columns: minmax(0, 1fr); }
+  .setup-mode label { padding-inline: var(--space-2); }
+  .setup-mode__options { gap: var(--space-2); }
+  .setup-complete__tools .btn { padding-inline: var(--space-2); }
+  .setup-complete__tools { font-size: var(--text-xs); }
+}
+
+@media (max-width: 360px) {
+  .setup-mode__options:lang(en) { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

@@ -12,6 +12,7 @@ const ITEM_SELECTOR = ['menuitem', 'menuitemradio', 'menuitemcheckbox']
 export function useActionMenu({ root, trigger, panel, props, emit, teleported = false }) {
   const open = ref(false)
   const panelStyle = ref()
+  let anchorRect = null
 
   function triggerButton() {
     return trigger.value?.$el || trigger.value
@@ -22,6 +23,7 @@ export function useActionMenu({ root, trigger, panel, props, emit, teleported = 
     const menu = panel.value
     if (!open.value || !anchor || !menu) return
     const rect = anchor.getBoundingClientRect()
+    anchorRect = rect
     const bounds = getViewportBounds()
     const content = anchor.closest('.content, .modal__body, .drawer__body')
     const area = content?.getBoundingClientRect()
@@ -82,6 +84,7 @@ export function useActionMenu({ root, trigger, panel, props, emit, teleported = 
   function closeMenu({ restoreFocus = false } = {}) {
     if (!open.value) return
     open.value = false
+    anchorRect = null
     emit('close')
     if (restoreFocus) triggerButton()?.focus({ preventScroll: true })
   }
@@ -137,7 +140,14 @@ export function useActionMenu({ root, trigger, panel, props, emit, teleported = 
   function onScroll(event) {
     // Only scrolling an ancestor can move the trigger. Other lists, the
     // sidebar and the menu's own scroll area can move independently.
-    if (event.target instanceof Node && event.target.contains(root.value)) closeMenu()
+    if (!(event.target instanceof Node) || !event.target.contains(root.value)) return
+    // The browser may scroll the trigger into view before a click, but
+    // deliver that scroll event only after the new menu has been placed.
+    if (anchorRect?.height) {
+      const rect = triggerButton()?.getBoundingClientRect()
+      if (rect?.top === anchorRect.top && rect.left === anchorRect.left) return
+    }
+    closeMenu()
   }
 
   // Long lists can mount hundreds of menus. Only the open one needs listeners.

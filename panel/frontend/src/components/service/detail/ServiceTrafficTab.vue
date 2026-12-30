@@ -9,9 +9,8 @@
       {{ t('serviceCenter.traffic.disabledDesc') }}
     </BaseCallout>
 
-    <template v-else>
-      <header class="svc-traffic__head">
-        <h3 class="svc-traffic__title">{{ t('serviceCenter.traffic.title') }}</h3>
+    <SectionCard v-else :title="t('serviceCenter.traffic.title')">
+      <template #actions>
         <div class="svc-traffic__controls">
           <BaseSegmented
             v-model="granularity"
@@ -22,7 +21,7 @@
           />
           <TrafficTableToggle v-model="showTable" data-testid="service-traffic-table" />
         </div>
-      </header>
+      </template>
 
       <BaseCallout
         v-if="errorLabel"
@@ -46,15 +45,32 @@
         </template>
       </BaseCallout>
 
-      <!-- One figure; the lines of the chart carry received and sent. -->
-      <div class="svc-traffic__usage" data-testid="service-traffic-metrics">
-        <strong data-testid="service-traffic-accounted">{{ summaryValue('accounted_bytes') }}</strong>
-        <span>{{ t('serviceCenter.healthStrip.trafficCycle') }}</span>
-        <span v-if="sharePercent != null">{{ t('serviceCenter.traffic.ofNodeShare', { pct: sharePercent }) }}</span>
-        <span v-if="hasDirections" data-testid="service-traffic-directions">
-          {{ t('serviceCenter.traffic.cycleDirections', { rx: summaryValue('rx_bytes'), tx: summaryValue('tx_bytes') }) }}
-        </span>
-      </div>
+      <dl class="svc-traffic__usage" data-testid="service-traffic-metrics">
+        <div>
+          <dt><span class="i-ph-chart-line" aria-hidden="true"></span>{{ t('serviceCenter.healthStrip.trafficCycle') }}</dt>
+          <dd data-testid="service-traffic-accounted">{{ summaryValue('accounted_bytes') }}</dd>
+        </div>
+        <div class="svc-traffic__rx">
+          <dt><span class="i-ph-arrow-down-left" aria-hidden="true"></span>{{ t('overview.traffic.received') }} RX</dt>
+          <dd data-testid="service-traffic-rx">{{ summaryValue('rx_bytes') }}</dd>
+        </div>
+        <div class="svc-traffic__tx">
+          <dt><span class="i-ph-arrow-up-right" aria-hidden="true"></span>{{ t('overview.traffic.sent') }} TX</dt>
+          <dd data-testid="service-traffic-tx">{{ summaryValue('tx_bytes') }}</dd>
+        </div>
+        <div>
+          <dt>{{ t('serviceCenter.traffic.nodeShare') }}</dt>
+          <dd data-testid="service-traffic-share">
+            <span
+              v-if="shareRatio != null && shareRatio <= 100"
+              class="svc-traffic__share"
+              :style="{ '--share': shareRatio + '%' }"
+              aria-hidden="true"
+            ></span>
+            {{ sharePercent }}
+          </dd>
+        </div>
+      </dl>
 
       <TrafficTrendChart
         v-if="!trendQuery.isError.value || trendPoints.length"
@@ -65,22 +81,21 @@
         :empty-title="t('serviceCenter.traffic.emptyTitle')"
         :empty-description="t('serviceCenter.traffic.emptyDesc')"
       />
-      <!-- Exact numbers and how they are counted belong to the table. -->
-      <p v-if="showTable" class="svc-traffic__note" data-testid="service-traffic-scope-note">
+      <p class="svc-traffic__note" data-testid="service-traffic-scope-note">
         <span v-if="rangeLabel" data-testid="service-traffic-range-total">{{ t('serviceCenter.traffic.rangeTotal', { range: rangeLabel, total: rangeValue }) }}</span>
         <span>{{ t('serviceCenter.traffic.scopeNote', { node: entryAgentLabel, direction: directionLabel }) }}</span>
       </p>
-    </template>
+    </SectionCard>
   </div>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
-import { BaseButton, BaseCallout, BaseSegmented } from '../../base'
+import { BaseButton, BaseCallout, BaseSegmented, SectionCard } from '../../base'
 import TrafficTableToggle from '../../traffic/TrafficTableToggle.vue'
 import TrafficTrendChart from '../../traffic/TrafficTrendChart.vue'
 import { useTrafficSummary, useTrafficTrend } from '../../../hooks/useTraffic.js'
-import { formatBytes, formatTrafficPeriod, normalizeTrafficTrendPoints } from '../../../utils/trafficStats.js'
+import { formatBytes, formatTrafficPeriod, normalizeTrafficTrendPoints, trafficRangeTotal } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
 import { findAgentName, resolveServiceTrafficState } from '../list/servicePresenter.js'
 
@@ -127,14 +142,16 @@ const trafficState = computed(() => resolveServiceTrafficState(
 ))
 
 const bucket = computed(() => trafficState.value.bucket)
-const sharePercent = computed(() => {
+const shareRatio = computed(() => {
   const { bucket, nodeTotal } = trafficState.value
   if (bucket?.accounted_bytes == null || nodeTotal <= 0) return null
-  const percent = bucket.accounted_bytes / nodeTotal * 100
-  return percent > 0 && percent < 1 ? '<1' : Math.round(percent)
+  return bucket.accounted_bytes / nodeTotal * 100
 })
-
-const hasDirections = computed(() => bucket.value?.rx_bytes != null || bucket.value?.tx_bytes != null)
+const sharePercent = computed(() => {
+  if (shareRatio.value == null) return '—'
+  if (shareRatio.value > 0 && shareRatio.value < 1) return '<1%'
+  return Math.round(shareRatio.value) + '%'
+})
 
 const trendPoints = computed(() => normalizeTrafficTrendPoints(trendQuery.data.value, direction.value))
 const rangeLabel = computed(() => {
@@ -146,13 +163,14 @@ const rangeLabel = computed(() => {
 const rangeValue = computed(() => {
   if (trendQuery.isLoading.value) return '…'
   if (!trendPoints.value.length) return trendQuery.isError.value ? '—' : t('serviceCenter.traffic.noData')
-  return formatBytes(trendPoints.value.reduce((total, point) => total + point.accounted_bytes, 0))
+  const total = trafficRangeTotal(trendPoints.value)
+  return total == null ? '—' : formatBytes(total)
 })
 
 function summaryValue(key) {
   if (bucket.value?.[key] != null) return formatBytes(bucket.value[key])
   if (summaryQuery.isLoading.value) return '…'
-  return summaryQuery.isError.value ? '—' : t('serviceCenter.traffic.noData')
+  return summaryQuery.isError.value || key !== 'accounted_bytes' ? '—' : t('serviceCenter.traffic.noData')
 }
 
 const errorLabel = computed(() => {
@@ -180,19 +198,9 @@ function retryFailed() {
   min-width: 0;
 }
 
-.svc-traffic__head {
-  display: flex;
-  flex-wrap: wrap;
+.svc-traffic :deep(.section-block__header) {
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2) var(--space-3);
-}
-
-.svc-traffic__title {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
 }
 
 .svc-traffic__controls {
@@ -202,31 +210,96 @@ function retryFailed() {
   min-width: 0;
 }
 
-.svc-traffic__usage,
+.svc-traffic__usage {
+  --metric-color: var(--color-chart-1);
+  --gutter: var(--space-4);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3) 0;
+  margin: 0;
+  padding-block: var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  overflow-wrap: anywhere;
+}
+
+.svc-traffic__usage > div {
+  padding-inline: var(--gutter);
+}
+
+.svc-traffic__usage > div + div {
+  border-inline-start: 1px solid var(--color-border-default);
+}
+
+.svc-traffic__rx { --metric-color: var(--color-chart-2); }
+.svc-traffic__tx { --metric-color: var(--color-chart-3); }
+
+.svc-traffic__usage dt,
+.svc-traffic__usage dd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.svc-traffic__usage dt > span {
+  flex-shrink: 0;
+  color: var(--metric-color);
+  font-size: var(--text-sm);
+}
+
+.svc-traffic__usage dd {
+  margin-top: var(--space-1);
+  font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--color-text-primary);
+}
+
+.svc-traffic__share {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  background: conic-gradient(var(--metric-color) var(--share), var(--color-border-default) 0);
+  mask: radial-gradient(closest-side, transparent 64%, #000 67%);
+}
+
+.svc-traffic :deep(.traffic-trend-chart) { height: clamp(13rem, 21vw, 17.5rem); }
+
 .svc-traffic__note {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  justify-content: space-between;
   gap: var(--space-1) var(--space-4);
   margin: 0;
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
-.svc-traffic__usage strong {
-  color: var(--color-text-primary);
-  font-size: var(--text-xl);
-  font-weight: var(--font-semibold);
-  letter-spacing: -0.025em;
+@container service-traffic (width < 41rem) {
+  .svc-traffic__usage { --gutter: var(--space-3); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .svc-traffic__usage > div:nth-child(odd) { border-inline-start: 0; }
+  .svc-traffic__usage dd { font-size: var(--text-lg); }
 }
-.svc-traffic__usage strong + span { margin-inline-start: calc(-1 * var(--space-2)); }
-.svc-traffic__note { font-size: var(--text-xs); }
 
-@container service-traffic (max-width: 23rem) {
+@container service-traffic (width < 27rem) {
+  .svc-traffic :deep(.section-block__actions),
   .svc-traffic__controls { width: 100%; }
   .svc-traffic__controls :deep(.base-segmented) { flex: 1; }
   .svc-traffic__controls :deep(.base-segmented__item) { flex: 1; padding-inline: var(--space-1-5); }
+}
+
+@container service-traffic (width < 20rem) {
+  .svc-traffic__usage { --gutter: var(--space-2); }
+  .svc-traffic__usage dd { font-size: var(--text-base); }
 }
 </style>

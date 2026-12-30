@@ -17,7 +17,8 @@ export const BACKUP_EXPORT_KEYS = Object.freeze([
   'certificates',
   'version_policies',
   'traffic_policies',
-  'traffic_baselines'
+  'traffic_baselines',
+  'alert_rules'
 ])
 
 function text(value) {

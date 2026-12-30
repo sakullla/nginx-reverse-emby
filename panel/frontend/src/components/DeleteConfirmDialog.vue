@@ -20,6 +20,7 @@
             <slot>{{ resolvedMessage }}</slot>
           </p>
 
+          <slot name="details" />
           <p v-if="name" class="delete-dialog__highlight">{{ name }}</p>
 
           <p class="delete-dialog__warning">{{ t('common.irreversibleWarning') }}</p>

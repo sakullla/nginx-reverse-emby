@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 import TopBar from './TopBar.vue'
+import ShellHelp from './ShellHelp.vue'
 import ShellLocation from './ShellLocation.vue'
 import HelpDrawer from '../help/HelpDrawer.vue'
 import { BRAND_NAME } from '../../constants/brand'
@@ -54,6 +55,23 @@ function mountTopBar(props = {}) {
       stubs: { BrandMark: true },
       components: { RouterLink: RouterLinkStub }
     }
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+function mountTopBarWithHelp() {
+  const wrapper = mount(defineComponent({
+    setup() {
+      const open = ref(false)
+      return () => [
+        h(TopBar, { helpOpen: open.value, onOpenHelp: () => { open.value = true } }),
+        h(ShellHelp, { modelValue: open.value, 'onUpdate:modelValue': value => { open.value = value } })
+      ]
+    }
+  }), {
+    attachTo: document.body,
+    global: { stubs: { BrandMark: true }, components: { RouterLink: RouterLinkStub } }
   })
   mounted.push(wrapper)
   return wrapper
@@ -218,7 +236,7 @@ describe('TopBar actions', () => {
 
   it('opens the global help drawer from any page', async () => {
     setRoute({ name: 'services', path: '/services', meta: { title: '服务', titleKey: 'routes.services' } })
-    const wrapper = mountTopBar()
+    const wrapper = mountTopBarWithHelp()
     const help = wrapper.get('[data-testid="help-entry-btn"]')
     expect(help.attributes('aria-label')).toBe('帮助')
     await help.trigger('click')
@@ -228,7 +246,7 @@ describe('TopBar actions', () => {
   })
 
   it('opens help with ? outside editors and respects other active panels', async () => {
-    const wrapper = mountTopBar()
+    const wrapper = mountTopBarWithHelp()
     const trigger = wrapper.get('[data-testid="help-entry-btn"]')
     const question = (target, options = {}) => target.dispatchEvent(
       new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true, ...options })
@@ -248,7 +266,7 @@ describe('TopBar actions', () => {
 
   it('shows onboarding progress in the help drawer, loaded when it opens', async () => {
     serveFleet({ online: 1, services: [{ id: 1, kind: 'web', client_check: { confirmed: false } }] })
-    const wrapper = mountTopBar()
+    const wrapper = mountTopBarWithHelp()
     expect(apiMocks.fetchAgentsPage).not.toHaveBeenCalled()
     await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
     await flushPromises()
@@ -261,7 +279,7 @@ describe('TopBar actions', () => {
 
   it('counts confirmed access as the third onboarding step', async () => {
     serveFleet({ online: 1, services: [{ id: 1, kind: 'web', client_check: { confirmed: true } }] })
-    const wrapper = mountTopBar()
+    const wrapper = mountTopBarWithHelp()
     await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
     await flushPromises()
     expect(document.body.querySelector('[data-testid="help-onboarding-section"]').textContent).toContain('已完成 3/3')
@@ -269,7 +287,7 @@ describe('TopBar actions', () => {
 
   it('omits onboarding progress when it cannot be loaded', async () => {
     apiMocks.fetchAgentsPage.mockRejectedValue(new Error('offline'))
-    const wrapper = mountTopBar()
+    const wrapper = mountTopBarWithHelp()
     await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
     await flushPromises()
     const section = document.body.querySelector('[data-testid="help-onboarding-section"]')
@@ -296,7 +314,7 @@ describe('TopBar onboarding progress cache', () => {
 
   it('serves reopened drawers from the query cache', async () => {
     serveFleet({ online: 1, services: [{ id: 1, client_check: { confirmed: true } }] })
-    const wrapper = mountTopBar()
+    const wrapper = mountTopBarWithHelp()
     await toggleHelp(wrapper)
     expect(progressText()).toContain('3/3')
     await toggleHelp(wrapper)
@@ -308,7 +326,7 @@ describe('TopBar onboarding progress cache', () => {
 
   it('skips the services page when no service exists', async () => {
     serveFleet({ online: 1, services: [] })
-    const wrapper = mountTopBar()
+    const wrapper = mountTopBarWithHelp()
     await toggleHelp(wrapper)
     expect(apiMocks.fetchServicesPage).not.toHaveBeenCalled()
     expect(progressText()).toContain('1/3')
@@ -316,7 +334,7 @@ describe('TopBar onboarding progress cache', () => {
 
   it('counts services from the attention summary even when the sample has none confirmed', async () => {
     serveFleet({ online: 1, services: [{ id: 1 }], servicesTotal: 3 })
-    const wrapper = mountTopBar()
+    const wrapper = mountTopBarWithHelp()
     await toggleHelp(wrapper)
     expect(progressText()).toContain('2/3')
   })
@@ -379,6 +397,28 @@ describe('TopBar avatar menu', () => {
     expect(locale.value).toBe('en-US')
     expect(wrapper.get('[data-testid="lang-option-en-US"]').attributes('aria-checked')).toBe('true')
     expect(wrapper.get('[data-testid="topbar-settings"]').text()).toBe('Settings')
+  })
+
+  it('leaves focus in the control that handled a shell shortcut when the menu is closed', () => {
+    const wrapper = mountThemedTopBar()
+    const search = wrapper.get('[data-testid="topbar-search"]').element
+    search.focus()
+    for (const options of [{ key: '/', ctrlKey: false }, { key: 'k', ctrlKey: true }, { key: '?' }]) {
+      const event = new KeyboardEvent('keydown', { ...options, cancelable: true, bubbles: true })
+      event.preventDefault()
+      search.dispatchEvent(event)
+      expect(document.activeElement).toBe(search)
+    }
+  })
+
+  it('closes an open menu before a document shortcut chooses its focus return target', async () => {
+    const wrapper = mountThemedTopBar()
+    const { trigger, menu } = await openMenu(wrapper)
+    let opener
+    document.addEventListener('keydown', () => { opener = document.activeElement }, { once: true })
+    await menu.get('[role="menuitemradio"]').trigger('keydown', { key: 'k', ctrlKey: true })
+    expect(opener).toBe(trigger.element)
+    expect(trigger.attributes('aria-expanded')).toBe('false')
   })
 
   it('moves focus with arrow keys and closes with Escape back to the trigger', async () => {

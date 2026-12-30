@@ -13,7 +13,7 @@
         </svg>
       </slot>
     </div>
-    <h3 class="error-state-title">{{ title }}</h3>
+    <h2 class="error-state-title">{{ title }}</h2>
     <p v-if="message" class="error-state-message">{{ message }}</p>
     <div v-if="showRetry || $slots.action" class="error-state-action">
       <slot name="action">

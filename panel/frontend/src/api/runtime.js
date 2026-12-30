@@ -491,7 +491,10 @@ export async function deleteRelayListener(agentId, id) {
 
 export async function exportBackupSelective(include) {
   const params = new URLSearchParams()
-  params.set('include', normalizeBackupInclude(include).join(','))
+  const keys = normalizeBackupInclude(include)
+  // An empty include falls back to a full archive on the control plane.
+  if (!keys.length) throw new Error('Select at least one backup resource')
+  params.set('include', keys.join(','))
   const response = await api.get(`/system/backup/export?${params.toString()}`, {
     responseType: 'blob',
     timeout: 0

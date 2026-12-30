@@ -196,6 +196,13 @@ export function createFixtureState() {
   }
 }
 
+function withinWindow(url, timestamp) {
+  const since = url.searchParams.get('since')
+  const until = url.searchParams.get('until')
+  const time = Date.parse(timestamp)
+  return (!since || time >= Date.parse(since)) && (!until || time <= Date.parse(until))
+}
+
 export function handleApi({ route, url, pathname, method, state, json }) {
   const accessLogsMatch = pathname.match(/^\/agents\/([^/]+)\/access-logs$/)
   if (accessLogsMatch && method === 'GET') {
@@ -205,6 +212,7 @@ export function handleApi({ route, url, pathname, method, state, json }) {
     const serviceId = (url.searchParams.get('service_id') || url.searchParams.get('rule_id') || '').trim()
     const q = (url.searchParams.get('q') || '').trim().toLowerCase()
     const entries = logFixtureAccessEntries.filter((entry) => {
+      if (!withinWindow(url, entry.timestamp)) return false
       if (proto === 'http' && entry.protocol !== 'http' && entry.protocol !== 'https') return false
       if (proto === 'l4' && entry.protocol !== 'l4') return false
       if (serviceId && String(entry.service_id) !== serviceId) return false
@@ -223,6 +231,7 @@ export function handleApi({ route, url, pathname, method, state, json }) {
     const level = (url.searchParams.get('level') || '').trim().toLowerCase()
     const q = (url.searchParams.get('q') || '').trim().toLowerCase()
     const entries = logFixtureRuntimeEntries.filter((entry) => {
+      if (!withinWindow(url, entry.timestamp)) return false
       if (level && entry.level !== level) return false
       if (q && !JSON.stringify(entry).toLowerCase().includes(q)) return false
       return true
@@ -234,6 +243,7 @@ export function handleApi({ route, url, pathname, method, state, json }) {
     const resultFilter = (url.searchParams.get('result') || '').trim().toLowerCase()
     const q = (url.searchParams.get('q') || '').trim().toLowerCase()
     const auditEvents = state.auditEvents.filter((evt) => {
+      if (!withinWindow(url, evt.created_at)) return false
       if (targetKind && evt.target_kind !== targetKind) return false
       if (resultFilter && evt.result !== resultFilter) return false
       if (q && !JSON.stringify(evt).toLowerCase().includes(q)) return false
@@ -296,13 +306,17 @@ export const steps = [
       await accessItem.click()
       await page.locator('[data-testid="log-detail-drawer"]').waitFor({ timeout: 4000 })
       await capture('logs-access-detail')
-      await closeDialog()
+      await page.getByTestId('log-related-runtime').click()
+      await page.getByTestId('runtime-log-row').first().waitFor({ timeout: 8000 })
+      await capture('logs-runtime-related')
+      await page.getByTestId('logs-comparison-back').click()
+      await accessItem.waitFor({ timeout: 8000 })
 
       await page.locator('[data-testid="logs-tab-runtime"]').click()
       const runtimeItem = page.locator('[data-testid="runtime-log-row"]').filter({ visible: true }).first()
       await runtimeItem.waitFor({ timeout: 8000 })
       await capture('logs-runtime')
-      await runtimeItem.click()
+      await runtimeItem.locator('.logs-message-text').click()
       await page.locator('[data-testid="log-detail-drawer"]').waitFor({ timeout: 4000 })
       await capture('logs-runtime-detail')
       await closeDialog()

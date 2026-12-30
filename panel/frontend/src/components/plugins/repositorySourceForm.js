@@ -19,6 +19,13 @@ function repositoryUrl(value) {
   }
 }
 
+// Legacy repository records may contain embedded credentials or signed
+// queries. Do not put those URLs back into the list, copy action or editor.
+export function repositoryDisplayURL(value) {
+  const raw = String(value || '').trim()
+  return repositoryUrl(raw) && !raw.includes('[REDACTED]') ? raw : ''
+}
+
 export function suggestedRepositoryIdentity(value) {
   const url = repositoryUrl(value.trim())
   if (!url) return null

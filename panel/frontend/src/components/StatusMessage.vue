@@ -32,7 +32,8 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import { hasOpenModal } from '../composables/useModalStack.js'
 import { useI18n } from '../i18n'
 import { messageStore } from '../stores/messages'
 
@@ -53,6 +54,15 @@ const remove = (id) => {
   focusedIds.delete(id)
   messageStore.remove(id)
 }
+
+// A confirmation left over from the previous task can cover the heading
+// and close button of the next dialog, especially on short screens.
+watch(hasOpenModal, (open) => {
+  if (!open) return
+  for (const msg of [...messages.value]) {
+    if (msg.brief && msg.type === 'success' && !focusedIds.has(msg.id)) remove(msg.id)
+  }
+}, { flush: 'sync' })
 
 function resumeTimer(id) {
   if (!hoveredIds.has(id) && !focusedIds.has(id)) messageStore.resumeTimer(id)

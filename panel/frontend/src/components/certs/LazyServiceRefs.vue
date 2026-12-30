@@ -7,18 +7,20 @@
       data-testid="lazy-service-refs-toggle"
       @click="open = !open"
     >
+      <span :class="open ? 'i-ph-caret-up' : 'i-ph-link-simple'" aria-hidden="true"></span>
       {{ open ? t('infra.common.hideReferences') : t('infra.common.viewServices') }}
     </button>
     <LazyServiceRefsBody
       v-if="open"
       :relay-listener-id="relayListenerId"
+      :egress-profile-id="egressProfileId"
       :max-visible="maxVisible"
     />
   </div>
 </template>
 
 <script setup>
-// Services that use one Relay listener, loaded only when
+// Services that use one Relay listener or egress profile, loaded only when
 // the user asks (one filtered GET /services page in LazyServiceRefsBody)
 // instead of loading every service for the whole list.
 import { ref } from 'vue'
@@ -26,6 +28,7 @@ import LazyServiceRefsBody from './LazyServiceRefsBody.vue'
 import { useI18n } from '../../i18n'
 
 defineProps({
+  egressProfileId: { type: [Number, String], default: null },
   relayListenerId: { type: [Number, String], default: null },
   maxVisible: { type: Number, default: 3 },
   compact: { type: Boolean, default: false }
@@ -45,18 +48,22 @@ const open = ref(false)
 }
 
 .lazy-service-refs__toggle {
-  min-height: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 1.875rem;
   padding: 0;
   border: 0;
   background: none;
-  color: var(--color-text-secondary);
+  color: var(--color-primary);
   font: inherit;
   font-size: var(--text-xs);
   text-align: start;
   cursor: pointer;
 }
 
-.lazy-service-refs__toggle:hover { color: var(--color-primary); }
+.lazy-service-refs__toggle > span { font-size: 1rem; flex-shrink: 0; }
+.lazy-service-refs__toggle:hover { text-decoration: underline; }
 
 .lazy-service-refs__toggle:focus-visible {
   outline: none;
