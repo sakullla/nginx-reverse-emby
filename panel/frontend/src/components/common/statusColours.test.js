@@ -129,4 +129,21 @@ describe('colour sources of the resource pages', () => {
     const misused = files.filter((file) => /--color-(success|warning|danger|info)-solid/.test(styleOf(file)))
     expect(misused).toEqual([])
   })
+
+  // Token contrast is tested in ThemeContext.test.mjs; opacity on top of it
+  // would bring this usable text below 4.5:1 again.
+  it.each([
+    ['components/alerts/AlertRuleDrawer.vue', /\.channel-(picker|option(?!__icon))/],
+    ['components/alerts/AlertRulesPanel.vue', /\.rule-(routing|channel)/],
+    ['components/base/FilterToolbar.vue', /\.filter-toolbar__search-kbd/],
+    ['components/base/BaseTagsInput.vue', /\.base-tags__chip/]
+  ])('%s does not fade text that stays in use', (file, target) => {
+    const css = styleOf(join(src, file)).replace(/\/\*[\s\S]*?\*\//g, '')
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .map(([, selectors, body]) => ({ selectors: selectors.split(',').map((selector) => selector.trim()), body }))
+      // The last compound is the element the rule styles.
+      .filter(({ selectors }) => selectors.some((selector) => target.test(selector.split(/[\s>+~]+/).at(-1))))
+    expect(rules.length).toBeGreaterThan(0)
+    expect(rules.filter(({ body }) => /(^|[;\s])opacity\s*:/.test(body)).map(({ selectors }) => selectors.join(', '))).toEqual([])
+  })
 })

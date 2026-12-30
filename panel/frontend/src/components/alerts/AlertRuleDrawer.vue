@@ -1239,15 +1239,16 @@ async function handleSubmit() {
   background: var(--color-primary-subtle);
 }
 
-.channel-option--disabled {
-  opacity: 0.72;
-}
-
 .channel-option__icon {
   display: inline-flex;
   font-size: 1.0625rem;
   color: var(--color-text-secondary);
   flex-shrink: 0;
+}
+
+/* Still selectable, so only the icon recedes and the text keeps its contrast. */
+.channel-option--disabled .channel-option__icon {
+  color: var(--color-text-muted);
 }
 
 .channel-option__info {
@@ -1272,8 +1273,10 @@ async function handleSubmit() {
 .channel-option__badge {
   margin-inline-start: auto;
   font-size: 0.6875rem;
+  font-weight: var(--font-medium);
   padding: 1px 6px;
-  border-radius: var(--radius-full);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-xs);
   background: var(--color-warning-soft);
   color: var(--color-warning-text);
   flex-shrink: 0;

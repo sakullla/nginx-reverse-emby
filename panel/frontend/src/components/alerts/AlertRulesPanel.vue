@@ -862,7 +862,6 @@ function handleMenuSelect(item, rule) {
 .rule-channel-chip__note {
   overflow-wrap: anywhere;
   font-size: 0.6875rem;
-  opacity: 0.85;
 }
 
 .rule-last-fired {

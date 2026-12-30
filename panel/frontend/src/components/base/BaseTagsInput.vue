@@ -226,7 +226,6 @@ function focusInput() {
   font-size: 0.875rem;
   line-height: 1;
   cursor: pointer;
-  opacity: 0.75;
 }
 
 .base-tags__chip-remove:focus-visible {
@@ -234,7 +233,6 @@ function focusInput() {
 }
 
 .base-tags__chip-remove:hover {
-  opacity: 1;
   background: color-mix(in srgb, var(--color-primary) 16%, transparent);
 }
 

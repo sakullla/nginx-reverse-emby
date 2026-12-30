@@ -373,7 +373,6 @@ defineExpose({ open: openPanel, close, isOpen: open })
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   line-height: 1;
-  opacity: 0.78;
   pointer-events: none;
   user-select: none;
 }
