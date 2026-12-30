@@ -3,8 +3,12 @@
 //   impact  affects access now: failing services, offline and blocked nodes
 //   plan    needs planning: undelivered changes, sync failures, renewals, upgrades
 import { AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE } from '../../api/serviceReferences'
+import { ALL_AGENTS_FILTER } from '../../utils/agentFilter'
 
 export const ATTENTION_GROUPS = Object.freeze(['impact', 'plan'])
+// The overview counts the certificates of every node. Without a scope the
+// certificate page falls back to the remembered node.
+export const ALL_CERTS_PATH = `/certs?agentId=${ALL_AGENTS_FILTER}`
 
 function countOf(value) {
   return Math.max(0, Number(value) || 0)
@@ -49,7 +53,8 @@ function nodeIssue(group, listed, names) {
 }
 
 // The summary lists the services of all three problem states without saying
-// which is which. `statuses` (id -> status) tells them apart where known.
+// which is which. `statuses` (id -> status) tells them apart where known; once
+// it accounts for a whole group, the remaining services are the other group.
 function serviceItems(summary, statuses) {
   const byStatus = summary?.by_status || {}
   const listed = Array.isArray(summary?.attention) ? summary.attention.filter((item) => item?.id != null) : []
@@ -57,14 +62,22 @@ function serviceItems(summary, statuses) {
   const undelivered = countOf(byStatus.blocked)
   // A summary without counts still lists the services: treat them as failing.
   const failed = Math.max(countOf(byStatus.failed), listed.length - degraded - undelivered)
-  const linksFor = (keys, exclusive) => listed
-    .filter((item) => exclusive || keys.includes(statuses.get(item.id)))
-    .map((item) => ({ key: item.id, label: item.name || `#${item.id}`, to: servicePath(item.id) }))
+  const failing = failed + degraded
+  const known = (keys) => listed.filter((item) => keys.includes(statuses.get(item.id)))
+  const without = (rows) => listed.filter((item) => !rows.includes(item))
+  let failingRows = known(['failed', 'degraded'])
+  let undeliveredRows = known(['blocked'])
+  if (!undelivered) failingRows = listed
+  else if (!failing) undeliveredRows = listed
+  else if (listed.length === failing + undelivered) {
+    if (failingRows.length === failing) undeliveredRows = without(failingRows)
+    else if (undeliveredRows.length === undelivered) failingRows = without(undeliveredRows)
+  }
+  const linksOf = (rows) => rows.map((item) => ({ key: item.id, label: item.name || `#${item.id}`, to: servicePath(item.id) }))
   const items = []
 
-  const failing = failed + degraded
   if (failing > 0) {
-    const links = linksFor(['failed', 'degraded'], undelivered === 0)
+    const links = linksOf(failingRows)
     const both = failed > 0 && degraded > 0
     // No filter covers "failed or degraded" alone: "attention" also lists
     // undelivered changes, so then the button opens the failed ones and the
@@ -86,7 +99,7 @@ function serviceItems(summary, statuses) {
     })
   }
   if (undelivered > 0) {
-    const links = linksFor(['blocked'], failing === 0)
+    const links = linksOf(undeliveredRows)
     items.push({
       key: 'undelivered',
       group: 'plan',
@@ -157,7 +170,7 @@ export function buildAttentionItems(attention, fleet = {}) {
       count: countOf(certs.count),
       affected: uniqueAffectedCount(items.flatMap((item) => item?.affected_services || [])),
       expiresAt: dates.length ? Math.min(...dates) : null,
-      to: '/certs?expiring=true',
+      to: `${ALL_CERTS_PATH}&expiring=true`,
       cta: 'certs',
       parts: [],
       links: []

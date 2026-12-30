@@ -47,21 +47,10 @@ export default {
       trafficUnlimited: 'No quota set',
       loadFailed: 'Failed to load',
       unknown: '—',
-      parts: {
-        active: '{count} normal',
-        pending: '{count} pending',
-        deleting: '{count} deleting',
-        blocked: '{count} not delivered',
-        degraded: '{count} degraded',
-        failed: '{count} failed',
-        disabled: '{count} disabled',
-        syncing: '{count} syncing',
-        syncFailed: '{count} sync failed',
-        offline: '{count} offline',
-        notExpiring: '{count} not expiring',
-        expiring: '{count} expiring',
-        other: '{count} other'
-      }
+      // {status} is the shared name in ui.status.
+      statusCount: '{count} {status}',
+      other: '{count} other',
+      certsOther: '{count} other (may include expired)'
     },
     attentionList: {
       title: 'Needs attention',
@@ -81,12 +70,10 @@ export default {
       affects: 'Affects {count} service | Affects {count} services',
       involves: 'Involves {count} service | Involves {count} services',
       earliest: 'First expires {date}',
+      certsHint: 'Excludes expired ones',
       undeliveredHint: 'Waiting for nodes to reconnect or upgrade',
       upgradeHint: 'Required to receive new configuration',
-      parts: {
-        failed: '{count} failed',
-        degraded: '{count} degraded'
-      },
+      part: '{count} {status}',
       actionAria: '{action}: {title}',
       cta: {
         services: 'View services',
@@ -99,7 +86,7 @@ export default {
         services: { title: '{count} service has problems | {count} services have problems' },
         offline: { title: '{count} node offline | {count} nodes offline' },
         blocked: { title: 'Traffic blocked on {count} node | Traffic blocked on {count} nodes' },
-        undelivered: { title: 'Change not delivered for {count} service | Changes not delivered for {count} services' },
+        undelivered: { title: 'Changes held for {count} service | Changes held for {count} services' },
         sync: { title: '{count} node failed to sync | {count} nodes failed to sync' },
         certs: { title: '{count} certificate expiring soon | {count} certificates expiring soon' },
         upgrade: { title: '{count} node needs an upgrade | {count} nodes need an upgrade' }
@@ -351,19 +338,6 @@ export default {
       copied: 'Copied',
       openUrl: 'Open in new tab'
     },
-    serviceStatus: {
-      active: 'Active',
-      pending: 'Pending',
-      degraded: 'Degraded',
-      failed: 'Failed',
-      disabled: 'Disabled',
-      blocked: 'Blocked',
-      deleting: 'Deleting'
-    },
-    agentStatus: {
-      online: 'Online',
-      offline: 'Offline'
-    },
     alertRuleStatus: {
       active: 'Enabled',
       firing: 'Firing',
@@ -389,11 +363,6 @@ export default {
       cert: 'Cert',
       relay: 'Relay',
       plugin: 'Plugin'
-    },
-    certStatus: {
-      active: 'Active',
-      pending: 'Pending',
-      inactive: 'Inactive'
     },
     quickNav: {
       web: 'Publish Web Service',

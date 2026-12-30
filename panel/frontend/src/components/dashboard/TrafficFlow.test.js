@@ -66,6 +66,24 @@ describe('TrafficFlow', () => {
     expect(count()).toBe(1)
   })
 
+  it('tells services with the same name apart by node, address or ID', async () => {
+    const entry = (host) => ({ kind: 'web', name: 'emby', entry: { frontend_url: host && `https://${host}` } })
+    const texts = (list) => mountFlow({ flow: buildTrafficFlow({ services: list, total: list.length }) })
+      .findAll('[data-testid="traffic-flow-service"] .traffic-flow__name').map((link) => link.text())
+    expect(texts([service(1, 'a', 30, entry('one.test')), service(2, 'b', 20, entry('two.test')), service(3, 'c', 10)]))
+      .toEqual(['emby · node-a', 'emby · node-b', 'service-3'])
+    expect(texts([service(1, 'a', 30, entry('one.test')), service(2, 'a', 20, entry('two.test'))]))
+      .toEqual(['emby · one.test', 'emby · two.test'])
+    expect(texts([service(1, 'a', 30, entry('')), service(2, 'a', 20, entry(''))])).toEqual(['emby · #1', 'emby · #2'])
+
+    // Also for a service whose node is folded into "other nodes".
+    const many = Array.from({ length: 6 }, (_, index) => service(index + 1, `n${index}`, 900 - index * 100, { name: 'emby', status: 'failed' }))
+    const wrapper = mountFlow({ flow: buildTrafficFlow({ services: many, total: 6 }) })
+    expect(wrapper.findAll('[data-testid="traffic-flow-diagnose"]').map((link) => link.attributes('aria-label'))).toContain('诊断 emby · node-n5')
+    await wrapper.get('[data-testid="traffic-flow-toggle"]').trigger('click')
+    expect(wrapper.get('[data-testid="traffic-flow-table"]').text()).toContain('emby · node-n5')
+  })
+
   it('offers the same numbers as a table', async () => {
     const wrapper = mountFlow()
     await wrapper.get('[data-testid="traffic-flow-toggle"]').trigger('click')

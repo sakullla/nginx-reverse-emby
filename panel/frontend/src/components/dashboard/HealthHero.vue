@@ -48,6 +48,7 @@ import StatusMark from '../base/StatusMark.vue'
 import { connectedAgentCount } from '../../utils/agentHelpers'
 import { formatBytes, formatPercentage, quotaColorThreshold } from '../../utils/trafficStats'
 import { useI18n } from '../../i18n'
+import { ALL_CERTS_PATH } from './attentionItems'
 
 const props = defineProps({
   // null = not known (loading or failed): shown as a dash.
@@ -86,17 +87,23 @@ function splitUnit(formatted) {
 }
 
 // `parts` are exclusive shares of `total`; what they leave out is "other",
-// never assumed to be normal.
-function composition(key, total, parts, emptyKey) {
+// never assumed to be normal. A part is named by `status`, else by its id in
+// ui.status; `text` replaces the whole label.
+function composition(key, total, parts, emptyKey, otherText = 'other') {
   if (!known(total)) return unknownStat(key)
   if (total === 0) return { value: '0', bar: [], legend: [{ key: 'empty', label: t(`overview.health.${emptyKey}`) }] }
   const listed = parts.filter((part) => part.count > 0)
   const rest = total - listed.reduce((sum, part) => sum + part.count, 0)
-  if (rest > 0) listed.push({ key: 'other', tone: 'neutral', count: rest })
+  if (rest > 0) listed.push({ key: 'other', text: otherText, tone: 'neutral', count: rest })
   return {
     value: String(total),
     bar: listed,
-    legend: listed.map((part) => ({ ...part, label: t(`overview.health.parts.${part.key}`, { count: part.count }) }))
+    legend: listed.map((part) => ({
+      ...part,
+      label: part.text
+        ? t(`overview.health.${part.text}`, { count: part.count })
+        : t('overview.health.statusCount', { count: part.count, status: part.status || t(`ui.status.${part.key}`) })
+    }))
   }
 }
 
@@ -124,9 +131,11 @@ const serviceStat = computed(() => {
 const nodeStat = computed(() => {
   const total = props.nodes?.all
   const stat = composition('nodes', total, [
-    { key: 'active', tone: 'success', count: countOf(props.nodes?.online) },
+    // Same name as in the node list's filter. Not "online": the number above
+    // also counts connected nodes with sync problems.
+    { key: 'synced', status: t('agents.status.synced'), tone: 'success', count: countOf(props.nodes?.online) },
     { key: 'syncing', tone: 'info', count: countOf(props.nodes?.pending) },
-    { key: 'syncFailed', tone: 'warning', count: countOf(props.nodes?.failed) },
+    { key: 'sync_failed', tone: 'warning', count: countOf(props.nodes?.failed) },
     { key: 'offline', tone: 'danger', count: countOf(props.nodes?.offline) }
   ], 'nodesEmpty')
   const online = connectedAgentCount(props.nodes)
@@ -134,13 +143,12 @@ const nodeStat = computed(() => {
   return { ...stat, value: String(online), suffix: ` / ${t('overview.health.nodesOnline', { total })}` }
 })
 
-// The summary reports upcoming renewals, not whether a certificate is valid.
+// The summary counts upcoming expiries only. The rest may be valid, expired or
+// never issued, so it stays neutral.
 const certStat = computed(() => {
-  const expiring = Math.min(countOf(props.expiringCerts), countOf(props.certs))
   return composition('certs', props.certs, [
-    { key: 'notExpiring', tone: 'success', count: countOf(props.certs) - expiring },
-    { key: 'expiring', tone: 'warning', count: expiring }
-  ], 'certsEmpty')
+    { key: 'expiring', tone: 'warning', count: Math.min(countOf(props.expiringCerts), countOf(props.certs)) }
+  ], 'certsEmpty', 'certsOther')
 })
 
 const trafficStat = computed(() => {
@@ -172,7 +180,7 @@ const trafficStat = computed(() => {
 const stats = computed(() => [
   { key: 'services', to: '/services', ...serviceStat.value },
   { key: 'nodes', to: '/agents', ...nodeStat.value },
-  { key: 'certs', to: '/certs', ...certStat.value },
+  { key: 'certs', to: ALL_CERTS_PATH, ...certStat.value },
   { key: 'traffic', ...trafficStat.value }
 ])
 </script>

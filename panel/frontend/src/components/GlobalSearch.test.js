@@ -713,7 +713,7 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
 
     const items = wrapper.findAll('.result-item')
     expect(items.slice(0, 6).map(statusOf)).toEqual([
-      ['ring', '待生效'], ['triangle', '需升级'], ['ring', '删除中'], ['dash', '已停用'],
+      ['ring', '待生效'], ['triangle', '变更未下发'], ['ring', '删除中'], ['dash', '已停用'],
       // The node keeps serving its previous configuration, so this is not an outage.
       ['triangle', '同步失败'], ['ring', '同步中']
     ])

@@ -60,7 +60,7 @@
                 :to="part.to"
                 class="attention-row__link"
                 :data-testid="`attention-part-${part.key}`"
-              >{{ t(`overview.attentionList.parts.${part.key}`, { count: part.count }) }}</RouterLink>
+              >{{ t('overview.attentionList.part', { count: part.count, status: t(`ui.status.${part.key}`) }) }}</RouterLink>
               <RouterLink
                 v-for="link in shownLinks(item)"
                 :key="link.key"
@@ -181,6 +181,8 @@ function details(item) {
     const date = new Date(item.expiresAt).toLocaleDateString(locale.value, { month: 'short', day: 'numeric' })
     lines.push(t('overview.attentionList.earliest', { date }))
   }
+  // The certificate page lists expired ones too, so it may show more.
+  if (item.key === 'certs') lines.push(t('overview.attentionList.certsHint'))
   if (item.affected > 0) {
     lines.push(t(`overview.attentionList.${item.group === 'impact' ? 'affects' : 'involves'}`, { count: item.affected }))
   }
@@ -309,6 +311,10 @@ function details(item) {
 
 .attention-row__link {
   max-width: 100%;
+  /* Room between the text and the focus outline. */
+  margin-inline: -2px;
+  padding-inline: 2px;
+  box-sizing: border-box;
   overflow: hidden;
   color: var(--color-text-secondary);
   text-decoration: underline;
@@ -323,10 +329,10 @@ function details(item) {
   text-decoration-color: currentColor;
 }
 
-.attention-row__link:focus-visible { border-radius: var(--radius-xs); outline-offset: -1px; }
+.attention-row__link:focus-visible { border-radius: var(--radius-xs); outline-offset: 0; }
 
 .attention-row__expand {
-  padding: 0;
+  padding-block: 0;
   border: 0;
   background: none;
   font: inherit;

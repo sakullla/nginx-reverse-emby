@@ -45,10 +45,10 @@
                 <span v-if="row.node.offlineLabel" class="traffic-flow__offline"><StatusMark tone="danger" />{{ row.node.offlineLabel }}</span>
               </td>
               <td>
-                <RouterLink :to="row.service.to" class="traffic-flow__name">{{ row.service.label }}</RouterLink>
+                <RouterLink :to="row.service.to" class="traffic-flow__name">{{ row.service.label }}<span v-if="row.service.detail" class="traffic-flow__detail"> · {{ row.service.detail }}</span></RouterLink>
                 <span v-if="row.service.diagnoseTo" class="traffic-flow__state">
                   <StatusMark :status="row.service.status" />{{ t(`ui.status.${row.service.status}`) }}
-                  <RouterLink :to="row.service.diagnoseTo" class="traffic-flow__diagnose" :aria-label="t('overview.flow.diagnoseAria', { name: row.service.label })">{{ t('overview.flow.diagnose') }}</RouterLink>
+                  <RouterLink :to="row.service.diagnoseTo" class="traffic-flow__diagnose" :aria-label="t('overview.flow.diagnoseAria', { name: row.service.fullLabel })">{{ t('overview.flow.diagnose') }}</RouterLink>
                 </span>
               </td>
               <td class="traffic-flow__number">{{ formatBytes(row.bytes) }}</td>
@@ -117,7 +117,9 @@
             data-testid="traffic-flow-service"
             v-on="highlight(service.key)"
           >
-            <RouterLink :to="service.to" class="traffic-flow__name" :title="service.label">{{ service.label }}</RouterLink>
+            <RouterLink :to="service.to" class="traffic-flow__name traffic-flow__name--split" :title="service.fullLabel">
+              <span>{{ service.label }}</span><span v-if="service.detail" class="traffic-flow__detail"> · {{ service.detail }}</span>
+            </RouterLink>
             <span class="traffic-flow__meta tabular-nums">
               <span>{{ formatBytes(service.bytes) }}</span>
               <span v-if="service.diagnoseTo" class="traffic-flow__state" :title="t(`ui.status.${service.status}`)">
@@ -126,7 +128,7 @@
                 <RouterLink
                   :to="service.diagnoseTo"
                   class="traffic-flow__diagnose"
-                  :aria-label="t('overview.flow.diagnoseAria', { name: service.label })"
+                  :aria-label="t('overview.flow.diagnoseAria', { name: service.fullLabel })"
                   data-testid="traffic-flow-diagnose"
                 >{{ t('overview.flow.diagnose') }}</RouterLink>
               </span>
@@ -156,6 +158,7 @@ import ErrorState from '../base/ErrorState.vue'
 import SkeletonList from '../base/SkeletonList.vue'
 import StatusMark from '../base/StatusMark.vue'
 import TrafficTableToggle from '../traffic/TrafficTableToggle.vue'
+import { serviceEntryLabel } from '../../api/serviceModel'
 import { serviceDisplayName } from '../service/list/servicePresenter'
 import { formatBytes, formatPercentage } from '../../utils/trafficStats'
 import { statusTone } from '../../utils/statusSemantics'
@@ -200,14 +203,45 @@ function presentNode(node) {
   }
 }
 
+// Services sharing a name are told apart by the first of these that differs
+// for each of them.
+const DISTINCTIONS = [
+  (row) => row.nodeName,
+  (row) => serviceEntryLabel(row.service).replace(/^https?:\/\//i, ''),
+  (row) => `#${row.id}`
+]
+const serviceDetails = computed(() => {
+  const byName = new Map()
+  for (const row of layout.value.services) {
+    if (row.other) continue
+    const name = serviceDisplayName(row.service, t)
+    byName.set(name, [...(byName.get(name) || []), row])
+  }
+  const details = new Map()
+  for (const rows of byName.values()) {
+    if (rows.length < 2) continue
+    const distinct = DISTINCTIONS.find((read) => {
+      const values = rows.map(read)
+      return values.every(Boolean) && new Set(values).size === rows.length
+    })
+    for (const row of rows) details.set(row.key, distinct(row))
+  }
+  return details
+})
+
 function presentService(row) {
   if (row.other) {
-    return { ...row, label: t('overview.flow.otherServices', { count: row.count }), to: '/services?sort=-traffic', tone: 'meter' }
+    const label = t('overview.flow.otherServices', { count: row.count })
+    return { ...row, label, fullLabel: label, to: '/services?sort=-traffic', tone: 'meter' }
   }
   const to = `/services/${encodeURIComponent(row.id)}`
+  const label = serviceDisplayName(row.service, t)
+  const detail = serviceDetails.value.get(row.key) || ''
   return {
     ...row,
-    label: serviceDisplayName(row.service, t),
+    label,
+    detail,
+    fullLabel: detail ? `${label} · ${detail}` : label,
     to,
     diagnoseTo: row.attention ? `${to}?tab=diagnostics` : '',
     tone: row.attention ? statusTone(row.status) : 'meter'
@@ -229,7 +263,7 @@ const tableRows = computed(() => props.flow.links.map((link) => ({
 function ribbonTitle(ribbon) {
   return t('overview.flow.ribbon', {
     node: labels.value.get(`node/${ribbon.node}`).label,
-    service: labels.value.get(`service/${ribbon.service}`).label,
+    service: labels.value.get(`service/${ribbon.service}`).fullLabel,
     traffic: formatBytes(ribbon.bytes)
   })
 }
@@ -341,6 +375,10 @@ const barStyle = (row) => ({ top: `${row.barTop}px`, height: `${Math.max(2, row.
 
 .traffic-flow__name {
   max-width: 100%;
+  /* Room between the text and the focus outline. */
+  margin-inline: -2px;
+  padding-inline: 2px;
+  box-sizing: border-box;
   overflow: hidden;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -351,7 +389,12 @@ const barStyle = (row) => ({ top: `${row.barTop}px`, height: `${Math.max(2, row.
 }
 
 a.traffic-flow__name:hover { color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
-.traffic-flow__name:focus-visible { outline-offset: -2px; border-radius: var(--radius-xs); }
+.traffic-flow__name:focus-visible { outline-offset: 0; border-radius: var(--radius-xs); }
+
+/* Both the name and what tells it apart stay visible when space is short. */
+.traffic-flow__name--split { display: flex; }
+.traffic-flow__name--split > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.traffic-flow__detail { color: var(--color-text-tertiary); font-weight: var(--font-normal); }
 
 .traffic-flow__meta {
   display: flex;
@@ -412,7 +455,8 @@ a.traffic-flow__name:hover { color: var(--color-primary); text-decoration: under
 .traffic-flow__chart--active .traffic-flow__ribbon { opacity: 0.1; }
 .traffic-flow__chart--active .traffic-flow__ribbon.is-active { opacity: 0.6; }
 
-.traffic-flow__table-wrap { min-width: 0; overflow-x: auto; }
+/* The inset keeps focus outlines of the first column from being clipped. */
+.traffic-flow__table-wrap { min-width: 0; margin-inline: -4px; padding-inline: 4px; overflow-x: auto; }
 
 .traffic-flow__table {
   width: 100%;

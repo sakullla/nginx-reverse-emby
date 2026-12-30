@@ -76,7 +76,7 @@ describe('buildAttentionItems', () => {
     expect(rows.blocked).toMatchObject({ count: 1, to: '/agents/edge-b?tab=traffic', cta: 'quota' })
     expect(rows.sync).toMatchObject({ count: 2, to: '/agents?status=failed' })
     expect(rows.upgrade).toMatchObject({ count: 1, to: '/agents/edge-hk' })
-    expect(rows.certs).toMatchObject({ count: 3, affected: 1, to: '/certs?expiring=true', expiresAt: Date.parse('2030-05-11T10:00:00') })
+    expect(rows.certs).toMatchObject({ count: 3, affected: 1, to: '/certs?agentId=__all__&expiring=true', expiresAt: Date.parse('2030-05-11T10:00:00') })
   })
 
   it('names services only when their state is known, and then links a single one directly', () => {
@@ -88,6 +88,23 @@ describe('buildAttentionItems', () => {
     // Only one kind of problem: every listed service has it.
     const single = byKey(buildAttentionItems({ ...emptyAttention, services: { by_status: { failed: 1 }, attention: [{ id: 42, name: 'Media' }] } }))
     expect(single.services.to).toBe('/services/42')
+  })
+
+  it('names the rest once every service of one kind is known, and never guesses', () => {
+    const attention = [{ id: 1, name: 'A' }, { id: 2, name: 'B' }, { id: 3, name: 'C' }]
+    const names = (statuses, listed = attention) => {
+      const rows = byKey(buildAttentionItems(
+        { ...emptyAttention, services: { by_status: { failed: 1, blocked: 2 }, attention: listed } },
+        { statuses: new Map(statuses) }
+      ))
+      return [rows.services, rows.undelivered].map((row) => row.links.map((link) => link.label))
+    }
+    expect(names([[1, 'failed']])).toEqual([['A'], ['B', 'C']])
+    expect(names([[2, 'blocked'], [3, 'blocked']])).toEqual([['A'], ['B', 'C']])
+    expect(names([])).toEqual([[], []])
+    expect(names([[2, 'blocked']])).toEqual([[], ['B']])
+    // The references do not add up to the counts: only known states count.
+    expect(names([[1, 'failed']], attention.slice(0, 2))).toEqual([['A'], []])
   })
 
   it('opens a list that holds exactly the counted services', () => {
@@ -154,6 +171,7 @@ describe('AttentionList', () => {
     expect(sync.get('.status-mark').attributes('data-shape')).toBe('triangle')
     expect(sync.text()).toContain('涉及 1 个服务')
     expect(wrapper.get('[data-testid="attention-certs"]').text()).toContain('最早 5月11日到期')
+    expect(wrapper.get('[data-testid="attention-certs"]').text()).toContain('不含已过期证书')
 
     const actions = wrapper.findAll('[data-testid^="attention-action-"]').map((action) => [action.text(), action.attributes('href')])
     expect(actions).toEqual([
@@ -162,10 +180,19 @@ describe('AttentionList', () => {
       ['查看流量额度', '/agents/edge-b?tab=traffic'],
       ['查看服务', '/services?status=blocked'],
       ['查看节点', '/agents?status=failed'],
-      ['查看证书', '/certs?expiring=true'],
+      ['查看证书', '/certs?agentId=__all__&expiring=true'],
       ['查看节点', '/agents/edge-hk']
     ])
     expect(wrapper.get('[data-testid="attention-action-offline"]').attributes('aria-label')).toBe('查看节点：2 个节点离线')
+  })
+
+  it('names service states like the rest of the panel', () => {
+    const services = { by_status: { failed: 2, degraded: 3 }, attention: [] }
+    const parts = () => mountList({ items: buildAttentionItems({ ...emptyAttention, services }) })
+      .findAll('[data-testid^="attention-part-"]').map((part) => part.text())
+    expect(parts()).toEqual(['2 个失败', '3 个部分生效'])
+    setLocale('en-US', { persist: false })
+    expect(parts()).toEqual(['2 Failed', '3 Degraded'])
   })
 
   it('links up to three names per row and counts the rest', () => {

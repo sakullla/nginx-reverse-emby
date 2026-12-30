@@ -200,7 +200,7 @@ export default {
       deleting: '删除中',
       info: '提示',
       degraded: '部分生效',
-      blocked: '需升级',
+      blocked: '变更未下发',
       sync_failed: '同步失败',
       needs_upgrade: '需升级',
       expiring: '即将过期',

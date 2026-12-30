@@ -200,7 +200,7 @@ export default {
       deleting: 'Deleting',
       info: 'Info',
       degraded: 'Degraded',
-      blocked: 'Needs upgrade',
+      blocked: 'Changes held',
       sync_failed: 'Sync failed',
       needs_upgrade: 'Needs upgrade',
       expiring: 'Expiring soon',

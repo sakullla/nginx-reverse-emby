@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import HealthHero from './HealthHero.vue'
-import { setLocale } from '../../i18n'
+import { setLocale, t } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
 
 const RouterLinkStub = { props: ['to'], template: '<a :href="to"><slot /></a>' }
@@ -37,7 +37,7 @@ describe('HealthHero', () => {
     const wrapper = mountHero()
     expect(wrapper.findAll('[data-testid="health-hero"] > li')).toHaveLength(4)
     expect(KEYS.map((key) => value(wrapper, key))).toEqual(['12', '28 / 33 在线', '6', '3.00 GiB'])
-    expect(KEYS.map((key) => stat(wrapper, key).attributes('href'))).toEqual(['/services', '/agents', '/certs', undefined])
+    expect(KEYS.map((key) => stat(wrapper, key).attributes('href'))).toEqual(['/services', '/agents', '/certs?agentId=__all__', undefined])
   })
 
   it('splits every total into states with a shape, a text and a matching share', () => {
@@ -46,11 +46,11 @@ describe('HealthHero', () => {
       expiringCerts: 2
     })
     expect(legend(wrapper, 'services')).toEqual([
-      ['3 正常', 'success'], ['2 等待生效', 'info'], ['1 删除中', 'info'], ['1 未下发', 'warning'],
-      ['1 降级', 'warning'], ['2 失败', 'danger'], ['2 停用', 'neutral']
+      ['3 运行中', 'success'], ['2 待生效', 'info'], ['1 删除中', 'info'], ['1 变更未下发', 'warning'],
+      ['1 部分生效', 'warning'], ['2 失败', 'danger'], ['2 已停用', 'neutral']
     ])
-    expect(legend(wrapper, 'nodes')).toEqual([['20 正常', 'success'], ['5 同步中', 'info'], ['3 同步失败', 'warning'], ['5 离线', 'danger']])
-    expect(legend(wrapper, 'certs')).toEqual([['4 未临期', 'success'], ['2 临期', 'warning']])
+    expect(legend(wrapper, 'nodes')).toEqual([[`20 ${t('agents.status.synced')}`, 'success'], ['5 同步中', 'info'], ['3 同步失败', 'warning'], ['5 离线', 'danger']])
+    expect(legend(wrapper, 'certs')).toEqual([['2 即将过期', 'warning'], ['4 其他（可能含已过期）', 'neutral']])
     expect(bar(wrapper, 'nodes')).toEqual([['success', 20], ['info', 5], ['warning', 3], ['danger', 5]])
     expect(bar(wrapper, 'services').reduce((sum, [, count]) => sum + count, 0)).toBe(12)
   })
@@ -59,6 +59,13 @@ describe('HealthHero', () => {
     expect(legend(mountHero({ serviceSummary: { by_status: { failed: 2 } } }), 'services'))
       .toEqual([['2 失败', 'danger'], ['10 其他', 'neutral']])
     expect(legend(mountHero({ serviceSummary: null }), 'services')).toEqual([['12 其他', 'neutral']])
+  })
+
+  it('never shows a certificate the summary says nothing about as normal', () => {
+    // One expired certificate: total 1, expiring 0.
+    const wrapper = mountHero({ certs: 1, expiringCerts: 0 })
+    expect(legend(wrapper, 'certs')).toEqual([['1 其他（可能含已过期）', 'neutral']])
+    expect(bar(wrapper, 'certs')).toEqual([['neutral', 1]])
   })
 
   it('compares traffic with the quota only when there is one', () => {
@@ -102,7 +109,7 @@ describe('HealthHero', () => {
       trafficSummary: { quota: 4096, percent: 75, limited: 1, exceeded: 1 }
     })
     expect(wrapper.text()).toContain('Traffic this cycle')
-    expect(stat(wrapper, 'services').text()).toContain('1 degraded')
+    expect(stat(wrapper, 'services').text()).toContain('1 Degraded')
     expect(stat(wrapper, 'nodes').text()).toContain('28 / 33 online')
     expect(stat(wrapper, 'traffic').text()).toContain('75% used on 1 capped node')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])

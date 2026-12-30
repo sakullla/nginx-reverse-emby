@@ -47,21 +47,10 @@ export default {
       trafficUnlimited: '未设置额度',
       loadFailed: '加载失败',
       unknown: '—',
-      parts: {
-        active: '{count} 正常',
-        pending: '{count} 等待生效',
-        deleting: '{count} 删除中',
-        blocked: '{count} 未下发',
-        degraded: '{count} 降级',
-        failed: '{count} 失败',
-        disabled: '{count} 停用',
-        syncing: '{count} 同步中',
-        syncFailed: '{count} 同步失败',
-        offline: '{count} 离线',
-        notExpiring: '{count} 未临期',
-        expiring: '{count} 临期',
-        other: '{count} 其他'
-      }
+      // {status} is the shared name in ui.status.
+      statusCount: '{count} {status}',
+      other: '{count} 其他',
+      certsOther: '{count} 其他（可能含已过期）'
     },
     attentionList: {
       title: '需要处理',
@@ -81,12 +70,10 @@ export default {
       affects: '影响 {count} 个服务',
       involves: '涉及 {count} 个服务',
       earliest: '最早 {date}到期',
+      certsHint: '不含已过期证书',
       undeliveredHint: '等待节点恢复在线或升级',
       upgradeHint: '升级后才能接收新配置',
-      parts: {
-        failed: '{count} 个失败',
-        degraded: '{count} 个降级'
-      },
+      part: '{count} 个{status}',
       actionAria: '{action}：{title}',
       cta: {
         services: '查看服务',
@@ -351,19 +338,6 @@ export default {
       copied: '已复制',
       openUrl: '在新标签页打开'
     },
-    serviceStatus: {
-      active: '运行中',
-      pending: '待同步',
-      degraded: '部分异常',
-      failed: '失败',
-      disabled: '已停用',
-      blocked: '已阻断',
-      deleting: '删除中'
-    },
-    agentStatus: {
-      online: '在线',
-      offline: '离线'
-    },
     alertRuleStatus: {
       active: '已启用',
       firing: '告警中',
@@ -389,11 +363,6 @@ export default {
       cert: '证书',
       relay: 'Relay',
       plugin: '插件'
-    },
-    certStatus: {
-      active: '生效中',
-      pending: '待签发',
-      inactive: '未激活'
     },
     quickNav: {
       web: '发布网站服务',

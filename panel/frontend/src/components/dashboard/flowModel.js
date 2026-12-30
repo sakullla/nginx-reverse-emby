@@ -112,6 +112,10 @@ export function buildTrafficFlow({
     return { ...node, unnamed: !node.name, name: node.name || node.id }
   })
 
+  // Kept on the service: its node may be folded into "other nodes".
+  const nameById = new Map(nodeRows.map((node) => [node.id, node.name]))
+  for (const row of serviceRows) row.nodeName = nameById.get(row.nodeId)
+
   const nodes = foldRows(nodeRows, maxNodes, OTHER_NODES)
   const flowServices = foldRows(serviceRows, maxServices, OTHER_SERVICES)
   const nodeByKey = new Map(nodes.map((node) => [node.key, node]))
