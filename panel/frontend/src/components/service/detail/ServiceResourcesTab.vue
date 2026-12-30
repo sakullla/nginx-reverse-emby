@@ -28,7 +28,7 @@
                 </RouterLink>
                 <div class="svc-resources__badges">
                   <span v-if="node.roles.length">{{ node.roles.map(roleLabel).join(' · ') }}</span>
-                  <span v-if="node.needsUpgrade" data-tone="warning">{{ t('serviceCenter.nodeState.needsUpgrade') }}</span>
+                  <span v-if="node.needsUpgrade" data-tone="warning"><StatusMark tone="warning" /> {{ t('serviceCenter.nodeState.needsUpgrade') }}</span>
                 </div>
               </div>
               <StatusPill v-if="node.online !== null" :status="node.online ? 'online' : 'offline'" :label="node.online ? t('common.online') : t('common.offline')" size="sm" />
@@ -51,7 +51,7 @@
                 {{ safeChangeText(certInfo.detail) }}
               </span>
             </div>
-            <span class="svc-resources__status" :data-tone="certInfo.tone">{{ certInfo.label }}</span>
+            <span class="svc-resources__status" :data-tone="certInfo.tone"><StatusMark :tone="certInfo.tone === 'primary' ? 'info' : certInfo.tone" /> {{ certInfo.label }}</span>
           </div>
         </section>
 
@@ -162,7 +162,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseButton, StatusPill, WorkbenchSection } from '../../base'
+import { BaseButton, StatusMark, StatusPill, WorkbenchSection } from '../../base'
 import CopyButton from '../../common/CopyButton.vue'
 import { listenerEndpoint } from '../../relay/endpointState.mjs'
 import { safeChangeText } from '../../../utils/safeChangeText.js'

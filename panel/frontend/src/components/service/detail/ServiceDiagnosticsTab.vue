@@ -984,11 +984,11 @@ defineExpose({ runDiagnostics })
   left: 1px;
   width: 0.4375rem;
   height: 0.4375rem;
-  background: var(--color-success-solid);
+  background: var(--color-success-mark);
   border-radius: var(--radius-full);
 }
 
-.svc-diag__hops li[data-failed]::before { background: var(--color-danger-solid); }
+.svc-diag__hops li[data-failed]::before { background: var(--color-danger-mark); border-radius: 1px; }
 .svc-diag__hops li:not(:last-child)::after {
   content: '';
   position: absolute;

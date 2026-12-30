@@ -3,7 +3,7 @@
 // connectivity hints deterministic and testable without Vue or transport.
 import { formatServiceHostPort, formatServiceProtocol, serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
 import { agentTrafficBytes, formatBytes, reportedTrafficBucket } from '../../../utils/trafficStats.js'
-import { nodeSyncState, serviceProbe, serviceBackendCounts, serviceIssues } from '../detail/serviceHealth.js'
+import { nodeSyncState, probeTimedOut, serviceProbe, serviceBackendCounts, serviceIssues } from '../detail/serviceHealth.js'
 import { safeChangeText } from '../editor/serviceDiff.js'
 import { isLoopbackEntry, isLoopbackHost, isWildcardHost, normalizedHost } from '../serviceHosts.js'
 
@@ -208,7 +208,8 @@ export function serviceBackendLabels(service = {}, t) {
 
 /**
  * Structured backend list with per-backend health state for topology cards
- * and the quick inspect drawer.
+ * and the quick inspect drawer. `source` tells a health report (`health`) from
+ * a one-time connection probe (`probe`); `timeout` marks an unanswered probe.
  */
 export function serviceBackendEntries(service = {}, t) {
   const backends = Array.isArray(service?.backends) ? service.backends : []
@@ -248,21 +249,25 @@ export function serviceBackendEntries(service = {}, t) {
         healthTarget.status_code ? `HTTP ${healthTarget.status_code}` : '',
         !healthTarget.stale && state === 'unhealthy' ? translatedReason : ''
       ].filter(Boolean).join(' · ')
-      return { index, label, state, detail, isolated: Boolean(healthTarget.isolated) }
+      return { index, label, state, detail, isolated: Boolean(healthTarget.isolated), source: 'health', timeout: false }
     }
 
     const host = text(backend?.host)
     const rawTarget = text(backend?.url) || (host && backend?.port ? formatServiceHostPort(host, backend.port) : '')
     const probe = rawTarget ? probeByTarget.get(rawTarget) : null
     if (probe) {
-      const isOk = probe.healthy === true || ['ok', 'connected', 'ready'].includes(probe.status)
-      const isBad = probe.healthy === false || ['failed', 'error', 'timeout', 'blocked'].includes(probe.status)
-      const state = isBad ? 'unhealthy' : (isOk ? 'healthy' : 'unknown')
-      const detail = isBad && probe.message ? safeChangeText(probe.message) : ''
-      return { index, label, state, detail, isolated: false }
+      // Same reading as serviceGuidance: a timeout settles nothing, and an
+      // answer with a server error is not a working backend.
+      const timeout = probeTimedOut(probe)
+      const serverError = String(probe.message || '').match(/^HTTP 5\d\d$/)?.[0] || ''
+      const isOk = !serverError && (probe.healthy === true || ['ok', 'connected', 'ready'].includes(probe.status))
+      const isBad = probe.healthy === false || ['failed', 'error', 'blocked'].includes(probe.status)
+      const state = timeout ? 'unknown' : (isBad ? 'unhealthy' : (isOk ? 'healthy' : 'unknown'))
+      const detail = state === 'unhealthy' && probe.message ? safeChangeText(probe.message) : (timeout ? '' : serverError)
+      return { index, label, state, detail, isolated: false, source: 'probe', timeout }
     }
 
-    return { index, label, state: 'unknown', detail: '', isolated: false }
+    return { index, label, state: 'unknown', detail: '', isolated: false, source: '', timeout: false }
   }).filter(Boolean)
 }
 
@@ -602,7 +607,7 @@ export function serviceGuidance(service, t, locale) {
   if (status === 'disabled' || service.enabled === false) return guide('disabled', 'info')
   if (serviceHasNeedsUpgrade(service)) return guide('upgrade', 'warning')
   const offline = nodes.find(n => n.state === 'offline' || n.online === false || n.state === 'missing')
-  if (offline) return guide('offline', 'warning', { node: offline.name || offline.agent_id })
+  if (offline) return guide('offline', 'danger', { node: offline.name || offline.agent_id })
   const failed = nodes.find(n => n.state === 'failed')
   if (failed) return guide('applyError', 'danger', { node: failed.name || failed.agent_id })
   if (cert.state === 'error' || (cert.state === 'ready' && daysUntil(cert.expiry) < 0)) return guide('certError', 'danger')
@@ -701,6 +706,26 @@ export function serviceAttentionSummary(service = {}, t) {
   }
 }
 
+/**
+ * What a service that is still taking effect is waiting for. Returns null when
+ * nothing is pending or when serviceAttentionSummary already reports a problem.
+ * `nodes` lists the nodes that have not applied the change yet.
+ */
+export function serviceWaitingNotice(service = {}, t) {
+  if (!service) return null
+  const { key } = serviceGuidance(service, t)
+  const notice = (name, values = {}, nodes = []) => ({ key, tone: 'info', nodes, reason: t(`serviceCenter.waiting.${name}`, values) })
+  if (key === 'certificate') return notice('certificate')
+  if (key === 'saved') return notice('saved')
+  if (key !== 'waiting') return null
+  const nodes = service.nodes
+    .filter((node) => nodeSyncState(node) === 'pending')
+    .map((node) => ({ id: text(node.agent_id), name: text(node.name) || text(node.agent_id) }))
+  return nodes.length > 1
+    ? notice('nodes', { node: nodes[0].name, count: nodes.length }, nodes)
+    : notice('node', { node: nodes[0].name }, nodes)
+}
+
 /** True when the environment has at most one registered node. */
 export function isSingleNodeCluster(agents = []) {
   const list = Array.isArray(agents) ? agents.filter((agent) => text(agent?.id)) : []
@@ -735,7 +760,7 @@ export function serviceCheckTone(check = {}) {
   if (status === 'ok' || status === 'connected' || status === 'ready') return 'success'
   if (status === 'failed' || status === 'error') return 'danger'
   if (status === 'blocked') return 'warning'
-  if (status === 'pending' || status === 'http_status') return 'primary'
+  if (status === 'pending') return 'info'
   return 'neutral'
 }
 

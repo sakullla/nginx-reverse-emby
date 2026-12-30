@@ -16,6 +16,7 @@ import {
   serviceBackendsSummary,
   serviceConnectivityCommand,
   serviceGuidance,
+  serviceWaitingNotice,
   serviceCertificateRoute,
   serviceHasNeedsUpgrade,
   serviceNodeName,
@@ -450,6 +451,20 @@ describe('servicePresenter dense row helpers', () => {
     svc.nodes = [{ state: 'offline', online: false }]
     expect(serviceHasNeedsUpgrade(svc)).toBe(false)
     expect(serviceGuidance(svc, t).key).toBe('offline')
+  })
+
+  it('names what a service that is taking effect waits for, and stays silent otherwise', () => {
+    const say = (key, values = {}) => [key.split('.').at(-1), ...Object.values(values)].join(' ')
+    const pending = (id) => ({ agent_id: id, name: id === 'edge' ? 'Edge HK' : '', state: 'pending', online: true })
+    const svc = { status: 'pending', nodes: [{ agent_id: 'home', state: 'applied' }, pending('edge')] }
+    expect(serviceWaitingNotice(svc, say)).toEqual({ key: 'waiting', tone: 'info', reason: 'node Edge HK', nodes: [{ id: 'edge', name: 'Edge HK' }] })
+    expect(serviceWaitingNotice({ ...svc, nodes: [pending('edge'), pending('b')] }, say)).toMatchObject({ reason: 'nodes Edge HK 2', nodes: [{ id: 'edge' }, { id: 'b', name: 'b' }] })
+    expect(serviceWaitingNotice({ status: 'pending' }, say)).toMatchObject({ reason: 'saved', nodes: [] })
+    const https = { kind: 'web', status: 'pending', entry: { frontend_url: 'https://a.example.com' }, certificate: { state: 'issuing' } }
+    expect(serviceWaitingNotice(https, say).reason).toBe('certificate')
+    for (const status of ['active', 'disabled', 'failed']) expect(serviceWaitingNotice({ status }, say)).toBeNull()
+    // Problems are reported by serviceAttentionSummary instead.
+    expect(serviceWaitingNotice({ ...svc, nodes: [{ ...pending('edge'), online: false }] }, say)).toBeNull()
   })
 
   it('distinguishes a probe timeout from a refusal, and ignores obsolete and bypassed probes', () => {

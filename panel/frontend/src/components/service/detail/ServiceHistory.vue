@@ -72,8 +72,8 @@
           <div class="history__heading">
             <strong>{{ actionLabel(entry.action) }}</strong>
             <span v-if="entry.version === history.current_version" class="history__current">{{ t('serviceCenter.history.currentBadge') }}</span>
-            <span class="history__status" :class="`history__status--${statusTone(entry.status)}`">
-              <i class="history__dot" aria-hidden="true" />
+            <span class="history__status" :class="`history__status--${historyStatusTone(entry.status)}`">
+              <StatusMark :tone="historyStatusTone(entry.status)" />
               {{ status(entry.status) }}
             </span>
             <time :datetime="entry.created_at">{{ date(entry.created_at) }}</time>
@@ -89,7 +89,7 @@
           <!-- Nodes that did not apply the change stay in view. -->
           <div v-for="node in pendingNodes(entry)" :key="node.agent_id" class="history__meta" data-testid="history-node-issue">
             <span :title="node.agent_id">{{ serviceNodeName(service, node.agent_id, agents) }}</span>
-            <span :class="`history__status--${statusTone(node.state)}`">{{ status(node.state) }}</span>
+            <span class="history__status" :class="`history__status--${historyStatusTone(node.state)}`"><StatusMark :tone="historyStatusTone(node.state)" />{{ status(node.state) }}</span>
           </div>
 
           <div v-if="history.can_restore && entry.reason && entry.reason !== 'current_version'" class="history__reason">
@@ -224,9 +224,9 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { fetchServiceHistory, restoreService } from '../../../api'
 import { useI18n } from '../../../i18n'
-import { BaseButton, BaseCallout, BaseInput, BaseModal, BaseSegmented, CopyField, SectionCard, SkeletonList } from '../../base'
+import { BaseButton, BaseCallout, BaseInput, BaseModal, BaseSegmented, CopyField, SectionCard, SkeletonList, StatusMark } from '../../base'
 import { formatServiceTimestamp, serviceNodeName } from '../list/servicePresenter'
-import { TRACKED_PATHS } from '../editor/serviceDiff'
+import { historyActionLabel, historyFieldLabel, historySourceLabel, historyStatusLabel, historyStatusTone, historyText } from './historyPresenter.js'
 import ServiceImpact from '../editor/ServiceImpact.vue'
 import { protectionError, writeOptions } from '../editor/serviceChanges'
 
@@ -279,47 +279,14 @@ const stalePreview = computed(() => {
 const canApply = computed(() => Boolean(preview.value?.plan_token && !stalePreview.value &&
   !reviewError.value && !previewing.value && !saving.value && !loading.value))
 
-function translateOrFallback(key, fallback) {
-  const translated = t(key)
-  return translated === key ? fallback : translated
-}
-
-const status = value => value ? translateOrFallback(`serviceCenter.history.statuses.${value}`, value) : '—'
-
-function statusTone(value) {
-  if (['applied', 'succeeded', 'completed'].includes(value)) return 'success'
-  if (value === 'failed') return 'danger'
-  if (['forced', 'degraded', 'partial', 'partially_applied'].includes(value)) return 'warning'
-  if (['pending', 'running', 'queued', 'accepted'].includes(value)) return 'primary'
-  return 'neutral'
-}
-
-function sourceLabel(source) {
-  if (source === 'panel') return t('serviceCenter.history.panel')
-  if (source === 'system') return t('serviceCenter.history.system')
-  if (source === 'mcp' || source === 'api') return source.toUpperCase()
-  return source
-}
-
-function actionLabel(action = '') {
-  if (!action) return t('serviceCenter.history.configuration')
-  const fallback = en.value ? action.replace(/^service\./, '').replace(/[_.]/g, ' ') : action
-  return translateOrFallback(`serviceCenter.history.actions.${action}`, fallback)
-}
-
-function fieldLabel(key) {
-  if (key === 'options') return t('serviceCenter.history.advancedSettingsField')
-  if (key === 'kind') return t('serviceCenter.fields.kind')
-  if (key === 'client_check') return t('serviceCenter.history.clientCheckField')
-  if (key === 'cutover') return t('serviceCenter.history.cutoverField')
-  if (key === 'deletion') return t('serviceCenter.history.deletionField')
-  const field = TRACKED_PATHS.find(item => item.key === key)
-  return field ? t(field.labelKey) : key
-}
+const status = value => historyStatusLabel(value, t)
+const sourceLabel = value => historySourceLabel(value, t)
+const actionLabel = value => historyActionLabel(value, t, en.value)
+const fieldLabel = value => historyFieldLabel(value, t)
 
 function reason(code) {
   if (!code) return ''
-  return translateOrFallback(`serviceCenter.history.reasons.${code}`, code)
+  return historyText(`serviceCenter.history.reasons.${code}`, code, t)
 }
 
 const hasFilters = computed(() => entries.value.length > 4 || Boolean(query.value) || scope.value !== 'all')
@@ -565,14 +532,6 @@ async function apply() {
   font-weight: var(--font-medium);
   color: var(--color-text-secondary);
 }
-.history__dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex-shrink: 0;
-}
 .history__heading time { margin-left: auto; font-size: var(--text-xs); color: var(--color-text-secondary); }
 .history__meta { column-gap: var(--space-3); font-size: var(--text-xs); color: var(--color-text-secondary); }
 .history__tech code, .history__versions code {
@@ -580,10 +539,9 @@ async function apply() {
   font-family: var(--font-mono);
   user-select: all;
 }
-.history__status--success { color: var(--color-success); }
-.history__status--danger { color: var(--color-danger); }
-.history__status--warning { color: var(--color-warning); }
-.history__status--primary { color: var(--color-primary); }
+.history__status--danger { color: var(--color-danger-text); }
+.history__status--warning { color: var(--color-warning-text); }
+.history__status--info { color: var(--color-info-text); }
 
 .history__fields {
   display: flex;

@@ -1,6 +1,66 @@
 <template>
   <div class="svc-overview" data-testid="service-overview-tab">
-    <!-- 1. Conclusion: what is wrong, why, and the buttons that fix it -->
+    <!-- 1. Access route, with the state of every hop -->
+    <SectionCard
+      :title="t('serviceCenter.overview.runtimeTitle')"
+      heading-tag="h3"
+      class="svc-overview__runtime"
+      data-testid="overview-runtime-card"
+    >
+      <template #actions>
+        <BaseButton variant="ghost" size="sm" :to="{ path: '/logs', query: linkQuery }" data-testid="overview-logs-link">
+          <span class="i-ph-list-bullets" aria-hidden="true"></span>
+          {{ t('serviceCenter.links.viewAccessLogs') }}
+        </BaseButton>
+        <BaseButton variant="ghost" size="sm" :to="{ path: '/notifications', query: linkQuery }" data-testid="overview-alerts-link">
+          <span class="i-ph-bell" aria-hidden="true"></span>
+          {{ t('serviceCenter.links.viewAlerts') }}
+        </BaseButton>
+        <BaseButton
+          v-if="canDiagnose && !diagnoseInConclusion"
+          variant="ghost"
+          size="sm"
+          data-testid="overview-diagnostics-shortcut"
+          @click="$emit('check')"
+        >
+          <span class="i-ph-stethoscope" aria-hidden="true"></span>
+          {{ t('serviceCenter.actions.runDiagnostics') }}
+        </BaseButton>
+      </template>
+
+      <ServiceTopologyDiagram :service="service" :agents="agents" @diagnose="$emit('check')" />
+
+      <details v-if="performanceHint" class="svc-overview__tuning" data-testid="overview-performance-hint">
+        <summary>{{ t('serviceCenter.overview.performanceHintTitle') }}</summary>
+        <p>{{ performanceHintText }}</p>
+        <div v-if="canTuneRelayListener" class="svc-overview__actions">
+          <BaseButton
+            v-if="performanceHint.recommended_mode === 'quic'"
+            variant="secondary"
+            size="sm"
+            :loading="tuningRelay === 'quic'"
+            :disabled="Boolean(tuningRelay)"
+            data-testid="overview-switch-quic-btn"
+            @click="applyRelayTuning({ transport_mode: 'quic' }, 'quic')"
+          >
+            {{ t('serviceCenter.overview.switchToQuic') }}
+          </BaseButton>
+          <BaseButton
+            v-if="performanceHint.recommended_mode === 'quic' || performanceHint.recommended_mode === 'relay_acceleration'"
+            variant="secondary"
+            size="sm"
+            :loading="tuningRelay === 'accel'"
+            :disabled="Boolean(tuningRelay)"
+            data-testid="overview-enable-accel-btn"
+            @click="applyRelayTuning({ relay_acceleration: true }, 'accel')"
+          >
+            {{ t('serviceCenter.overview.enableAccel') }}
+          </BaseButton>
+        </div>
+      </details>
+    </SectionCard>
+
+    <!-- 2. Conclusion: what is wrong, why, and the buttons that fix it -->
     <ServiceHealthStrip
       :service="service"
       :guidance="guidance"
@@ -20,7 +80,7 @@
       </div>
 
       <div
-        v-if="failureVisible || failureReason"
+        v-if="hasFailureNotes"
         class="svc-overview__reason"
         :data-testid="failureVisible ? 'overview-status-banner' : undefined"
       >
@@ -192,70 +252,16 @@
       </div>
     </ServiceHealthStrip>
 
-    <!-- 2. Forwarding path -->
-    <SectionCard
-      :title="t('serviceCenter.overview.runtimeTitle')"
-      heading-tag="h3"
-      class="svc-overview__runtime"
-      data-testid="overview-runtime-card"
-    >
-      <template #actions>
-        <BaseButton variant="ghost" size="sm" :to="{ path: '/logs', query: linkQuery }" data-testid="overview-logs-link">
-          <span class="i-ph-list-bullets" aria-hidden="true"></span>
-          {{ t('serviceCenter.links.viewAccessLogs') }}
-        </BaseButton>
-        <BaseButton variant="ghost" size="sm" :to="{ path: '/notifications', query: linkQuery }" data-testid="overview-alerts-link">
-          <span class="i-ph-bell" aria-hidden="true"></span>
-          {{ t('serviceCenter.links.viewAlerts') }}
-        </BaseButton>
-        <BaseButton
-          v-if="canDiagnose && !diagnoseInConclusion"
-          variant="ghost"
-          size="sm"
-          data-testid="overview-diagnostics-shortcut"
-          @click="$emit('check')"
-        >
-          <span class="i-ph-stethoscope" aria-hidden="true"></span>
-          {{ t('serviceCenter.actions.runDiagnostics') }}
-        </BaseButton>
-      </template>
+    <!-- 3. Latest changes  4. Configuration at a glance -->
+    <div class="svc-overview__columns">
+      <ServiceRecentChanges :service="service" @open-history="$emit('open-tab', 'history')" />
+      <ServiceConfigSummary :service="service" />
+    </div>
 
-      <ServiceTopologyDiagram :service="service" :agents="agents" @diagnose="$emit('check')" />
-
-      <details v-if="performanceHint" class="svc-overview__tuning" data-testid="overview-performance-hint">
-        <summary>{{ t('serviceCenter.overview.performanceHintTitle') }}</summary>
-        <p>{{ performanceHintText }}</p>
-        <div v-if="canTuneRelayListener" class="svc-overview__actions">
-          <BaseButton
-            v-if="performanceHint.recommended_mode === 'quic'"
-            variant="secondary"
-            size="sm"
-            :loading="tuningRelay === 'quic'"
-            :disabled="Boolean(tuningRelay)"
-            data-testid="overview-switch-quic-btn"
-            @click="applyRelayTuning({ transport_mode: 'quic' }, 'quic')"
-          >
-            {{ t('serviceCenter.overview.switchToQuic') }}
-          </BaseButton>
-          <BaseButton
-            v-if="performanceHint.recommended_mode === 'quic' || performanceHint.recommended_mode === 'relay_acceleration'"
-            variant="secondary"
-            size="sm"
-            :loading="tuningRelay === 'accel'"
-            :disabled="Boolean(tuningRelay)"
-            data-testid="overview-enable-accel-btn"
-            @click="applyRelayTuning({ relay_acceleration: true }, 'accel')"
-          >
-            {{ t('serviceCenter.overview.enableAccel') }}
-          </BaseButton>
-        </div>
-      </details>
-    </SectionCard>
-
-    <!-- 3. Periodic health check, when configured -->
+    <!-- 5. Periodic health check, when configured -->
     <slot name="monitoring" />
 
-    <!-- 4. Everything technical, closed by default -->
+    <!-- 6. Everything technical, closed by default -->
     <WorkbenchSection
       section-id="service-details"
       :title="t('serviceCenter.overview.detailsTitle')"
@@ -346,7 +352,9 @@
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseButton, CopyField, SectionCard, WorkbenchSection } from '../../base'
+import ServiceConfigSummary from './ServiceConfigSummary.vue'
 import ServiceHealthStrip from './ServiceHealthStrip.vue'
+import ServiceRecentChanges from './ServiceRecentChanges.vue'
 import ServiceTopologyDiagram from './ServiceTopologyDiagram.vue'
 import { nodeSyncState, serviceReachability } from './serviceHealth.js'
 import { useI18n } from '../../../i18n'
@@ -366,9 +374,7 @@ import {
   serviceCertificateRoute,
   serviceGuidance,
   serviceConnectivityCommand,
-  serviceKindLabel,
   serviceNeedsUpgradeNodes,
-  servicePortModeLabel,
   serviceRelayListenerIds
 } from '../list/servicePresenter.js'
 
@@ -494,6 +500,10 @@ const troubleshootingGuide = computed(() => {
 })
 
 const listenErrorText = computed(() => formatListenErrorSummary(props.service?.listen_error, t))
+const hasFailureNotes = computed(() => Boolean(
+  failureReason.value
+  || (failureVisible.value && (listenErrorText.value || props.service.listen_error?.command || troubleshootingGuide.value))
+))
 const performanceHint = computed(() => {
   if (['deleting', 'disabled'].includes(guidance.value.key)) return null
   return props.service.performance_hint || props.service.path?.performance_hint || null
@@ -547,12 +557,6 @@ const isPathHealthy = computed(() => (
   && reachability.value?.tone !== 'danger'
 ))
 
-const kindDisplay = computed(() => {
-  const base = serviceKindLabel(props.service, t)
-  const portMode = servicePortModeLabel(props.service, t)
-  return portMode ? `${base} · ${portMode}` : base
-})
-
 const serviceTags = computed(() => (
   Array.isArray(props.service?.tags) ? props.service.tags.filter(Boolean) : []
 ))
@@ -561,17 +565,8 @@ const facts = computed(() => {
   const { service } = props
   const rows = [
     { id: 'id', label: t('serviceCenter.fields.id'), value: `#${service.id}` },
-    { id: 'kind', label: t('serviceCenter.fields.kind'), value: kindDisplay.value },
     { id: 'revision', label: t('serviceCenter.fields.revision'), value: `r${service.revision || 1}` }
   ]
-  if (service.updated_at) {
-    rows.push({ id: 'updated', label: t('serviceCenter.fields.updatedAt'), value: formatServiceTimestamp(service.updated_at, locale.value) })
-  }
-  if (service.backends?.length > 1) {
-    const strategy = String(service.load_balancing?.strategy || 'adaptive').toLowerCase()
-    const key = `serviceCenter.lb.${strategy}`
-    rows.push({ id: 'balancing', label: t('serviceCenter.fields.balancing'), value: t(key) === key ? strategy : t(key) })
-  }
   const listeners = serviceRelayListenerIds(service)
   if (listeners.length) {
     rows.push({ id: 'relay', label: t('serviceCenter.resources.relayTitle'), value: listeners.map(id => `#${id}`).join(', ') })
@@ -622,6 +617,13 @@ function resourceKindLabel(kind) {
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
+}
+
+.svc-overview__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(17.5rem, 1fr);
+  gap: var(--space-5);
+  min-width: 0;
 }
 
 .svc-overview__reason {
@@ -728,8 +730,8 @@ function resourceKindLabel(kind) {
 .svc-overview__runtime :deep(.section-block__header) { align-items: center; }
 .svc-overview__runtime :deep(.section-block__actions) { gap: 0; margin-inline-end: calc(-1 * var(--space-2-5)); }
 
-.svc-overview [data-tone="danger"] { color: var(--color-danger); }
-.svc-overview [data-tone="warning"] { color: var(--color-warning); }
+.svc-overview__facts [data-tone="danger"] { color: var(--color-danger-text); }
+.svc-overview__facts [data-tone="warning"] { color: var(--color-warning-text); }
 
 .svc-overview__tuning p,
 .svc-overview__verify p {
@@ -758,8 +760,13 @@ function resourceKindLabel(kind) {
 .svc-overview__verify { max-width: 44rem; }
 .svc-overview__verify p { font-size: var(--text-xs); }
 
+@media (max-width: 1100px) {
+  .svc-overview__columns { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 700px) {
-  .svc-overview { gap: var(--space-4); }
+  .svc-overview,
+  .svc-overview__columns { gap: var(--space-4); }
   .svc-overview__link { padding-block: var(--space-1); }
   .svc-overview summary { padding-block: var(--space-1-5); }
   .svc-overview__runtime :deep(.section-block__header) { gap: 0; }

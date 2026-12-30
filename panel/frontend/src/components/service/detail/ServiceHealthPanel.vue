@@ -64,6 +64,7 @@
                 <div class="svc-health__row-title">
                   <strong class="svc-health__check-kind">{{ checkKindLabel(check.kind) }}</strong>
                   <span v-if="check.stale" class="svc-health__status" data-tone="warning" data-testid="check-stale-badge">
+                    <StatusMark tone="warning" />
                     {{ t('serviceCenter.checks.stale') }}
                   </span>
                 </div>
@@ -75,7 +76,7 @@
                 <p v-if="visibleCheckMessage(check)" class="svc-health__message">{{ visibleCheckMessage(check) }}</p>
               </div>
               <div class="svc-health__row-side">
-                <span class="svc-health__status" :data-tone="check.stale ? 'neutral' : serviceCheckTone(check)">{{ checkStatusLabel(check) }}</span>
+                <span class="svc-health__status" :data-tone="check.stale ? 'neutral' : serviceCheckTone(check)"><StatusMark :tone="check.stale ? 'neutral' : serviceCheckTone(check)" />{{ checkStatusLabel(check) }}</span>
               </div>
             </li>
           </ul>
@@ -122,6 +123,7 @@
     >
       <template #summary>
         <span class="svc-health__status" :data-tone="clientCheckView.tone" data-testid="client-check-badge">
+          <StatusMark :tone="clientCheckView.tone" />
           {{ clientCheckView.label }}
         </span>
       </template>
@@ -165,7 +167,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseButton, SectionCard, StatusPill, WorkbenchSection } from '../../base'
+import { BaseButton, SectionCard, StatusMark, StatusPill, WorkbenchSection } from '../../base'
 import ServiceClientAddress from './ServiceClientAddress.vue'
 import { isLoopbackEntry } from '../serviceHosts.js'
 import { safeChangeText } from '../../../utils/safeChangeText.js'
@@ -315,6 +317,9 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 .svc-health :deep(.section-block__body) { gap: 0; }
 .svc-health :deep([data-section-id="sync-checks"]) { border-top: 0; }
 .svc-health__status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -324,6 +329,9 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 .svc-health__status[data-tone="success"] { color: var(--color-success-text); --tone-bg: var(--color-success-soft); }
 
 .svc-health__row-side .svc-health__status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
   padding: 2px var(--space-1-5);
   border-radius: var(--radius-sm);
   background: var(--tone-bg, var(--color-bg-subtle));

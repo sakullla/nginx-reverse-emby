@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
     }
   }),
   fetchService: vi.fn(),
+  fetchServiceHistory: vi.fn(),
   fetchAllServices: vi.fn(),
   fetchAgents: vi.fn(),
   fetchAgentOptions: vi.fn(),
@@ -95,7 +96,7 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('../../api', () => ({
-  fetchServiceHistory: async () => ({ items: [], can_restore: true }),
+  fetchServiceHistory: (...args) => mocks.fetchServiceHistory(...args),
   fetchService: (...args) => mocks.fetchService(...args),
   fetchAllServices: (...args) => mocks.fetchAllServices(...args),
   fetchAgents: (...args) => mocks.fetchAgents(...args),
@@ -286,6 +287,7 @@ beforeEach(() => {
   routerGuards.length = 0
   vi.clearAllMocks()
   mocks.fetchService.mockResolvedValue(baseWebService)
+  mocks.fetchServiceHistory.mockResolvedValue({ items: [], can_restore: true })
   mocks.fetchAllServices.mockResolvedValue([baseWebService, peerSharedService])
   mocks.fetchAgents.mockResolvedValue(agentsFixture)
   mocks.fetchAgentOptions.mockImplementation(async (params) => agentOptionsReply(params))
@@ -527,7 +529,7 @@ describe('ServiceDetailPage', () => {
 
     // Concise metadata card does NOT repeat entry URL, backend URL, or node names
     const metaCard = wrapper.get('[data-testid="overview-summary-card"]')
-    expect(metaCard.text()).toContain('网站')
+    expect(wrapper.get('[data-testid="overview-config-summary"]').text()).toContain('网站 · HTTPS')
     expect(metaCard.text()).toContain('#media')
     expect(metaCard.text()).toContain('r4')
     expect(metaCard.text()).toContain('#1, #2')
@@ -570,6 +572,62 @@ describe('ServiceDetailPage', () => {
     expect(setupHref).toContain('view=channels')
     expect(setupHref).toContain('service_id=1')
     expect(alertsCard.get('[data-testid="overview-telegram-link"]').attributes('href')).toBe('/settings?tab=telegram')
+  })
+
+  it('leads with the access route, then the conclusion, the latest changes and the configuration', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const blocks = ['overview-runtime-card', 'service-health-strip', 'overview-recent-changes', 'overview-config-summary', 'overview-details']
+    const order = [...wrapper.element.querySelectorAll(blocks.map(id => `[data-testid="${id}"]`).join(','))].map(el => el.dataset.testid)
+    expect(order).toEqual(blocks)
+  })
+
+  it('loads at most three latest changes on their own and links the full history', async () => {
+    const items = [1, 2, 3, 4].map(n => ({
+      version: `v${n}`, action: 'service.update', status: n === 1 ? 'failed' : 'applied', actor: `user-${n}`,
+      created_at: '2026-12-16T08:00:00Z', changed_fields: ['backends', 'name', 'tags', 'options']
+    }))
+    let finish
+    mocks.fetchServiceHistory.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountPage()
+    await flushPromises()
+    // The rest of the overview does not wait.
+    expect(wrapper.find('[data-testid="service-topology-diagram"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overview-recent-change"]').exists()).toBe(false)
+    finish({ items, can_restore: false })
+    await flushPromises()
+    const rows = wrapper.findAll('[data-testid="overview-recent-change"]')
+    expect(rows).toHaveLength(3)
+    expect(rows[0].text()).toContain('修改')
+    expect(rows[0].text()).toContain('+1')
+    expect(rows[0].text()).toContain('失败')
+    expect(rows[0].text()).toContain('user-1')
+    await wrapper.get('[data-testid="overview-history-link"]').trigger('click')
+    await flushPromises()
+    expect(route.query.tab).toBe('history')
+  })
+
+  it('keeps the overview usable when the latest changes fail and retries only them', async () => {
+    mocks.fetchServiceHistory.mockRejectedValueOnce(new Error('storage unavailable'))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="service-health-strip"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overview-config-summary"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="overview-history-error"]').text()).toContain('无法读取变更历史')
+    await wrapper.get('[data-testid="overview-history-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="overview-history-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="overview-recent-changes"]').text()).toContain('暂无变更记录')
+    expect(mocks.fetchService).toHaveBeenCalledTimes(1)
+
+    mocks.fetchServiceHistory.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }))
+    route.params = { id: '9' }
+    await flushPromises()
+    queryClients.at(-1).clear()
+    const denied = mountPage()
+    await flushPromises()
+    expect(denied.get('[data-testid="overview-history-error"]').text()).toContain('无权查看变更记录')
+    expect(denied.find('[data-testid="overview-history-retry"]').exists()).toBe(false)
   })
 
   it('treats empty events [] and wildcard * as full-event alert coverage, excludes unrelated-only channels, and falls back gracefully on error', async () => {
@@ -1046,7 +1104,7 @@ describe('ServiceDetailPage', () => {
 
     expect(wrapper.find('[data-testid="overview-cert-status"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="detail-open-entry"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="overview-summary-card"]').text()).toContain('UDP')
+    expect(wrapper.get('[data-testid="overview-config-summary"]').text()).toContain('UDP')
 
     await openTab(wrapper, 3)
     expect(wrapper.find('[data-testid="diagnostic-udp-notice"]').exists()).toBe(true)

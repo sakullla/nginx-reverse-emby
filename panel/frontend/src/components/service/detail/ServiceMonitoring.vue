@@ -67,8 +67,8 @@
             <code>{{ serviceBackendLabel(service.backends?.[target.backend], t) || '—' }}</code>
           </span>
           <span class="monitoring__state">
-            <span :data-tone="tone(target)">{{ label(target.stale ? 'unknown' : target.state) }}</span>
-            <span v-if="target.isolated" data-tone="warning">{{ t('serviceCenter.monitoring.isolatedBadge') }}</span>
+            <span :data-tone="tone(target)"><StatusMark :tone="tone(target)" />{{ label(target.stale ? 'unknown' : target.state) }}</span>
+            <span v-if="target.isolated" data-tone="warning"><StatusMark tone="warning" />{{ t('serviceCenter.monitoring.isolatedBadge') }}</span>
           </span>
           <span class="monitoring__result">
             <span v-if="target.stale || target.reason" :class="{ 'monitoring__error': !target.stale && target.state === 'unhealthy' }">
@@ -97,7 +97,7 @@
             <ol>
               <li v-for="(sample, index) in target.timeline" :key="index">
                 <time v-if="hasTime(sample.checked_at)" :datetime="sample.checked_at">{{ date(sample.checked_at) }}</time>
-                <span :data-tone="tone(sample)">{{ label(sample.stale ? 'unknown' : sample.state) }}</span>
+                <span :data-tone="tone(sample)"><StatusMark :tone="tone(sample)" />{{ label(sample.stale ? 'unknown' : sample.state) }}</span>
                 <span v-if="hasLatency(sample)">{{ sample.latency_ms }} ms</span>
                 <span v-if="sample.status_code">HTTP {{ sample.status_code }}</span>
                 <span v-if="sample.stale || sample.reason">{{ label(sample.stale ? 'stale' : sample.reason) }}</span>
@@ -112,7 +112,7 @@
 
 <script setup>
 import { computed, ref, useId } from 'vue'
-import { BaseButton, CopyField, SectionCard } from '../../base'
+import { BaseButton, CopyField, SectionCard, StatusMark } from '../../base'
 import { useI18n } from '../../../i18n'
 import { serviceBackendCounts } from './serviceHealth'
 import { safeChangeText } from '../editor/serviceDiff'
@@ -234,6 +234,8 @@ defineExpose({ focusReport })
 .monitoring [data-tone="success"] { color: var(--color-success-text); --tone-bg: var(--color-success-soft); }
 .monitoring [data-tone="danger"] { color: var(--color-danger-text); --tone-bg: var(--color-danger-soft); }
 
+.monitoring :deep(.status-mark) { --status-mark-size: 0.625rem; margin-inline-end: var(--space-1); }
+
 .monitoring__state [data-tone] {
   background: var(--tone-bg, var(--color-bg-subtle));
   padding: 2px var(--space-1-5);
@@ -262,7 +264,7 @@ defineExpose({ focusReport })
 .monitoring__identity { flex-wrap: nowrap; font-weight: var(--font-semibold); }
 .monitoring__index { flex-shrink: 0; color: var(--color-text-tertiary); }
 .monitoring__result { color: var(--color-text-secondary); font-size: var(--text-xs); }
-.monitoring__error { color: var(--color-danger); }
+.monitoring__error { color: var(--color-danger-text); }
 .monitoring__expand {
   grid-column: 2;
   grid-row: 1 / 4;

@@ -54,6 +54,10 @@ export function clientCheckState(clientCheck, t) {
 const PROBE_OK = new Set(['ok', 'connected', 'ready'])
 const PROBE_BAD = new Set(['failed', 'error', 'blocked', 'http_status'])
 
+export function probeTimedOut(check = {}) {
+  return check.status === 'timeout' || /timed?\s*out|deadline exceeded|超时/i.test(check.message || '')
+}
+
 // Ignore a direct probe when the service reaches the app through a relay.
 // Retain the newest check per target, then prioritize actual failures over
 // inconclusive checks and successes across multiple backends.
@@ -66,7 +70,7 @@ export function serviceProbe(service = {}) {
     const prior = probes.get(check.target)
     const time = Date.parse(check.checked_at) || 0
     if (prior && prior.time > time) continue
-    const timeout = check.status === 'timeout' || /timed?\s*out|deadline exceeded|超时/i.test(check.message || '')
+    const timeout = probeTimedOut(check)
     const failed = !timeout && PROBE_BAD.has(check.status)
     probes.set(check.target, { check, time, timeout, failed, agentId: check.agent_id || dial })
   }

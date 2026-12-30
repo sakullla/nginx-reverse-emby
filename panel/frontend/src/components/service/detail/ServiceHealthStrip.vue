@@ -8,9 +8,7 @@
   >
     <div class="svc-strip__access" data-testid="health-tile-access">
       <div class="svc-strip__head">
-        <span class="svc-strip__icon" aria-hidden="true">
-          <span :class="stripIcon"></span>
-        </span>
+        <StatusMark class="svc-strip__mark" :tone="stripTone" />
         <h2 class="svc-strip__title" :data-tone="guidance.tone" :data-testid="pathHealthy ? 'overview-healthy-badge' : undefined">
           {{ guidance.title }}
         </h2>
@@ -44,8 +42,8 @@
       >
         <defs>
           <linearGradient :id="sparkGradId" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--color-primary)" stop-opacity="0.34" />
-            <stop offset="100%" stop-color="var(--color-primary)" stop-opacity="0.02" />
+            <stop offset="0%" stop-color="var(--color-chart-1)" stop-opacity="0.34" />
+            <stop offset="100%" stop-color="var(--color-chart-1)" stop-opacity="0.02" />
           </linearGradient>
         </defs>
         <polygon class="svc-strip__spark-area" :fill="`url(#${sparkGradId})`" :points="sparkAreaPoints" />
@@ -61,6 +59,7 @@ import { resolveServiceTrafficState } from '../list/servicePresenter.js'
 import { useTrafficSummary, useTrafficTrend } from '../../../hooks/useTraffic.js'
 import { formatBytes, normalizeTrafficTrendPoints } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
+import { StatusMark } from '../../base'
 
 const SPARK_DAYS = 14
 
@@ -77,17 +76,11 @@ const { t } = useI18n()
 const sparkGradId = `svc-strip-spark-${useId()}`
 
 const stripTone = computed(() => {
+  if (['disabled', 'unknown'].includes(props.guidance?.key)) return 'neutral'
   if (props.guidance?.tone === 'danger') return 'danger'
   if (props.guidance?.tone === 'warning') return 'warning'
   if (props.guidance?.tone === 'success' || props.pathHealthy) return 'success'
   return 'info'
-})
-
-const stripIcon = computed(() => {
-  if (stripTone.value === 'danger') return 'i-ph-warning-octagon-fill'
-  if (stripTone.value === 'warning') return 'i-ph-warning-circle-fill'
-  if (stripTone.value === 'success') return 'i-ph-check-circle-fill'
-  return 'i-ph-info-fill'
 })
 
 const entryAgentId = computed(() => (props.trafficStatsEnabled ? props.service?.entry_agent_id || null : null))
@@ -133,10 +126,7 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 
 <style scoped>
 .svc-strip {
-  --strip-accent: var(--color-info-solid);
-  --strip-icon-bg: var(--color-info-soft);
-  --strip-icon-border: var(--color-info-border);
-  --strip-icon-color: var(--color-info-text);
+  --strip-accent: var(--color-info-mark);
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(13rem, 25%);
   align-items: start;
@@ -151,26 +141,10 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   box-sizing: border-box;
 }
 
-.svc-strip[data-tone="success"] {
-  --strip-accent: var(--color-success-solid);
-  --strip-icon-bg: var(--color-bg-subtle);
-  --strip-icon-border: var(--color-border-default);
-  --strip-icon-color: var(--color-success-solid);
-}
-
-.svc-strip[data-tone="warning"] {
-  --strip-accent: var(--color-warning-solid);
-  --strip-icon-bg: var(--color-warning-soft);
-  --strip-icon-border: var(--color-warning-border);
-  --strip-icon-color: var(--color-warning-text);
-}
-
-.svc-strip[data-tone="danger"] {
-  --strip-accent: var(--color-danger-solid);
-  --strip-icon-bg: var(--color-danger-soft);
-  --strip-icon-border: var(--color-danger-border);
-  --strip-icon-color: var(--color-danger-text);
-}
+.svc-strip[data-tone="success"] { --strip-accent: var(--color-success-mark); }
+.svc-strip[data-tone="warning"] { --strip-accent: var(--color-warning-mark); }
+.svc-strip[data-tone="danger"] { --strip-accent: var(--color-danger-mark); }
+.svc-strip[data-tone="neutral"] { --strip-accent: var(--color-neutral-mark); }
 
 .svc-strip--single { grid-template-columns: minmax(0, 1fr); }
 
@@ -189,18 +163,7 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   min-width: 0;
 }
 
-.svc-strip__icon {
-  display: inline-grid;
-  place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: var(--radius-md);
-  background: var(--strip-icon-bg);
-  border: 1px solid var(--strip-icon-border);
-  color: var(--strip-icon-color);
-  font-size: 1rem;
-  flex-shrink: 0;
-}
+.svc-strip__mark { --status-mark-size: 0.875rem; }
 
 .svc-strip__title {
   margin: 0;
@@ -265,7 +228,7 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 }
 
 .svc-strip__label-icon {
-  color: var(--color-primary);
+  color: var(--color-text-tertiary);
   font-size: 0.875rem;
 }
 
@@ -283,7 +246,7 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
 .svc-strip__spark { width: 100%; min-width: 0; max-width: 9rem; height: 1.75rem; justify-self: end; }
 .svc-strip__spark-line {
   fill: none;
-  stroke: var(--color-primary);
+  stroke: var(--color-chart-1);
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
