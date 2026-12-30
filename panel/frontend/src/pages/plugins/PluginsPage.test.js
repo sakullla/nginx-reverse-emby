@@ -1044,6 +1044,7 @@ describe('PluginsPage', () => {
     ])
     const wrapper = mountPage()
     await flushPromises()
+    expect(wrapper.get('[data-test="plugin-version"]').text()).toBe('v1.0.0')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

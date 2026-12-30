@@ -4,6 +4,7 @@ import {
   formatShortDate,
   serviceAgentRoute,
   serviceAttentionSummary,
+  serviceBackendLabels,
   serviceBackendSegments,
   serviceCanRetry,
   serviceCertificateNotice,
@@ -49,6 +50,7 @@ export function useServiceListItem(props, emit) {
   const detailRoute = computed(() => ({ name: 'service-detail', params: { id: String(props.service.id) } }))
   const displayName = computed(() => serviceDisplayName(props.service, t))
   const pathBadge = computed(() => servicePathBadge(props.service, t))
+  const backendLabels = computed(() => serviceBackendLabels(props.service, t))
   const backendSegments = computed(() => serviceBackendSegments(props.service, t))
   const backendsSummary = computed(() => backendSegments.value.map((segment) => segment.text).join(' · '))
   const canRetry = computed(() => serviceCanRetry(props.service))
@@ -82,7 +84,11 @@ export function useServiceListItem(props, emit) {
   })
 
   const backendTitle = computed(() => {
-    const lines = [`${t('serviceCenter.fields.backends')}: ${backendsSummary.value}`]
+    const labels = backendLabels.value
+    const summary = labels.length > 1
+      ? (backendsSummary.value.includes(labels[0]) ? labels.join(', ') : `${backendsSummary.value} (${labels.join(', ')})`)
+      : backendsSummary.value
+    const lines = [`${t('serviceCenter.fields.backends')}: ${summary}`]
     if (showRouteInfo.value) lines.push(`${t('serviceCenter.fields.entryNode')}: ${nodesText.value} · ${pathBadge.value.label}`)
     return lines.join('\n')
   })

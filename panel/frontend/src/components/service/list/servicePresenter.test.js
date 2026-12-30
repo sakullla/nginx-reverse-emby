@@ -375,11 +375,17 @@ describe('servicePresenter dense row helpers', () => {
 
   it('keeps failed targets first and removes resolved incidents from the backend summary', () => {
     const service = { backends: [{ url: 'http://a' }, { url: 'http://b' }], health: { healthy: 1, unhealthy: 1 } }
-    const label = (key, { count } = {}) => key.split('.').at(-1) + ' ' + count
+    const label = (key, { count, first } = {}) => (first ? `${first} (${count})` : key.split('.').at(-1) + ' ' + count)
     expect(serviceBackendsSummary(service, label)).toBe('failedCount 1 · healthyCount 1')
     service.health = { healthy: 2 }
     expect(serviceBackendsSummary(service, label)).toBe('healthyCount 2')
     service.health = { unknown: 2 }
+    expect(serviceBackendsSummary(service, label)).toBe('unknownCount 2')
+    // Without periodic health checking or probe observations, multi-backend services
+    // show their backend address summary neutrally instead of a false warning "unknown N" badge.
+    delete service.health
+    expect(serviceBackendsSummary(service, label)).toBe('http://a (2)')
+    service.options = { health_check: { enabled: true } }
     expect(serviceBackendsSummary(service, label)).toBe('unknownCount 2')
   })
 

@@ -1356,6 +1356,7 @@ describe('PluginMarketplacePage', () => {
     mocks.fetchRepositoryContents.mockResolvedValue({ entries: [httpPkg, wafPkg], directPlugin: null })
     const wrapper = mountPage()
     await flushPromises()
+    expect(wrapper.get('[data-test="marketplace-package-official.waf"] [data-test="marketplace-package-version"]').text()).toBe(`v${entry.version}`)
 
     await openFilters(wrapper)
     await wrapper.get('[data-test="marketplace-category-filter"]').setValue('security')

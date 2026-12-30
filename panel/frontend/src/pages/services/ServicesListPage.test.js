@@ -1374,6 +1374,45 @@ describe('ServicesListPage', () => {
     const cardBackend = wrapper.get('[data-testid="service-card-88"] [data-testid="service-card-backend"]')
     expect(cardBackend.get('.svc-card__backend--danger').text()).toBe('异常 2')
     expect(cardBackend.get('.svc-card__backend--warning').text()).toBe('未知 1')
+    expect(cardBackend.attributes('title')).toContain('http://10.0.0.1:8096')
+    expect(cardBackend.attributes('title')).toContain('http://10.0.0.4:8096')
+  })
+
+  it('shows neutral backend address summary instead of a warning unknown badge on multi-backend services without health monitoring', async () => {
+    const unmonitoredMultiBackend = {
+      ...sampleServices[0],
+      id: 89,
+      name: 'UDP Multi Target',
+      kind: 'port',
+      entry: { protocol: 'udp', listen_port: 45023 },
+      backends: [
+        { host: '10.0.0.11', port: 45023 },
+        { host: '10.0.0.12', port: 45023 }
+      ],
+      health: null,
+      options: {}
+    }
+    mocks.fetchServicesPage.mockResolvedValue({
+      items: [unmonitoredMultiBackend],
+      total: 1,
+      page: 1,
+      page_size: 50,
+      counts: { all: 1, web: 0, port: 1, attention: 0 }
+    })
+
+    const wrapper = mountPage()
+    await settle()
+
+    const rowBackend = wrapper.get('[data-testid="service-row-89"] [data-testid="service-row-backend"]')
+    expect(rowBackend.text()).toContain('10.0.0.11:45023 等 2 个后端')
+    expect(rowBackend.find('.svc-row__backend--warning').exists()).toBe(false)
+
+    await chooseMore(wrapper, 'view-cards')
+    await nextTick()
+    const cardBackend = wrapper.get('[data-testid="service-card-89"] [data-testid="service-card-backend"]')
+    expect(cardBackend.text()).toBe('10.0.0.11:45023 等 2 个后端')
+    expect(cardBackend.find('.svc-card__backend--warning').exists()).toBe(false)
+    expect(cardBackend.attributes('title')).toContain('10.0.0.11:45023, 10.0.0.12:45023')
   })
 
   it('shows the upgrade notice from /agents/options?status=upgrade as one dismissible line remembered for the session', async () => {

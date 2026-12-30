@@ -352,8 +352,16 @@ function removeChip(key) {
   else if (key === 'sort') sortBy.value = 'default'
 }
 
+function formatVersionTag(version) {
+  const text = String(version || '').trim()
+  if (!text || text === '—') return ''
+  return /^v/i.test(text) ? text : `v${text}`
+}
+
 function hasMarks(item) {
-  return item.source.kind !== 'official' || ['pending', 'upgrade'].includes(installedStatusCode(item))
+  return Boolean(formatVersionTag(item?.plugin?.version))
+    || item.source.kind !== 'official'
+    || ['pending', 'upgrade'].includes(installedStatusCode(item))
 }
 
 function onInspectPermissions() {
@@ -563,6 +571,11 @@ function onRepositoriesUpdated() {
                 >{{ pluginTitle(item) }}</button>
               </template>
               <template v-if="hasMarks(item)" #badges>
+                <span
+                  v-if="formatVersionTag(item.plugin?.version)"
+                  class="catalog-version"
+                  data-test="marketplace-package-version"
+                >{{ formatVersionTag(item.plugin?.version) }}</span>
                 <span
                   v-if="item.source.kind !== 'official'"
                   class="catalog-mark"

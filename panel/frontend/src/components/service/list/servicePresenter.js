@@ -286,6 +286,13 @@ export function serviceBackendSegments(service = {}, t) {
   if (!labels.length) return [{ text: t('serviceCenter.common.noBackend'), tone: 'neutral' }]
   if (labels.length === 1) return [{ text: labels[0], tone: 'neutral' }]
   const { healthy, failed, unknown } = serviceBackendCounts(service)
+  const hasHealthMonitoring = Boolean(service?.health || service?.options?.health_check)
+  if (!hasHealthMonitoring && failed === 0 && healthy === 0) {
+    return [{
+      text: t('serviceCenter.common.multipleBackends', { first: labels[0], count: labels.length }),
+      tone: 'neutral'
+    }]
+  }
   const segments = []
   if (failed) segments.push({ text: t('serviceCenter.guide.failedCount', { count: failed }), tone: 'danger' })
   if (unknown) segments.push({ text: t('serviceCenter.guide.unknownCount', { count: unknown }), tone: 'warning' })

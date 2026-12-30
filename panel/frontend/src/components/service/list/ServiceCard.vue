@@ -195,11 +195,14 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
 }
 
 .svc-card__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-text-primary);
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
   text-decoration: none;
-  overflow-wrap: anywhere;
 }
 .svc-card--disabled .svc-card__name,
 .svc-card--deleting .svc-card__name { color: var(--color-text-muted); }
@@ -305,13 +308,19 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
   line-height: 1.35rem;
 }
 
-.svc-card__facts dt { color: var(--color-text-tertiary); }
+.svc-card__facts dt {
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+}
 .svc-card__facts dd {
   margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-text-primary);
   font-family: var(--font-mono);
   text-align: right;
-  overflow-wrap: anywhere;
 }
 .svc-card__backend--danger {
   display: inline-flex;

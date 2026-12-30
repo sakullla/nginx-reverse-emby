@@ -301,7 +301,7 @@ function publishedEntryLabel(rawURL) {
 
 function formatVersionTag(version) {
   const text = String(version || '').trim()
-  if (!text) return ''
+  if (!text || text === '—') return ''
   return /^v/i.test(text) ? text : `v${text}`
 }
 
@@ -669,7 +669,12 @@ function openDetail(item) {
                 :data-test="view === 'card' ? 'plugin-card-title-link' : undefined"
               >{{ item.name }}</RouterLink>
             </template>
-            <template v-if="item.active_source_kind !== 'official' || canUpgrade(item)" #badges>
+            <template v-if="formatVersionTag(item.version) || item.active_source_kind !== 'official' || canUpgrade(item)" #badges>
+              <span
+                v-if="formatVersionTag(item.version)"
+                class="catalog-version"
+                data-test="plugin-version"
+              >{{ formatVersionTag(item.version) }}</span>
               <span
                 v-if="item.active_source_kind !== 'official'"
                 class="catalog-mark"
