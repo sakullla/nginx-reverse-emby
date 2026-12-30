@@ -5,6 +5,7 @@
     :class="{ 'services-list-page--selecting': bulkMode || selectedIds.length > 0 }"
     data-testid="services-list-page"
     :aria-busy="isLoading || isRefetching ? 'true' : undefined"
+    @click.capture="keyboardClick = $event.detail === 0"
   >
     <PageHeader :title="t('serviceShell.list.title')" compact>
       <template v-if="showUpgradeNotice && !trulyEmpty && shortLandscape" #badge>
@@ -362,7 +363,7 @@
               :retrying="retryingIds.has(entry.service.id)"
               :inert="resultsChanging || batchBusy || undefined"
               @open="handleRowOpen"
-              @inspect="openQuickInspect"
+              @inspect="handleInspect"
               @toggle-select="toggleSelectId"
               @toggle-enabled="handleToggleEnabled"
               @edit="openEditWorkbench"
@@ -413,7 +414,7 @@
             :retrying="retryingIds.has(entry.service.id)"
             :inert="resultsChanging || batchBusy || undefined"
             @open="handleRowOpen"
-            @inspect="openQuickInspect"
+            @inspect="handleInspect"
             @toggle-select="toggleSelectId"
             @toggle-enabled="handleToggleEnabled"
             @edit="openEditWorkbench"
@@ -478,6 +479,7 @@
           :docked="isDesktopInspect"
           :service-id="inspectServiceId"
           :initial-service="inspectService"
+          :focus-request="inspectFocusRequest"
           :page-index="inspectIndex"
           :page-length="items.length"
           :paging-disabled="resultsChanging || batchBusy"
@@ -635,6 +637,7 @@ const viewMode = ref(readViewMode())
 
 function setViewMode(next) {
   viewMode.value = next === 'cards' ? 'cards' : 'list'
+  dockScroll = null
   try {
     localStorage.setItem(VIEW_MODE_KEY, viewMode.value)
   } catch {
@@ -843,39 +846,93 @@ const inspectServiceId = ref('')
 const inspectInitialService = ref(null)
 const inspectIndex = computed(() => items.value.findIndex(item => String(item.id) === inspectServiceId.value))
 const inspectService = computed(() => items.value[inspectIndex.value] || inspectInitialService.value)
+const inspectDocked = computed(() => inspectOpen.value && isDesktopInspect.value)
+// Activated from the keyboard: the dock takes the focus. A pointer click
+// leaves it where it is, so several rows can be looked at in turn.
+let keyboardClick = false
+const inspectFocusRequest = ref(0)
 
-function stepInspector(offset) {
+async function stepInspector(offset) {
   if (resultsChanging.value || batchBusy.value || inspectIndex.value < 0) return
   const next = items.value[inspectIndex.value + offset]
-  if (next) openQuickInspect(next)
+  if (!next) return
+  openQuickInspect(next)
+  await nextTick()
+  if (inspectDocked.value) itemElement(inspectIndex.value)?.scrollIntoView?.({ block: 'nearest' })
 }
 
-function inspectedItem() {
-  return pageRef.value?.querySelector('.svc-row--inspected, .svc-card--inspected')
+// Row or card at an index of `items`.
+function itemElement(index) {
+  return listStart.value?.querySelectorAll('.svc-row, .svc-card')[index]
 }
 
-watch([inspectOpen, inspectServiceId, isDesktopInspect], ([open, , docked]) => {
-  if (open && docked) inspectedItem()?.scrollIntoView?.({ block: 'nearest' })
-}, { flush: 'post' })
+// Something in view that should not move: the inspected service, else the
+// first one on screen.
+function visibleItem(area) {
+  const { top, bottom } = area.getBoundingClientRect()
+  const inView = (element) => {
+    const box = element?.getBoundingClientRect()
+    return Boolean(box) && box.bottom > top && box.top < bottom
+  }
+  const inspected = itemElement(inspectIndex.value)
+  if (inView(inspected)) return inspected
+  return [...(listStart.value?.querySelectorAll('.svc-row, .svc-card') || [])].find(inView)
+}
+
+// The dock narrows the list, which can change row heights. Keep the clicked
+// row in place, and go back to the exact position on close unless the list was
+// scrolled meanwhile. Runs before the render, so it can compare both layouts.
+let dockScroll = null
+let listScrolled = false
+watch(inspectDocked, async (docked) => {
+  listScrolled = false
+  const area = pageRef.value?.closest('main')
+  if (!area) return
+  const start = area.scrollTop
+  const saved = docked ? null : dockScroll
+  dockScroll = null
+  const restore = saved && Math.abs(start - saved.docked) < 1
+  listScrolled = !docked && !restore
+  const item = docked ? itemElement(inspectIndex.value) : visibleItem(area)
+  const top = item?.getBoundingClientRect().top
+  await nextTick()
+  if (inspectDocked.value !== docked) return
+  if (restore) area.scrollTop = saved.list
+  else if (item?.isConnected) area.scrollTop += item.getBoundingClientRect().top - top
+  if (docked) dockScroll = { list: start, docked: area.scrollTop }
+})
+
+// Where the panel was opened, and the last known place of its service.
+let openedAt = null
+let inspectedAt = -1
+watch(inspectIndex, (index) => { if (index >= 0) inspectedAt = index })
 
 // A modal normally restores its opener. After paging, return to the service
-// being inspected now. In the dock, leave focus in other controls alone.
+// being inspected now, or to its neighbour once it has left the list. In the
+// dock, leave focus in other controls alone. Keep this watcher below the one
+// above: the scroll position is settled first.
 watch(inspectOpen, async (open) => {
-  if (open) return
-  const item = inspectedItem()
+  if (open) {
+    openedAt = { id: inspectServiceId.value, index: inspectIndex.value }
+    return
+  }
   const active = document.activeElement
   // A click on a row leaves the focus on the list itself.
   const unclaimed = [document.body, listStart.value].includes(active) || active?.closest('.quick-inspect-dock')
-  if (!item || (isDesktopInspect.value && !unclaimed)) return
+  if (isDesktopInspect.value && !unclaimed) return
   await nextTick()
-  if (inspectOpen.value || workbenchOpen.value || hasOpenModal() || !item.isConnected) return
-  const trigger = item.querySelector('.svc-row__inspect, .svc-card__inspect')
-  const target = trigger?.getClientRects().length ? trigger : item.querySelector('a')
-  target?.focus({ preventScroll: true })
-  item.scrollIntoView?.({ block: 'nearest' })
+  if (inspectOpen.value || workbenchOpen.value || hasOpenModal()) return
+  const index = inspectIndex.value >= 0 ? inspectIndex.value : Math.min(inspectedAt, items.value.length - 1)
+  const item = itemElement(index)
+  const trigger = item?.querySelector('.svc-row__inspect, .svc-card__inspect')
+  const target = trigger?.getClientRects().length ? trigger : item?.querySelector('a')
+  const fallback = listStart.value || pageRef.value?.closest('main')
+  ;(target || fallback)?.focus({ preventScroll: true })
+  const inPlace = openedAt?.id === inspectServiceId.value && openedAt.index === index
+  if (!inPlace && !listScrolled) item?.scrollIntoView?.({ block: 'nearest' })
 })
 
-async function openQuickInspect(service) {
+async function openQuickInspect(service, { focusPanel = false } = {}) {
   if (!service?.id) return
   const nextId = String(service.id)
   if (inspectOpen.value && inspectServiceId.value === nextId) {
@@ -889,12 +946,18 @@ async function openQuickInspect(service) {
     await nextTick()
   }
   inspectOpen.value = true
+  if (focusPanel && isDesktopInspect.value) inspectFocusRequest.value++
+}
+
+// The button and the menu of a row.
+function handleInspect(service) {
+  openQuickInspect(service, { focusPanel: keyboardClick })
 }
 
 function handleRowOpen(service) {
   if (!service?.id) return
   // The row only opens the panel; its button and Escape also close it.
-  if (!inspectOpen.value || inspectServiceId.value !== String(service.id)) openQuickInspect(service)
+  if (!inspectOpen.value || inspectServiceId.value !== String(service.id)) handleInspect(service)
 }
 
 // Workbench drawer (mounted on first open)
@@ -953,6 +1016,7 @@ watch(items, (nextItems, previousItems) => {
 let selectionScope = 0
 watch([page, pageSize, kind, agentFilter, viaAgentFilter, statusFilter, tagFilter, qParam, sortKey], () => {
   selectionScope++
+  dockScroll = null
   selectionAnchor = null
   selectedIds.value = []
   batchFailureNotice.value = null
@@ -1794,7 +1858,7 @@ async function confirmDelete() {
 @container svc-list (38rem < width < 49rem) {
   .services-list-page__list {
     --svc-gap: var(--space-1-5);
-    --svc-main-cols: minmax(0, 1.1fr) 6.875rem minmax(0, 1fr);
+    --svc-main-cols: minmax(0, 1fr) 6.875rem minmax(0, 1fr);
     --svc-actions-col: 4.625rem;
   }
 }

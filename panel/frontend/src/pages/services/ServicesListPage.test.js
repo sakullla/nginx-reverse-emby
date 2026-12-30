@@ -191,7 +191,7 @@ let upgradeTotal = 1
 // 0 keeps the rows in server order, without the group on top.
 let attentionTotal = 3
 
-function mountPage() {
+function mountPage(attachTo = document.body) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: 0 },
@@ -200,7 +200,7 @@ function mountPage() {
   })
   queryClients.push(queryClient)
   const wrapper = mount(ServicesListPage, {
-    attachTo: document.body,
+    attachTo,
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
       components: { RouterLink: RouterLinkStub }
@@ -2338,5 +2338,194 @@ describe('ServicesListPage', () => {
     } finally {
       window.matchMedia = origMatchMedia
     }
+  })
+
+  // Nothing has confirmed the Relay hop, although the backend answers.
+  it.each([
+    ['customLayers_noServiceNode', ''],
+    ['customLayers_sameNode', 'edge-1']
+  ])('shows the unconfirmed Relay hop of a route without a second node: %s', async (_, serviceAgentId) => {
+    const url = 'http://10.0.0.8:80'
+    const service = {
+      ...sampleServices[0],
+      id: 51,
+      entry_agent_id: 'edge-1',
+      service_agent_id: serviceAgentId,
+      backends: [{ url }],
+      routing: { path_mode: 'custom', relay_layers: [[20]] },
+      path: { mode: 'custom', determined: true },
+      nodes: [
+        { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'applied', online: true },
+        { agent_id: 'local', name: 'Local Master', roles: ['relay'], state: 'applied', online: true }
+      ],
+      checks: [{ kind: 'probe', agent_id: 'edge-1', target: url, status: 'ok' }]
+    }
+    mocks.fetchServicesPage.mockResolvedValue({ items: [service], total: 1, page: 1, page_size: 50, counts: { all: 1, web: 1, port: 0, attention: 0 } })
+    mocks.fetchService.mockResolvedValue(service)
+    const wrapper = mountPage()
+    await settle()
+    const lines = (root) => root.findAll('[data-testid="service-route-line"]').map((line) => [line.attributes('data-state'), line.text()])
+    const row = wrapper.get('[data-testid="service-row-51"]')
+    expect(lines(row)).toEqual([['unknown', '未检测'], ['ok', '连接正常']])
+    expect(row.find('[data-testid="service-row-via-filter"]').exists()).toBe(false)
+    expect(row.get('[data-testid="service-row-route"]').text()).toMatch(/Edge HK\s*未检测\s*Relay ×1\s*连接正常/)
+
+    await row.get('[data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    const hops = [...document.body.querySelectorAll('[data-testid="quick-inspect-topology"] [data-hop]')]
+    expect(hops.map((hop) => `${hop.dataset.hop}:${hop.dataset.state}`)).toEqual(['public:unknown', 'relay:unknown', 'backend:ok'])
+    document.body.querySelector('[data-testid="quick-inspect-close"]').click()
+    await settle()
+
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    expect(lines(wrapper.get('[data-testid="service-card-51"]'))).toEqual([['unknown', '未检测']])
+  })
+
+  describe('docked panel', () => {
+    const origMatchMedia = window.matchMedia
+    let main
+    beforeEach(() => {
+      attentionTotal = 0
+      window.matchMedia = vi.fn((query) => ({ matches: query.includes('1200px'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+      main = document.body.appendChild(document.createElement('main'))
+      main.tabIndex = -1
+    })
+    afterEach(() => {
+      window.matchMedia = origMatchMedia
+      vi.restoreAllMocks()
+    })
+    const row = (wrapper, id) => wrapper.get(`[data-testid="service-row-${id}"]`)
+    const dock = () => document.body.querySelector('.quick-inspect-dock')
+    // Browsers report 0 for the keyboard and 1 or more for a pointer.
+    const click = async (element, detail) => {
+      element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }))
+      await settle()
+    }
+    const escape = async () => {
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await settle()
+    }
+
+    it('takes the focus when the row button or menu is used from the keyboard, and gives it back', async () => {
+      const wrapper = mountPage(main)
+      await settle()
+      const button = row(wrapper, 2).get('[data-testid="service-row-inspect"]').element
+      button.focus()
+      await click(button, 0)
+      expect(document.activeElement).toBe(dock().querySelector('h2'))
+      expect(document.activeElement.textContent).toBe('Minecraft Server')
+      // Stepping keeps the focus on the control in use.
+      const next = dock().querySelector('[data-testid="quick-inspect-next"]')
+      next.focus()
+      await click(next, 0)
+      expect(document.activeElement).toBe(next)
+      await escape()
+      expect(dock()).toBeNull()
+      expect(row(wrapper, 3).element.contains(document.activeElement)).toBe(true)
+
+      const trigger = row(wrapper, 5).get('.base-menu__trigger').element
+      trigger.focus()
+      await click(trigger, 0)
+      await click(document.body.querySelector('[data-menu-item="inspect"]'), 0)
+      expect(document.activeElement).toBe(dock().querySelector('h2'))
+      await escape()
+      expect(row(wrapper, 5).element.contains(document.activeElement)).toBe(true)
+    })
+
+    it('leaves the focus alone after a pointer click, also once the keyboard opened it before', async () => {
+      const wrapper = mountPage(main)
+      await settle()
+      await click(row(wrapper, 1).get('[data-testid="service-row-inspect"]').element, 0)
+      await escape()
+      document.activeElement.blur()
+      await click(row(wrapper, 2).get('[data-testid="service-row-status"]').element, 1)
+      expect(dock().textContent).toContain('Minecraft Server')
+      expect(dock().contains(document.activeElement)).toBe(false)
+      await click(row(wrapper, 3).get('[data-testid="service-row-inspect"]').element, 1)
+      expect(dock().contains(document.activeElement)).toBe(false)
+      await escape()
+      expect(row(wrapper, 3).element.contains(document.activeElement)).toBe(true)
+    })
+
+    it('returns to the control in use after its review is cancelled', async () => {
+      const service = { ...sampleServices[4], version: 'v1' }
+      mocks.fetchServicesPage.mockResolvedValue({ items: [service], total: 1, page: 1, page_size: 50, counts: { all: 1, web: 0, port: 1, attention: 0 } })
+      mocks.fetchService.mockResolvedValue(service)
+      const wrapper = mountPage(main)
+      await settle()
+      await click(row(wrapper, 5).get('[data-testid="service-row-inspect"]').element, 0)
+      const retry = dock().querySelector('[data-testid="quick-inspect-retry"]')
+      retry.focus()
+      await click(retry, 0)
+      expect(retry.disabled).toBe(true)
+      const cancel = document.body.querySelector('[data-test="service-action-preview"] .btn--secondary')
+      cancel.focus()
+      await click(cancel, 0)
+      expect(retry.disabled).toBe(false)
+      expect(document.activeElement).toBe(retry)
+    })
+
+    it('gives the focus to a neighbour, else to the content area, when the service has left the list', async () => {
+      const wrapper = mountPage(main)
+      await settle()
+      const refreshWith = async (services) => {
+        mocks.fetchServicesPage.mockResolvedValue({ items: services, total: services.length, page: 1, page_size: 50, counts: { all: 5, web: 3, port: 2, attention: 0 } })
+        await queryClients.at(-1).invalidateQueries()
+        await settle()
+      }
+      route.query = { sort: 'name' }
+      await settle()
+      await click(row(wrapper, 5).get('[data-testid="service-row-inspect"]').element, 0)
+      await refreshWith(sampleServices.slice(0, 4))
+      expect(wrapper.find('[data-testid="service-row-5"]').exists()).toBe(false)
+      expect(dock().textContent).toContain('Failed SSH')
+      await escape()
+      expect(row(wrapper, 4).element.contains(document.activeElement)).toBe(true)
+
+      await click(row(wrapper, 4).get('[data-testid="service-row-inspect"]').element, 0)
+      await refreshWith([])
+      expect(dock()).toBeNull()
+      expect(document.activeElement).toBe(main)
+    })
+
+    // Rows are 50px high, and 80px while the list is narrow.
+    function layOut(wrapper) {
+      let scrollTop = 0
+      const height = () => (wrapper.find('.services-list-page__workspace--inspecting').exists() ? 80 : 50)
+      Object.defineProperty(main, 'scrollTop', { configurable: true, get: () => scrollTop, set: (value) => { scrollTop = value } })
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+        if (this === main) return new DOMRect(0, 0, 1000, 120)
+        const index = [...document.querySelectorAll('.svc-row')].indexOf(this)
+        return index < 0 ? new DOMRect() : new DOMRect(0, index * height() - scrollTop, 1000, height())
+      })
+      return (id) => row(wrapper, id).element.getBoundingClientRect().top
+    }
+
+    it('keeps the clicked row in place and restores the exact scroll position on close', async () => {
+      const wrapper = mountPage(main)
+      await settle()
+      const top = layOut(wrapper)
+      main.scrollTop = 130
+      await click(row(wrapper, 4).get('[data-testid="service-row-status"]').element, 1)
+      expect([main.scrollTop, top(4)]).toEqual([220, 20])
+      await escape()
+      expect([main.scrollTop, top(4)]).toEqual([130, 20])
+    })
+
+    it('does not jump back when the list was scrolled meanwhile', async () => {
+      const wrapper = mountPage(main)
+      await settle()
+      const top = layOut(wrapper)
+      const reveal = vi.fn()
+      row(wrapper, 5).element.scrollIntoView = reveal
+      await click(row(wrapper, 5).get('[data-testid="service-row-status"]').element, 1)
+      main.scrollTop = 90
+      expect(top(2)).toBe(-10)
+      await escape()
+      // The first row on screen stays where it was.
+      expect(top(2)).toBe(-10)
+      expect(reveal).not.toHaveBeenCalled()
+      expect(row(wrapper, 5).element.contains(document.activeElement)).toBe(true)
+    })
   })
 })

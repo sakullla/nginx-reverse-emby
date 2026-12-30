@@ -67,7 +67,7 @@
               @select-via="$emit('select-via', $event)"
             />
             <span class="svc-row__onward">
-              <span v-if="pathBadge.relay" class="svc-row__path" data-testid="service-row-path">{{ pathBadge.label }}</span>
+              <span v-if="pathBadge.relay" class="svc-row__path" :class="{ 'svc-row__path--named': hasSecondNode }" data-testid="service-row-path">{{ pathBadge.label }}</span>
               <ServiceRouteLine :hop="backendHop" />
             </span>
           </span>
@@ -80,7 +80,8 @@
                   :class="segment.tone !== 'neutral' ? `svc-row__backend--${segment.tone}` : undefined"
                   :data-tone="segment.tone !== 'neutral' ? segment.tone : undefined"
                 >
-                  <template v-for="(part, idx) in breakableUrl(segment.text)" :key="idx"><wbr v-if="idx" />{{ part }}</template>
+                  <span v-if="schemeOf(segment.text)" class="svc-row__scheme">{{ schemeOf(segment.text) }}</span>
+                  <template v-for="(part, idx) in breakableUrl(segment.text.slice(schemeOf(segment.text).length))" :key="idx"><wbr v-if="idx" />{{ part }}</template>
                 </span>
               </template>
             </span>
@@ -167,6 +168,9 @@ const {
   showRouteInfo, routeHops, backendHop, trafficTitle, menuItems, handleMenuSelect,
   onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
 } = useServiceListItem(props, emit)
+
+const schemeOf = (text) => /^https?:\/\//i.exec(text)?.[0] || ''
+const hasSecondNode = computed(() => Boolean(props.service.service_agent_id) && props.service.service_agent_id !== props.service.entry_agent_id)
 
 const factsOpen = ref(false)
 const factsIds = computed(() => [
@@ -447,6 +451,32 @@ const factsLabel = computed(() => {
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-height: 1.3;
+  }
+}
+
+/* Where the panel can dock (see ServicesListPage), the route and each reason
+   take one line at every list width. Rows then keep their height when the
+   panel opens. The title and the panel hold the complete text. */
+@media (min-width: 1200px) and (min-height: 520px) {
+  @container svc-list (width > 38rem) {
+    .svc-row__target { flex-wrap: nowrap; }
+    .svc-row__onward { flex: none; }
+    /* The backend gives way before the node names do. */
+    .svc-row__target > .svc-row__cell:last-child { flex: 0 1000 auto; min-width: 5rem; }
+    .svc-row__mono { display: block; white-space: nowrap; }
+    /* A wbr breaks the line even with nowrap. */
+    .svc-row__mono wbr { display: none; }
+  }
+  @container svc-list (38rem < width < 60rem) {
+    /* The line between two nodes already shows the Relay hop. */
+    .svc-row__path--named { display: none; }
+  }
+  @container svc-list (38rem < width < 49rem) {
+    .svc-row__target { --route-line-width: 1rem; column-gap: var(--space-1); }
+    .svc-row__onward { gap: var(--space-1); }
+    .svc-row__target :deep(.route-nodes__name) { max-width: 6.5rem; }
+    .svc-row__target > .svc-row__cell:last-child { min-width: 2rem; }
+    .svc-row__scheme { display: none; }
   }
 }
 

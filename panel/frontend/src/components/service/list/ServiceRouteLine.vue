@@ -14,7 +14,7 @@ defineProps({ hop: { type: Object, required: true } })
 .route-line {
   flex: none;
   align-self: center;
-  width: 1.125rem;
+  width: var(--route-line-width, 1.125rem);
   border-block-start: 2px dashed var(--color-neutral-mark);
 }
 .route-line[data-state="ok"] { border-block-start: 2px solid var(--color-success-mark); }

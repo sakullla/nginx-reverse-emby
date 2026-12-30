@@ -99,6 +99,14 @@ const { t } = useI18n()
   .svc-notice__text { -webkit-line-clamp: 3; }
 }
 
+/* One line where the panel can dock, see ServiceListRow. */
+@media (min-width: 1200px) and (min-height: 520px) {
+  @container svc-list (width > 38rem) {
+    .svc-notice { flex-wrap: nowrap; }
+    .svc-notice__text { display: block; white-space: nowrap; }
+  }
+}
+
 @container svc-list (max-width: 38rem) {
   .svc-notice {
     justify-content: space-between;

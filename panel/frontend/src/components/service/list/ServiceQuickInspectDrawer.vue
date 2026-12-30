@@ -264,7 +264,7 @@
   >
     <header class="quick-inspect-dock__header">
       <div class="quick-inspect-dock__heading">
-        <h2 class="quick-inspect-dock__title" :title="drawerTitle">{{ drawerTitle }}</h2>
+        <h2 ref="dockTitle" tabindex="-1" class="quick-inspect-dock__title" :title="drawerTitle">{{ drawerTitle }}</h2>
         <p v-if="drawerSubtitle" class="quick-inspect-dock__subtitle" :title="drawerSubtitle">{{ drawerSubtitle }}</p>
       </div>
       <div class="quick-inspect-dock__header-actions">
@@ -314,7 +314,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { BaseButton, BaseCallout, BaseDrawer, BaseSwitch, CopyField, SkeletonList, StatusMark } from '../../base'
 import CopyButton from '../../common/CopyButton.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
@@ -359,6 +359,8 @@ const props = defineProps({
   docked: { type: Boolean, default: false },
   serviceId: { type: [String, Number], default: '' },
   initialService: { type: Object, default: null },
+  // Each new value moves the focus into the dock. The drawer does it itself.
+  focusRequest: { type: Number, default: 0 },
   pageIndex: { type: Number, default: -1 },
   pageLength: { type: Number, default: 0 },
   pagingDisabled: { type: Boolean, default: false },
@@ -407,6 +409,7 @@ const activeId = computed(() => String(props.serviceId || props.initialService?.
 const drawer = ref(null)
 const dock = ref(null)
 const dockBody = ref(null)
+const dockTitle = ref(null)
 const positionLabel = computed(() => t('serviceCenter.quickInspect.position', { current: props.pageIndex + 1, count: props.pageLength }))
 
 function canStep(offset) {
@@ -430,15 +433,48 @@ watch(activeId, () => {
   drawer.value?.resetBodyScroll()
 }, { flush: 'post' })
 
+// The dock is not modal: the focus may enter and leave it freely.
+let answeredRequest = 0
+watch([dock, () => props.focusRequest], ([panel, request]) => {
+  if (!panel || request === answeredRequest) return
+  answeredRequest = request
+  dockTitle.value?.focus({ preventScroll: true })
+}, { flush: 'post' })
+
+// Retry and the switch are disabled while they run, which drops the focus.
+// Give it back once the review is closed or the request is done.
+let usedControl = null
+watch(() => props.toggling || props.retrying, async (busy) => {
+  if (busy) {
+    const active = document.activeElement
+    const panel = active?.closest('.quick-inspect-dock, [role="dialog"]')
+    usedControl = panel ? { control: active, panel } : null
+    return
+  }
+  if (!usedControl) return
+  const { control, panel } = usedControl
+  usedControl = null
+  await nextTick()
+  // The review may still hold the focus while it fades out.
+  const active = document.activeElement
+  const claimed = panel.contains(active) || (active !== document.body && !active?.closest('[role="dialog"], [role="alertdialog"]'))
+  if (claimed || !props.modelValue) return
+  ;(control.isConnected && !control.disabled ? control : dockTitle.value)?.focus({ preventScroll: true })
+})
+
 // The toolbar, filter chips and notices above the list all change height.
 // Measure the actual sticky offset so the footer stays inside the viewport.
 watch(dock, (panel, _, onCleanup) => {
   if (!panel) return
-  const scrollArea = panel.closest('main') || window
+  const main = panel.closest('main')
+  const scrollArea = main || window
   let frame = 0
   function measure() {
     frame = 0
-    const top = Math.max(0, Math.ceil(panel.getBoundingClientRect().top))
+    // At the end of the page the list pushes the panel above its sticky place.
+    // Growing by that amount would push it further, out of view.
+    const place = (parseFloat(getComputedStyle(panel).top) || 0) + (main ? parseFloat(getComputedStyle(main).paddingTop) || 0 : 0)
+    const top = Math.max(place, Math.ceil(panel.getBoundingClientRect().top))
     panel.style.setProperty('--inspect-top', `${top}px`)
   }
   function schedule() {
@@ -640,6 +676,12 @@ function handleOpenTraffic() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.quick-inspect-dock__title:focus { outline: none; }
+.quick-inspect-dock__title:focus-visible {
+  border-radius: var(--radius-xs);
+  box-shadow: var(--shadow-focus);
 }
 
 .quick-inspect-dock__subtitle {

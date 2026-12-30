@@ -260,6 +260,13 @@ const icon = computed(() => icons[protocol.value.proto])
   }
 }
 
+/* Two lines at most where the panel can dock: rows keep their height. */
+@media (min-width: 1200px) and (min-height: 520px) {
+  @container svc-list (width > 38rem) {
+    .entry-address__text { -webkit-line-clamp: 2; }
+  }
+}
+
 /* On larger lists, reserve an aligned protocol column for scanning. */
 @container svc-list (width >= 60rem) {
   .entry-address__mode {

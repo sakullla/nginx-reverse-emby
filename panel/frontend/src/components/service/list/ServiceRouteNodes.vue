@@ -10,9 +10,11 @@
       @click="$emit('select-node', entryId)"
     >{{ entryName }}</button>
     <span v-else>—</span>
-    <template v-if="targetId && targetId !== entryId && relayHop">
+    <!-- Without a second node the line leads to the Relay badge that follows. -->
+    <template v-if="relayHop">
       <ServiceRouteLine :hop="relayHop" />
       <button
+        v-if="targetId && targetId !== entryId"
         class="route-nodes__name"
         type="button"
         :title="targetAction"
@@ -33,7 +35,8 @@ import { serviceNodeName } from './servicePresenter.js'
 const props = defineProps({
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
-  // serviceRouteHops(service); a direct route has no relay hop and no second node.
+  // serviceRouteHops(service); a direct route has no relay hop. A Relay route
+  // may have no second node, but its state always shows.
   hops: { type: Array, required: true },
   card: { type: Boolean, default: false }
 })
