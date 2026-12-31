@@ -313,6 +313,33 @@ describe('ServiceCreatePage — streamlined one-step publisher', () => {
     expect(document.activeElement).toBe(wrapper.get('[data-testid="web-backend-url-0"] input').element)
   })
 
+  it.each([
+    ['web', 'web-backend-url-0', 'http://[::ffff:0:0]:8096', 'http://[::1]:8096'],
+    ['port', 'port-backend-host-0', '0.0.0.0', '::1']
+  ])('blocks a new %s backend that only identifies a listener before either probing or publishing', async (kind, field, invalid, valid) => {
+    const { wrapper } = await mountPage('/services/new?kind=' + kind)
+    if (kind === 'web') {
+      await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    } else {
+      await wrapper.get('[data-testid="port-listen-port-input"] input').setValue('1080')
+      await wrapper.get('[data-testid="port-backend-port-0"] input').setValue('8096')
+    }
+    const target = wrapper.get(`[data-testid="${field}"] input`)
+    await target.setValue(invalid)
+    await wrapper.get('[data-testid="workbench-preflight-toggle"]').trigger('click')
+    await flushPromises()
+    expect(mockPreflightService).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(target.element)
+    await publish(wrapper)
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+    expect(target.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('[data-testid="service-backends-field"]').text()).toContain('监听')
+    await target.setValue(valid)
+    mockCreateMutateAsync.mockResolvedValueOnce({ service: { id: 94, kind, status: 'pending' } })
+    await publish(wrapper)
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.backends).toEqual([kind === 'web' ? { url: valid } : { host: valid, port: 8096 }])
+  })
+
   it('publishes from the game link with distinct client and target ports, preserving edits when a preset is cleared', async () => {
     const { wrapper, router } = await mountPage('/services/new?kind=port&template=portGameTcp')
     expect(wrapper.get('[data-testid="workbench-core-section"]').text()).toContain('场景预设：Minecraft Java')

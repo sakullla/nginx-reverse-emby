@@ -1,7 +1,7 @@
 // Scenario templates, local validation and section routing for the
 // single-page service publisher (ServiceCreatePage + composer/*).
 import { createEmptyDraft, hasInvalidPolicyOverlay, isValidHttpUrl, splitListText } from '../fields/serviceFormModel'
-import { isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebAddress, parseWebClientAddress, portTarget } from '../fields/serviceAddress'
+import { isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebAddress, parseWebClientAddress, portBackendHostIssue, portTarget } from '../fields/serviceAddress'
 
 /** Publisher sections, in page order. */
 export const COMPOSER_SECTIONS = Object.freeze(['type', 'target', 'nodes', 'more'])
@@ -305,8 +305,8 @@ export function applyWizardTemplate(draft, templateId, { previousTemplateId = ''
 
 export function hasValidPortBackend(draft) {
   return (draft?.port_backends || []).some(item => {
-    const { host, port } = portTarget(item)
-    return isValidPortHost(host) && isValidPort(port)
+    const target = portTarget(item)
+    return !portBackendHostIssue(target) && isValidPort(target.port)
   })
 }
 
@@ -448,12 +448,15 @@ export function validateComposerDraft(draft, t, original = null) {
         need('backends', 'portBackend')
       } else {
         draft.port_backends.forEach((target, index) => {
-          const { host, port, conflict } = portTarget(target)
+          const parsed = portTarget(target)
+          const { host, port } = parsed
+          const hostIssue = portBackendHostIssue(parsed)
+          const saved = original?.backends?.[index]
+          const unchanged = saved && host === saved.host && Number(port) === saved.port
           const prefix = `backends[${index}]`
           if (!host && draft.port_backends.length === 1) need(`${prefix}.host`, 'portHost')
-          else if (conflict) errors[`${prefix}.host`] = t('serviceWizard.validation.portConflict')
-          else if (!isValidPortHost(host) && host !== original?.backends?.[index]?.host) {
-            errors[`${prefix}.host`] = t('serviceWizard.validation.portHost')
+          else if (hostIssue && (parsed.conflict || !unchanged)) {
+            errors[`${prefix}.host`] = t(`serviceWizard.validation.${hostIssue}`, { host })
           }
           if (!port && draft.port_backends.length === 1) need(`${prefix}.port`, 'portNumber')
           else if (!isValidPort(port)) errors[`${prefix}.port`] = t('serviceWizard.validation.portRequired')

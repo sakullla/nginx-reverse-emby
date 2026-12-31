@@ -14,14 +14,14 @@
       {{ label('proxyScope') }}
       <span v-if="isLoopbackHost(draft.listen_host)">{{ label('localOnly') }}</span>
     </p>
-    <p v-else-if="!hasDomainInput && !hasBackendInput && (!routeInfo || routeInfo.nodes.length === 1)" class="preflight__sub">
+    <p v-else-if="!hasDomainInput && !hasBackendInput && !hasSkipped && (!routeInfo || routeInfo.nodes.length === 1)" class="preflight__sub">
       {{ label('missingTarget') }}
     </p>
-    <div v-if="hasDomainInput || (canTestBackend && targets.length)" class="preflight__scope" data-testid="preflight-scope">
+    <div v-if="hasDomainInput || eligibleTargets.length" class="preflight__scope" data-testid="preflight-scope">
       <p v-if="hasDomainInput" class="preflight__sub">
         {{ label('dnsScope', { domain: domain.host, node: routeInfo?.entry || entryAgent?.name || input.entry_agent_id }) }}
       </p>
-      <template v-if="canTestBackend && targets.length">
+      <template v-if="eligibleTargets.length">
         <label v-if="routeInfo?.nodes.length > 1" class="preflight__choose">
           {{ label('probeNode') }}
           <select v-model="chosenNode" data-testid="preflight-node">
@@ -43,8 +43,8 @@
             @click="$emit('locate', 'routing.relay_layers')"
           >{{ label('editRoute') }}</BaseButton>
         </div>
-        <ol v-if="backendLoading" role="status" class="preflight__testing">
-          <li v-for="(target, index) in targets" :key="index">{{ targetLabel(target) }}</li>
+        <ol v-if="backendLoading && retryIndex === null" role="status" class="preflight__testing">
+          <li v-for="{ index, target } in eligibleTargets" :key="index" :value="index + 1">{{ targetLabel(target) }}</li>
         </ol>
       </template>
     </div>
@@ -58,7 +58,7 @@
         data-testid="preflight-run-all-btn"
         @click="runQuickCheck"
       >
-        {{ quickCheckLoading ? label('quickChecking') : label('quickCheck') }}
+        {{ quickCheckLoading ? label('quickChecking') : label(!hasBackendInput && hasDomainInput ? 'quickDnsOnly' : 'quickCheck') }}
       </BaseButton>
       <button
         type="button"
@@ -103,7 +103,7 @@
           data-testid="preflight-test-backend-btn"
           @click="runPreflight({ checkBackend: true, checkDns: false })"
         >
-          {{ backendLoading && !quickCheckActive ? t('serviceWizard.workbench.preflight.testingBackend') : label(targets.length > 1 ? 'testAll' : 'testBackend') }}
+          {{ backendLoading && !quickCheckActive ? label('testingBackend') : backendAction }}
         </BaseButton>
         <BaseButton
           v-if="draft.kind === 'web'"
@@ -126,15 +126,15 @@
     </div>
 
     <template v-if="canTestBackend && targets.length">
-      <div v-if="results.length" ref="resultsRef" class="preflight__results" role="status">
-        <p v-if="targets.length > 1" class="preflight__sub" data-testid="preflight-coverage">
+      <div v-if="results.length || hasSkipped || retryIndex !== null" ref="resultsRef" class="preflight__results" role="status">
+        <p v-if="targets.length > 1 && (!backendLoading || retryIndex !== null)" class="preflight__sub" data-testid="preflight-coverage">
           <span>{{ label('coverage', coverage) }}</span>
           <span v-if="coverage.unverified">{{ label('unverifiedCount', coverage) }}</span>
           <span v-if="coverage.unsupported">{{ label('unsupportedCount', coverage) }}</span>
           <span v-if="expected && draft.kind === 'web'">{{ label('healthyCount', coverage) }}</span>
         </p>
         <div
-          v-for="(target, index) in targets"
+          v-for="{ index, target, field, issue } in visibleTargets"
           :key="index"
           class="preflight__item"
           :class="`preflight__item--${backendTone(rows[index])}`"
@@ -143,19 +143,21 @@
           <span :class="backendIcon(rows[index])" class="preflight__icon" aria-hidden="true"></span>
           <div class="preflight__body">
             <span class="preflight__sub">
-              #{{ index + 1 }} · {{ targetLabel(target) }}
+              #{{ index + 1 }} · {{ targetLabel(target, issue) }}
               <template v-if="rows[index]?.checked_at"> · {{ formatServiceTimestamp(rows[index].checked_at, locale) }}</template>
             </span>
-            <span class="preflight__text">{{ backendHeadline(rows[index]) }}</span>
-            <span v-if="draft.protocol === 'tcp_udp' && draft.kind === 'port'" class="preflight__sub">{{ label('udpPending') }}</span>
+            <span v-if="issue" class="preflight__text">{{ label(issue) }}</span>
+            <span v-else class="preflight__text">{{ retryIndex === index ? label('testingBackend') : backendHeadline(rows[index]) }}</span>
+            <span v-if="!issue && draft.protocol === 'tcp_udp' && draft.kind === 'port'" class="preflight__sub">{{ label('udpPending') }}</span>
             <details v-if="rows[index]?.tls_warning" class="preflight__tls-details" data-testid="preflight-tls-details">
               <summary class="preflight__sub">{{ label('tlsDetailToggle') }}</summary>
               <span class="preflight__sub">{{ rows[index].tls_warning }}</span>
             </details>
             <div v-if="targets.length > 1 || backendTone(rows[index]) !== 'success'" class="preflight__actions">
               <BaseButton
+                v-if="!issue"
                 type="button" variant="secondary" size="sm"
-                :disabled="backendLoading || !validExpected"
+                :disabled="backendLoading || !hasBackendInput || !validExpected"
                 :aria-label="label('testOne', { index: index + 1 })"
                 :data-testid="`preflight-test-${index}`"
                 @click="runPreflight({ checkBackend: true, index })"
@@ -164,10 +166,11 @@
               </BaseButton>
               <BaseButton
                 type="button" size="sm" variant="ghost"
+                :aria-label="`${label(issue ? 'fixTarget' : 'locate')} #${index + 1}`"
                 :data-testid="`preflight-locate-${index}`"
-                @click="$emit('locate', `backends[${index}].${draft.kind === 'web' ? 'url' : 'host'}`)"
+                @click="$emit('locate', `backends[${index}].${field}`)"
               >
-                {{ label('locate') }}
+                {{ label(issue ? 'fixTarget' : 'locate') }}
               </BaseButton>
             </div>
           </div>
@@ -254,7 +257,7 @@ import { BaseButton, CopyField } from '../../base'
 import * as panelApi from '../../../api'
 import { isLoopbackHost } from '../serviceHosts.js'
 import {
-  isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebClientAddress, portTarget
+  isValidPort, normalizeWebBackendUrl, parseWebAddress, parseWebClientAddress, portBackendHostIssue, portTarget
 } from '../fields/serviceAddress'
 import { formatPreflightBackendReason } from '../serviceBackendMessages.js'
 import { formatServiceTimestamp } from '../list/servicePresenter.js'
@@ -279,6 +282,7 @@ function label(key, params) {
 }
 
 const backendLoading = ref(false)
+const retryIndex = ref(null)
 const dnsLoading = ref(false)
 const quickCheckActive = ref(false)
 const optionsOpen = ref(false)
@@ -296,13 +300,35 @@ const probeNode = computed(() => {
   }
   return nodes.length === 1 ? nodes[0] : nodes.find(node => node.id === chosenNode.value)
 })
-// Preserve empty draft rows so the result and locate action match their inputs.
+// The server numbers only the submitted targets. Keep the original draft
+// index alongside each one for loading, results, retries and field focus.
 const targets = computed(() => {
   if (!canTestBackend.value) return []
-  return props.draft.kind === 'web'
-    ? (props.draft.web_backends || []).map(item => ({ url: normalizeWebBackendUrl(item.url) }))
-    : (props.draft.port_backends || []).map(portTarget).map(({ host, port }) => ({ host, port: isValidPort(port) ? Number(port) : 0 }))
+  if (props.draft.kind === 'web') {
+    return (props.draft.web_backends || []).map((item, index) => {
+      const url = normalizeWebBackendUrl(item?.url)
+      const parsed = parseWebAddress(url)
+      const issue = !parsed ? 'skippedTarget' : parsed.unspecifiedHost ? 'skippedBinding' : ''
+      return { index, target: { url }, field: 'url', issue }
+    })
+  }
+  return (props.draft.port_backends || []).map((item, index) => {
+    const parsed = portTarget(item)
+    const hostIssue = portBackendHostIssue(parsed)
+    const port = isValidPort(parsed.port) ? Number(parsed.port) : 0
+    const field = !hostIssue && !port ? 'port' : 'host'
+    const issue = hostIssue === 'unspecifiedPortBackend' ? 'skippedBinding' : (hostIssue || !port) ? 'skippedTarget' : ''
+    return { index, target: { host: parsed.host, port }, field, issue }
+  })
 })
+const eligibleTargets = computed(() => targets.value.filter(item => !item.issue))
+const hasSkipped = computed(() => eligibleTargets.value.length < targets.value.length)
+const visibleTargets = computed(() => backendLoading.value && retryIndex.value === null
+  ? targets.value.filter(item => item.issue)
+  : targets.value)
+const backendAction = computed(() => hasSkipped.value && eligibleTargets.value.length
+  ? label('testEligible', { count: eligibleTargets.value.length })
+  : label(targets.value.length > 1 && !hasSkipped.value ? 'testAll' : 'testBackend'))
 const coverage = computed(() => {
   const total = targets.value.length
   const unsupported = results.value.filter(r => r.status === 'unsupported').length
@@ -355,13 +381,7 @@ const canTestBackend = computed(() => {
 // A website has two checks, which "quick check" runs together.
 const hasQuickCheck = computed(() => props.draft.kind === 'web' && canTestBackend.value)
 
-const hasBackendInput = computed(() => {
-  if (!props.draft.entry_agent_id || !probeNode.value || targets.value.length === 0) return false
-  if (props.draft.kind === 'web') {
-    return targets.value.some(item => item.url) && targets.value.every(item => !item.url || parseWebClientAddress(item.url))
-  }
-  return targets.value.every(item => isValidPortHost(item.host) && isValidPort(item.port))
-})
+const hasBackendInput = computed(() => Boolean(props.draft.entry_agent_id && probeNode.value && eligibleTargets.value.length))
 
 const domain = computed(() => props.draft.kind === 'web' && parseWebClientAddress(props.draft.frontend_protocol + props.draft.frontend_host))
 const hasDomainInput = computed(() => (
@@ -427,6 +447,7 @@ watch(backendKey, () => {
   abortControllerRef(backendController)
   backendController = null
   backendLoading.value = false
+  retryIndex.value = null
   if (!dnsLoading.value) quickCheckActive.value = false
   rows.value = []
   requestError.value = ''
@@ -470,7 +491,7 @@ watch(firewallKey, () => {
 })
 
 async function runQuickCheck() {
-  if (backendLoading.value || dnsLoading.value || !validExpected.value) return
+  if (backendLoading.value || dnsLoading.value || (hasBackendInput.value && !validExpected.value)) return
   const checkBackend = canTestBackend.value && hasBackendInput.value
   const checkDns = props.draft.kind === 'web' && hasDomainInput.value
   if (!checkBackend && !checkDns) return
@@ -485,6 +506,9 @@ async function runQuickCheck() {
 
 async function runPreflight({ checkBackend = false, checkDns = false, index = null } = {}) {
   if ((checkBackend && (!hasBackendInput.value || !validExpected.value)) || (checkDns && !hasDomainInput.value)) return
+  const submitted = checkBackend ? eligibleTargets.value : []
+  const slot = index === null ? null : submitted.findIndex(item => item.index === index)
+  if (slot === -1) return
   const scroller = panelRef.value?.closest('.drawer__body, .content')
   const origin = scroller?.scrollTop ?? 0
   requestError.value = ''
@@ -498,6 +522,7 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
     backendController = controller
     myBackendSeq = ++backendSeq
     backendLoading.value = true
+    retryIndex.value = index
     if (index === null) rows.value = []
     else rows.value[index] = null
   }
@@ -520,8 +545,8 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
         // the displayed node without changing the draft or its routing mode.
         service_agent_id: checkBackend ? probeNode.value.id : props.input.service_agent_id || '',
         entry: checkEntry(),
-        backends: checkBackend ? targets.value : [],
-        ...(index === null ? {} : { backend_index: index }),
+        backends: submitted.map(item => item.target),
+        ...(slot === null ? {} : { backend_index: slot }),
         ...(checkBackend && props.draft.kind === 'web' && expected.value ? { expected_http_status: Number(expected.value) } : {}),
         routing: props.input.routing || {},
         check_backend: checkBackend,
@@ -539,10 +564,11 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
     if (checkBackend) {
       const received = res.backends?.length ? res.backends : (res.backend ? [res.backend] : [])
       for (const row of received) {
-        const slot = row.index ?? 0
-        if ((index === null || slot === index) && slot >= 0 && slot < targets.value.length) rows.value[slot] = row
+        const position = row.index ?? 0
+        const item = Number.isInteger(position) && submitted[position]
+        if (item && (slot === null || position === slot)) rows.value[item.index] = row
       }
-      if (!received.length || (index !== null && !rows.value[index])) requestError.value = label('requestFailed')
+      if (index === null ? !results.value.length : !rows.value[index]) requestError.value = label('requestFailed')
     }
     if (checkDns) {
       if (res.dns) dnsResult.value = res.dns
@@ -556,6 +582,7 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
   } finally {
     if (checkBackend && myBackendSeq === backendSeq) {
       backendLoading.value = false
+      retryIndex.value = null
       if (backendController === controller) backendController = null
     }
     if (checkDns && myDnsSeq === dnsSeq) {
@@ -585,7 +612,8 @@ function checkEntry() {
 
 defineExpose({ runQuickCheck })
 
-function targetLabel(target) {
+function targetLabel(target, issue) {
+  if (issue === 'skippedTarget') return '—'
   if (target.url) {
     try {
       const url = new URL(target.url)

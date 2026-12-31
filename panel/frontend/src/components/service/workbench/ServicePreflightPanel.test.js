@@ -383,7 +383,7 @@ describe('ServicePreflightPanel', () => {
 
   it('distinguishes a running probe timeout from skipped, invalid and offline targets', async () => {
     const draft = reactive(createEmptyDraft('web', { entryAgentId: 'local' }))
-    draft.web_backends = ['slow', 'queued', '', 'offline'].map(host => ({ url: host && 'https://' + host }))
+    draft.web_backends = ['slow', 'queued', 'server-rejected', 'offline'].map(host => ({ url: 'https://' + host }))
     preflightService.mockResolvedValueOnce({
       backends: ['timeout', 'not_started', 'invalid_target', 'agent_offline'].map((reason_code, index) => ({
         index, checked: index === 0, mode: 'http', status: 'untested', reason_code
@@ -401,6 +401,84 @@ describe('ServicePreflightPanel', () => {
     await wrapper.get('[data-testid="preflight-test-1"]').trigger('click')
     await flushPromises()
     expect(summary.text()).toContain('已检查 2/4 · 有响应 1 · 超时 1 · 未验证 2')
+  })
+
+  it('maps filtered Web probes and retries to the original rows, even when a skipped target changes during retry', async () => {
+    const draft = reactive(createEmptyDraft('web', { entryAgentId: 'local' }))
+    draft.frontend_host = 'media.example.com'
+    draft.web_backends = ['http://[::]:80', 'http://origin.local:80', '', 'backup.local:8080', 'http://user:secret@private'].map(url => ({ url }))
+    const backends = [{ url: 'http://origin.local:80' }, { url: 'http://backup.local:8080' }]
+    const row = { checked: true, mode: 'http', reachable: true, status: 'reachable' }
+    let finish
+    preflightService.mockResolvedValueOnce({
+      backends: [{ ...row, index: 1, http_status_code: 503 }, { ...row, index: 0, http_status_code: 200 }],
+      dns: { status: 'matched', domain: draft.frontend_host }
+    }).mockResolvedValueOnce({
+      backends: [{ ...row, index: 1, http_status_code: 204 }]
+    }).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountPanel({ draft })
+    await wrapper.get('[data-testid="preflight-run-all-btn"]').trigger('click')
+    await flushPromises()
+    expect(preflightService.mock.calls[0][0]).toMatchObject({ check_backend: true, check_dns: true, backends })
+    expect(preflightService.mock.calls[0][0].backends).toEqual(backends)
+    expect(wrapper.get('[data-testid="preflight-coverage"]').text()).toContain('已检查 2/5 · 有响应 2 · 超时 0 · 未验证 3')
+    const checked = () => wrapper.findAll('[data-testid="preflight-backend-result"]').map(item => item.text())
+    expect(checked()).toEqual([expect.stringMatching(/#2 .*origin.local.*HTTP 200/), expect.stringMatching(/#4 .*backup.local.*HTTP 503/)])
+    expect(wrapper.text()).not.toContain('secret')
+    for (const index of [0, 2, 4]) {
+      expect(wrapper.find(`[data-testid="preflight-test-${index}"]`).exists()).toBe(false)
+      const locate = wrapper.get(`[data-testid="preflight-locate-${index}"]`)
+      expect(locate.attributes('aria-label')).toContain(`#${index + 1}`)
+      await locate.trigger('click')
+    }
+    expect(wrapper.getComponent(ServicePreflightPanel).emitted('locate')).toEqual([['backends[0].url'], ['backends[2].url'], ['backends[4].url']])
+    await wrapper.get('[data-testid="preflight-test-3"]').trigger('click')
+    await flushPromises()
+    expect(preflightService.mock.calls[1][0]).toMatchObject({ backends, backend_index: 1, check_backend: true, check_dns: false })
+    expect(checked()).toEqual([expect.stringContaining('HTTP 200'), expect.stringContaining('HTTP 204')])
+    await wrapper.get('[data-testid="preflight-test-1"]').trigger('click')
+    expect(preflightService.mock.calls[2][0].backend_index).toBe(0)
+    draft.web_backends[0].url = 'https://corrected.example.com'
+    await nextTick()
+    expect(preflightService.mock.calls[2][1].signal.aborted).toBe(true)
+    finish({ backends: [{ ...row, index: 0, http_status_code: 201 }] })
+    await flushPromises()
+    expect(checked()).toEqual([])
+    expect(wrapper.get('[data-testid="preflight-dns-result"]').text()).toContain('media.example.com')
+  })
+
+  it('keeps a port binding and only probes usable port destinations, with fixes linked to the right input', async () => {
+    setLocale('en-US', { persist: false })
+    const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
+    draft.listen_host = '::'
+    draft.listen_port = '8080'
+    draft.port_backends = [
+      { host: '0.0.0.0', port: '80' }, { host: '::ffff:0:0', port: '80' }, { host: 'nas', port: '65536' },
+      { host: '[::1]:80', port: '' }, { host: 'nas:80', port: '81' }, { host: '*', port: '80' }
+    ]
+    let finish
+    preflightService.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountPanel({ draft })
+    await wrapper.get('[data-testid="preflight-test-backend-btn"]').trigger('click')
+    expect(preflightService.mock.calls[0][0]).toMatchObject({ entry: { listen_host: '::' }, backends: [{ host: '::1', port: 80 }] })
+    const loading = wrapper.get('[data-testid="preflight-scope"]').text()
+    expect(loading).toContain('[::1]:80')
+    expect(loading).not.toContain('0.0.0.0')
+    finish({ backend: { index: 0, mode: 'tcp', checked: true, status: 'reachable', reachable: true } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="preflight-backend-result"]').text()).toContain('#4 · [::1]:80')
+    expect(wrapper.get('[data-testid="preflight-coverage"]').text()).toContain('Checked 1/6')
+    expect(wrapper.findAll('[data-testid="preflight-unchecked"]')).toHaveLength(5)
+    await wrapper.get('[data-testid="preflight-locate-1"]').trigger('click')
+    await wrapper.get('[data-testid="preflight-locate-2"]').trigger('click')
+    await wrapper.get('[data-testid="preflight-locate-4"]').trigger('click')
+    expect(wrapper.getComponent(ServicePreflightPanel).emitted('locate')).toEqual([['backends[1].host'], ['backends[2].port'], ['backends[4].host']])
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    draft.port_backends[3].host = '[::]:80'
+    await nextTick()
+    expect(wrapper.find('[data-testid="preflight-backend-result"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="preflight-test-backend-btn"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="preflight-coverage"]').text()).toContain('Checked 0/6')
   })
 
   it('keeps all target results while retrying one and invalidates on expected status and path changes', async () => {

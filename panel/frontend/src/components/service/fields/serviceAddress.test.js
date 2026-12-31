@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyWizardTemplate, validateComposerDraft } from '../composer/serviceTemplates'
+import { applyWizardTemplate, hasValidPortBackend, validateComposerDraft } from '../composer/serviceTemplates'
 import { createEmptyDraft, draftToServiceInput } from './serviceFormModel'
 
 const translate = key => key
@@ -33,7 +33,8 @@ describe('publisher address handling', () => {
     'http://example.com/#lost', 'http://example.com:', 'http://example.com:0',
     'http://example.com:65536', 'http://https://example.com', 'http://2001:db8::2:8080',
     'http:example.com', 'ftp://example.com', 'http://example.com/../different',
-    'http://.example.com', 'http://bad..example.com', 'http://127.1'
+    'http://.example.com', 'http://bad..example.com', 'http://127.1',
+    'http://*:8000', 'https://*.example.com', 'http://＊:8096'
   ])('does not silently reinterpret %s', (url) => {
     const draft = web()
     draft.web_backends = [{ url }]
@@ -70,6 +71,23 @@ describe('publisher address handling', () => {
     const draft = { ...port(), listen_host }
     expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })
     expect(draftToServiceInput(draft).entry.listen_host).toBe(listen_host.replace(/^\[|\]$/g, ''))
+  })
+
+  it.each([
+    '0.0.0.0', '::', '[::]', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0', '[::FFFF:0:0]',
+    '[0000:0000:0000:0000:0000:FFFF:0000:0000]:8096', '0.0.0.0:8096', '*', '*.example.com', '＊'
+  ])('requires a concrete port destination instead of %s, except for an unchanged legacy target', host => {
+    const draft = { ...port(), port_backends: [{ host, port: '8096' }] }
+    expect(hasValidPortBackend(draft)).toBe(false)
+    expect(validateComposerDraft(draft, translate).errors['backends[0].host']).toBeTruthy()
+    const original = draftToServiceInput(draft)
+    draft.name = 'Renamed'
+    expect(validateComposerDraft(draft, translate, original)).toEqual({ errors: {}, missing: [] })
+    draft.port_backends[0].port = '8097'
+    expect(validateComposerDraft(draft, translate, original).errors['backends[0].host']).toBeTruthy()
+    draft.port_backends[0].host = '::ffff:192.0.2.4'
+    expect(hasValidPortBackend(draft)).toBe(true)
+    expect(validateComposerDraft(draft, translate, original)).toEqual({ errors: {}, missing: [] })
   })
 
   it('accepts a concrete IPv4-mapped Web host without rewriting the URL', () => {

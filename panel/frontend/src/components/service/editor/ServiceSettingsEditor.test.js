@@ -461,6 +461,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
 
   it('omits a saved IPv4-mapped wildcard from backend probes until corrected', async () => {
     const service = { ...BASE_WEB_SERVICE, backends: [{ url: 'http://[::ffff:0:0]:8096' }] }
+    preflight.mockResolvedValueOnce({ dns: { status: 'matched', domain: 'media.example.com' } })
     const wrapper = mountEditor({ service, agents: AGENTS })
     await flushPromises()
     const toggle = wrapper.get('[data-testid="workbench-preflight-toggle"]')
@@ -468,12 +469,67 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await flushPromises()
     expect(preflight.mock.calls[0][0]).toMatchObject({ check_backend: false, check_dns: true, backends: [] })
     expect(wrapper.find('[data-testid="web-backend-parsed-0"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="preflight-dns-result"]').text()).toContain('正确解析')
+    expect(wrapper.get('[data-testid="preflight-unchecked"]').text()).toContain('未检查')
+    expect(wrapper.get('[data-testid="preflight-unchecked"]').text()).toContain('监听')
+    expect(wrapper.find('[data-testid="preflight-test-0"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="preflight-locate-0"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="web-backend-url-0"] input').element)
     await toggle.trigger('click')
     const url = 'http://[::ffff:192.0.2.8]:8096'
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue(url)
     await toggle.trigger('click')
     await flushPromises()
     expect(preflight.mock.calls[1][0]).toMatchObject({ check_backend: true, backends: [{ url }] })
+    expect(wrapper.find('[data-testid="preflight-unchecked"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('tests a working historical Web backend with DNS and directs the user to the omitted row', async () => {
+    const service = { ...BASE_WEB_SERVICE, backends: [{ url: 'http://origin.local:80' }, { url: 'http://[::ffff:0:0]:8096' }] }
+    preflight.mockResolvedValueOnce({
+      backends: [{ index: 0, checked: true, status: 'reachable', reachable: true, http_status_code: 200 }],
+      dns: { status: 'matched', domain: 'media.example.com' }
+    })
+    const wrapper = mountEditor({ service, agents: AGENTS })
+    await flushPromises()
+    await wrapper.get('[data-testid="workbench-preflight-toggle"]').trigger('click')
+    await flushPromises()
+    expect(preflight.mock.calls[0][0]).toMatchObject({ check_backend: true, check_dns: true, backends: [service.backends[0]] })
+    expect(wrapper.get('[data-testid="preflight-backend-result"]').text()).toContain('#1 · http://origin.local')
+    const skipped = wrapper.get('[data-testid="preflight-unchecked"]')
+    expect(skipped.text()).toContain('#2 · http://[::ffff:0:0]:8096')
+    expect(skipped.text()).toContain('未检查')
+    await skipped.get('[data-testid="preflight-locate-1"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="web-backend-url-1"] input').element)
+    expect(wrapper.vm.diff.hasChanges).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows each uncheckable historical port backend without probing and permits a name-only patch', async () => {
+    const service = { ...BASE_PORT_SERVICE, backends: [{ host: '0.0.0.0', port: 80 }, { host: '::', port: 81 }] }
+    const wrapper = mountEditor({ service, agents: AGENTS })
+    await flushPromises()
+    await wrapper.get('[data-testid="workbench-preflight-toggle"]').trigger('click')
+    await flushPromises()
+    expect(preflight).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="preflight-coverage"]').text()).toContain('已检查 0/2')
+    const skipped = wrapper.findAll('[data-testid="preflight-unchecked"]')
+    expect(skipped).toHaveLength(2)
+    for (const [index, item] of skipped.entries()) {
+      expect(item.text()).toContain('未检查')
+      expect(item.text()).toContain('监听')
+      await item.get(`[data-testid="preflight-locate-${index}"]`).trigger('click')
+      await flushPromises()
+      expect(document.activeElement).toBe(wrapper.get(`[data-testid="port-backend-host-${index}"] input`).element)
+    }
+    await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Legacy TCP')
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ isMetaOnly: true, patch: { name: 'Legacy TCP' } })
+    expect(wrapper.emitted('save')[0][0].patch).not.toHaveProperty('backends')
     wrapper.unmount()
   })
 

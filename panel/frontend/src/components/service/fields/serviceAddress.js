@@ -21,7 +21,8 @@ export function parseWebAddress(value) {
     // The URL constructor also accepts non-decimal and partial IPv4 literals.
     // Do not send a different host to the proxy than the user saw in the UI.
     if (/^\d+(\.\d+){3}$/.test(url.hostname) && url.hostname !== host) return null
-    if (!url.hostname || /(^|\/)\.{1,2}(\/|$)|\/\//.test(decodeURIComponent(path)) || /%2f|%5c/i.test(path)) return null
+    if (!url.hostname || url.hostname.includes('*')) return null
+    if (/(^|\/)\.{1,2}(\/|$)|\/\//.test(decodeURIComponent(path)) || /%2f|%5c/i.test(path)) return null
     const protocol = scheme.toLowerCase()
     return {
       protocol, host, port: Number(port || (protocol === 'https' ? 443 : 80)), path,
@@ -53,6 +54,14 @@ export function isValidPortHost(value) {
   if (!raw || /[\s\\/?#@%*]/.test(raw) || (raw.startsWith('[') && !raw.endsWith(']'))) return false
   const host = raw.includes(':') && !raw.startsWith('[') ? `[${raw}]` : raw
   return Boolean(parseWebAddress(`http://${host}`))
+}
+
+// Listener syntax is shared with the paste parser. Only a backend must
+// identify a specific host that the connecting node can dial.
+export function portBackendHostIssue({ host, conflict }) {
+  if (conflict) return 'portConflict'
+  if (host && isWildcardHost(host)) return 'unspecifiedPortBackend'
+  return isValidPortHost(host) ? '' : 'portHost'
 }
 
 export function parseHostPort(value) {
