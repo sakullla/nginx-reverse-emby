@@ -24,9 +24,9 @@ const requirements = computed(() => {
 const platforms = computed(() => {
   const targets = new Set()
   for (const artifact of props.detail.artifacts || []) {
-    const os = String(artifact?.os || '').trim()
-    const arch = String(artifact?.arch || '').trim()
-    if (arch === 'wasm32') targets.add('WebAssembly')
+    const os = String(artifact?.goos || artifact?.os || '').trim()
+    const arch = String(artifact?.goarch || artifact?.arch || '').trim()
+    if (artifact?.mode === 'wasm' || arch === 'wasm32' || arch === 'wasm') targets.add('WebAssembly')
     else if (os && arch) targets.add(os + '/' + arch)
   }
   return Array.from(targets).join(', ')

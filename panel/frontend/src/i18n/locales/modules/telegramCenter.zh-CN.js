@@ -54,6 +54,8 @@ export default {
       webhookUrlLabel: '回调地址',
       enable: '启用机器人',
       disable: '停用机器人',
+      pauseChannels: '关联的 {count} 个告警渠道将无法通过该机器人发送通知。',
+      pauseChannelsUnknown: '如有关联的告警渠道，将无法通过该机器人发送通知。',
       pauseImpact: '停用「{name}」后，将停止处理新指令。已有会话绑定会保留，可随时重新启用。',
       actionTest: '测试连接',
       actionTesting: '测试中…',

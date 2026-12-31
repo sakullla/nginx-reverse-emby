@@ -15,7 +15,8 @@ export function pluginImpact(detail, { instanceId, agentId, services = [], restr
   const nodes = new Set()
   const related = new Map()
   const labels = new Map(services.map(service => [serviceId(service.id ?? service.service_id), service.name]))
-  let partial = restricted
+  const policies = Array.isArray(detail.policy_services) ? detail.policy_services : null
+  let partial = restricted || (policies === null && instanceIDs.size > 0)
   function addService(rawId) {
     const id = serviceId(rawId)
     if (!id || (restricted && !labels.has(id))) {
@@ -50,6 +51,20 @@ export function pluginImpact(detail, { instanceId, agentId, services = [], restr
     }
     addNode(entry.agent_id)
     addService(entry.service_id ?? entry.rule_id)
+  }
+  // The control plane verifies access to both the service and its entry
+  // node. A WAF policy on a normal website has no instance binding. During
+  // cutover the same site can appear on both the new and the old node.
+  for (const policy of policies || []) {
+    if (!instanceIDs.has(policy?.instance_id)) continue
+    if (agentId && policy.agent_id !== agentId) continue
+    const id = serviceId(policy.service_id)
+    if (!id || !policy.agent_id) {
+      partial = true
+      continue
+    }
+    addNode(policy.agent_id)
+    related.set(id, { id, name: String(policy.name || related.get(id)?.name || '').trim() })
   }
   return {
     instances: Array.from(instanceIDs),

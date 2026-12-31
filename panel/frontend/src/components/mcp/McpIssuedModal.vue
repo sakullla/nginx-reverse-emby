@@ -20,12 +20,26 @@
           >
             {{ t(visible ? 'mcpCenter.issued.hide' : 'mcpCenter.issued.show') }}
           </BaseButton>
-          <CopyButton :value="secret" :label="t('mcpCenter.issued.copyToken')" show-label data-testid="mcp-copy-token" />
+          <CopyButton
+            :value="secret"
+            :label="t('mcpCenter.issued.copyToken')"
+            :allow-manual-copy="visible"
+            :error-message="!visible ? t('mcpCenter.issued.maskedCopyFailed') : ''"
+            show-label
+            data-testid="mcp-copy-token"
+          />
         </div>
         <code v-if="visible" class="secret-value" data-testid="mcp-issued-token" dir="ltr">{{ secret }}</code>
         <div class="secret-row" data-testid="mcp-issued-env">
           <code>NRE_MCP_TOKEN</code>
-          <CopyButton :value="envCommand" :label="t('mcpCenter.issued.envCmdLabel')" show-label />
+          <CopyButton
+            :value="envCommand"
+            :label="t('mcpCenter.issued.envCmdLabel')"
+            :allow-manual-copy="visible"
+            :error-message="!visible ? t('mcpCenter.issued.maskedCopyFailed') : ''"
+            show-label
+            data-testid="mcp-copy-env"
+          />
         </div>
         <p class="issued-hint">{{ t('mcpCenter.issued.envCmdHint') }}</p>
       </div>

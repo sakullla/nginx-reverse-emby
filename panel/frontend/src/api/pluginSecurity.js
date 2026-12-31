@@ -19,7 +19,9 @@ export function redactPluginData(value, key = '', depth = 0) {
 function sanitizePluginStructure(value, depth = 0) {
   if (depth > 12) return '[TRUNCATED]'
   if (typeof value === 'string') return sanitizePluginText(value)
-  if (Array.isArray(value)) return value.slice(0, 500).map((item) => sanitizePluginStructure(item, depth + 1))
+  // A projection is also the edit source. Dropping the last target here would
+  // make a later deployment remove it. Only truncate display-only debug JSON.
+  if (Array.isArray(value)) return value.map((item) => sanitizePluginStructure(item, depth + 1))
   if (!value || typeof value !== 'object') return value
   return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, sanitizePluginStructure(item, depth + 1)]))
 }
@@ -54,7 +56,7 @@ function normalizeSecretFieldStates(fields) {
   if (!Array.isArray(fields)) return []
   const normalized = []
   const seen = new Set()
-  for (const field of fields.slice(0, 500)) {
+  for (const field of fields) {
     if (!field || typeof field !== 'object' || Array.isArray(field) || !safeSecretPointer(field.pointer) || typeof field.present !== 'boolean' || seen.has(field.pointer)) continue
     seen.add(field.pointer)
     normalized.push({ pointer: field.pointer, present: field.present })

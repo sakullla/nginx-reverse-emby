@@ -408,6 +408,7 @@ export default {
       show: '显示',
       hide: '隐藏',
       envCmdLabel: '复制 Shell 命令',
+      maskedCopyFailed: '剪贴板不可用。显示凭据后可以手动复制。',
       envCmdHint: '命令包含明文凭据。仅在可信终端执行，注意命令历史。',
       verifyBtn: '验证连接与工具',
       verifying: '正在测试连接…',

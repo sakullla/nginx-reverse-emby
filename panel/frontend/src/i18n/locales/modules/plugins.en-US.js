@@ -8,7 +8,9 @@ export default {
       unspecified: 'No version requirements declared'
     },
     impact: {
-      title: 'Affected instances and services',
+      title: 'Affected resources',
+      find: 'Find an instance, node or service',
+      matches: 'Matches: {count}',
       loading: 'Checking references…',
       unavailable: 'Could not verify references. Check the plugin details before continuing.',
       targets: 'Instances {instances} · Nodes {nodes}',
@@ -329,9 +331,9 @@ export default {
         uninstallAgentMessage: 'Removes the Agent execution face from this node while keeping the plugin instance and local management face.',
         uninstallAgentConfirm: 'Remove Execution Face',
         uninstallTitle: 'Confirm Uninstall Plugin',
-        uninstallRunningMessage: 'This plugin is still active. Confirming disables it first, then uninstalls and removes its configuration. This cannot be undone.',
+        uninstallRunningMessage: 'This plugin is still active. Confirming disables it first, then uninstalls it and removes its configuration.',
         uninstallPendingMessage: 'Another operation is still pending. Confirming attempts uninstall; if still busy, retry once finished.',
-        uninstallDefaultMessage: 'Uninstalling removes the plugin and its configuration. This action cannot be undone.',
+        uninstallDefaultMessage: 'Uninstalling removes the plugin and its configuration.',
         uninstallDisableConfirm: 'Disable & Uninstall',
         uninstallConfirm: 'Confirm Uninstall'
       },

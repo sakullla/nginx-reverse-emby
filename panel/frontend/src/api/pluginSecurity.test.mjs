@@ -423,6 +423,28 @@ describe('plugin UI security boundary', () => {
     expect(components[1]).toMatchObject({ type: 'toggle', binding: '/debug', default: true })
   })
 
+  it('keeps complete target and binding sets for edits and prunes credentials beyond the first 500', () => {
+    const ids = Array.from({ length: 501 }, (_, n) => 'node-' + n)
+    const fields = ids.map(id => ({ pointer: '/' + id, present: true }))
+    const dto = {
+      agent_statuses: ids.map((id, i) => ({ agent_id: id, state: i === 500 ? 'failed' : 'active' })),
+      instances: [{
+        id: 'policy', targets: ids, pending_targets: ids,
+        bindings: ids.map(target_agent_id => ({ target_agent_id })),
+        config: { 'node-500': 'must-not-survive' }, secret_fields: fields,
+        pending_config: { 'node-500': 'must-not-survive' }, pending_secret_fields: fields
+      }]
+    }
+    const projected = redactPluginProjection(dto)
+    expect(projected.agent_statuses.at(-1)).toMatchObject({ agent_id: 'node-500', state: 'failed' })
+    expect(projected.instances[0].targets).toEqual(ids)
+    expect(projected.instances[0].pending_targets).toEqual(ids)
+    expect(projected.instances[0].bindings).toEqual(dto.instances[0].bindings)
+    expect(projected.instances[0].secret_fields).toHaveLength(501)
+    expect(JSON.stringify(projected)).not.toContain('must-not-survive')
+    expect(dto.instances[0].config['node-500']).toBe('must-not-survive')
+  })
+
   it('preserves structured DTO metadata while pruning only broker-owned values', () => {
     const projected = redactPluginProjection({
       package: { config_schema: { type: 'object', properties: {

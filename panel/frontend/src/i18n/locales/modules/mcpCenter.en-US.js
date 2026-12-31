@@ -408,6 +408,7 @@ export default {
       show: 'Show',
       hide: 'Hide',
       envCmdLabel: 'Copy shell command',
+      maskedCopyFailed: 'Clipboard unavailable. Reveal the credential to copy it manually.',
       envCmdHint: 'This command contains the token. Use a trusted terminal and check your shell history.',
       verifyBtn: 'Verify connection',
       verifying: 'Testing connection…',

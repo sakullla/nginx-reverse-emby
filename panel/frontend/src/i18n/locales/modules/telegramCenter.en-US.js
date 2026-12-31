@@ -54,6 +54,8 @@ export default {
       webhookUrlLabel: 'Webhook URL',
       enable: 'Enable bot',
       disable: 'Disable bot',
+      pauseChannels: 'Linked alert channels ({count}) will be unable to send notifications through this bot.',
+      pauseChannelsUnknown: 'Any linked alert channels will be unable to send notifications through this bot.',
       pauseImpact: 'Disable “{name}” and stop processing new commands? Paired chats will be kept. You can enable the bot again at any time.',
       actionTest: 'Test connection',
       actionTesting: 'Testing…',

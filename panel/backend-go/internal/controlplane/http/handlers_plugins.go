@@ -507,7 +507,49 @@ func (d Dependencies) handlePlugin(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pluginDetailView{PluginDetail: detail, PublishedEntries: entries})
+	writeJSON(w, http.StatusOK, pluginDetailView{
+		PluginDetail: detail, PublishedEntries: entries,
+		PolicyServices: d.pluginPolicyServices(r.Context(), actor, detail.Instances),
+	})
+}
+
+// A missing list means usage could not be established. An empty list is
+// returned only after checking the caller's authorized services.
+func (d Dependencies) pluginPolicyServices(ctx context.Context, actor authz.Actor, instances []service.PluginInstanceDetail) *[]service.PluginPolicyService {
+	if !actor.Bootstrap && !actor.Has(authz.PermissionResourceRead) {
+		return nil
+	}
+	if len(instances) == 0 {
+		return &[]service.PluginPolicyService{}
+	}
+	usage := d.serviceUsage(ctx)
+	if usage == nil {
+		return nil
+	}
+	refs, err := usage.PolicyServices(instances)
+	if err != nil {
+		return nil
+	}
+	if d.accessFilteringActive(ctx) && len(refs) > 0 {
+		// The previous entry's node may be outside the scope of a caller
+		// with access to the current service. Never disclose its identity.
+		access, err := d.listAccess(ctx, len(refs), "agent")
+		if err != nil {
+			return nil
+		}
+		visible := refs[:0]
+		for _, ref := range refs {
+			ok, err := access.visible("agent", ref.AgentID)
+			if err != nil {
+				return nil
+			}
+			if ok {
+				visible = append(visible, ref)
+			}
+		}
+		refs = visible
+	}
+	return &refs
 }
 
 func (d Dependencies) handlePluginOperations(w http.ResponseWriter, r *http.Request) {
@@ -831,7 +873,8 @@ func (d Dependencies) handlePluginUnpublish(w http.ResponseWriter, r *http.Reque
 
 type pluginDetailView struct {
 	service.PluginDetail
-	PublishedEntries []pluginPublishedEntry `json:"published_entries"`
+	PublishedEntries []pluginPublishedEntry         `json:"published_entries"`
+	PolicyServices   *[]service.PluginPolicyService `json:"policy_services,omitempty"`
 }
 
 type pluginPublishResult struct {

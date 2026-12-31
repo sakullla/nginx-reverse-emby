@@ -10,7 +10,7 @@
     data-testid="telegram-bot-drawer"
     @update:model-value="handleOpenUpdate"
   >
-    <form ref="formRef" class="tg-drawer-form" novalidate @submit.prevent="submitForm">
+    <form ref="formRef" class="tg-drawer-form" :aria-busy="saving" novalidate @submit.prevent="submitForm">
       <BaseCallout v-if="formError" tone="danger" compact live data-testid="telegram-bot-form-error">
         {{ formError }}
       </BaseCallout>
@@ -38,6 +38,7 @@
                 :required="!editingBot"
                 :placeholder="editingBot?.has_bot_token ? t('telegramCenter.drawer.vaultKeepPlaceholder') : t('telegramCenter.drawer.botTokenPlaceholder')"
                 class="tg-drawer-verify-row__input"
+                :disabled="saving"
                 data-testid="telegram-bot-token-input"
                 @keydown.enter.prevent="submitForm"
               />
@@ -87,6 +88,7 @@
               v-model="form.name"
               :required="Boolean(editingBot)"
               :placeholder="t('telegramCenter.drawer.namePlaceholder')"
+              :disabled="saving"
               data-testid="telegram-bot-name-input"
               @keydown.enter.prevent="submitForm"
             />
@@ -96,6 +98,7 @@
             v-if="startedDisabled"
             v-model="form.enabled"
             :label="t('telegramCenter.drawer.enabledLabel')"
+            :disabled="saving"
             data-testid="telegram-bot-enabled-switch"
           />
         </div>
@@ -138,6 +141,7 @@
                 mono
                 required
                 :placeholder="t('telegramCenter.drawer.webhookBasePlaceholder')"
+                :disabled="saving"
                 data-testid="telegram-webhook-base-input"
               />
             </BaseField>
@@ -163,7 +167,7 @@
                   :invalid="invalid"
                   :aria-describedby="describedBy"
                   v-model="form.secrets.webhook_secret"
-                  :disabled="form.rotate_webhook_secret"
+                  :disabled="saving || form.rotate_webhook_secret"
                   input-type="password"
                   autocomplete="new-password"
                   :placeholder="editingBot?.has_webhook_secret ? t('telegramCenter.drawer.vaultKeepPlaceholder') : t('telegramCenter.drawer.webhookSecretPlaceholder')"
@@ -175,7 +179,7 @@
             <div v-if="editingBot?.has_webhook_secret" class="tg-drawer-switch-card">
               <BaseSwitch
                 v-model="form.rotate_webhook_secret"
-                :disabled="Boolean(form.secrets.webhook_secret.trim())"
+                :disabled="saving || Boolean(form.secrets.webhook_secret.trim())"
                 size="sm"
                 :label="t('telegramCenter.drawer.rotateWebhookSecretLabel')"
                 :hint="t('telegramCenter.drawer.rotateWebhookSecretDesc')"
@@ -193,6 +197,7 @@
               input-type="url"
               mono
               :placeholder="t('telegramCenter.drawer.apiBasePlaceholder')"
+              :disabled="saving"
               data-testid="telegram-api-base-input"
             />
           </BaseField>
@@ -210,6 +215,7 @@
                 <button
                   type="button"
                   class="tg-secret-clear-link"
+                  :disabled="saving"
                   data-testid="telegram-clear-proxy-btn"
                   @click="toggleClearProxy"
                 >
@@ -225,6 +231,7 @@
                 input-type="password"
                 autocomplete="new-password"
                 :placeholder="editingBot?.has_proxy_url && !isProxyMarkedClear ? t('telegramCenter.drawer.vaultKeepPlaceholder') : t('telegramCenter.drawer.proxyUrlPlaceholder')"
+                :disabled="saving"
                 data-testid="telegram-proxy-url-input"
                 @update:model-value="updateProxyInput"
               />
@@ -233,15 +240,17 @@
         </section>
         <section class="tg-drawer-section">
           <BaseSwitch
-            v-if="!startedDisabled"
+            v-if="!editingBot && !startedDisabled"
             v-model="form.enabled"
             :label="t('telegramCenter.drawer.enabledLabel')"
+            :disabled="saving"
             data-testid="telegram-bot-enabled-switch"
           />
           <BaseSwitch
             v-model="form.unauthorized_reply"
             :label="t('telegramCenter.drawer.unauthorizedReplyLabel')"
             :hint="t('telegramCenter.drawer.unauthorizedReplyDesc')"
+            :disabled="saving"
             data-testid="telegram-bot-unauth-switch"
           />
         </section>
@@ -321,14 +330,14 @@ const { t } = useI18n()
 const formRef = ref(null)
 const localError = ref('')
 const advanced = ref(null)
-// New bots start enabled, so the switch waits under the advanced settings. A
-// disabled bot shows its state next to the name.
+// Active integrations can only be paused from the management menu, which
+// confirms the impact on alert channels. New bots can start disabled.
 const startedDisabled = ref(false)
 let verificationRevision = 0
 let verificationRequest = 0
 let suggestedName = ''
 const modeOptions = computed(() => ['polling', 'webhook'].map(mode => ({
-  value: mode, label: t('telegramCenter.modes.' + mode), testId: 'telegram-mode-' + mode
+  value: mode, disabled: props.saving, label: t('telegramCenter.modes.' + mode), testId: 'telegram-mode-' + mode
 })))
 const verifying = ref(false)
 const verifyResult = ref(null)

@@ -7,6 +7,7 @@ import { createNodePickerStub, enabledPickerChoices, pickStubNode, serveAgentOpt
 // NodePicker (vue-query backed) is stubbed with the test fleet everywhere.
 const fleetRef = shallowRef([])
 config.global.stubs = { ...config.global.stubs, NodePicker: createNodePickerStub(() => fleetRef.value) }
+import { redactPluginProjection } from '../../api/pluginSecurity.js'
 import PluginDetailPage from './PluginDetailPage.vue'
 import { actionMenuEntry, chooseMenuAction, openFilterPanel } from '../../components/plugins/pluginTestHelpers.js'
 import { messageStore } from '../../stores/messages'
@@ -87,9 +88,9 @@ vi.mock('../../context/useAccessControl', async (original) => {
 vi.mock('../../components/DeleteConfirmDialog.vue', () => ({
   default: {
     name: 'DeleteConfirmDialog',
-    props: ['show', 'title', 'message', 'name', 'confirmText', 'loading'],
+    props: ['show', 'title', 'message', 'name', 'confirmText', 'loading', 'confirmDisabled'],
     emits: ['confirm', 'cancel'],
-    template: '<div v-if="show" class="delete-dialog-stub"><div class="delete-dialog-title">{{ title }}</div><div class="delete-dialog-message">{{ message }}</div><slot name="details" /><div v-if="name" class="delete-dialog-name">{{ name }}</div><button class="delete-dialog-confirm" @click="$emit(\'confirm\')">{{ confirmText }}</button><button class="delete-dialog-cancel" @click="$emit(\'cancel\')">取消</button></div>'
+    template: '<div v-if="show" class="delete-dialog-stub"><div class="delete-dialog-title">{{ title }}</div><div class="delete-dialog-message">{{ message }}</div><slot name="details" /><div v-if="name" class="delete-dialog-name">{{ name }}</div><button class="delete-dialog-confirm" :disabled="confirmDisabled" @click="$emit(\'confirm\')">{{ confirmText }}</button><button class="delete-dialog-cancel" @click="$emit(\'cancel\')">取消</button></div>'
   }
 }))
 vi.mock('../../components/base/BaseModal.vue', () => ({
@@ -827,6 +828,29 @@ describe('PluginDetailPage', () => {
     expect(mocks.push).toHaveBeenCalledWith('/plugins')
   })
 
+  it('lets users cancel while policy usage refreshes and only confirms after the list settles', async () => {
+    const detail = makeDetail({ instances: [makeInstance({ bindings: [] })] })
+    const wrapper = await mountPage(detail)
+    const pending = Promise.withResolvers()
+    mocks.fetchPluginDetail.mockReturnValueOnce(pending.promise)
+    const maint = await openTab(wrapper, 'maintenance')
+    await buttonByText(maint, '卸载').trigger('click')
+    await wrapper.get('[data-test="plugin-impact"] button').trigger('click')
+    await flushPromises()
+    const confirm = wrapper.get('.delete-dialog-confirm')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.delete-dialog-cancel').attributes('disabled')).toBeUndefined()
+    await confirm.trigger('click')
+    expect(mocks.disablePlugin).not.toHaveBeenCalled()
+    pending.resolve({ ...detail, policy_services: [{ instance_id: 'waf-a', service_id: 100, name: 'Site', agent_id: 'edge-a' }] })
+    await flushPromises()
+    expect(wrapper.get('[data-test="plugin-impact"]').text()).toContain('Site')
+    expect(confirm.attributes('disabled')).toBeUndefined()
+    await wrapper.get('.delete-dialog-cancel').trigger('click')
+    expect(mocks.disablePlugin).not.toHaveBeenCalled()
+    expect(mocks.uninstallPlugin).not.toHaveBeenCalled()
+  })
+
   it('waits for the disable operation before submitting uninstall', async () => {
     let finishDisable
     mocks.disablePlugin.mockResolvedValue({ pending_operation_id: 'op-disable' })
@@ -1545,8 +1569,9 @@ describe('PluginDetailPage', () => {
     expect(deploy.attributes('disabled')).toBeDefined()
   })
 
-  it('uninstalls one Agent execution face without deleting the instance', async () => {
-    const wrapper = await mountPage(makeDetail({
+  it.each([1, 500])('keeps all %i other targets when removing one execution face', async count => {
+    const otherTargets = Array.from({ length: count }, (_, i) => i ? 'edge-' + i : 'edge-b')
+    const wrapper = await mountPage(redactPluginProjection(makeDetail({
       package: {
         ...makeDetail().package,
         manifest: { ...makeDetail().package.manifest, extension_points: ['ui.route', 'resource.group'] },
@@ -1563,12 +1588,12 @@ describe('PluginDetailPage', () => {
         { face_id: 'local-management', host_scope: 'control-plane' },
         { face_id: 'agent-execution', host_scope: 'agent' }
       ],
-      instances: [makeInstance({ targets: ['edge-a', 'edge-b'], bindings: [], config: { mode: 'block', status: 'ready', generation: 'old-generation' } })],
+      instances: [makeInstance({ targets: ['edge-a', ...otherTargets], bindings: [], config: { mode: 'block', status: 'ready', generation: 'old-generation' } })],
       agent_statuses: [{
         instance_id: 'waf-a', agent_id: 'edge-a', target_scope: 'active', runtime_state: 'active',
         desired_revision: 1, current_revision: 1
       }]
-    }))
+    })))
     const statusPanel = await openTab(wrapper, 'nodes')
     await chooseMenuAction(statusPanel, 'plugin-agent-menu', 'uninstall')
     expect(wrapper.find('.delete-dialog-title').text()).toBe('确认卸载节点执行面')
@@ -1576,7 +1601,7 @@ describe('PluginDetailPage', () => {
     await flushPromises()
     expect(mocks.configurePlugin).toHaveBeenCalledWith('official.waf', expect.objectContaining({
       instance_id: 'waf-a',
-      targets: ['edge-b'],
+      targets: otherTargets,
       config: { mode: 'block' }
     }))
     expect(mocks.deletePluginInstance).not.toHaveBeenCalled()

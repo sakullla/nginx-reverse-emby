@@ -8,7 +8,9 @@ export default {
       unspecified: '未声明版本要求'
     },
     impact: {
-      title: '涉及的实例和服务',
+      title: '影响范围',
+      find: '查找实例、节点或服务',
+      matches: '匹配 {count} 项',
       loading: '正在核对关联…',
       unavailable: '暂时无法核对关联，请先查看插件详情。',
       targets: '{instances} 个实例 · {nodes} 个节点',
@@ -329,9 +331,9 @@ export default {
         uninstallAgentMessage: '将从此节点移除该插件的 Agent 执行面。插件实例和本地管理面会保留，不会卸载整个插件。',
         uninstallAgentConfirm: '确认卸载执行面',
         uninstallTitle: '确认卸载插件',
-        uninstallRunningMessage: '插件还在运行。确认后会先停用，再卸载并移除配置。此操作不可撤销。',
+        uninstallRunningMessage: '插件还在运行。确认后会先停用，再卸载并移除配置。',
         uninstallPendingMessage: '这个插件还有未完成的操作。确认后会继续卸载；若仍被占用，等当前操作结束后再试。',
-        uninstallDefaultMessage: '卸载将移除插件及其配置，此操作不可撤销。',
+        uninstallDefaultMessage: '卸载将移除插件及其配置。',
         uninstallDisableConfirm: '停用并卸载',
         uninstallConfirm: '确认卸载'
       },

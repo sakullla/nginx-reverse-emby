@@ -443,7 +443,7 @@ describe('PluginMarketplacePage', () => {
     mocks.fetchRepositoryContents.mockResolvedValue({ entries: [{
       ...entry,
       compatibility: { host: '>=1.1', agent: '>=1.0' },
-      artifacts: [{ os: 'linux', arch: 'amd64' }, { os: 'linux', arch: 'arm64' }]
+      artifacts: [{ goos: 'linux', goarch: 'amd64' }, { os: 'linux', arch: 'arm64' }, { mode: 'wasm' }]
     }] })
     const wrapper = mountPage()
     await flushPromises()
@@ -452,7 +452,9 @@ describe('PluginMarketplacePage', () => {
     const requirements = wrapper.get('[data-test="plugin-requirements"]').text()
     expect(requirements).toContain('>=1.1')
     expect(requirements).toContain('>=1.0')
+    expect(requirements).toContain('linux/amd64')
     expect(requirements).toContain('linux/arm64')
+    expect(requirements).toContain('WebAssembly')
     expect(mocks.fetchPluginDetail).not.toHaveBeenCalled()
     await wrapper.get('[data-test="marketplace-inspect-action"]').trigger('click')
     await flushPromises()
@@ -461,13 +463,15 @@ describe('PluginMarketplacePage', () => {
     pending.resolve({
       plugin: { plugin_id: entry.id },
       instances: [{ id: 'waf-main', targets: ['edge-a'] }],
-      published_entries: [{ instance_id: 'waf-main', service_id: 97, agent_id: 'edge-a' }]
+      published_entries: [{ instance_id: 'waf-main', service_id: 97, agent_id: 'edge-a' }],
+      policy_services: [{ instance_id: 'waf-main', service_id: 108, name: 'Media', agent_id: 'edge-a' }]
     })
     await flushPromises()
     expect(submit.attributes('disabled')).toBeUndefined()
     const scope = wrapper.get('[data-test="plugin-impact"]')
-    expect(scope.get('summary').text()).toContain('1 个关联服务')
-    expect(scope.get('a').attributes('href')).toBe('/services/97')
+    expect(scope.get('summary').text()).toContain('2 个关联服务')
+    expect(scope.findAll('a').map(item => item.attributes('href'))).toEqual(['/services/97', '/services/108'])
+    expect(scope.text()).toContain('Media')
     expect(mocks.fetchPluginDetail).toHaveBeenCalledTimes(1)
     await buttonByText(wrapper.get('[data-test="marketplace-confirm-modal"]'), '取消').trigger('click')
     await flushPromises()

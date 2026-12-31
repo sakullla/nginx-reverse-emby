@@ -468,6 +468,7 @@ const formConfig = computed(() => {
 })
 const formEmpty = computed(() => !isDeclarativeUI.value && !(uiDocument.value?.components?.length))
 
+const impactReview = ref(null)
 const confirmDialog = ref({ visible: false, loading: false, action: '', entry: null })
 const rollbackPermissions = computed(() => {
   const permissions = detail.value?.plugin?.rollback_permissions
@@ -1045,7 +1046,7 @@ async function uninstallPluginWithPrep() {
 
 async function confirmAction() {
   const action = confirmDialog.value.action
-  if (!confirmDialog.value.visible || confirmDialog.value.loading || busy.value) return
+  if (!confirmDialog.value.visible || confirmDialog.value.loading || busy.value || impactReview.value?.loading) return
   if (action === 'delete-instance' ? !canWrite.value : !admin.value) return
   confirmDialog.value.loading = true
   try {
@@ -1640,6 +1641,7 @@ async function retryAgent(status) {
         :name="confirmName"
         :confirm-text="confirmCopy.confirmText"
         :loading="confirmDialog.loading"
+        :confirm-disabled="impactReview?.loading"
         :irreversible="!['disable', 'rollback'].includes(confirmDialog.action)"
         @confirm="confirmAction"
         @cancel="cancelConfirm"
@@ -1647,6 +1649,7 @@ async function retryAgent(status) {
         <template #details>
           <PluginImpact
             v-if="confirmDialog.action !== 'delete-entry'"
+            ref="impactReview"
             :detail="{ ...detail, published_entries: publishedEntries }"
             :instance-id="confirmDialog.action === 'delete-instance' ? confirmDialog.entry?.id : confirmDialog.entry?.instance_id"
             :agent-id="confirmDialog.action === 'uninstall-agent' ? confirmDialog.entry?.agent_id : ''"

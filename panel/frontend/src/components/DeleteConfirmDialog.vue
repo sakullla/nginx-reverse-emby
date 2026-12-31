@@ -20,8 +20,8 @@
             <slot>{{ resolvedMessage }}</slot>
           </p>
 
-          <slot name="details" />
           <p v-if="name" class="delete-dialog__highlight">{{ name }}</p>
+          <slot name="details" />
 
           <p v-if="irreversible" class="delete-dialog__warning">{{ t('common.irreversibleWarning') }}</p>
           <p v-if="error" class="delete-dialog__error" role="alert">{{ error }}</p>
@@ -41,7 +41,7 @@
               type="button"
               class="delete-dialog__btn delete-dialog__btn--confirm"
               :class="{ 'delete-dialog__btn--loading': loading }"
-              :disabled="loading"
+              :disabled="loading || confirmDisabled"
               @click="handleConfirm"
             >
               <span v-if="loading" class="delete-dialog__spinner" aria-hidden="true"></span>
@@ -70,6 +70,7 @@ const props = defineProps({
   confirmText: { type: String, default: '' },
   irreversible: { type: Boolean, default: true },
   loading: { type: Boolean, default: false },
+  confirmDisabled: { type: Boolean, default: false },
   error: { type: String, default: '' }
 })
 
@@ -94,7 +95,7 @@ const uid = useId()
 const titleId = `delete-dialog-title-${uid}`
 const descId = `delete-dialog-desc-${uid}`
 const handleConfirm = () => {
-  if (!props.loading) {
+  if (!props.loading && !props.confirmDisabled) {
     emit('confirm')
   }
 }

@@ -21,6 +21,7 @@ function detail(id) {
       { id: id + '-first', targets: ['edge-a'], bindings: [binding(1, 'edge-a')], pending_bindings: [binding(2, 'edge-b')] },
       { id: id + '-second', targets: ['edge-b'], bindings: [binding(1, 'edge-b')] }
     ],
+    policy_services: [],
     published_entries: [{ service_id: 1, agent_id: 'edge-a' }, { rule_id: 3, agent_id: 'edge-b' }]
   }
 }
@@ -42,6 +43,83 @@ describe('plugin change scope', () => {
     await wrapper.setProps({ instanceId: 'one-first', agentId: 'edge-a' })
     expect(wrapper.findAll('a').map(link => link.attributes('href'))).toEqual(['/services/1'])
     expect(wrapper.text()).not.toContain('edge-b')
+    wrapper.unmount()
+  })
+
+  it('includes ordinary sites that use a policy, counting each service once across both entries', () => {
+    const all = {
+      instances: [{ id: 'waf' }, { id: 'other' }],
+      policy_services: [
+        { instance_id: 'waf', service_id: 18, name: 'Site', agent_id: 'new' },
+        { instance_id: 'waf', service_id: 18, name: 'Site', agent_id: 'old' },
+        { instance_id: 'other', service_id: 9, agent_id: 'new' },
+        { instance_id: 'hidden', service_id: 10, agent_id: 'outside' }
+      ]
+    }
+    const scope = pluginImpact(all, { instanceId: 'waf' })
+    expect(scope.nodes).toEqual(['new', 'old'])
+    expect(scope.services).toEqual([{ id: 18, name: 'Site' }])
+    expect(scope.partial).toBe(false)
+    expect(pluginImpact(all, { agentId: 'old' })).toEqual({
+      instances: ['waf', 'other'], nodes: ['old'], services: scope.services, partial: false
+    })
+    expect(pluginImpact(all).services.map(row => row.id)).toEqual([18, 9])
+  })
+
+  it('does not report zero sites from a legacy response, and refreshes the policy scope on demand', async () => {
+    const detail = { plugin: { plugin_id: 'waf' }, instances: [{ id: 'one', targets: ['edge'] }] }
+    fetchPluginDetail.mockResolvedValueOnce({ ...detail, policy_services: [] })
+    const wrapper = mount(PluginImpact, { global, props: { detail } })
+    expect(wrapper.text()).toContain('仅列出已核实')
+    expect(wrapper.text()).not.toContain('0 个关联服务')
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(fetchPluginDetail).toHaveBeenCalledWith('waf')
+    expect(wrapper.get('summary').text()).toContain('0 个关联服务')
+    expect(wrapper.text()).not.toContain('仅列出已核实')
+    wrapper.unmount()
+  })
+
+  it('uses fresh authorized policy rows instead of labels left over from a different account', async () => {
+    const detail = {
+      plugin: { plugin_id: 'waf' },
+      instances: [{ id: 'one', resource_group_id: 'visible' }],
+      policy_services: [{ instance_id: 'one', service_id: 42, agent_id: 'a', name: 'Private' }]
+    }
+    const pending = Promise.withResolvers()
+    fetchPluginDetail.mockReturnValueOnce(pending.promise)
+    const wrapper = mount(PluginImpact, { global, props: { detail, services: [{ id: 42, name: 'Private' }] } })
+    expect(wrapper.text()).toContain('Private')
+    actor.value = { permissions: ['resource.read'], visible_resource_groups: ['visible'] }
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Private')
+    pending.resolve({ ...detail, policy_services: [{ instance_id: 'one', service_id: 155, agent_id: 'b', name: 'Public' }] })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Public')
+    expect(wrapper.text()).not.toContain('Private')
+    expect(wrapper.findAll('a').map(link => link.attributes('href'))).toEqual(['/services/155'])
+    wrapper.unmount()
+  })
+
+  it('finds the last service across a long list without extra requests or changing the impact total', async () => {
+    const detail = {
+      instances: [{ id: 'waf-a' }],
+      policy_services: Array.from({ length: 501 }, (_, i) => ({
+        instance_id: 'waf-a', agent_id: 'edge', service_id: i + 1, name: 'Home ' + (i + 1)
+      }))
+    }
+    const wrapper = mount(PluginImpact, { global, props: { detail } })
+    const search = wrapper.get('input[type=search]')
+    await search.setValue('home 501')
+    expect(wrapper.findAll('a').map(link => link.attributes('href'))).toEqual(['/services/501'])
+    expect(wrapper.get('summary').text()).toContain('501 个关联服务')
+    await search.setValue('does not exist')
+    expect(wrapper.get('[role=status]').text()).toContain('匹配 0 项')
+    await search.setValue('waf-a')
+    expect(wrapper.get('li').text()).toContain('waf-a')
+    await search.setValue('')
+    expect(wrapper.findAll('a')).toHaveLength(501)
+    expect(fetchPluginDetail).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

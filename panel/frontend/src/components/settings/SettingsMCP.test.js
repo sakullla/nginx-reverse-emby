@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import SettingsMCP from './SettingsMCP.vue'
+import * as clipboard from '../../utils/clipboard'
 import { tools as DEFAULT_TOOL_CATALOG } from '../../api/devMocks/areas/mcp'
 import {
   AUDIT_ADMIN_ACTION_KEYS,
@@ -181,6 +182,17 @@ describe('MCP access', () => {
     expect(data).not.toHaveProperty('id')
     expect(expired.actions).toEqual(['read', 'preview', 'update'])
     expect(document.body.textContent).not.toContain('only-shown-on-demand')
+    const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue({ ok: false, error: 'Permission denied' })
+    for (const id of ['mcp-copy-token', 'mcp-copy-env']) {
+      const button = document.querySelector('[data-testid="' + id + '"]')
+      button.focus()
+      button.click()
+      await flushPromises()
+      expect(document.querySelector('.copy-button__manual')).toBeNull()
+      expect(document.body.textContent).not.toContain('only-shown-on-demand')
+    }
+    expect(copy).toHaveBeenCalledTimes(2)
+    copy.mockRestore()
     document.querySelector('[data-testid="mcp-toggle-token"]').click()
     await flushPromises()
     expect(document.body.textContent).toContain('only-shown-on-demand')

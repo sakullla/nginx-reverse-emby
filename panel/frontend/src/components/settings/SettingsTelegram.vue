@@ -165,7 +165,7 @@
       <ConfirmDialog
         :model-value="Boolean(pausingBot)"
         :title="t('telegramCenter.card.disable')"
-        :message="t('telegramCenter.card.pauseImpact', { name: pausingBot?.name || pausingBot?.id })"
+        :message="pauseImpact"
         :detail="pausingBot?.bot_username ? '@' + pausingBot.bot_username : pausingBot?.id"
         :confirm-text="t('telegramCenter.card.disable')"
         :loading="togglingBotIds.has(pausingBot?.id)"
@@ -347,6 +347,17 @@ const botDrawerError = ref('')
 
 const managingBindingsBot = ref(null)
 const pausingBot = ref(null)
+const pauseImpact = computed(() => {
+  const bot = pausingBot.value
+  if (!bot) return ''
+  const count = bot.alert_channel_count
+  const message = t('telegramCenter.card.pauseImpact', { name: bot.name || bot.id })
+  if (count === 0) return message
+  const channels = Number.isSafeInteger(count) && count > 0
+    ? t('telegramCenter.card.pauseChannels', { count })
+    : t('telegramCenter.card.pauseChannelsUnknown')
+  return [message, channels].join(' ')
+})
 
 const deletingBot = ref(null)
 const deleting = ref(false)
