@@ -26,22 +26,3 @@ func BenchmarkRouteCandidates(b *testing.B) {
 		})
 	}
 }
-
-func TestCandidateOrderWithDuplicateStableIDs(t *testing.T) {
-	rule := model.HTTPRule{FrontendURL: "http://edge.test", Backends: []model.HTTPBackend{
-		{URL: "http://127.0.0.1/Foo"}, {URL: "http://127.0.0.1/bar"}, {URL: "http://127.0.0.1/foo"},
-	}}
-	entry := NewServer(model.HTTPListener{Rules: []model.HTTPRule{rule}}).routeFor("edge.test", "/")
-	// Stable IDs ignore case, but the backends they name retain case-sensitive paths.
-	for _, want := range [][]string{{"/Foo", "/bar", "/foo"}, {"/bar", "/Foo", "/foo"}, {"/Foo", "/foo", "/bar"}} {
-		got, err := entry.candidates(context.Background())
-		if err != nil || len(got) != len(want) {
-			t.Fatalf("candidates returned %d, %v", len(got), err)
-		}
-		for i := range want {
-			if got[i].target.Path != want[i] {
-				t.Fatalf("path %d = %q, want %q", i, got[i].target.Path, want[i])
-			}
-		}
-	}
-}

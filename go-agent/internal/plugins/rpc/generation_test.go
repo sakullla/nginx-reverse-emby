@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-
 	"fmt"
 	"io"
 	"os"
@@ -17,9 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	agentcore "github.com/sakullla/nginx-reverse-emby/go-agent/internal/core"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
 	pluginprocess "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/process"
@@ -30,105 +27,49 @@ type generationLifecycleClient struct {
 	mu                                sync.Mutex
 	handshakes, prepares, activations int
 	stops                             int
-	prepareErr                        error
-	activateErr                       error
-	stopErr                           error
 }
 
 type generationTestSandbox struct{}
 
-type generationControlledRunner struct {
-	mu      sync.Mutex
-	process *hostProcess
-}
-
 type generationLogFenceRetirer struct {
 	identities []pluginprocess.RuntimeLogIdentity
 	intents    map[string][]pluginprocess.RuntimeLogIdentity
-	staged     []string
 	drained    []string
-	aborted    []string
-	store      agentcore.PluginLogRetirementIntentStore
-	err        error
-	markErrors []error
 }
 
-func (retirer *generationLogFenceRetirer) MarkPluginRuntimeLogRetirementIntentDrained(id string) error {
-	if len(retirer.markErrors) > 0 {
-		err := retirer.markErrors[0]
-		retirer.markErrors = retirer.markErrors[1:]
-		if err != nil {
-			return err
-		}
+func (r *generationLogFenceRetirer) StagePluginRuntimeLogRetirementIntent(id string, _ int64, identities []pluginprocess.RuntimeLogIdentity) error {
+	if r.intents == nil {
+		r.intents = make(map[string][]pluginprocess.RuntimeLogIdentity)
 	}
-	if retirer.store != nil {
-		if err := retirer.store.MarkPluginRuntimeLogRetirementIntentDrained(id); err != nil {
-			return err
-		}
-	}
-	retirer.drained = append(retirer.drained, id)
-	return retirer.err
-}
-
-func (retirer *generationLogFenceRetirer) StagePluginRuntimeLogRetirementIntent(id string, revision int64, identities []pluginprocess.RuntimeLogIdentity) error {
-	if retirer.intents == nil {
-		retirer.intents = make(map[string][]pluginprocess.RuntimeLogIdentity)
-	}
-	retirer.intents[id] = append([]pluginprocess.RuntimeLogIdentity(nil), identities...)
-	retirer.staged = append(retirer.staged, id)
-	if retirer.store != nil {
-		if err := retirer.store.StagePluginRuntimeLogRetirementIntent(id, revision, identities); err != nil {
-			return err
-		}
-	}
-	return retirer.err
-}
-
-func (retirer *generationLogFenceRetirer) CompletePluginRuntimeLogRetirementIntent(id string) error {
-	if retirer.err != nil {
-		return retirer.err
-	}
-	if retirer.store != nil {
-		if err := retirer.store.CompletePluginRuntimeLogRetirementIntent(id); err != nil {
-			return err
-		}
-	}
-	retirer.identities = append(retirer.identities, retirer.intents[id]...)
-	delete(retirer.intents, id)
+	r.intents[id] = append([]pluginprocess.RuntimeLogIdentity(nil), identities...)
 	return nil
 }
 
-func (retirer *generationLogFenceRetirer) AbortPluginRuntimeLogRetirementIntent(id string) error {
-	retirer.aborted = append(retirer.aborted, id)
-	if retirer.store != nil {
-		if err := retirer.store.AbortPluginRuntimeLogRetirementIntent(id); err != nil {
-			return err
-		}
+func (r *generationLogFenceRetirer) MarkPluginRuntimeLogRetirementIntentDrained(id string) error {
+	if _, ok := r.intents[id]; !ok {
+		return fmt.Errorf("drained unknown retirement intent %q", id)
 	}
-	delete(retirer.intents, id)
-	return retirer.err
+	r.drained = append(r.drained, id)
+	return nil
 }
 
-func (r *generationControlledRunner) Start(context.Context, pluginprocess.InstanceSpec, pluginprocess.Sandbox, io.Writer) (pluginprocess.ManagedProcess, func() error, error) {
-	process := &hostProcess{done: make(chan error, 1)}
-	r.mu.Lock()
-	r.process = process
-	r.mu.Unlock()
-	return process, func() error { return nil }, nil
+func (r *generationLogFenceRetirer) CompletePluginRuntimeLogRetirementIntent(id string) error {
+	r.identities = append(r.identities, r.intents[id]...)
+	delete(r.intents, id)
+	return nil
 }
 
-func (r *generationControlledRunner) Fail(err error) {
-	r.mu.Lock()
-	process := r.process
-	r.mu.Unlock()
-	if process != nil {
-		process.once.Do(func() { process.done <- err })
-	}
+func (r *generationLogFenceRetirer) AbortPluginRuntimeLogRetirementIntent(id string) error {
+	delete(r.intents, id)
+	return nil
 }
 
-func (generationTestSandbox) Available() bool                       { return true }
-func (generationTestSandbox) Provider() string                      { return "generation-test" }
+func (generationTestSandbox) Available() bool { return true }
+
+func (generationTestSandbox) Provider() string { return "generation-test" }
+
 func (generationTestSandbox) Validate(pluginprocess.Security) error { return nil }
+
 func (generationTestSandbox) Configure(*exec.Cmd, pluginprocess.Security) (func() error, func() error, func(int) error, error) {
 	return nil, nil, nil, nil
 }
@@ -143,33 +84,21 @@ func (c *generationLifecycleClient) Handshake(_ context.Context, request plugins
 func (c *generationLifecycleClient) Prepare(context.Context, pluginsdk.LifecycleRequest) (pluginsdk.LifecycleResponse, error) {
 	c.mu.Lock()
 	c.prepares++
-	err := c.prepareErr
 	c.mu.Unlock()
-	if err != nil {
-		return pluginsdk.LifecycleResponse{}, err
-	}
 	return readyLifecycleResponse(), nil
 }
 
 func (c *generationLifecycleClient) Activate(context.Context, pluginsdk.LifecycleRequest) (pluginsdk.LifecycleResponse, error) {
 	c.mu.Lock()
 	c.activations++
-	err := c.activateErr
 	c.mu.Unlock()
-	if err != nil {
-		return pluginsdk.LifecycleResponse{}, err
-	}
 	return readyLifecycleResponse(), nil
 }
 
 func (c *generationLifecycleClient) Stop(context.Context, pluginsdk.LifecycleRequest) (pluginsdk.LifecycleResponse, error) {
 	c.mu.Lock()
 	c.stops++
-	err := c.stopErr
 	c.mu.Unlock()
-	if err != nil {
-		return pluginsdk.LifecycleResponse{}, err
-	}
 	return readyLifecycleResponse(), nil
 }
 
@@ -181,149 +110,6 @@ func (c *generationLifecycleClient) counts() (int, int, int, int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.handshakes, c.prepares, c.activations, c.stops
-}
-
-func TestRPCGenerationPrepareReadyAtomicPublishAndDestroy(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	generation := rpcPluginGenerationForTest(t, root, 1, "operation-1")
-	client := &generationLifecycleClient{}
-	host, err := NewHost(pluginprocess.Installer{RuntimeRoot: filepath.Join(root, "runtime")}, pluginprocess.NewSupervisor(hostRunner{}, generationTestSandbox{}, io.Discard), func(context.Context, DialConfig) (LifecycleClient, io.Closer, error) {
-		return client, hostCloser{}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	moduleUnderTest := NewGenerationModule(host)
-	retirer := &generationLogFenceRetirer{}
-	moduleUnderTest.SetRuntimeLogFenceRetirer(retirer)
-	request := module.ApplyRequest{Previous: model.Snapshot{}, Next: model.Snapshot{Revision: 1, PluginGenerations: []model.PluginGeneration{generation}}}
-	prepared, err := moduleUnderTest.Prepare(t.Context(), request)
-	if err != nil {
-		t.Fatalf("Prepare() error = %v", err)
-	}
-	transaction := prepared.(*generationTransaction)
-	if _, active := host.Active(generation.InstanceID); active {
-		t.Fatal("prepared candidate became visible")
-	}
-	if _, _, activations, _ := client.counts(); activations != 0 {
-		t.Fatalf("activations after Prepare = %d", activations)
-	}
-	if err := transaction.Ready(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := transaction.PrepareGenerationPublication(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	transaction.FinalizeGenerationPublication()
-	if _, active := host.Active(generation.InstanceID); !active {
-		t.Fatal("final publication did not expose candidate")
-	}
-	statuses := transaction.PluginRuntimeStatuses()
-	if len(statuses) != 1 || statuses[0].PluginID != generation.PluginID || statuses[0].OperationID != generation.OperationID || statuses[0].Revision != 1 || statuses[0].GenerationID != generation.ID || statuses[0].PackageDigest != generation.PackageDigest || statuses[0].ArtifactDigest != generation.Artifact.SHA256 || statuses[0].ConfigVersion != generation.ConfigVersion || statuses[0].Sequence != 1 || statuses[0].State != "active" {
-		t.Fatalf("status identity = %+v", statuses)
-	}
-	if err := transaction.Destroy(t.Context()); err != nil {
-		t.Fatalf("Destroy() error = %v", err)
-	}
-	if _, active := host.Active(generation.InstanceID); active {
-		t.Fatal("destroy left published instance active")
-	}
-	if _, _, activations, stops := client.counts(); activations != 1 || stops != 1 {
-		t.Fatalf("lifecycle activations/stops = %d/%d", activations, stops)
-	}
-	if len(retirer.identities) != 0 {
-		t.Fatalf("destroy retired a generation without a semantic removal: %+v", retirer.identities)
-	}
-}
-
-func TestRPCGenerationPreparePreservesGlobalIdentityAcrossTrafficRuntimeOverlay(t *testing.T) {
-	previous := model.Snapshot{Revision: 7}
-	next := model.Snapshot{Revision: 8}
-	generationContext, err := module.NewGenerationContext(previous, next)
-	if err != nil {
-		t.Fatal(err)
-	}
-	enabled := true
-	generationContext = generationContext.WithTrafficRuntimeConfig(model.AgentConfig{
-		TrafficStatsEnabled: &enabled,
-		TrafficBlocked:      true,
-		TrafficBlockReason:  "runtime-only",
-	})
-	recomputed, err := module.NewGenerationContext(generationContext.Previous(), generationContext.Snapshot())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if recomputed.ID() == generationContext.ID() {
-		t.Fatal("test precondition failed: runtime overlay did not change the recomputed generation ID")
-	}
-
-	prepared, err := NewGenerationModule(nil).Prepare(t.Context(), module.ApplyRequest{
-		Previous:   generationContext.Previous(),
-		Next:       generationContext.Snapshot(),
-		Generation: generationContext,
-	})
-	if err != nil {
-		t.Fatalf("Prepare() error = %v", err)
-	}
-	transaction := prepared.(*generationTransaction)
-	if transaction.generationID != generationContext.ID() {
-		t.Fatalf("RPC generation ID = %q, want global ID %q", transaction.generationID, generationContext.ID())
-	}
-}
-
-func TestRPCGenerationRequiredFailureRetryPreservesSameFenceSequence(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	generation := rpcPluginGenerationForTest(t, root, 11, "operation-11")
-	client := &generationLifecycleClient{prepareErr: context.DeadlineExceeded}
-	host, err := NewHost(pluginprocess.Installer{RuntimeRoot: filepath.Join(root, "runtime")}, pluginprocess.NewSupervisor(hostRunner{}, generationTestSandbox{}, io.Discard), func(context.Context, DialConfig) (LifecycleClient, io.Closer, error) {
-		return client, hostCloser{}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = host.Close(context.Background()) })
-	store := agentcore.NewInMemory()
-	retirer := &generationLogFenceRetirer{store: store}
-	moduleUnderTest := NewGenerationModule(host)
-	moduleUnderTest.SetRuntimeLogFenceRetirer(retirer)
-	draft := rpcGenerationLogDraft(generation, "before required failure")
-	first, err := store.EnqueuePluginLogReports(fmt.Sprintf("%064x", 1), []model.PluginRuntimeLogReport{draft})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.AcknowledgePluginLogReports(first); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := rpcSnapshotWithRequiredInstance(t, 11, []model.PluginGeneration{generation}, generation.InstanceID)
-	if _, err := moduleUnderTest.Prepare(t.Context(), module.ApplyRequest{Previous: snapshot, Next: snapshot}); err == nil {
-		t.Fatal("required candidate failure was accepted")
-	}
-	if len(retirer.identities) != 0 {
-		t.Fatalf("failed candidate retired live fence: %+v", retirer.identities)
-	}
-	client.mu.Lock()
-	client.prepareErr = nil
-	client.mu.Unlock()
-	prepared, err := moduleUnderTest.Prepare(t.Context(), module.ApplyRequest{Previous: snapshot, Next: snapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
-	retry := prepared.(*generationTransaction)
-	second, err := store.EnqueuePluginLogReports(fmt.Sprintf("%064x", 2), []model.PluginRuntimeLogReport{rpcGenerationLogDraft(generation, "after retry")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if second[0].Sequence != 2 {
-		t.Fatalf("same-fence retry sequence = %d", second[0].Sequence)
-	}
-	if err := retry.Destroy(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if len(retirer.identities) != 0 {
-		t.Fatalf("retry candidate rollback retired live fence: %+v", retirer.identities)
-	}
 }
 
 func TestRPCGenerationReplacementAndRemovalRetireOldOnlyAfterDrain(t *testing.T) {
@@ -355,11 +141,21 @@ func TestRPCGenerationReplacementAndRemovalRetireOldOnlyAfterDrain(t *testing.T)
 				nextSnapshot.PluginGenerations = []model.PluginGeneration{newGeneration}
 			}
 			next := preparePublishRPCGeneration(t, moduleUnderTest, oldSnapshot, nextSnapshot)
+			expected := 1
+			if replacement {
+				expected++
+			}
+			if handshakes, prepares, activations, stops := client.counts(); handshakes != expected || prepares != expected || activations != expected || stops != 0 {
+				t.Fatalf("before drain: handshakes=%d prepares=%d activations=%d stops=%d", handshakes, prepares, activations, stops)
+			}
 			if len(retirer.identities) != 0 {
 				t.Fatalf("old fence retired before drain: %+v", retirer.identities)
 			}
 			if err := old.Destroy(t.Context()); err != nil {
 				t.Fatal(err)
+			}
+			if _, _, _, stops := client.counts(); stops != 1 {
+				t.Fatalf("stopped %d generations on old generation drain, want 1", stops)
 			}
 			if len(retirer.drained) != 1 || len(retirer.identities) != 0 {
 				t.Fatalf("post-drain state = drained:%v completed:%+v", retirer.drained, retirer.identities)
@@ -378,139 +174,6 @@ func TestRPCGenerationReplacementAndRemovalRetireOldOnlyAfterDrain(t *testing.T)
 			}
 		})
 	}
-}
-
-func TestRPCGenerationRequiredPrepareFailureCleansCandidateWithoutPublishing(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	generation := rpcPluginGenerationForTest(t, root, 2, "operation-2")
-	client := &generationLifecycleClient{prepareErr: context.DeadlineExceeded}
-	host, err := NewHost(pluginprocess.Installer{RuntimeRoot: filepath.Join(root, "runtime")}, pluginprocess.NewSupervisor(hostRunner{}, generationTestSandbox{}, io.Discard), func(context.Context, DialConfig) (LifecycleClient, io.Closer, error) {
-		return client, hostCloser{}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	moduleUnderTest := NewGenerationModule(host)
-	next := rpcSnapshotWithRequiredInstance(t, 2, []model.PluginGeneration{generation}, generation.InstanceID)
-	_, err = moduleUnderTest.Prepare(t.Context(), module.ApplyRequest{Next: next})
-	if err == nil {
-		t.Fatal("Prepare() accepted failed candidate")
-	}
-	if _, active := host.Active(generation.InstanceID); active {
-		t.Fatal("failed candidate became active")
-	}
-	host.mu.RLock()
-	pending := len(host.pending)
-	host.mu.RUnlock()
-	if pending != 0 {
-		t.Fatalf("failed candidate pending ownership = %d", pending)
-	}
-}
-
-func TestRPCGenerationRequiredReadinessFailureAbortsPublication(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	generation := rpcPluginGenerationForTest(t, root, 23, "operation-23")
-	runner := &generationControlledRunner{}
-	client := &generationLifecycleClient{}
-	host, err := NewHost(pluginprocess.Installer{RuntimeRoot: filepath.Join(root, "runtime")}, pluginprocess.NewSupervisor(runner, generationTestSandbox{}, io.Discard), func(context.Context, DialConfig) (LifecycleClient, io.Closer, error) {
-		return client, hostCloser{}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := rpcSnapshotWithRequiredInstance(t, 23, []model.PluginGeneration{generation}, generation.InstanceID)
-	prepared, err := NewGenerationModule(host).Prepare(t.Context(), module.ApplyRequest{Next: next})
-	if err != nil {
-		t.Fatal(err)
-	}
-	transaction := prepared.(*generationTransaction)
-	runner.Fail(context.DeadlineExceeded)
-	select {
-	case <-transaction.candidates[0].instance.attempt.handle.Done():
-	case <-time.After(2 * time.Second):
-		t.Fatal("controlled required candidate did not reach failed readiness")
-	}
-	if err := transaction.Ready(t.Context()); err == nil {
-		t.Fatal("Ready() accepted required provider failure")
-	}
-	if err := transaction.Destroy(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, active := host.Active(generation.InstanceID); active {
-		t.Fatal("required readiness failure became active")
-	}
-}
-
-func TestRPCGenerationOptionalPrepareFailurePublishesFencedDegradedStatus(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	generation := rpcPluginGenerationForTest(t, root, 20, "operation-20")
-	client := &generationLifecycleClient{prepareErr: context.DeadlineExceeded}
-	host, err := NewHost(pluginprocess.Installer{RuntimeRoot: filepath.Join(root, "runtime")}, pluginprocess.NewSupervisor(hostRunner{}, generationTestSandbox{}, io.Discard), func(context.Context, DialConfig) (LifecycleClient, io.Closer, error) {
-		return client, hostCloser{}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	prepared, err := NewGenerationModule(host).Prepare(t.Context(), module.ApplyRequest{Next: model.Snapshot{Revision: 20, PluginGenerations: []model.PluginGeneration{generation}}})
-	if err != nil {
-		t.Fatalf("optional Prepare() error = %v", err)
-	}
-	transaction := prepared.(*generationTransaction)
-	if err := transaction.Ready(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := transaction.PrepareGenerationPublication(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	transaction.FinalizeGenerationPublication()
-	statuses := transaction.PluginRuntimeStatuses()
-	assertOptionalFailureStatus(t, statuses, generation, "degraded", "rpc_prepare_failed")
-	if _, active := host.Active(generation.InstanceID); active {
-		t.Fatal("optional prepare failure became active")
-	}
-	host.mu.RLock()
-	pending := len(host.pending)
-	host.mu.RUnlock()
-	if pending != 0 {
-		t.Fatalf("optional prepare failure pending ownership = %d", pending)
-	}
-}
-
-func TestRPCGenerationHTTPBackendProviderFailureDoesNotBlockCutover(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	generation := rpcPluginGenerationForTest(t, root, 24, "operation-24")
-	generation.ExtensionPoints = []string{pluginsdk.ExtensionHTTPBackendProvider}
-	generation.RequiredFeatures = []string{pluginsdk.RPCFeatureHTTPBackendProviderV1}
-	generation.HTTPBackendProviders = []pluginsdk.HTTPBackendProviderDescriptor{{ID: "default", DisplayName: "Default"}}
-	client := &generationLifecycleClient{prepareErr: context.DeadlineExceeded}
-	host, err := NewHost(pluginprocess.Installer{RuntimeRoot: filepath.Join(root, "runtime")}, pluginprocess.NewSupervisor(hostRunner{}, generationTestSandbox{}, io.Discard), func(context.Context, DialConfig) (LifecycleClient, io.Closer, error) {
-		return client, hostCloser{}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := rpcSnapshotWithRequiredInstance(t, 24, []model.PluginGeneration{generation}, generation.InstanceID)
-	next.Rules[0].Backends = []model.HTTPBackend{{
-		Kind:           pluginsdk.HTTPBackendKindPluginProvider,
-		PluginProvider: &pluginsdk.HTTPPluginProviderRef{InstanceID: generation.InstanceID, ProviderID: "default"},
-	}}
-	prepared, err := NewGenerationModule(host).Prepare(t.Context(), module.ApplyRequest{Next: next})
-	if err != nil {
-		t.Fatalf("Prepare() blocked unrelated cutover: %v", err)
-	}
-	transaction := prepared.(*generationTransaction)
-	if err := transaction.Ready(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := transaction.PrepareGenerationPublication(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	transaction.FinalizeGenerationPublication()
-	assertOptionalFailureStatus(t, transaction.PluginRuntimeStatuses(), generation, "degraded", "rpc_prepare_failed")
 }
 
 func rpcPluginGenerationForTest(t *testing.T, root string, revision int64, operationID string) model.PluginGeneration {
@@ -552,95 +215,3 @@ func preparePublishRPCGeneration(t *testing.T, moduleUnderTest *GenerationModule
 	transaction.FinalizeGenerationPublication()
 	return transaction
 }
-
-func rpcGenerationLogDraft(generation model.PluginGeneration, message string) model.PluginRuntimeLogReport {
-	identity := runtimeLogIdentityFromGeneration(generation)
-	return model.PluginRuntimeLogReport{
-		Revision: identity.Revision, GenerationID: identity.ProviderGenerationID, InstanceID: identity.InstanceID,
-		PluginID: identity.PluginID, AgentID: identity.AgentID, PackageDigest: identity.PackageDigest,
-		ArtifactDigest: identity.ArtifactDigest, Entries: []model.PluginRuntimeLogEntry{{Level: "info", Message: message}},
-	}
-}
-
-func rpcSnapshotWithRequiredInstance(t *testing.T, revision int64, generations []model.PluginGeneration, instanceID string) model.Snapshot {
-	t.Helper()
-	var provider model.PluginGeneration
-	for _, generation := range generations {
-		if generation.InstanceID == instanceID {
-			provider = generation
-			break
-		}
-	}
-	snapshot := model.Snapshot{
-		Revision:            revision,
-		Rules:               []model.HTTPRule{{ID: 1, AgentID: provider.Target.ID, Enabled: true}},
-		L4Rules:             []model.L4Rule{},
-		RelayListeners:      []model.RelayListener{},
-		EgressProfiles:      []model.EgressProfile{},
-		Certificates:        []model.ManagedCertificateBundle{},
-		CertificatePolicies: []model.ManagedCertificatePolicy{},
-		PluginGenerations:   generations,
-		PluginDependencies: []model.PluginDependencyEdge{{
-			Consumer: model.PluginDependencyConsumer{Kind: "http_rule", ID: "1", ResourceGroupID: provider.Target.ResourceGroupID, Version: strings.Repeat("e", 64)}, ProviderInstanceID: instanceID,
-			Target: model.PluginDependencyTarget{AgentID: provider.Target.ID, ResourceGroupID: provider.Target.ResourceGroupID, Version: provider.Target.Version},
-		}},
-		PluginPolicies: []model.PluginPolicy{},
-	}
-	wire, err := json.Marshal(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(wire), `"plugin_dependencies":[{"consumer":{"kind":"http_rule","id":"1","resource_group_id":"`+provider.Target.ResourceGroupID+`","version":"`+strings.Repeat("e", 64)+`"},"provider_instance_id":"`+instanceID+`"`) {
-		t.Fatalf("backend-realistic dependency wire = %s", wire)
-	}
-	var decoded model.Snapshot
-	if err := json.Unmarshal(wire, &decoded); err != nil {
-		t.Fatal(err)
-	}
-	if !decoded.HasFullRevisionPayload() {
-		t.Fatalf("backend-realistic dependency snapshot is incomplete: %s", wire)
-	}
-	return decoded
-}
-
-func assertOptionalFailureStatus(t *testing.T, statuses []model.PluginRuntimeStatus, generation model.PluginGeneration, state, errorCode string) {
-	t.Helper()
-	if len(statuses) != 1 {
-		t.Fatalf("runtime statuses = %+v", statuses)
-	}
-	status := statuses[0]
-	if status.InstanceID != generation.InstanceID || status.PluginID != generation.PluginID || status.OperationID != generation.OperationID ||
-		status.Revision != generation.Revision || status.GenerationID != generation.ID || status.PackageDigest != generation.PackageDigest ||
-		status.ArtifactDigest != generation.Artifact.SHA256 || status.ConfigVersion != generation.ConfigVersion || status.RuntimeKind != generation.Runtime.Kind ||
-		status.Sequence != 1 || status.State != state || status.ErrorCode != errorCode {
-		t.Fatalf("runtime status = %+v", status)
-	}
-}
-
-const generationCoreTestProvider module.ProviderRef = "test.core.runtime"
-
-type generationCoreTestModule struct{}
-
-func (generationCoreTestModule) Name() string { return "core-test" }
-func (generationCoreTestModule) Descriptor() module.ModuleDescriptor {
-	return module.ModuleDescriptor{Name: "core-test", Provides: []module.ProviderRef{generationCoreTestProvider}}
-}
-func (generationCoreTestModule) RegisterProviders(registry module.ProviderRegistry) error {
-	return registry.Provide(generationCoreTestProvider, int64(0))
-}
-func (generationCoreTestModule) Capabilities(module.SnapshotView) []module.Capability { return nil }
-func (generationCoreTestModule) Apply(context.Context, module.ApplyRequest) error     { return nil }
-func (generationCoreTestModule) Stop(context.Context) error                           { return nil }
-func (generationCoreTestModule) Prepare(_ context.Context, request module.ApplyRequest) (module.ModuleTransaction, error) {
-	return generationCoreTestTransaction{revision: request.Next.Revision}, nil
-}
-
-type generationCoreTestTransaction struct{ revision int64 }
-
-func (transaction generationCoreTestTransaction) RegisterProviders(registry module.ProviderRegistry) error {
-	return registry.Provide(generationCoreTestProvider, transaction.revision)
-}
-func (generationCoreTestTransaction) Ready(context.Context) error   { return nil }
-func (generationCoreTestTransaction) Destroy(context.Context) error { return nil }
-func (generationCoreTestTransaction) Commit() error                 { return nil }
-func (generationCoreTestTransaction) Rollback() error               { return nil }

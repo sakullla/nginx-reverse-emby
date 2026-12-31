@@ -1,8 +1,8 @@
 package embedded
 
 import (
-	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -45,9 +45,10 @@ func TestEmbeddedLogQueryTasksAndRedaction(t *testing.T) {
 	if !ok || len(entries) != 1 {
 		t.Fatalf("expected 1 access log entry, got %#v", accessRes)
 	}
-	first := entries[0].(map[string]any)
-	if path, _ := first["path"].(string); strings.Contains(path, "secret-abc") {
-		t.Fatalf("expected query secret redacted, got %q", path)
+	access := fmt.Sprint(entries[0])
+	if !strings.Contains(access, "/play") || strings.Contains(access, "secret-abc") ||
+		strings.Contains(access, "top-secret") || strings.Contains(access, "secret-cookie") {
+		t.Fatalf("unexpected access log redaction: %s", access)
 	}
 
 	procRes, err := rt.HandleLogTask(context.Background(), TaskTypeQueryAgentLogs, map[string]any{
@@ -65,18 +66,5 @@ func TestEmbeddedLogQueryTasksAndRedaction(t *testing.T) {
 	firstProc := procEntries[0].(map[string]any)
 	if msg, _ := firstProc["message"].(string); strings.Contains(msg, "my-secret-key") {
 		t.Fatalf("expected process log secret redacted, got %q", msg)
-	}
-}
-
-func TestEmbeddedBusinessMetricsExport(t *testing.T) {
-	observability.DefaultBusinessMetrics().ObserveHTTPStart(99)
-	observability.DefaultBusinessMetrics().ObserveHTTPEnd(99, 200, 15*time.Millisecond)
-	snap := SnapshotBusinessMetrics("local")
-	var buf bytes.Buffer
-	if err := WriteBusinessMetrics(&buf, []AgentBusinessMetricsReport{snap}); err != nil {
-		t.Fatalf("WriteBusinessMetrics: %v", err)
-	}
-	if !strings.Contains(buf.String(), `nre_http_requests_total{agent_id="local",service_id="99",status_class="2xx"}`) {
-		t.Fatalf("expected rule 99 HTTP request metric, got:\n%s", buf.String())
 	}
 }

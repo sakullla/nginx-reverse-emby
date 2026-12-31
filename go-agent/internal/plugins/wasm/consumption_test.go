@@ -314,3 +314,15 @@ func consumptionGuest(t *testing.T, source, class string, queryOverride []byte, 
 	}
 	return guest
 }
+
+func fixturePolicyStage(instanceID string, kind model.PolicyKind, artifactPath, digest string) model.PolicyStage {
+	return model.PolicyStage{
+		Kind: kind, PolicyID: "policy-reference", PluginID: "official.reference", PluginVersion: "1.0.0",
+		InstanceID: instanceID, PackageDigest: digest, ArtifactPath: artifactPath, ArtifactDigest: digest,
+		SignatureVerified: true, SignerKeyID: "test-key", SignerFingerprint: "test-fingerprint",
+		ABI: model.PolicyABIV1, ExtensionPoints: []string{policy.ExtensionHTTP},
+		GrantedScopes: []string{"http.inspect", "state.read"}, Config: []byte(`{"mode":"compat"}`),
+		ResourceBudget: model.PolicyResourceBudget{TimeoutMS: 2, MemoryBytes: 1 << 20, Concurrency: 1, InputBytes: 4096, OutputBytes: 4096},
+		FailurePolicy:  model.PolicyFailurePolicy{OnError: "fail-closed", OnBudget: "fail-closed", Restart: "never", CoreFallback: "preserve"},
+	}
+}

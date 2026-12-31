@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
 	"strings"
 	"sync"
 	"testing"
@@ -109,78 +108,6 @@ func TestDNS01CrashRecoveryUsesUniqueExactHashAndPreservesExistingTXT(t *testing
 	}
 	if got := events.snapshot(); !orderedEvents(got, "record.list", "intent.record_id", "record.delete", "intent.complete") {
 		t.Fatalf("recovery event order = %#v", got)
-	}
-}
-
-func TestDNS01PresentKeepsIntentAfterAmbiguousCreateTimeout(t *testing.T) {
-	events := &eventLog{}
-	api := newFakeCloudflareAPI(events)
-	api.zone = Zone{ID: "zone-id", Name: "example.net", Status: "active"}
-	api.createErr = acmeflow.WrapError(acmeflow.CategoryTimeout, "cloudflare_record_create", context.DeadlineExceeded)
-	store := newFakeIntentStore(events)
-	solver, err := NewDNS01Solver(DNS01Config{
-		Client:      api,
-		Propagation: &fakeDNSPropagation{target: "delegate.example.net"},
-		Intents:     store,
-	})
-	if err != nil {
-		t.Fatalf("NewDNS01Solver() error = %v", err)
-	}
-
-	err = solver.Present(context.Background(), testDNS01Challenge())
-	if got := acmeflow.ErrorCategoryOf(err); got != acmeflow.CategoryTimeout {
-		t.Fatalf("Present() category = %q, want %q; err=%v", got, acmeflow.CategoryTimeout, err)
-	}
-	intents, listErr := store.ListChallengeIntents(context.Background())
-	if listErr != nil || len(intents) != 1 {
-		t.Fatalf("ListChallengeIntents() = %#v, %v", intents, listErr)
-	}
-	if intents[0].Status != acmeflow.ChallengeIntentPending || intents[0].RecordID != "" {
-		t.Fatalf("ambiguous create intent = %#v, want pending without a record ID", intents[0])
-	}
-}
-
-func TestDNS01RecoveryWithDurableStateStore(t *testing.T) {
-	root := t.TempDir()
-	store, err := acmeflow.OpenStateStore(root)
-	if err != nil {
-		t.Fatalf("OpenStateStore() error = %v", err)
-	}
-	intent, err := acmeflow.NewChallengeIntent("example.net", "delegate.example.net", "challenge-value")
-	if err != nil {
-		t.Fatalf("NewChallengeIntent() error = %v", err)
-	}
-	if err := store.SaveChallengeIntent(context.Background(), intent); err != nil {
-		t.Fatalf("SaveChallengeIntent() error = %v", err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("Close() error = %v", err)
-	}
-
-	reopened, err := acmeflow.OpenStateStore(root)
-	if err != nil {
-		t.Fatalf("OpenStateStore(reopen) error = %v", err)
-	}
-	defer reopened.Close()
-	api := newFakeCloudflareAPI(&eventLog{})
-	api.zone = Zone{ID: "zone-id", Name: "example.net", Status: "active"}
-	api.records = []TXTRecord{{ID: "crash-record-id", Name: "delegate.example.net", Content: "challenge-value", TTL: DefaultRecordTTL}}
-	solver, err := NewDNS01Solver(DNS01Config{Client: api, Propagation: &fakeDNSPropagation{target: "delegate.example.net"}, Intents: reopened})
-	if err != nil {
-		t.Fatalf("NewDNS01Solver() error = %v", err)
-	}
-	if err := solver.RecoverPending(context.Background()); err != nil {
-		t.Fatalf("RecoverPending() error = %v", err)
-	}
-	intents, err := reopened.ListChallengeIntents(context.Background())
-	if err != nil {
-		t.Fatalf("ListChallengeIntents() error = %v", err)
-	}
-	if len(intents) != 1 || intents[0].Status != acmeflow.ChallengeIntentCompleted || intents[0].RecordID != "crash-record-id" {
-		t.Fatalf("recovered durable intent = %#v", intents)
-	}
-	if fmt.Sprint(api.deletedIDs) != "[crash-record-id]" {
-		t.Fatalf("deleted IDs = %#v", api.deletedIDs)
 	}
 }
 

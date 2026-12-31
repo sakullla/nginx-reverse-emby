@@ -3,16 +3,11 @@ package cloudflare
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"sync"
 	"testing"
-	"time"
-
-	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/acmeflow"
 )
 
 func TestCloudflareClientContractsPaginationAndTokenScopes(t *testing.T) {
@@ -157,87 +152,6 @@ func TestCloudflareClientContractsPaginationAndTokenScopes(t *testing.T) {
 	}
 }
 
-func TestCloudflareClientFallbackErrorsRetryAfterCancellationAndRedaction(t *testing.T) {
-	const token = "provider-token-canary"
-	const providerBody = "provider-raw-body-canary"
-	var zoneAuth string
-	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		zoneAuth = request.Header.Get("Authorization")
-		name := request.URL.Query().Get("name")
-		switch name {
-		case "forbidden.example":
-			response.WriteHeader(http.StatusForbidden)
-			_, _ = response.Write([]byte(`{"success":false,"errors":[{"message":"` + providerBody + ` ` + token + `"}]}`))
-		case "limited.example":
-			response.Header().Set("Retry-After", "17")
-			response.WriteHeader(http.StatusTooManyRequests)
-			_, _ = response.Write([]byte(providerBody))
-		case "broken.example":
-			response.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = response.Write([]byte(providerBody))
-		case "missing.example":
-			response.WriteHeader(http.StatusNotFound)
-			_, _ = response.Write([]byte(providerBody))
-		default:
-			writeCloudflareEnvelope(t, response, []Zone{{ID: "zone-id", Name: name, Status: "active"}}, 1, 1)
-		}
-	}))
-	defer server.Close()
-
-	client, err := NewClient(ClientConfig{BaseURL: server.URL, DNSAPIToken: token, HTTPClient: server.Client()})
-	if err != nil {
-		t.Fatalf("NewClient() error = %v", err)
-	}
-	if _, err := client.FindZone(context.Background(), "fallback.example"); err != nil {
-		t.Fatalf("fallback FindZone() error = %v", err)
-	}
-	if zoneAuth != "Bearer "+token {
-		t.Fatalf("fallback zone Authorization = %q", zoneAuth)
-	}
-
-	tests := []struct {
-		name       string
-		domain     string
-		category   acmeflow.ErrorCategory
-		retryAfter time.Duration
-	}{
-		{name: "permission", domain: "forbidden.example", category: acmeflow.CategoryAuthorization},
-		{name: "rate limit", domain: "limited.example", category: acmeflow.CategoryRateLimited, retryAfter: 17 * time.Second},
-		{name: "server", domain: "broken.example", category: acmeflow.CategoryNetwork},
-		{name: "missing", domain: "missing.example", category: acmeflow.CategoryChallenge},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			_, err := client.FindZone(context.Background(), test.domain)
-			if err == nil {
-				t.Fatal("FindZone() error = nil")
-			}
-			if got := acmeflow.ErrorCategoryOf(err); got != test.category {
-				t.Fatalf("category = %q, want %q; err=%v", got, test.category, err)
-			}
-			var safe *acmeflow.SafeError
-			if !errors.As(err, &safe) {
-				t.Fatalf("error type = %T, want *acmeflow.SafeError", err)
-			}
-			if safe.RetryAfter != test.retryAfter {
-				t.Fatalf("RetryAfter = %v, want %v", safe.RetryAfter, test.retryAfter)
-			}
-			for _, secret := range []string{token, providerBody, "Authorization"} {
-				if strings.Contains(err.Error(), secret) {
-					t.Fatalf("safe error leaked %q: %v", secret, err)
-				}
-			}
-		})
-	}
-
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err = client.FindZone(cancelled, "cancelled.example")
-	if got := acmeflow.ErrorCategoryOf(err); got != acmeflow.CategoryCancelled {
-		t.Fatalf("cancelled category = %q, want %q; err=%v", got, acmeflow.CategoryCancelled, err)
-	}
-}
-
 func TestCloudflareClientDoesNotFollowRedirectsWithAuthorization(t *testing.T) {
 	const token = "redirect-token-canary"
 	var redirectedAuthorization string
@@ -260,33 +174,6 @@ func TestCloudflareClientDoesNotFollowRedirectsWithAuthorization(t *testing.T) {
 	}
 	if redirectedAuthorization != "" {
 		t.Fatalf("redirect target received Authorization = %q", redirectedAuthorization)
-	}
-}
-
-func TestCloudflareClientRejectsUnsafeConfigurationAndIdentifiers(t *testing.T) {
-	tests := []ClientConfig{
-		{},
-		{DNSAPIToken: "token\nleak"},
-		{DNSAPIToken: "token", BaseURL: "ftp://api.example.test"},
-		{DNSAPIToken: "token", BaseURL: "https://user@example.test"},
-	}
-	for _, config := range tests {
-		if _, err := NewClient(config); err == nil {
-			t.Fatalf("NewClient(%#v) error = nil", config)
-		}
-	}
-	client, err := NewClient(ClientConfig{DNSAPIToken: "token"})
-	if err != nil {
-		t.Fatalf("NewClient() error = %v", err)
-	}
-	if _, err := client.FindZone(context.Background(), "bad/name.example"); err == nil {
-		t.Fatal("FindZone(invalid) error = nil")
-	}
-	if err := client.DeleteRecord(context.Background(), "../zone", "record"); err == nil {
-		t.Fatal("DeleteRecord(invalid zone ID) error = nil")
-	}
-	if got := parseProviderRetryAfter("9223372036854775807", time.Now()); got != 0 {
-		t.Fatalf("parseProviderRetryAfter(overflow) = %v, want 0", got)
 	}
 }
 

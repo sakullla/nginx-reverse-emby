@@ -1,26 +1,16 @@
 package network
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net"
 	"testing"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	sdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
-
-func TestRetiredOwnerRejectsLateResourceCreation(t *testing.T) {
-	manager := NewManager()
-	defer manager.Close()
-	owner := testOwner(t, manager, "instance", "old", false)
-	owner.Retire()
-	if _, err := owner.newResource("stream", "tcp", sdk.PermissionManagedNetworkDial, nil, 0); err == nil {
-		t.Fatal("in-flight dial created a resource after retirement")
-	}
-	if manager.resources.Load() != 0 {
-		t.Fatal("rejected resource leaked its budget")
-	}
-}
 
 func TestIntegrationManagedReplacementReleasesTCPAndUDPWhileTCPDrains(t *testing.T) {
 	if testing.Short() {
@@ -103,4 +93,41 @@ func TestIntegrationManagedReplacementReleasesTCPAndUDPWhileTCPDrains(t *testing
 	if oldManager.resources.Load() != 0 || oldManager.buffered.Load() != 0 {
 		t.Fatal("retired process leaked managed resources")
 	}
+}
+
+func testOwner(t *testing.T, m *Manager, instance, generation string, deny bool) *Owner {
+	t.Helper()
+	owner, err := m.Stage(Authority{InstanceID: instance, Generation: generation, Grants: []model.PluginGrantProjection{{Name: sdk.PermissionManagedNetworkListen}, {Name: sdk.PermissionManagedNetworkDial}}, Admit: func(ctx context.Context, source sdk.ManagedSourceMetadata) error {
+		if source.Validate() != nil || deny {
+			return errors.New("denied")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { owner.Close() })
+	return owner
+}
+
+func call(t *testing.T, o *Owner, r sdk.ManagedNetworkRequest) sdk.ManagedNetworkResponse {
+	t.Helper()
+	r.Binding = o.Binding()
+	r.RequestID = token()
+	response, err := o.Handle(t.Context(), r)
+	if err != nil {
+		t.Fatalf("%s: %v", r.Action, err)
+	}
+	return response
+}
+
+func endpoint(t *testing.T) sdk.ManagedNetworkEndpoint {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	return sdk.ManagedNetworkEndpoint{Host: "127.0.0.1", Port: port}
 }

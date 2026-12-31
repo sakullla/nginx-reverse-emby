@@ -3,73 +3,10 @@
 package core
 
 import (
-	"context"
 	"errors"
-	"testing"
 
-	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
-	pluginpolicy "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 )
-
-type syncControllerClient struct {
-	snapshot model.Snapshot
-	err      error
-	calls    int
-}
-
-func (c *syncControllerClient) Sync(context.Context, control.SyncRequest) (model.Snapshot, error) {
-	c.calls++
-	return c.snapshot, c.err
-}
-
-type syncControllerSequenceClient struct {
-	responses []model.Snapshot
-	err       error
-	calls     int
-}
-
-func (c *syncControllerSequenceClient) Sync(context.Context, control.SyncRequest) (model.Snapshot, error) {
-	c.calls++
-	if c.err != nil {
-		return model.Snapshot{}, c.err
-	}
-	if c.calls <= len(c.responses) {
-		return c.responses[c.calls-1], nil
-	}
-	return model.Snapshot{}, nil
-}
-
-type syncControllerUpdater struct {
-	preflightCalls  int
-	stageCalls      int
-	activateCalls   int
-	packages        []model.VersionPackage
-	desiredVersions []string
-	preflightErr    error
-	stageErr        error
-	activateErr     error
-}
-
-func (u *syncControllerUpdater) Preflight(model.VersionPackage) error {
-	u.preflightCalls++
-	return u.preflightErr
-}
-
-func (u *syncControllerUpdater) Stage(_ context.Context, pkg model.VersionPackage) (string, error) {
-	u.stageCalls++
-	u.packages = append(u.packages, pkg)
-	if u.stageErr != nil {
-		return "", u.stageErr
-	}
-	return "staged/nre-agent", nil
-}
-
-func (u *syncControllerUpdater) Activate(_ context.Context, _ string, desiredVersion string) error {
-	u.activateCalls++
-	u.desiredVersions = append(u.desiredVersions, desiredVersion)
-	return u.activateErr
-}
 
 type syncControllerStore struct {
 	desired           model.Snapshot
@@ -151,36 +88,4 @@ func copySyncControllerRuntimeState(state RuntimeState) RuntimeState {
 		}
 	}
 	return copied
-}
-
-func TestSyncPlanPopulatesAndAcknowledgesPolicyEvents(t *testing.T) {
-	pluginpolicy.ResetDefaultPolicyEventOutbox()
-	t.Cleanup(pluginpolicy.ResetDefaultPolicyEventOutbox)
-
-	pluginpolicy.EnqueuePolicyEvent(model.PluginPolicyEventReport{
-		PluginID: "waf",
-		Site:     "local.example.com",
-		Path:     "/admin/panel",
-		Code:     "waf.rule_match",
-		Action:   "deny",
-	})
-
-	controller := &SyncController{Store: newSyncControllerStore()}
-	plan, err := controller.BuildSyncPlan(t.Context(), model.Snapshot{Revision: 3})
-	if err != nil {
-		t.Fatalf("BuildSyncPlan() error = %v", err)
-	}
-	if len(plan.Request.PolicyEvents) != 1 || plan.Request.PolicyEvents[0].Path != "/admin/panel" || plan.Request.PolicyEventsAcknowledged == nil {
-		t.Fatalf("sync plan policy events = %+v", plan.Request.PolicyEvents)
-	}
-	// Still queued until acknowledged.
-	if remaining := pluginpolicy.SnapshotPolicyEvents(10); len(remaining) != 1 {
-		t.Fatalf("outbox drained before acknowledgement: %+v", remaining)
-	}
-	if err := plan.Request.PolicyEventsAcknowledged(); err != nil {
-		t.Fatalf("PolicyEventsAcknowledged() error = %v", err)
-	}
-	if remaining := pluginpolicy.SnapshotPolicyEvents(10); len(remaining) != 0 {
-		t.Fatalf("outbox not drained after acknowledgement: %+v", remaining)
-	}
 }

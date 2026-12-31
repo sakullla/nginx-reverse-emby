@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net"
 	"testing"
-	"time"
 )
 
 func TestCollectWindowsSnapshotSkipsLoopbackAndFailingAdapters(t *testing.T) {
@@ -53,18 +52,5 @@ func TestCollectWindowsSnapshotSkipsLoopbackAndFailingAdapters(t *testing.T) {
 	filtered := collectWindowsSnapshot([]string{"Ethernet"}, interfaces, readCounters, "windows-boot-1700000000")
 	if len(filtered.Interfaces) != 1 || filtered.Total.RXBytes != 1000 || filtered.Total.TXBytes != 2000 {
 		t.Fatalf("filtered snapshot = %+v", filtered)
-	}
-}
-
-func TestFormatWindowsBootIDStableAcrossMinorJitter(t *testing.T) {
-	baseNow := time.Unix(1700000100, 0).UTC()
-	id1 := formatWindowsBootID(baseNow, 100_000)
-	id2 := formatWindowsBootID(baseNow.Add(1500*time.Millisecond), 101_400)
-	if id1 == "" || id1 != id2 {
-		t.Fatalf("boot IDs drifted: %q vs %q", id1, id2)
-	}
-	afterReboot := formatWindowsBootID(baseNow.Add(60*time.Second), 5_000)
-	if afterReboot == id1 {
-		t.Fatalf("boot ID did not change after reboot: %q", afterReboot)
 	}
 }

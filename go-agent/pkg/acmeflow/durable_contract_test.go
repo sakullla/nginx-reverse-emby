@@ -3,9 +3,14 @@ package acmeflow
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -175,24 +180,13 @@ func TestDurableStateAtomicityConfinementAndRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		store = fixture.open("generation")
-		t.Cleanup(func() { _ = store.Close() })
 		current, err := store.LoadCurrent(ctx)
 		if err != nil || current.Manifest.ID != manifest.ID || !bytes.Equal(current.Material.PrivateKeyPEM, input.Material.PrivateKeyPEM) {
 			t.Fatalf("reopened generation = %#v, %v", current.Manifest, err)
 		}
-	})
 
-	t.Run("unreadable pending generation falls back", func(t *testing.T) {
-		store := fixture.open("generation-fallback")
-		activeInput := durableGenerationInput(t, fixture.now)
-		active, err := store.StageGeneration(ctx, activeInput)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := store.PromoteGeneration(ctx, active.ID, nil); err != nil {
-			t.Fatal(err)
-		}
-
+		// A failed renewal must fall back to the generation that survived restart.
+		active := manifest
 		pendingInput := durableGenerationInput(t, fixture.now.Add(time.Second))
 		pendingInput.Pending = &PendingGenerationInput{
 			PreviousGenerationID: active.ID,
@@ -213,11 +207,11 @@ func TestDurableStateAtomicityConfinementAndRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		certificatePath := filepath.Join(fixture.root, "generation-fallback", generationsDirectory, pending.ID, generationCertificateFile)
+		certificatePath := filepath.Join(fixture.root, "generation", generationsDirectory, pending.ID, generationCertificateFile)
 		if err := os.WriteFile(certificatePath, []byte("partial"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		store = fixture.open("generation-fallback")
+		store = fixture.open("generation")
 		t.Cleanup(func() { _ = store.Close() })
 		result, err := store.Reconcile(ctx)
 		if err != nil {
@@ -277,4 +271,37 @@ func readDurableStateTree(t *testing.T, root string) []byte {
 		t.Fatalf("WalkDir(%q) error = %v", root, err)
 	}
 	return result
+}
+
+func issueTestCertificate(t *testing.T, leafKey *rsa.PrivateKey, dnsNames []string, ipAddresses []net.IP, commonName string, notBefore, notAfter time.Time) []byte {
+	t.Helper()
+	caKey := mustOtherTestRSAKey(t)
+	caTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Test CA"},
+		NotBefore: notBefore.Add(-time.Hour), NotAfter: notAfter.Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: commonName},
+		DNSNames: dnsNames, IPAddresses: ipAddresses,
+		NotBefore: notBefore, NotAfter: notAfter,
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, ca, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})...,
+	)
 }

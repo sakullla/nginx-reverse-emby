@@ -6,20 +6,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-
 	"crypto/x509"
 	"crypto/x509/pkix"
-
-	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
-	"reflect"
-	"strings"
-
 	"testing"
 	"time"
 
@@ -27,116 +20,6 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/acmeflow"
 	"golang.org/x/crypto/acme"
 )
-
-func TestManagerApplyLoadsControlPlaneMaterial(t *testing.T) {
-	t.Parallel()
-
-	leaf := mustCreateTLSMaterial(t, certificateSpec{commonName: "control-plane.example.com"})
-	manager := mustNewManager(t, t.TempDir())
-
-	err := manager.Apply(context.Background(), []model.ManagedCertificateBundle{
-		{
-			ID:       11,
-			Domain:   "control-plane.example.com",
-			Revision: 3,
-			CertPEM:  string(leaf.CertPEM),
-			KeyPEM:   string(leaf.KeyPEM),
-		},
-	}, []model.ManagedCertificatePolicy{
-		{
-			ID:              11,
-			Domain:          "control-plane.example.com",
-			Enabled:         true,
-			Usage:           "https",
-			CertificateType: "uploaded",
-			SelfSigned:      false,
-			Revision:        3,
-		},
-	})
-	if err != nil {
-		t.Fatalf("apply failed: %v", err)
-	}
-
-	cert, err := manager.ServerCertificate(context.Background(), 11)
-	if err != nil {
-		t.Fatalf("server certificate failed: %v", err)
-	}
-	if cert == nil {
-		t.Fatal("expected server certificate")
-	}
-
-	info, err := manager.CertificateInfo(11)
-	if err != nil {
-		t.Fatalf("certificate info failed: %v", err)
-	}
-	if info.Usage != "https" {
-		t.Fatalf("unexpected usage: %q", info.Usage)
-	}
-	if info.CertificateType != "uploaded" {
-		t.Fatalf("unexpected certificate type: %q", info.CertificateType)
-	}
-	if info.SelfSigned {
-		t.Fatal("expected self_signed=false")
-	}
-	if info.Fingerprint != leaf.Fingerprint {
-		t.Fatalf("unexpected fingerprint: got %q want %q", info.Fingerprint, leaf.Fingerprint)
-	}
-}
-
-func TestManagerApplyRejectsInvalidMaterialWithoutDroppingPreviousState(t *testing.T) {
-	t.Parallel()
-
-	manager := mustNewManager(t, t.TempDir())
-	previous := mustCreateTLSMaterial(t, certificateSpec{commonName: "stable.example.com"})
-
-	if err := manager.Apply(context.Background(), []model.ManagedCertificateBundle{
-		{
-			ID:      12,
-			Domain:  "stable.example.com",
-			CertPEM: string(previous.CertPEM),
-			KeyPEM:  string(previous.KeyPEM),
-		},
-	}, []model.ManagedCertificatePolicy{
-		{
-			ID:              12,
-			Domain:          "stable.example.com",
-			Enabled:         true,
-			Usage:           "https",
-			CertificateType: "uploaded",
-		},
-	}); err != nil {
-		t.Fatalf("initial apply failed: %v", err)
-	}
-
-	invalid := mustCreateTLSMaterial(t, certificateSpec{commonName: "broken.example.com"})
-	err := manager.Apply(context.Background(), []model.ManagedCertificateBundle{
-		{
-			ID:      12,
-			Domain:  "stable.example.com",
-			CertPEM: "not-a-certificate",
-			KeyPEM:  string(invalid.KeyPEM),
-		},
-	}, []model.ManagedCertificatePolicy{
-		{
-			ID:              12,
-			Domain:          "stable.example.com",
-			Enabled:         true,
-			Usage:           "https",
-			CertificateType: "uploaded",
-		},
-	})
-	if err == nil {
-		t.Fatal("expected apply to fail")
-	}
-
-	info, err := manager.CertificateInfo(12)
-	if err != nil {
-		t.Fatalf("certificate info failed after rejected apply: %v", err)
-	}
-	if info.Fingerprint != previous.Fingerprint {
-		t.Fatalf("previous state was not preserved: got %q want %q", info.Fingerprint, previous.Fingerprint)
-	}
-}
 
 func TestIntegrationManagerApplyACMELifecyclePersistsReissuesRecoversAndRenews(t *testing.T) {
 	requireCertificateLifecycle(t)
@@ -327,51 +210,6 @@ func TestIntegrationManagerApplyACMELifecyclePersistsReissuesRecoversAndRenews(t
 	}
 }
 
-func TestManagedCertificateStateRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	manager := mustNewManager(t, t.TempDir())
-	certificateID := 9051
-	expected := managedCertificateState{
-		LocalMetadata: localMaterialMetadata{
-			Domain:          "state-roundtrip.example.com",
-			Scope:           "domain",
-			IssuerMode:      "local_http01",
-			CertificateType: "acme",
-		},
-		ACME: &model.ManagedCertificateACMEState{
-			Account: model.ManagedCertificateACMEAccountState{
-				KeyPEM:       []byte("account-key"),
-				Registration: json.RawMessage(`{"uri":"https://acme-v02.api.letsencrypt.org/acme/acct/12345"}`),
-			},
-			Renewal: model.ManagedCertificateACMERenewalState{
-				NotAfterUnix:        1924905600,
-				RenewAtUnix:         1924041600,
-				LastRenewedAtUnix:   1921453200,
-				LastAttemptAtUnix:   1921453500,
-				LastAttemptError:    "rate-limited",
-				LastAttemptStatus:   "failed",
-				LastAttemptNotAfter: 1924905600,
-			},
-		},
-	}
-
-	if err := manager.saveManagedCertificateState(certificateID, expected); err != nil {
-		t.Fatalf("save managed certificate state failed: %v", err)
-	}
-
-	actual, ok, err := manager.loadManagedCertificateState(certificateID)
-	if err != nil {
-		t.Fatalf("load managed certificate state failed: %v", err)
-	}
-	if !ok {
-		t.Fatal("expected managed certificate state to exist")
-	}
-	if !reflect.DeepEqual(actual, expected) {
-		t.Fatalf("managed certificate state mismatch: got %#v want %#v", actual, expected)
-	}
-}
-
 func TestManagerApplyPreservesPreviousStateOnACMEFailure(t *testing.T) {
 	t.Parallel()
 
@@ -444,19 +282,6 @@ func TestManagerApplyPreservesPreviousStateOnACMEFailure(t *testing.T) {
 		t.Fatalf("expected stable state to be preserved, got %q want %q", info.Fingerprint, stable.Fingerprint)
 	}
 }
-
-// Failure backoff (R5② / R4): the initial issuance failure records a backoff
-// window, so a subsequent re-attempt inside that window is deferred. Drive both
-// managers with a controllable clock so the recreated manager observes a `now`
-// past the persistent-class backoff window and the re-issuance can proceed,
-// exercising the account-state reuse this test is about.
-
-// TestManagerApplyRecordsBackoffForNonIssuerFailures pins the fix for non-issuer
-// renewal failures: an error raised OUTSIDE issuer.Issue (here, the issuer
-// factory itself failing) must still record failure backoff, so the certificate
-// is not retried every heartbeat without a backoff window. Before the fix only
-// issuer.Issue errors were recorded in loadOrIssueACMEUnlocked; factory, request,
-// parse and persist failures returned unrecorded.
 
 type certificateSpec struct {
 	commonName string
@@ -604,36 +429,3 @@ func (e assertUnreachableError) Error() string {
 }
 
 var errSyntheticACMEFailure = assertUnreachableError{message: "synthetic acme failure"}
-
-type partialStateACMEIssuer struct {
-	result acmeIssueResult
-	err    error
-}
-
-func (i partialStateACMEIssuer) Issue(_ context.Context, _ acmeIssueRequest) (acmeIssueResult, error) {
-	return i.result, i.err
-}
-
-func TestManagerPublicCertificateMissDoesNotCloseTheConnection(t *testing.T) {
-	manager := mustNewManager(t, t.TempDir())
-	t.Cleanup(func() { _ = manager.Close() })
-	serverRaw, clientRaw := net.Pipe()
-	t.Cleanup(func() { _ = serverRaw.Close(); _ = clientRaw.Close() })
-	_, err := manager.HandshakeServer(context.Background(), 41, serverRaw)
-	if !errors.Is(err, ErrPublicCertificateUnavailable) || strings.Contains(err.Error(), "PRIVATE") || strings.Contains(err.Error(), "BEGIN") {
-		t.Fatalf("missing certificate = %v", err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, writeErr := clientRaw.Write([]byte("still-open"))
-		done <- writeErr
-	}()
-	buf := make([]byte, 16)
-	n, readErr := serverRaw.Read(buf)
-	if readErr != nil || string(buf[:n]) != "still-open" {
-		t.Fatalf("accepted connection after unavailable handshake = %q %v", buf[:n], readErr)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-}

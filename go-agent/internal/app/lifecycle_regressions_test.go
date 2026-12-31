@@ -12,17 +12,16 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
-
 	"encoding/pem"
 	"errors"
-	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
-	modulerelay "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
-	"io"
 	"math/big"
 	"net"
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	modulerelay "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 )
 
 type lifecycleRelayMTLSFixture struct {
@@ -210,34 +209,4 @@ func lifecyclePickFreeTCPPort(t *testing.T) int {
 
 func lifecyclePortString(port int) string {
 	return big.NewInt(int64(port)).String()
-}
-
-func lifecycleStartTCPEchoServer(t *testing.T) (string, func()) {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			connection, acceptErr := listener.Accept()
-			if acceptErr != nil {
-				return
-			}
-			go func() {
-				defer connection.Close()
-				_, _ = io.Copy(connection, connection)
-			}()
-		}
-	}()
-	return listener.Addr().String(), func() {
-		_ = listener.Close()
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Error("timed out stopping lifecycle echo server")
-		}
-	}
 }

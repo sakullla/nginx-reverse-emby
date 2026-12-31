@@ -9,9 +9,12 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/url"
 	"strconv"
@@ -251,4 +254,38 @@ func (p *strictTestTunnelProvider) TunnelTransportMode() pkicrypto.TransportMode
 		return pkicrypto.TransportStrict
 	}
 	return pkicrypto.TransportCompat
+}
+
+func retirementTestRoot(t *testing.T, now time.Time, generation int64, profile string) (model.PKITrustRoot, *x509.Certificate, crypto.Signer) {
+	t.Helper()
+	key, err := pkicrypto.GenerateKey(profile, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(generation), Subject: pkix.Name{CommonName: profile},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	certificate := retirementTestCertificate(t, template, template, key.Public(), key)
+	digest := sha256.Sum256(certificate.Raw)
+	return model.PKITrustRoot{
+		AuthorityID: profile, Generation: generation, Status: "active",
+		NotBefore: certificate.NotBefore, NotAfter: certificate.NotAfter,
+		CertificatePEM:    string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Raw})),
+		FingerprintSHA256: hex.EncodeToString(digest[:]),
+	}, certificate, key
+}
+
+func retirementTestCertificate(t *testing.T, template, issuer *x509.Certificate, key crypto.PublicKey, signer crypto.Signer) *x509.Certificate {
+	t.Helper()
+	der, err := x509.CreateCertificate(rand.Reader, template, issuer, key, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certificate
 }

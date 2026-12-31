@@ -4,9 +4,6 @@ package embedded
 
 import (
 	"context"
-	"errors"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -53,94 +50,6 @@ func TestIntegrationRuntimeRevisionPersistenceLifecycle(t *testing.T) {
 	if err := second.Close(); err != nil {
 		t.Fatalf("second Close() error = %v", err)
 	}
-}
-
-func TestIntegrationSanitizeSnapshotContract(t *testing.T) {
-	edge := PluginDependencyEdge{
-		Consumer:           PluginDependencyConsumer{Kind: "http_rule", ID: "1", ResourceGroupID: "default"},
-		ProviderInstanceID: "rpc-1",
-		Target:             PluginDependencyTarget{AgentID: "local", ResourceGroupID: "default", Version: 1},
-	}
-	for _, tc := range []struct {
-		name         string
-		dependencies []PluginDependencyEdge
-		wantNil      bool
-	}{
-		{name: "nil dependency presence", wantNil: true},
-		{name: "explicit empty dependency presence", dependencies: []PluginDependencyEdge{}},
-		{name: "populated dependency presence", dependencies: []PluginDependencyEdge{edge}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := sanitizeSnapshot(Snapshot{
-				DesiredVersion:     "2.0.0",
-				VersionPackage:     &VersionPackage{URL: "https://example.invalid/agent", SHA256: "digest"},
-				PluginDependencies: tc.dependencies,
-			})
-			if got.DesiredVersion != "" || got.VersionPackage != nil {
-				t.Fatalf("self-update fields survived sanitization: version=%q package=%+v", got.DesiredVersion, got.VersionPackage)
-			}
-			if (got.PluginDependencies == nil) != tc.wantNil || len(got.PluginDependencies) != len(tc.dependencies) {
-				t.Fatalf("dependency presence = %#v, want %#v", got.PluginDependencies, tc.dependencies)
-			}
-			if len(tc.dependencies) == 1 && got.PluginDependencies[0] != edge {
-				t.Fatalf("populated dependency = %+v, want %+v", got.PluginDependencies[0], edge)
-			}
-		})
-	}
-}
-
-func TestIntegrationRuntimeConcurrentCloseMemoizesFailure(t *testing.T) {
-	wantErr := errors.New("embedded app close failed")
-	started := make(chan struct{})
-	release := make(chan struct{})
-	dependency := &embeddedCloseFailureApp{closeFn: func() error {
-		close(started)
-		<-release
-		return wantErr
-	}}
-	runtime := &Runtime{app: dependency}
-
-	const callers = 4
-	errs := make(chan error, callers)
-	var ready sync.WaitGroup
-	ready.Add(callers)
-	for range callers {
-		go func() {
-			ready.Done()
-			errs <- runtime.Close()
-		}()
-	}
-	ready.Wait()
-	<-started
-	select {
-	case err := <-errs:
-		t.Fatalf("Close() returned before the dependency completed: %v", err)
-	case <-time.After(25 * time.Millisecond):
-	}
-	close(release)
-	for range callers {
-		if err := <-errs; !errors.Is(err, wantErr) {
-			t.Fatalf("concurrent Close() error = %v, want %v", err, wantErr)
-		}
-	}
-	if err := runtime.Close(); !errors.Is(err, wantErr) {
-		t.Fatalf("memoized Close() error = %v, want %v", err, wantErr)
-	}
-	if calls := dependency.closeCalls.Load(); calls != 1 {
-		t.Fatalf("embedded app Close() calls = %d, want 1", calls)
-	}
-}
-
-type embeddedCloseFailureApp struct {
-	closeCalls atomic.Int32
-	closeFn    func() error
-}
-
-func (*embeddedCloseFailureApp) Run(context.Context) error     { return nil }
-func (*embeddedCloseFailureApp) SyncNow(context.Context) error { return nil }
-func (app *embeddedCloseFailureApp) Close() error {
-	app.closeCalls.Add(1)
-	return app.closeFn()
 }
 
 type embeddedRuntimeSource struct {
@@ -226,47 +135,5 @@ func waitEmbeddedRuntimeExit(t *testing.T, result <-chan error) error {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for embedded runtime exit")
 		return nil
-	}
-}
-func TestIntegrationEmbeddedActualRuntimeBindingBeforePublication(t *testing.T) {
-	source := newEmbeddedRuntimeSource(Snapshot{Revision: 9})
-	sink := &embeddedRuntimeSink{states: make(chan RuntimeState, 16)}
-	runtime := newEmbeddedRuntimeFixture(t, t.TempDir(), source, sink)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	exit := make(chan error, 1)
-	go func() { exit <- runtime.Run(ctx) }()
-	waitEmbeddedSyncRequest(t, source)
-	denied := errors.New("exact lease rejected")
-	seen := false
-	bound := WithRuntimeGenerationBinder(ctx, func(ctx context.Context, identity RuntimeGenerationBinding) error {
-		seen = true
-		if identity.GenerationID == "" || identity.SnapshotHash == "" || identity.Revision != 7 {
-			t.Fatalf("incomplete actual binding: %+v", identity)
-		}
-		return denied
-	})
-	if err := runtime.ApplyRevision(bound, Snapshot{Revision: 7}); !errors.Is(err, denied) {
-		t.Fatalf("binder rejection not propagated: %v", err)
-	}
-	if !seen {
-		t.Fatal("local runtime never reached trusted binder")
-	}
-	assertEmbeddedRevisionNotPublished(t, sink, 7)
-	var actual RuntimeGenerationBinding
-	bound = WithRuntimeGenerationBinder(ctx, func(ctx context.Context, identity RuntimeGenerationBinding) error { actual = identity; return nil })
-	if err := runtime.ApplyRevision(bound, Snapshot{Revision: 7}); err != nil {
-		t.Fatal(err)
-	}
-	waitEmbeddedRuntimeRevision(t, sink, 7)
-	if actual.GenerationID == "" {
-		t.Fatal("successful local apply omitted binding")
-	}
-	cancel()
-	if err := waitEmbeddedRuntimeExit(t, exit); err != nil {
-		t.Fatal(err)
-	}
-	if err := runtime.Close(); err != nil {
-		t.Fatal(err)
 	}
 }

@@ -245,5 +245,3 @@ func (p *testTunnelPKI) LoadTunnelSecurity(context.Context) (relay.TunnelSecurit
 	defer p.mu.Unlock()
 	return p.security, nil
 }
-
-var _ relay.TunnelCredentialProvider = (*testTunnelPKI)(nil)

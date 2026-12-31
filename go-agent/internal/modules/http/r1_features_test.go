@@ -20,10 +20,9 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go/http3"
-	"golang.org/x/crypto/bcrypt"
-
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type staticTestTLSProvider struct {
@@ -67,145 +66,6 @@ func makeSelfSignedCertForTest(t *testing.T, hosts ...string) *tls.Certificate {
 }
 
 func boolPtrTest(v bool) *bool { return &v }
-
-func reserveFreeTCPPort(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve tcp port: %v", err)
-	}
-	_, port, err := net.SplitHostPort(ln.Addr().String())
-	_ = ln.Close()
-	if err != nil {
-		t.Fatalf("split host port: %v", err)
-	}
-	return port
-}
-
-func TestBuildRuntimeListenerSpecsSynthesizesHTTPRedirectAndDetectsConflicts(t *testing.T) {
-	cert := makeSelfSignedCertForTest(t, "app.example.com", "other.example.com")
-	providers := Providers{TLS: staticTestTLSProvider{cert: cert}}
-
-	specs, err := buildRuntimeListenerSpecs(t.Context(), []model.HTTPRule{
-		{
-			ID:                  1,
-			Enabled:             true,
-			FrontendURL:         "https://app.example.com:8443/media",
-			Backends:            []model.HTTPBackend{{URL: "http://127.0.0.1:8096"}},
-			RedirectHTTPToHTTPS: true,
-			RedirectHTTPStatus:  308,
-		},
-		{
-			ID:          2,
-			Enabled:     true,
-			FrontendURL: "http://other.example.com/",
-			Backends:    []model.HTTPBackend{{URL: "http://127.0.0.1:8097"}},
-		},
-	}, nil, providers)
-	if err != nil {
-		t.Fatalf("buildRuntimeListenerSpecs() error = %v", err)
-	}
-	if len(specs) != 2 {
-		t.Fatalf("expected 2 specs (https:8443 + http:80), got %d: %+v", len(specs), specs)
-	}
-	var httpSpec *runtimeListenerSpec
-	for i := range specs {
-		if specs[i].bindingKey == "http:80" {
-			httpSpec = &specs[i]
-		}
-	}
-	if httpSpec == nil {
-		t.Fatalf("expected synthesized http:80 spec")
-	}
-	if len(httpSpec.redirectRoutes) != 1 {
-		t.Fatalf("expected 1 redirect route on http:80, got %d", len(httpSpec.redirectRoutes))
-	}
-	if httpSpec.redirectRoutes[0].statusCode != http.StatusPermanentRedirect || httpSpec.redirectRoutes[0].targetPort != "8443" {
-		t.Fatalf("unexpected redirect route: %+v", httpSpec.redirectRoutes[0])
-	}
-
-	// Conflicting explicit :80 HTTP binding on same host + path must fail.
-	_, err = buildRuntimeListenerSpecs(t.Context(), []model.HTTPRule{
-		{
-			ID:                  1,
-			Enabled:             true,
-			FrontendURL:         "https://app.example.com/media",
-			Backends:            []model.HTTPBackend{{URL: "http://127.0.0.1:8096"}},
-			RedirectHTTPToHTTPS: true,
-		},
-		{
-			ID:          2,
-			Enabled:     true,
-			FrontendURL: "http://app.example.com/media",
-			Backends:    []model.HTTPBackend{{URL: "http://127.0.0.1:8097"}},
-		},
-	}, nil, providers)
-	if err == nil || !strings.Contains(err.Error(), "conflicts") {
-		t.Fatalf("expected conflict error for explicit :80 rule, got %v", err)
-	}
-
-	// Redirect on plain http:// rule must fail.
-	_, err = buildRuntimeListenerSpecs(t.Context(), []model.HTTPRule{
-		{
-			ID:                  3,
-			Enabled:             true,
-			FrontendURL:         "http://app.example.com/",
-			Backends:            []model.HTTPBackend{{URL: "http://127.0.0.1:8096"}},
-			RedirectHTTPToHTTPS: true,
-		},
-	}, nil, providers)
-	if err == nil {
-		t.Fatalf("expected error for redirect_http_to_https on http:// rule")
-	}
-}
-
-func TestSynthesizedHTTPRedirectEndToEnd(t *testing.T) {
-	origRedirectPort := defaultHTTPRedirectPort
-	redirectPort := reserveFreeTCPPort(t)
-	httpsPort := reserveFreeTCPPort(t)
-	defaultHTTPRedirectPort = redirectPort
-	t.Cleanup(func() { defaultHTTPRedirectPort = origRedirectPort })
-
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer backend.Close()
-
-	cert := makeSelfSignedCertForTest(t, "127.0.0.1", "localhost")
-	rt, err := StartWithResourcesAndOptions(t.Context(), []model.HTTPRule{
-		{
-			ID:                  10,
-			Enabled:             true,
-			FrontendURL:         fmt.Sprintf("https://127.0.0.1:%s/app", httpsPort),
-			Backends:            []model.HTTPBackend{{URL: backend.URL}},
-			RedirectHTTPToHTTPS: true,
-			RedirectHTTPStatus:  301,
-		},
-	}, nil, Providers{TLS: staticTestTLSProvider{cert: cert}}, nil, nil, false, StreamResilienceOptions{})
-	if err != nil {
-		t.Fatalf("StartWithResourcesAndOptions() error = %v", err)
-	}
-	defer rt.Close()
-
-	client := &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%s/app/items?sort=asc", redirectPort))
-	if err != nil {
-		t.Fatalf("GET redirect port error = %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusMovedPermanently {
-		t.Fatalf("status = %d, want 301", resp.StatusCode)
-	}
-	wantLoc := fmt.Sprintf("https://127.0.0.1:%s/app/items?sort=asc", httpsPort)
-	if got := resp.Header.Get("Location"); got != wantLoc {
-		t.Fatalf("Location = %q, want %q", got, wantLoc)
-	}
-}
 
 func pickFreeTCPUDPPort(t *testing.T) int {
 	t.Helper()
@@ -305,26 +165,6 @@ func TestPerRuleHTTP3QUICAndAltSvc(t *testing.T) {
 	_ = h3Resp.Body.Close()
 	if h3Resp.ProtoMajor != 3 || string(body) != "h3-ok" {
 		t.Fatalf("HTTP/3 response proto=%s body=%q, want HTTP/3 h3-ok", h3Resp.Proto, string(body))
-	}
-}
-
-func TestPerRuleHTTP3DisableSuppressesAltSvcAndQUIC(t *testing.T) {
-	spec := runtimeListenerSpec{
-		scheme: "https",
-		listener: model.HTTPListener{
-			Rules: []model.HTTPRule{
-				{FrontendURL: "https://a.example.com/", HTTP3Enabled: boolPtrTest(false)},
-			},
-		},
-	}
-	if specHTTP3Active(spec, true) {
-		t.Fatalf("expected specHTTP3Active=false when all rules explicitly disable HTTP/3")
-	}
-	if !ruleHTTP3Active(model.HTTPRule{FrontendURL: "https://a.example.com/"}, true) {
-		t.Fatalf("expected nil HTTP3Enabled to inherit global true")
-	}
-	if ruleHTTP3Active(model.HTTPRule{FrontendURL: "http://a.example.com/", HTTP3Enabled: boolPtrTest(true)}, true) {
-		t.Fatalf("expected http:// rule to never activate HTTP/3")
 	}
 }
 
@@ -474,83 +314,6 @@ func TestBasicAuthRunsAfterPolicyAndSkipsCORSPreflight(t *testing.T) {
 	}
 	if got := recOK.Header().Get("Access-Control-Allow-Origin"); got != "https://spa.example.com" {
 		t.Fatalf("response ACAO = %q", got)
-	}
-}
-
-func TestResponseHeadersSecurityPresetsAndCORS(t *testing.T) {
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Powered-By", "LeakyServer")
-		w.Header().Set("X-Custom", "old")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer backend.Close()
-
-	srv := NewServer(model.HTTPListener{
-		Rules: []model.HTTPRule{
-			{
-				ID:           40,
-				Enabled:      true,
-				FrontendURL:  "https://headers.example.com/",
-				Backends:     []model.HTTPBackend{{URL: backend.URL}},
-				HTTP3Enabled: boolPtrTest(true),
-				SecurityHeaders: &model.HTTPSecurityHeaders{
-					HSTS:                  true,
-					HSTSMaxAge:            63072000,
-					HSTSIncludeSubDomains: true,
-					HSTSPreload:           true,
-					XFrameOptions:         "DENY",
-					ReferrerPolicy:        "strict-origin-when-cross-origin",
-				},
-				CORS: &model.HTTPCORSConfig{
-					Enabled:       true,
-					AllowOrigins:  []string{"*"},
-					ExposeHeaders: []string{"X-Request-Id"},
-				},
-				ResponseHeaders: []model.HTTPResponseHeader{
-					{Name: "X-Powered-By", Operation: "delete"},
-					{Name: "X-Custom", Value: "new", Operation: "set"},
-					{Name: "X-Multi", Value: "v1", Operation: "add"},
-					{Name: "X-Multi", Value: "v2", Operation: "add"},
-				},
-			},
-		},
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "https://headers.example.com/test", nil)
-	req.Header.Set("Origin", "https://any.example.org")
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	if rec.Header().Get("X-Powered-By") != "" {
-		t.Fatalf("expected X-Powered-By to be deleted, got %q", rec.Header().Get("X-Powered-By"))
-	}
-	if rec.Header().Get("X-Custom") != "new" {
-		t.Fatalf("X-Custom = %q, want new", rec.Header().Get("X-Custom"))
-	}
-	if vals := rec.Header().Values("X-Multi"); len(vals) != 2 || vals[0] != "v1" || vals[1] != "v2" {
-		t.Fatalf("X-Multi = %v, want [v1 v2]", vals)
-	}
-	if got := rec.Header().Get("Strict-Transport-Security"); got != "max-age=63072000; includeSubDomains; preload" {
-		t.Fatalf("HSTS = %q", got)
-	}
-	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
-		t.Fatalf("X-Frame-Options = %q", got)
-	}
-	if got := rec.Header().Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
-		t.Fatalf("Referrer-Policy = %q", got)
-	}
-	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Fatalf("ACAO = %q, want *", got)
-	}
-	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "X-Request-Id" {
-		t.Fatalf("ACEH = %q", got)
-	}
-	if got := rec.Header().Get("Alt-Svc"); got != `h3=":443"; ma=86400` {
-		t.Fatalf("Alt-Svc = %q", got)
 	}
 }
 

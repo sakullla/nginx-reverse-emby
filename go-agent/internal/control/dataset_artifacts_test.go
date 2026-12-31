@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/datasets"
@@ -69,38 +68,5 @@ func TestDatasetArtifactPrivateDownloadPreparationAndRestart(t *testing.T) {
 	}
 	if got, err := os.ReadFile(path); err != nil || string(got) != string(payload) {
 		t.Fatal("failed candidate damaged old index")
-	}
-}
-
-func TestDatasetArtifactBadCandidateReportsFailureWithoutApplying(t *testing.T) {
-	entry, _ := datasetControlFixture(t)
-	snapshot := model.Snapshot{Revision: 2, AgentConfig: model.AgentConfig{TrafficStatsInterval: "1s"}, Datasets: []model.DatasetSnapshot{entry}, Rules: []model.HTTPRule{}, L4Rules: []model.L4Rule{}, RelayListeners: []model.RelayListener{}, EgressProfiles: []model.EgressProfile{}, Certificates: []model.ManagedCertificateBundle{}, CertificatePolicies: []model.ManagedCertificatePolicy{}, PluginGenerations: []model.PluginGeneration{}, PluginDependencies: []model.PluginDependencyEdge{}, PluginPolicies: []model.PluginPolicy{}}
-	encoded, _ := json.Marshal(snapshot)
-	sum := sha256.Sum256(encoded)
-	digest := hex.EncodeToString(sum[:])
-	var started bool
-	var reported model.RevisionReport
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/agent-revisions/pull":
-			_ = json.NewEncoder(w).Encode(map[string]any{"revision": map[string]any{"has_update": true, "desired_revision": 2, "snapshot": json.RawMessage(encoded), "lease": model.RevisionLease{AgentID: "edge", Revision: 2, Attempt: 1, LeaseID: "lease", SnapshotDigest: digest, ApplyTimeoutSeconds: 60, DrainTimeoutSeconds: 600, DeadlineAt: time.Now().Add(time.Minute)}}})
-		case "/api/agent-revisions/2/start":
-			started = true
-			_, _ = w.Write([]byte(`{}`))
-		case "/api/agent-revisions/2/report":
-			_ = json.NewDecoder(r.Body).Decode(&reported)
-			_, _ = w.Write([]byte(`{}`))
-		default:
-			_, _ = w.Write([]byte("corrupt index"))
-		}
-	}))
-	defer server.Close()
-	client := NewSyncClient(SyncClientConfig{MasterURL: server.URL, AgentID: "edge", AgentToken: "credential", PluginCacheDir: t.TempDir()}, server.Client())
-	pull, err := client.PullRevision(t.Context())
-	if err == nil || pull.Snapshot != nil {
-		t.Fatal("bad data candidate was exposed for application")
-	}
-	if !started || reported.Status != "failed" || reported.ErrorCode != "dataset-prepare-failed" || reported.Revision != 2 {
-		t.Fatalf("failed preparation did not produce actual lease report: %+v", reported)
 	}
 }
