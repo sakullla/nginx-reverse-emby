@@ -121,6 +121,48 @@ func compareRuntimeCertificateHosts(a, b ManagedCertificate, host string) int {
 	return cmp.Compare(len(normalizeCertificateHost(b.Domain)), len(normalizeCertificateHost(a.Domain)))
 }
 
+// Older control planes could copy one heartbeat to every policy for its
+// domain. An unbound copy cannot prove that a newer policy was installed.
+type legacyCertificateInstallation struct {
+	domain string
+	report ManagedCertificateAgentReport
+}
+
+func legacyInstallation(cert ManagedCertificate, agentID string) legacyCertificateInstallation {
+	report := cert.AgentReports[agentID]
+	report.identity = certificateReportIdentity{}
+	if report.MaterialHash != "" {
+		// The applied policy can receive another heartbeat after upgrade.
+		report.UpdatedAt = ""
+	}
+	return legacyCertificateInstallation{normalizeCertificateReportHost(cert.Domain), report}
+}
+
+func (index *certificateHostIndex) appliedInstallations(candidates []int, agentID string, revision int) map[legacyCertificateInstallation]bool {
+	applied := map[legacyCertificateInstallation]bool{}
+	for _, pos := range candidates {
+		cert := index.certs[pos]
+		if cert.Revision <= revision && cert.AgentReports[agentID].Status == "active" {
+			applied[legacyInstallation(cert, agentID)] = true
+		}
+	}
+	return applied
+}
+
+func (installed legacyCertificateInstallation) matchesPolicy(cert ManagedCertificate, material bool) bool {
+	if cert.IssuerMode != "master_cf_dns" {
+		return true
+	}
+	// A rename used to retain the old ACME and agent metadata while the
+	// store detached the old generation. Do not let it hide a wildcard.
+	reported := normalizeCertificateReportHost(installed.report.ACMEInfo.MainDomain)
+	issued := normalizeCertificateReportHost(cert.ACMEInfo.MainDomain)
+	if reported != "" && reported != installed.domain || issued != "" && issued != installed.domain {
+		return false
+	}
+	return cert.Status != "issuing" || material || reported != "" || issued != ""
+}
+
 func (index *certificateHostIndex) selectEntry(entry storage.Service, host string, currentRevision int) entryCertificateSelection {
 	scope := "domain"
 	if serviceHostIsIP(host) {
@@ -154,6 +196,7 @@ func (index *certificateHostIndex) selectEntry(entry storage.Service, host strin
 	// active report proves an older leaf is installed, but does not include
 	// its revision. It still beats a wildcard when its domain is exact.
 	winner := -1
+	var applied map[legacyCertificateInstallation]bool
 	for i, pos := range candidates {
 		cert := index.certs[pos]
 		if winner >= 0 {
@@ -164,11 +207,26 @@ func (index *certificateHostIndex) selectEntry(entry storage.Service, host strin
 			}
 		}
 		choice.possible = candidates[:i+1]
-		if cert.Revision > currentRevision && cert.AgentReports[agentID].Status != "active" {
+		material := cert.IssuerMode == "master_cf_dns" && index.material[normalizeCertificateHost(cert.Domain)]
+		report := cert.AgentReports[agentID]
+		if cert.Revision > currentRevision && report.Status != "active" {
 			continue
 		}
+		if report.Status == "active" && report.identity.ID == 0 {
+			installed := legacyInstallation(cert, agentID)
+			if !installed.matchesPolicy(cert, material) {
+				continue
+			}
+			if cert.Revision > currentRevision {
+				if applied == nil {
+					applied = index.appliedInstallations(candidates, agentID, currentRevision)
+				}
+				if applied[installed] {
+					continue
+				}
+			}
+		}
 		observed := overlayManagedCertificateForAgent(cert, agentID)
-		material := cert.IssuerMode == "master_cf_dns" && index.material[normalizeCertificateHost(cert.Domain)]
 		if observed.Status != "active" && !material {
 			// Only a unique top policy can supply a pending/failed
 			// observation when none of the candidates has usable material.

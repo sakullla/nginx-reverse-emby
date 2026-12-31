@@ -51,6 +51,19 @@ type ManagedCertificateAgentReport struct {
 	BackoffClass    string                     `json:"backoff_class,omitempty"`
 	ACMEInfo        ManagedCertificateACMEInfo `json:"acme_info"`
 	UpdatedAt       string                     `json:"updated_at"`
+	identity        certificateReportIdentity
+}
+
+// Keep provenance in the stored report only. A public report is also used
+// in backups and mutation requests and must not assert its own provenance.
+type certificateReportIdentity struct {
+	ID     int    `json:"certificate_id,omitempty"`
+	Domain string `json:"certificate_domain,omitempty"`
+}
+
+type storedCertificateAgentReport struct {
+	ManagedCertificateAgentReport
+	certificateReportIdentity
 }
 
 type ManagedCertificateHeartbeatReport struct {
@@ -1337,6 +1350,7 @@ func (cert ManagedCertificate) IssuanceSnapshot() ManagedCertificate {
 	cert.AgentReports = maps.Clone(cert.AgentReports)
 	for id, report := range cert.AgentReports {
 		report.UpdatedAt = ""
+		report.identity = certificateReportIdentity{}
 		cert.AgentReports[id] = report
 	}
 	return cert
@@ -2977,7 +2991,16 @@ func normalizeManagedCertificateInput(input ManagedCertificateInput, fallback Ma
 		agentReports = map[string]ManagedCertificateAgentReport{}
 	}
 	if input.AgentReports != nil {
-		agentReports = *input.AgentReports
+		agentReports = maps.Clone(*input.AgentReports)
+		// Echoing an unchanged public report must not lose its private
+		// binding. A caller cannot grant that binding to a changed report.
+		for agentID, report := range agentReports {
+			previous := fallback.AgentReports[agentID]
+			report.identity = previous.identity
+			if report == previous {
+				agentReports[agentID] = previous
+			}
+		}
 	}
 
 	acmeInfo := fallback.ACMEInfo
@@ -3032,7 +3055,7 @@ func normalizeManagedCertificateInput(input ManagedCertificateInput, fallback Ma
 		notAfter = fallback.NotAfter
 	}
 
-	return ManagedCertificate{
+	next := ManagedCertificate{
 		ID:              id,
 		Domain:          domain,
 		Enabled:         enabled,
@@ -3054,7 +3077,23 @@ func normalizeManagedCertificateInput(input ManagedCertificateInput, fallback Ma
 		RetryCount:      fallback.RetryCount,
 		BackoffClass:    fallback.BackoffClass,
 		NotAfter:        notAfter,
-	}, nil
+	}
+	if fallback.ID > 0 {
+		if id == fallback.ID && normalizeCertificateReportHost(domain) == normalizeCertificateReportHost(fallback.Domain) {
+			// The material store keys generations by the literal domain.
+			next.Domain = fallback.Domain
+		} else {
+			// A full-form update may echo the old installation in its input.
+			// Neither those reports nor the single-target projection describe
+			// the new identity. Uploaded material is resolved after this step.
+			next.AgentReports = map[string]ManagedCertificateAgentReport{}
+			next.Status, next.LastIssueAt, next.LastError = "pending", "", ""
+			next.MaterialHash, next.NotAfter = "", ""
+			next.ACMEInfo = ManagedCertificateACMEInfo{}
+			next.RetryCount, next.NextRetryAtUnix, next.BackoffClass = 0, 0, ""
+		}
+	}
+	return next, nil
 }
 
 func managedCertificatesFromRows(rows []storage.ManagedCertificateRow) []ManagedCertificate {
@@ -3088,12 +3127,26 @@ func managedCertificateFromRow(row storage.ManagedCertificateRow) ManagedCertifi
 		AgentReports:    map[string]ManagedCertificateAgentReport{},
 	}
 	cert.TargetAgentIDs = parseStringArray(row.TargetAgentIDs)
-	_ = json.Unmarshal([]byte(defaultString(row.AgentReports, "{}")), &cert.AgentReports)
+	var reports map[string]storedCertificateAgentReport
+	_ = json.Unmarshal([]byte(defaultString(row.AgentReports, "{}")), &reports)
+	for agentID, saved := range reports {
+		identity := saved.certificateReportIdentity
+		if identity.ID != 0 && (identity.ID != cert.ID || identity.Domain != normalizeCertificateReportHost(cert.Domain)) {
+			continue
+		}
+		report := saved.ManagedCertificateAgentReport
+		report.identity = identity
+		cert.AgentReports[agentID] = report
+	}
 	_ = json.Unmarshal([]byte(defaultString(row.ACMEInfo, "{}")), &cert.ACMEInfo)
 	return cert
 }
 
 func managedCertificateToRow(cert ManagedCertificate) storage.ManagedCertificateRow {
+	reports := make(map[string]storedCertificateAgentReport, len(cert.AgentReports))
+	for agentID, report := range cert.AgentReports {
+		reports[agentID] = storedCertificateAgentReport{report, report.identity}
+	}
 	return storage.ManagedCertificateRow{
 		ID:              cert.ID,
 		Domain:          cert.Domain,
@@ -3105,7 +3158,7 @@ func managedCertificateToRow(cert ManagedCertificate) storage.ManagedCertificate
 		LastIssueAt:     cert.LastIssueAt,
 		LastError:       cert.LastError,
 		MaterialHash:    cert.MaterialHash,
-		AgentReports:    marshalJSON(cert.AgentReports, "{}"),
+		AgentReports:    marshalJSON(reports, "{}"),
 		ACMEInfo:        marshalJSON(cert.ACMEInfo, "{}"),
 		Usage:           cert.Usage,
 		CertificateType: cert.CertificateType,
@@ -3164,12 +3217,10 @@ func normalizeManagedCertificateHeartbeatReports(reports []ManagedCertificateHea
 			ACMEInfo:        report.ACMEInfo,
 			UpdatedAt:       normalizeOptionalTimestamp(report.UpdatedAt),
 		}
-		if report.ID > 0 {
-			next.ID = report.ID
-		}
-		if next.ID <= 0 && next.Domain == "" {
+		if report.ID < 0 || next.Domain == "" && (report.ID == 0 || strings.TrimSpace(report.Domain) != "") {
 			continue
 		}
+		next.ID = report.ID
 		normalized = append(normalized, next)
 	}
 	return normalized
@@ -3190,33 +3241,20 @@ func applyManagedCertificateHeartbeatReportsWithAlerts(rows []storage.ManagedCer
 		return rows, map[int]struct{}{}, nil, false
 	}
 
-	reportsByID := make(map[int]ManagedCertificateHeartbeatReport, len(reports))
-	reportsByDomain := make(map[string]ManagedCertificateHeartbeatReport, len(reports))
-	for _, report := range normalizeManagedCertificateHeartbeatReports(reports) {
-		if report.ID > 0 {
-			reportsByID[report.ID] = report
-		}
-		if report.Domain != "" {
-			reportsByDomain[report.Domain] = report
-		}
-	}
-
+	reportsByID := matchManagedCertificateHeartbeatReports(rows, agentID, reports)
 	reportedCertIDs := make(map[int]struct{}, len(reportsByID))
 	var failureAlerts []AlertEvent
 	changed := false
 	nextRows := append([]storage.ManagedCertificateRow(nil), rows...)
 	for index, row := range nextRows {
-		cert := managedCertificateFromRow(row)
-		isLocalReport := cert.IssuerMode == "local_http01" && containsString(cert.TargetAgentIDs, agentID)
-		isMasterReport := cert.IssuerMode == "master_cf_dns"
-		if !isLocalReport && !isMasterReport {
-			continue
-		}
-		report, ok := findManagedCertificateHeartbeatReport(cert, reportsByID, reportsByDomain)
+		report, ok := reportsByID[row.ID]
 		if !ok {
 			continue
 		}
+		cert := managedCertificateFromRow(row)
+		isLocalReport := cert.IssuerMode == "local_http01"
 		reportedCertIDs[cert.ID] = struct{}{}
+		report.ID, report.Domain = cert.ID, normalizeCertificateReportHost(cert.Domain)
 		next := updateManagedCertificateAgentReport(cert, agentID, report, now)
 		if isLocalReport && len(cert.TargetAgentIDs) == 1 && cert.TargetAgentIDs[0] == agentID {
 			next.Status = coalesceString(report.Status, cert.Status)
@@ -3380,14 +3418,45 @@ func buildLocalHTTP01FailureAlert(prev, next ManagedCertificate, agentID string,
 	}, true
 }
 
-func findManagedCertificateHeartbeatReport(cert ManagedCertificate, reportsByID map[int]ManagedCertificateHeartbeatReport, reportsByDomain map[string]ManagedCertificateHeartbeatReport) (ManagedCertificateHeartbeatReport, bool) {
-	if cert.ID > 0 {
-		if report, ok := reportsByID[cert.ID]; ok {
-			return report, true
+func matchManagedCertificateHeartbeatReports(rows []storage.ManagedCertificateRow, agentID string, reports []ManagedCertificateHeartbeatReport) map[int]ManagedCertificateHeartbeatReport {
+	domains := make(map[int]string, len(rows))
+	unique := make(map[string]int, len(rows))
+	for _, row := range rows {
+		mode := defaultString(row.IssuerMode, "master_cf_dns")
+		// A master policy may be distributed implicitly by HTTPS host.
+		if mode != "master_cf_dns" && (mode != "local_http01" || !containsString(parseStringArray(row.TargetAgentIDs), agentID)) {
+			continue
+		}
+		domain := normalizeCertificateReportHost(row.Domain)
+		domains[row.ID] = domain
+		if row.Enabled {
+			if _, found := unique[domain]; found {
+				unique[domain] = 0
+			} else {
+				unique[domain] = row.ID
+			}
 		}
 	}
-	report, ok := reportsByDomain[normalizeCertificateReportHost(cert.Domain)]
-	return report, ok
+	matched := make(map[int]ManagedCertificateHeartbeatReport, len(reports))
+	for _, report := range normalizeManagedCertificateHeartbeatReports(reports) {
+		if report.ID > 0 {
+			// A delayed heartbeat can still carry the previous domain of
+			// this ID. Never reuse an explicit ID for a different policy.
+			if domain, ok := domains[report.ID]; ok && (report.Domain == "" || report.Domain == domain) {
+				matched[report.ID] = report
+			}
+		} else if id := unique[report.Domain]; id > 0 {
+			// Only legacy reports may use a unique domain. Explicit ID
+			// matches take precedence regardless of heartbeat order.
+			if previous, exists := matched[id]; !exists {
+				matched[id] = report
+			} else if previous.ID == 0 && previous != report {
+				delete(matched, id)
+				unique[report.Domain] = 0
+			}
+		}
+	}
+	return matched
 }
 
 func updateManagedCertificateAgentReport(cert ManagedCertificate, agentID string, report ManagedCertificateHeartbeatReport, now time.Time) ManagedCertificate {
@@ -3412,6 +3481,7 @@ func updateManagedCertificateAgentReport(cert ManagedCertificate, agentID string
 		BackoffClass:    report.BackoffClass,
 		ACMEInfo:        report.ACMEInfo,
 		UpdatedAt:       updatedAt,
+		identity:        certificateReportIdentity{ID: report.ID, Domain: report.Domain},
 	}
 	return cert
 }
@@ -3461,7 +3531,7 @@ func normalizeCertificateReportHost(value string) string {
 	if host, _, err := net.SplitHostPort(trimmed); err == nil {
 		trimmed = host
 	}
-	return strings.ToLower(normalizeCertificateHost(trimmed))
+	return strings.TrimSuffix(strings.ToLower(normalizeCertificateHost(trimmed)), ".")
 }
 
 func normalizeOptionalTimestamp(value string) string {
