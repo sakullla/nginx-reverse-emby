@@ -84,13 +84,16 @@ describe('recent publication', () => {
     const completed = {
       ...synced, health: { targets: [{ backend: 0, state: ok ? 'healthy' : 'unhealthy', status_code: code }] }
     }
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
     fetchService.mockResolvedValueOnce(waiting).mockResolvedValue(completed)
     notifyServicePublished({ service: waiting, t })
     showList(onPage ? [waiting] : [])
     await flushPromises()
     expect(wrapper.text()).toContain('等待首次检查')
+    expect(invalidate).not.toHaveBeenCalled()
     expect(fetchService).toHaveBeenCalledWith('42')
     await vi.advanceTimersByTimeAsync(3200)
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: ['services'] })
     expect(wrapper.text()).toContain(ok ? '节点已同步' : 'HTTP 503')
     expect(wrapper.text()).not.toContain('等待首次检查')
     await vi.advanceTimersByTimeAsync(30000)
@@ -208,6 +211,11 @@ describe('recent publication', () => {
     expect(wrapper.text()).not.toContain(pending.name)
     expect(wrapper.find('[data-testid="recent-publish-copy"]').exists()).toBe(false)
     expect(messageStore.state.messages).toHaveLength(0)
+    fetchService.mockRejectedValueOnce({ status: 503 })
+    await client.refetchQueries({ queryKey: ['service', '42'] })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(pending.name)
+    expect(wrapper.find('[data-testid="recent-publish-copy"]').exists()).toBe(false)
     setAuthToken('fixture')
     await nextTick()
     expect(recentPublish.value).toBeNull()

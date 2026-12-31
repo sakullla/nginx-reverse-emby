@@ -28,6 +28,8 @@ import {
   SERVICE_SETTLING_REFETCH_MS,
   formatServiceMutationError,
   serviceIsSettling,
+  useServiceFacets,
+  refreshMonitoredRow,
   useBatchServices,
   useCancelServiceCutover,
   useCompleteServiceCutover,
@@ -225,6 +227,67 @@ describe('useService detail', () => {
     queryClient.setQueryData(['services', 'page', {}], { items: [recent] })
     await flushPromises()
     expect(result.data.value).toEqual(recent)
+    wrapper.unmount()
+  })
+
+  it.each([403, 404])('drops all cached totals and tags before refreshing access after %i', async status => {
+    const privatePage = {
+      items: [{ id: 7, name: 'Private' }], total: 1, counts: { all: 1, web: 1 },
+      facets: { tags: { private: 1 } }
+    }
+    const id = ref(null)
+    api.fetchServicesPage.mockResolvedValue(privatePage)
+    const { result, queryClient, wrapper } = mountHook(() => ({
+      page: useServices({ facets: ['tags'] }), facets: useServiceFacets(), service: useService(id)
+    }))
+    await flushPromises()
+    const inactive = ['services', 'page', { status: 'attention', page: 2 }]
+    queryClient.setQueryData(inactive, { ...privatePage, items: [] })
+    expect(result.facets.tags.value).toEqual([{ tag: 'private', count: 1 }])
+
+    const requests = []
+    api.fetchServicesPage.mockImplementation(() => new Promise((resolve, reject) => requests.push({ resolve, reject })))
+    api.fetchService.mockRejectedValueOnce({ response: { status } })
+    id.value = 7
+    await flushPromises()
+    expect(requests).toHaveLength(2)
+    expect(queryClient.getQueryData(inactive)).toBeUndefined()
+    expect(result.page.data.value).toBeUndefined()
+    expect(result.facets.tags.value).toEqual([])
+    for (const { reject } of requests) reject({ status: 503 })
+    await flushPromises()
+    expect(result.page.isError.value).toBe(true)
+    expect(result.page.data.value).toBeUndefined()
+    expect(result.facets.tags.value).toEqual([])
+
+    api.fetchServicesPage.mockResolvedValue({ items: [{ id: 8 }], total: 1, facets: { tags: { new: 1 } } })
+    await Promise.all([result.page.refetch(), result.facets.refetch()])
+    expect(result.page.data.value.items).toEqual([{ id: 8 }])
+    expect(result.facets.tags.value).toEqual([{ tag: 'new', count: 1 }])
+    wrapper.unmount()
+  })
+
+  it('reconciles authorized totals and filter membership once the first monitor result lands', async () => {
+    const synced = { id: 7, revision: 4, status: 'active', health: { targets: [{ state: 'unknown', reason: 'pending' }] } }
+    const degraded = { ...synced, status: 'degraded', health: { targets: [{ state: 'unhealthy', status_code: 503 }] } }
+    const counts = { all: 1, attention: 0, impaired: 0 }
+    api.fetchServicesPage.mockResolvedValue({ items: [synced], total: 1, counts })
+    const { result, queryClient, wrapper } = mountHook(() => ({
+      page: useServices(), active: useServices({ status: 'active' })
+    }))
+    await flushPromises()
+    const inactive = ['services', 'page', { status: 'attention', page: 2 }]
+    queryClient.setQueryData(inactive, { items: [], total: 0, counts })
+    api.fetchServicesPage.mockClear().mockImplementation(async ({ status }) => status === 'active'
+      ? { items: [], total: 0 }
+      : { items: [degraded], total: 1, counts: { all: 1, attention: 1, impaired: 1 } })
+    refreshMonitoredRow(queryClient, degraded)
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenCalledTimes(2)
+    expect(result.page.data.value.items[0].status).toBe('degraded')
+    expect(result.page.data.value.counts).toMatchObject({ attention: 1, impaired: 1 })
+    expect(result.active.data.value).toMatchObject({ items: [], total: 0 })
+    expect(queryClient.getQueryState(inactive).isInvalidated).toBe(true)
     wrapper.unmount()
   })
 

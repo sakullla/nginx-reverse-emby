@@ -581,8 +581,9 @@ const agentLookup = useAgentLookup(computed(() => [service.value?.entry_agent_id
 const agents = computed(() => mergeAgentLists(agentsFromServices(service.value), agentLookup.agents.value))
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data.value) ? egressProfilesQuery.data.value : []))
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
-const isForbidden = computed(() => serviceQuery.error.value?.status === 403 || serviceQuery.error.value?.forbidden === true)
-const isNotFound = computed(() => serviceQuery.error.value?.status === 404 || serviceQuery.error.value?.notFound === true)
+const readStatus = computed(() => Number(serviceQuery.error.value?.status ?? serviceQuery.error.value?.response?.status))
+const isForbidden = computed(() => [401, 403].includes(readStatus.value) || serviceQuery.error.value?.forbidden === true)
+const isNotFound = computed(() => readStatus.value === 404 || serviceQuery.error.value?.notFound === true)
 
 const logsAgentId = ref('')
 watch(

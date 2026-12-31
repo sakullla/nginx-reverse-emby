@@ -1034,6 +1034,13 @@ watch(items, (nextItems, previousItems) => {
   )) selectionAnchor = null
   const valid = new Set(nextItems.map((item) => item.id))
   selectedIds.value = selectedIds.value.filter((id) => valid.has(id))
+  // Resetting access clears the whole page. An ordinary refresh can still
+  // keep a readable object in the side panel when it leaves the filter.
+  if (inspectOpen.value && isLoading.value && !nextItems.length) {
+    inspectOpen.value = false
+    inspectInitialService.value = null
+    inspectServiceId.value = ''
+  }
 })
 
 // Selections belong to the current page of results. A delayed response from

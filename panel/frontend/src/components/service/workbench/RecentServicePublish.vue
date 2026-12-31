@@ -11,7 +11,7 @@
         <strong v-if="!restricted">{{ name }}</strong>
         <span v-if="!restricted" :class="{ 'recent-publish__issue': progress.issue }">{{ progress.title }}</span>
       </div>
-      <p v-if="restricted">{{ title(errorCode === 403 ? 'denied' : 'gone') }}</p>
+      <p v-if="restricted">{{ title(errorCode === 404 ? 'gone' : 'denied') }}</p>
       <p v-else-if="query.isError.value && !onPage">{{ title('refreshFailed', { time: lastUpdate }) }}</p>
       <p v-else-if="progress.detail">{{ progress.detail }}</p>
       <p v-if="!restricted && !address.copy">{{ t('serviceWizard.workbench.publishedWithoutAddress') }}</p>
@@ -89,9 +89,15 @@ const firstOnPage = computed(() => Boolean(onPage.value && publishProgress(onPag
 const query = useQuery({
   queryKey: computed(() => ['service', id.value]),
   queryFn: async ({ queryKey }) => {
+    const last = qc.getQueryData(queryKey)
+    const awaitingSample = firstOnPage.value || (last
+      ? publishProgress(last, t, locale.value).firstSample
+      : record.value?.progress.firstSample)
     const service = await readServiceSnapshot(qc, queryKey)
     if (String(service?.id) !== queryKey[1]) throw new Error('Missing publication result')
-    if (firstOnPage.value && id.value === queryKey[1]) refreshMonitoredRow(qc, service)
+    if (awaitingSample && id.value === queryKey[1] && !publishProgress(service, t, locale.value).firstSample) {
+      refreshMonitoredRow(qc, service)
+    }
     return service
   },
   enabled: computed(() => Boolean(id.value && (!onPage.value || firstOnPage.value))),
@@ -113,7 +119,7 @@ const progress = computed(() => service.value
   ? publishProgress(service.value, t, locale.value)
   : record.value?.progress)
 const errorCode = computed(() => Number(query.error.value?.status || query.error.value?.response?.status))
-const restricted = computed(() => serviceReadBlocked(query.error.value))
+const restricted = computed(() => query.data.value === null || serviceReadBlocked(query.error.value))
 const lastUpdate = computed(() => formatServiceTimestamp(new Date(query.dataUpdatedAt.value || record.value.createdAt).toISOString(), locale.value))
 const address = computed(() => service.value?.entry
   ? resolvePublishedAddress(service.value, null, record.value.agents)

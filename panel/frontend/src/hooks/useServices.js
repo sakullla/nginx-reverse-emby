@@ -140,6 +140,7 @@ function invalidateServices(qc, id) {
  * `refetchInterval` is explicitly supplied.
  */
 export function useServices(options = {}) {
+  const qc = useQueryClient()
   const params = computed(() => buildServiceListParams({
     kind: unref(options.kind),
     agentId: unref(options.agentId ?? options.agentFilter),
@@ -163,7 +164,7 @@ export function useServices(options = {}) {
     : options.refetchInterval
   return useQuery({
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'page', params.value]),
-    queryFn: ({ queryKey }) => api.fetchServicesPage(serviceFetchParams(queryKey[2])),
+    queryFn: ({ queryKey }) => authorizedList(qc, api.fetchServicesPage(serviceFetchParams(queryKey[2]))),
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     placeholderData: (previous) => previous,
     refetchOnMount: options.refetchOnMount ?? true,
@@ -196,6 +197,7 @@ function serviceFetchParams(value) {
  * first. Replaces deriving tag options from /services?all.
  */
 export function useServiceFacets(options = {}) {
+  const qc = useQueryClient()
   const params = computed(() => buildServiceListParams({
     kind: unref(options.kind),
     agentId: unref(options.agentId ?? options.agentFilter),
@@ -208,7 +210,7 @@ export function useServiceFacets(options = {}) {
   }))
   const query = useQuery({
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'facets', params.value]),
-    queryFn: ({ queryKey }) => api.fetchServicesPage(serviceFetchParams(queryKey[2])),
+    queryFn: ({ queryKey }) => authorizedList(qc, api.fetchServicesPage(serviceFetchParams(queryKey[2]))),
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     placeholderData: (previous) => previous,
     refetchOnMount: options.refetchOnMount ?? true,
@@ -222,6 +224,7 @@ export function useServiceFacets(options = {}) {
 
 /** Every visible service matching the filters (pickers, search, counts by node). */
 export function useAllServices(options = {}) {
+  const qc = useQueryClient()
   const params = computed(() => buildServiceListParams({
     kind: unref(options.kind),
     agentId: unref(options.agentId ?? options.agentFilter),
@@ -240,7 +243,7 @@ export function useAllServices(options = {}) {
       const { page, pageSize, ...value } = serviceFetchParams(queryKey[2])
       void page
       void pageSize
-      return api.fetchAllServices(value)
+      return authorizedList(qc, api.fetchAllServices(value))
     },
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     shallow: true
@@ -253,18 +256,32 @@ export function serviceIsSettling(service) {
   return SERVICE_TRANSITIONAL_STATUSES.includes(service.status) || Boolean(service.cutover) || service.deletion?.pending === true
 }
 
-// Retire the object from known list slices when individual access is lost.
-// Keep an error state on the detail query so observers can explain why.
+// A list replica can still return a row just withdrawn by the detail API.
+// Reject that inconsistent refresh, including its counts. A later explicit
+// retry starts a new read and may recover when permissions have changed.
+const refreshingAccess = new WeakMap()
+
+async function authorizedList(qc, request) {
+  const withdrawn = refreshingAccess.get(qc)
+  const data = await request
+  const rows = Array.isArray(data) ? data : data?.items
+  if (withdrawn && rows?.some(row => withdrawn.has(String(row?.id)))) {
+    throw new Error(bilingual('服务访问范围已变更，请重新加载列表', 'Service access changed. Reload the list.'))
+  }
+  return data
+}
+
+// A single denied read invalidates totals and tag facets on every page, even
+// pages that didn't contain this row. Clear them before the authorized read
+// so a failed refresh cannot retain counts, selections or private labels.
 function retireServiceSnapshot(qc, key) {
   qc.setQueryData(key, null)
-  qc.setQueriesData({ queryKey: [SERVICES_QUERY_KEY] }, data => {
-    const items = Array.isArray(data) ? data : data?.items
-    if (!Array.isArray(items)) return undefined
-    const kept = items.filter(row => String(row?.id) !== key[1])
-    if (kept.length === items.length) return undefined
-    return Array.isArray(data) ? kept : { ...data, items: kept }
+  const withdrawn = new Set(refreshingAccess.get(qc))
+  withdrawn.add(key[1])
+  refreshingAccess.set(qc, withdrawn)
+  qc.resetQueries({ queryKey: [SERVICES_QUERY_KEY] }).finally(() => {
+    if (refreshingAccess.get(qc) === withdrawn) refreshingAccess.delete(qc)
   })
-  qc.invalidateQueries({ queryKey: [SERVICES_QUERY_KEY], refetchType: 'none' })
 }
 
 function newestSnapshot(qc, key, service) {
@@ -284,9 +301,12 @@ export function refreshMonitoredRow(qc, service) {
     const old = data.items[index]
     if (old.revision !== service.revision || currentServiceSnapshot(service, old) !== service) return undefined
     const items = data.items.slice()
-    items[index] = { ...old, health: service.health }
+    items[index] = { ...old, ...service }
     return { ...data, items }
   })
+  // Only the server can decide whether this row still belongs to a filter
+  // and which other pages, totals or tag counts changed with the sample.
+  qc.invalidateQueries({ queryKey: [SERVICES_QUERY_KEY] })
 }
 
 export async function readServiceSnapshot(qc, key) {
