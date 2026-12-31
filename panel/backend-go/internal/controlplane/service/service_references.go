@@ -201,40 +201,46 @@ func servicesOnAgent(services []storage.Service, agentID string) []ServiceRefere
 	return sortServiceReferences(refs)
 }
 
-// servicesUsingCertificate lists the web services whose HTTPS entry host is
-// covered by the certificate (domain match, as the runtime selects
-// certificates by host).
+// A standalone lookup has no competing certificates. Callers that have the
+// inventory must use servicesUsingCertificates before applying list filters.
 func servicesUsingCertificate(services []storage.Service, cert ManagedCertificate) []ServiceReference {
-	refs := []ServiceReference{}
-	if !cert.Enabled || !strings.EqualFold(defaultString(cert.Usage, "https"), "https") && cert.Usage != "mixed" {
-		return refs
+	return servicesUsingCertificates(services, []ManagedCertificate{cert})[0]
+}
+
+// Resolve each HTTPS entry against the complete inventory, just like the
+// service detail. An explicit target breaks ties among matching certificates,
+// but an entry can use another node's certificate via the HTTPS host match.
+func servicesUsingCertificates(services []storage.Service, certs []ManagedCertificate) [][]ServiceReference {
+	index := indexManagedCertificates(certs)
+	result := make([][]ServiceReference, len(certs))
+	for i := range result {
+		result[i] = []ServiceReference{}
 	}
-	scope := defaultString(cert.Scope, "domain")
-	for _, service := range services {
-		for _, config := range serviceRuntimeConfigs(service) {
-			if config.Kind != storage.ServiceKindWeb || !certificateTargetsEntry(cert, config.EntryAgentID) {
+	for _, svc := range services {
+		previous := -1
+		for _, entry := range serviceRuntimeConfigs(svc) {
+			if entry.Kind != storage.ServiceKindWeb {
 				continue
 			}
-			host, ok := serviceHTTPSHost(config.Entry.FrontendURL)
+			host, ok := serviceHTTPSHost(entry.Entry.FrontendURL)
 			if !ok {
 				continue
 			}
-			if (scope == "ip") != isIPAddress(host) {
-				continue
+			scope := "domain"
+			if serviceHostIsIP(host) {
+				scope = "ip"
 			}
-			if doesManagedCertificateMatchHost(ManagedCertificate{Domain: cert.Domain, Scope: scope}, host) {
-				refs = append(refs, serviceReferenceOf(service))
-				break
+			i := index.bestPosition(entry.EntryAgentID, host, scope)
+			if i >= 0 && i != previous {
+				result[i] = append(result[i], serviceReferenceOf(svc))
+				previous = i // Current and cutover-previous may select the same certificate.
 			}
 		}
 	}
-	return sortServiceReferences(refs)
-}
-
-// An unassigned certificate keeps the legacy domain match. When explicit
-// targets are available, identical domains on other nodes are distinct.
-func certificateTargetsEntry(cert ManagedCertificate, agentID string) bool {
-	return len(cert.TargetAgentIDs) == 0 || containsString(cert.TargetAgentIDs, strings.TrimSpace(agentID))
+	for _, refs := range result {
+		sortServiceReferences(refs)
+	}
+	return result
 }
 
 func serviceHTTPSHost(frontendURL string) (string, bool) {
@@ -288,85 +294,4 @@ func ruleEntriesReferencingListener(ctx context.Context, store interface {
 		}
 	}
 	return sortServiceReferences(refs), nil
-}
-
-// serviceCertificateHostIndex maps the HTTPS entry hosts of web services
-// (current and cutover-previous configurations) to the services using
-// them, so certificate usage is found by host lookups instead of matching
-// every certificate against every service.
-type serviceCertificateHostIndex struct {
-	byHost   map[string][]int
-	byParent map[string][]int
-	refs     []ServiceReference
-	hosts    []string
-	agents   []string
-}
-
-func newServiceCertificateHostIndex(services []storage.Service) *serviceCertificateHostIndex {
-	index := &serviceCertificateHostIndex{byHost: map[string][]int{}, byParent: map[string][]int{}}
-	for _, service := range services {
-		for _, config := range serviceRuntimeConfigs(service) {
-			if config.Kind != storage.ServiceKindWeb {
-				continue
-			}
-			host, ok := serviceHTTPSHost(config.Entry.FrontendURL)
-			if !ok {
-				continue
-			}
-			position := len(index.refs)
-			index.refs = append(index.refs, serviceReferenceOf(service))
-			index.hosts = append(index.hosts, host)
-			index.agents = append(index.agents, config.EntryAgentID)
-			index.byHost[host] = append(index.byHost[host], position)
-			if dot := strings.IndexByte(host, '.'); dot >= 0 {
-				parent := host[dot+1:]
-				index.byParent[parent] = append(index.byParent[parent], position)
-			}
-		}
-	}
-	return index
-}
-
-// usage returns the services whose HTTPS entry host the certificate covers,
-// with the result of servicesUsingCertificate.
-func (index *serviceCertificateHostIndex) usage(cert ManagedCertificate) []ServiceReference {
-	refs := []ServiceReference{}
-	if !cert.Enabled || !strings.EqualFold(defaultString(cert.Usage, "https"), "https") && cert.Usage != "mixed" {
-		return refs
-	}
-	scope := defaultString(cert.Scope, "domain")
-	domain := strings.ToLower(normalizeCertificateHost(cert.Domain))
-	candidates := append([]int(nil), index.byHost[domain]...)
-	if scope != "ip" && isWildcardCertificateDomain(domain) {
-		candidates = append(candidates, index.byParent[strings.TrimPrefix(domain, "*.")]...)
-	}
-	seen := map[int]struct{}{}
-	probe := ManagedCertificate{Domain: cert.Domain, Scope: scope}
-	for _, position := range candidates {
-		ref := index.refs[position]
-		if _, dup := seen[ref.ID]; dup || !certificateTargetsEntry(cert, index.agents[position]) {
-			continue
-		}
-		host := index.hosts[position]
-		if (scope == "ip") != isIPAddress(host) {
-			continue
-		}
-		if doesManagedCertificateMatchHost(probe, host) {
-			seen[ref.ID] = struct{}{}
-			refs = append(refs, ref)
-		}
-	}
-	return sortServiceReferences(refs)
-}
-
-// servicesUsingCertificates is the batch form of servicesUsingCertificate:
-// result[i] lists the services using certs[i]. It indexes the services once
-// (O(S + C) lookups instead of O(C×S) matches).
-func servicesUsingCertificates(services []storage.Service, certs []ManagedCertificate) [][]ServiceReference {
-	index := newServiceCertificateHostIndex(services)
-	result := make([][]ServiceReference, len(certs))
-	for position, cert := range certs {
-		result[position] = index.usage(cert)
-	}
-	return result
 }

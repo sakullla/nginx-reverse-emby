@@ -142,8 +142,8 @@ type ServiceNodeState struct {
 	ListenError     *ServiceListenError `json:"listen_error,omitempty"`
 }
 
-// ServiceCheck is one observed fact. Stale marks results that no longer
-// prove anything: the node is offline or the configuration changed since.
+// ServiceCheck is one observed fact. Stale marks historical evidence,
+// including expired checks and observations from a different configuration.
 type ServiceCheck struct {
 	Kind              string `json:"kind"`
 	AgentID           string `json:"agent_id,omitempty"`
@@ -322,7 +322,7 @@ func (s *ServiceService) newEntryReady(service storage.Service, facts *serviceFa
 	if !ready {
 		return false, ""
 	}
-	if cert := serviceCertificateState(service, facts); cert != nil && cert.State != "ready" {
+	if cert := s.serviceCertificateState(service, facts); cert != nil && cert.State != "ready" {
 		if cert.State == "error" {
 			return false, "certificate for the new entry failed: " + cert.LastError
 		}
@@ -379,6 +379,12 @@ func serviceNode(facts *serviceFacts, agentID string, required int) ServiceNodeS
 
 func serviceRevisionApplied(agent AgentSummary, revision int) bool {
 	if revision <= 0 {
+		return true
+	}
+	// A newer push can fail while this service continues running on the
+	// previous revision. A failure of the required revision itself still
+	// needs the report-only check below.
+	if agent.CurrentRevision >= revision && agent.LastApplyRevision > revision {
 		return true
 	}
 	status := strings.ToLower(strings.TrimSpace(agent.LastApplyStatus))
@@ -481,7 +487,7 @@ func serviceRequiredNodes(service storage.Service, facts *serviceFacts) []Servic
 
 // serviceCertificateState observes the managed certificate of an https entry
 // (nil for http entries or when certificates are not observable).
-func serviceCertificateState(service storage.Service, facts *serviceFacts) *storage.ServiceCertificateState {
+func (s *ServiceService) serviceCertificateState(service storage.Service, facts *serviceFacts) *storage.ServiceCertificateState {
 	if service.Kind != storage.ServiceKindWeb || !facts.certsLoaded {
 		return nil
 	}
@@ -498,10 +504,18 @@ func serviceCertificateState(service storage.Service, facts *serviceFacts) *stor
 	if !found {
 		return &storage.ServiceCertificateState{State: "pending", Domain: host}
 	}
+	cert = overlayManagedCertificateForAgent(cert, service.EntryAgentID)
 	state := &storage.ServiceCertificateState{CertificateID: cert.ID, Domain: cert.Domain, NotAfter: cert.NotAfter, CheckedAt: cert.LastIssueAt}
+	if report, ok := cert.AgentReports[service.EntryAgentID]; ok {
+		state.CheckedAt = coalesceString(report.UpdatedAt, state.CheckedAt)
+	}
 	switch strings.ToLower(strings.TrimSpace(cert.Status)) {
 	case "active":
 		state.State = "ready"
+		if expires, ok := parseCertificateTime(cert.NotAfter); ok && !expires.After(s.observationTime(facts)) {
+			state.State = "error"
+			state.LastError = "certificate expired at " + cert.NotAfter
+		}
 	case "error":
 		state.State = "error"
 		state.LastError = cert.LastError
@@ -666,7 +680,7 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 	if len(service.State.Probes) > 0 {
 		// Filter the local copy only. The underlying observations remain
 		// available in view.State and the stored routing decision is unchanged.
-		probeChecks, service.State.Probes = serviceProbeObservations(service, facts, s.now())
+		probeChecks, service.State.Probes = serviceProbeObservations(service, facts, s.observationTime(facts))
 	}
 	view.Path = serviceObservedPath(service, facts)
 	view.ObservedRTTMs = view.Path.ObservedRTTMs
@@ -688,7 +702,7 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 			}
 		}
 	}
-	view.Certificate = serviceCertificateState(service, facts)
+	view.Certificate = s.serviceCertificateState(service, facts)
 	if serviceIsDeleting(service) {
 		deletion := *service.State.Deletion
 		view.Deletion = &deletion

@@ -53,6 +53,9 @@ type ListQuery struct {
 	// ListOwnershipServiceManaged ("managed" is accepted); anything else is
 	// normalized away (no filter).
 	Ownership string
+	// Search and sort by the name visible to the caller, including when
+	// the listener's generated name would identify an inaccessible owner.
+	RelayListenerName func(RelayListener) string `json:"-"`
 	// ExcludeIDs drops the listed resource IDs before counting and paging.
 	ExcludeIDs []int
 	// ExpiringWithinDays keeps certificates that are expired or expire
@@ -421,7 +424,6 @@ type certificateReferenceStore interface {
 }
 
 type certificateReferences struct {
-	services        *serviceCertificateHostIndex
 	legacyHosts     map[string]bool
 	listenerCertIDs map[int]bool
 }
@@ -429,8 +431,9 @@ type certificateReferences struct {
 // Use one service inventory for filtering and displayed usage, including
 // wildcard hosts and the previous entry of a cutover. Explicit listener
 // references also count for the filter, but are not web services.
-func certificateReferenceSets(ctx context.Context, cfg config.Config, store certificateReferenceStore, visible func(string, string, int) (bool, error)) (certificateReferences, error) {
+func certificateReferenceSets(ctx context.Context, cfg config.Config, store certificateReferenceStore, query ListQuery, certs []ManagedCertificate) (certificateReferences, error) {
 	refs := certificateReferences{listenerCertIDs: map[int]bool{}}
+	visible := query.CertificateReferenceVisible
 	if visible == nil {
 		visible = func(string, string, int) (bool, error) { return true, nil }
 	}
@@ -450,8 +453,14 @@ func certificateReferenceSets(ctx context.Context, cfg config.Config, store cert
 				allowed = append(allowed, svc)
 			}
 		}
-		refs.services = newServiceCertificateHostIndex(allowed)
-	} else {
+		for i, usage := range servicesUsingCertificates(allowed, certs) {
+			certs[i].UsedByServices = usage
+		}
+	}
+	if query.Referenced == nil {
+		return refs, nil
+	}
+	if !ok {
 		// Older stores expose only HTTP rules. Retain their domain lookup.
 		refs.legacyHosts = map[string]bool{}
 		agentIDs, err := allKnownAgentIDs(ctx, cfg, store)
@@ -495,12 +504,8 @@ func certificateReferenceSets(ctx context.Context, cfg config.Config, store cert
 	return refs, nil
 }
 
-func (refs certificateReferences) populateUsageAndCheck(cert *ManagedCertificate) bool {
-	if refs.services != nil {
-		cert.UsedByServices = refs.services.usage(*cert)
-		return len(cert.UsedByServices) > 0 || refs.listenerCertIDs[cert.ID]
-	}
-	return refs.legacyHosts[strings.ToLower(normalizeCertificateHost(cert.Domain))] || refs.listenerCertIDs[cert.ID]
+func (refs certificateReferences) referenced(cert ManagedCertificate) bool {
+	return len(cert.UsedByServices) > 0 || refs.listenerCertIDs[cert.ID] || refs.legacyHosts[strings.ToLower(normalizeCertificateHost(cert.Domain))]
 }
 
 func agentDisplayNameMap(ctx context.Context, cfg config.Config, store agentLister) (map[string]string, error) {

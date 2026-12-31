@@ -833,6 +833,16 @@ func (s *ServiceService) planListener(ctx context.Context, facts *serviceFacts, 
 		action := ServiceListenerExplicit
 		if row.ManagedByServiceID != nil && *row.ManagedByServiceID == service.ID {
 			action = ServiceListenerReuseDedicated
+		} else if row.ManagedByServiceID != nil {
+			// Permission to reference the listener does not imply access
+			// to the service whose ID appears in its generated name.
+			if alias := relayListenerFromRow(row).NameWithoutOwner(); alias != row.Name {
+				owner, found := facts.service(*row.ManagedByServiceID)
+				kind, key := serviceEntryResourceKey(owner)
+				if !found || authorizeReferencedResource(ctx, s.store, kind, key) != nil {
+					row.Name = alias
+				}
+			}
 		}
 		return &ServiceListenerPlan{Action: action, ListenerID: listenerID, AgentID: row.AgentID, Name: row.Name, ListenPort: row.ListenPort, PublicHost: row.PublicHost, Shared: action == ServiceListenerExplicit}, nil
 	}
@@ -940,7 +950,7 @@ func (s *ServiceService) planListener(ctx context.Context, facts *serviceFacts, 
 		return nil, err
 	}
 	return &ServiceListenerPlan{
-		Action: ServiceListenerCreate, AgentID: serviceAgent, Name: "service-" + strconv.Itoa(service.ID),
+		Action: ServiceListenerCreate, AgentID: serviceAgent, Name: serviceListenerName(service.ID),
 		ListenPort: port, PublicHost: host, TLSMode: security.Mode, TransportMode: transport,
 	}, nil
 }

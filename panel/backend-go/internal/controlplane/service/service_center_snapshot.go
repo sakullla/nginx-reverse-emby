@@ -152,6 +152,7 @@ func (s *ServiceService) buildSnapshot(ctx context.Context, generation uint64, f
 	if err != nil {
 		return nil, err
 	}
+	facts.observedAt = s.now().UTC()
 	services := append([]storage.Service(nil), facts.services...)
 	sort.SliceStable(services, func(i, j int) bool { return services[i].ID < services[j].ID })
 	snap := &serviceSnapshot{
@@ -550,22 +551,26 @@ type certificateHostIndex struct {
 }
 
 func newCertificateHostIndex(rows []storage.ManagedCertificateRow) *certificateHostIndex {
+	return indexManagedCertificates(managedCertificatesFromRows(rows))
+}
+
+func indexManagedCertificates(certs []ManagedCertificate) *certificateHostIndex {
 	index := &certificateHostIndex{
-		certs:    make([]ManagedCertificate, len(rows)),
+		certs:    certs,
 		exact:    map[string][]int{},
 		wildcard: map[string][]int{},
 	}
-	for position, row := range rows {
-		cert := managedCertificateFromRow(row)
-		index.certs[position] = cert
-		if !cert.Enabled {
+	for position, cert := range certs {
+		usage := defaultString(cert.Usage, "https")
+		if !cert.Enabled || !strings.EqualFold(usage, "https") && !strings.EqualFold(usage, "mixed") {
 			continue
 		}
 		domain := strings.ToLower(normalizeCertificateHost(cert.Domain))
-		exactKey := cert.Scope + "|" + domain
+		scope := defaultString(cert.Scope, "domain")
+		exactKey := scope + "|" + domain
 		index.exact[exactKey] = append(index.exact[exactKey], position)
-		if cert.Scope != "ip" && isWildcardCertificateDomain(domain) {
-			wildcardKey := cert.Scope + "|" + strings.TrimPrefix(domain, "*.")
+		if scope != "ip" && isWildcardCertificateDomain(domain) {
+			wildcardKey := scope + "|" + strings.TrimPrefix(domain, "*.")
 			index.wildcard[wildcardKey] = append(index.wildcard[wildcardKey], position)
 		}
 	}
@@ -576,6 +581,14 @@ func newCertificateHostIndex(rows []storage.ManagedCertificateRow) *certificateH
 // host, with the tie-breaking of findBestManagedCertificateForHost (the
 // earlier row wins among equals).
 func (index *certificateHostIndex) best(agentID, host, scope string) (ManagedCertificate, bool) {
+	position := index.bestPosition(agentID, host, scope)
+	if position < 0 {
+		return ManagedCertificate{}, false
+	}
+	return index.certs[position], true
+}
+
+func (index *certificateHostIndex) bestPosition(agentID, host, scope string) int {
 	target := strings.ToLower(normalizeCertificateHost(host))
 	candidates := append([]int(nil), index.exact[scope+"|"+target]...)
 	if scope != "ip" {
@@ -584,7 +597,7 @@ func (index *certificateHostIndex) best(agentID, host, scope string) (ManagedCer
 		}
 	}
 	if len(candidates) == 0 {
-		return ManagedCertificate{}, false
+		return -1
 	}
 	sort.Ints(candidates)
 	bestIndex := -1
@@ -604,7 +617,7 @@ func (index *certificateHostIndex) best(agentID, host, scope string) (ManagedCer
 			bestIndex = position
 		}
 	}
-	return best, bestIndex >= 0
+	return bestIndex
 }
 
 // ---- deep copy -------------------------------------------------------------

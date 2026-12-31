@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 // DefaultServiceReconcileInterval is how often the control plane advances
@@ -108,11 +110,16 @@ func (s *ServiceService) ServiceAuthorizationKey(ctx context.Context, id int) (s
 	if err != nil || !found {
 		return "", "", false, err
 	}
+	kind, key := serviceEntryResourceKey(service)
+	return kind, key, true, nil
+}
+
+func serviceEntryResourceKey(service storage.Service) (string, string) {
 	kind := "http_rule"
-	if service.Kind == "port" {
+	if service.Kind == storage.ServiceKindPort {
 		kind = "l4_rule"
 	}
-	return kind, serviceEntryResourceID(service.EntryAgentID, service.ID), true, nil
+	return kind, serviceEntryResourceID(service.EntryAgentID, service.ID)
 }
 
 func serviceEntryResourceID(agentID string, id int) string {

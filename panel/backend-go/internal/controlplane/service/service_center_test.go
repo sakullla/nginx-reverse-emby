@@ -678,18 +678,19 @@ func TestServiceCenterBlockedAndOfflineNodes(t *testing.T) {
 	}
 
 	// Offline: probes keep their time and location but are marked stale.
-	h.probes.script["edge-a|http"] = map[string]any{"status": "http_status", "http_status_code": 401, "checked_at": "2026-12-17T07:00:00Z"}
+	checkedAt := h.clock.Add(-time.Minute).Format(time.RFC3339Nano)
+	h.probes.script["edge-a|http"] = map[string]any{"status": "http_status", "http_status_code": 401, "checked_at": checkedAt}
 	web := h.create(webInput("edge-a", "home", "http://public.example.com", "http://198.51.100.20:8096"))
 	h.applyAll()
 	view := h.get(web.Service.ID)
 	probe := findCheck(view, ServiceCheckProbe, "edge-a")
-	if view.Status != ServiceStatusActive || probe == nil || probe.Stale || probe.CheckedAt != "2026-12-17T07:00:00Z" || probe.Message != "HTTP 401" {
+	if view.Status != ServiceStatusActive || probe == nil || probe.Stale || probe.CheckedAt != checkedAt || probe.Message != "HTTP 401" {
 		t.Fatalf("online view status=%s probe=%#v", view.Status, probe)
 	}
 	h.setOffline("edge-a", true)
 	offline := h.get(web.Service.ID)
 	probe = findCheck(offline, ServiceCheckProbe, "edge-a")
-	if probe == nil || !probe.Stale || probe.CheckedAt == "" {
+	if probe == nil || !probe.Stale || probe.CheckedAt != checkedAt {
 		t.Fatalf("offline probe not marked stale: %#v", probe)
 	}
 }

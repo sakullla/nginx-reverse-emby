@@ -229,6 +229,73 @@ func TestServiceHealthProjectionAndFreshness(t *testing.T) {
 	}
 }
 
+func TestServiceHealthAcrossFailedNodeRevision(t *testing.T) {
+	h := newSnapshotHarness(t, false)
+	agent := h.agents.agents["edge-a"]
+	agent.Capabilities = append(agent.Capabilities, storage.HealthCheckCapability)
+	agent.CurrentRevision, agent.LastApplyRevision = 7, 9
+	agent.LastApplyStatus, agent.LastApplyMessage = "failed", "bind failed for the new service"
+	h.agents.agents[agent.ID] = agent
+	for id, revision := range []int{7, 9} {
+		svc := storage.Service{ID: id + 1, EntryAgentID: agent.ID, Kind: storage.ServiceKindWeb, Enabled: true, Revision: revision,
+			Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:8088"}}}
+		svc.Options.HealthCheck = testHealthPolicy()
+		h.store.services[svc.ID] = svc
+	}
+	for _, status := range []string{"failed", "attention", "impaired"} {
+		page := h.page(ServiceListQuery{Status: status})
+		if page.Total != 1 || page.Items[0].ID != 2 || page.Items[0].Nodes[0].State != ServiceNodeFailed ||
+			!strings.Contains(page.Items[0].StatusReason, agent.LastApplyMessage) {
+			t.Errorf("%s returned %+v", status, page.Items)
+		}
+	}
+	facts, err := h.svc.loadFacts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts.health = map[int][]storage.ServiceHealthTarget{}
+	for _, svc := range facts.services {
+		observation := storage.HealthObservation{ServiceID: svc.ID, Revision: int64(svc.Revision), Protocol: "http", State: "healthy", CheckedAt: h.scHarness.clock}
+		facts.health[svc.ID] = []storage.ServiceHealthTarget{{HealthObservation: observation}}
+		view := h.svc.present(svc, facts)
+		if svc.ID == 1 {
+			if view.Status != ServiceStatusActive || view.Nodes[0].State != ServiceNodeApplied || view.Nodes[0].Message != "" ||
+				view.StatusReason != "" || view.Health.State != "healthy" || len(view.Issues) > 0 || ServiceNeedsAttention(view) {
+				t.Errorf("running revision lost health: %s %+v %+v", view.Status, view.Nodes, view.Health)
+			}
+		} else if view.Status != ServiceStatusFailed || view.Health.Targets[0].Reason != "pending" {
+			t.Errorf("failed revision reused an unapplied observation: %s %+v", view.Status, view.Health)
+		}
+	}
+	agent.LastApplyRevision = agent.CurrentRevision
+	facts.agents[agent.ID] = agent
+	if node := serviceNode(facts, agent.ID, 7); node.State != ServiceNodeFailed || node.Message != agent.LastApplyMessage {
+		t.Fatalf("failure on the required revision was lost: %+v", node)
+	}
+}
+
+func TestServiceProbeEvidenceExpiresWithoutChangingSavedRoute(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.probes.script["edge-a|http"] = map[string]any{"status": "http_status", "http_status_code": 503, "latency_ms": 250}
+	created := h.create(webInput("edge-a", "home", "http://public.example", "http://198.51.100.8:8096"))
+	h.applyAll()
+	observed := h.clock
+	for _, age := range []time.Duration{5 * time.Minute, 5*time.Minute + time.Nanosecond, 90 * 24 * time.Hour} {
+		h.clock = observed.Add(age)
+		view := h.get(created.Service.ID)
+		check := findCheck(view, ServiceCheckProbe, "edge-a")
+		if check == nil || check.HTTPStatusCode != 503 || check.CheckedAt != observed.Format(time.RFC3339Nano) ||
+			!view.Path.Determined || view.Path.Mode != storage.ServicePathDirect || len(view.State.Probes) != 1 || view.State.Probes[0].HTTPStatusCode != 503 {
+			t.Fatalf("age %s lost route or evidence: %+v %+v", age, view.Path, check)
+		}
+		expired := age > 5*time.Minute
+		if check.Stale != expired || ServiceNeedsAttention(view) == expired || ServiceStatusIsImpaired(view.Status) == expired ||
+			expired && (len(view.Issues) > 0 || view.ObservedRTTMs != nil || view.PerformanceHint != nil) {
+			t.Errorf("age %s status %s issues %+v, check %+v", age, view.Status, view.Issues, check)
+		}
+	}
+}
+
 func TestServiceProbeEvidenceFromCurrentTargetOnly(t *testing.T) {
 	h := newServiceCenterHarness(t)
 	in := webInput("edge-a", "", "http://test.example", "http://127.0.0.1:8088")

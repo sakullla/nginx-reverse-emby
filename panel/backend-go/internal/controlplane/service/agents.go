@@ -2744,20 +2744,28 @@ func (s *agentService) allKnownAgentIDs(ctx context.Context) ([]string, error) {
 }
 
 func (s *agentService) agentStatus(row storage.AgentRow) string {
-	lastSeenAt := strings.TrimSpace(row.LastSeenAt)
-	if lastSeenAt == "" {
-		return "offline"
+	now := s.now
+	if now == nil {
+		now = time.Now
 	}
-	lastSeen, err := time.Parse(time.RFC3339, lastSeenAt)
-	if err != nil {
-		return "offline"
+	// Keep the two-state agent API. An unknown timestamp cannot confirm
+	// connectivity and does not establish an offline duration either.
+	if agentHeartbeatStatus(row.LastSeenAt, now(), s.cfg.HeartbeatInterval) == "online" {
+		return "online"
 	}
+	return "offline"
+}
 
-	timeout := s.cfg.HeartbeatInterval * 3
+func agentHeartbeatStatus(lastSeenAt string, now time.Time, interval time.Duration) string {
+	lastSeen, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(lastSeenAt))
+	if err != nil || lastSeen.IsZero() || lastSeen.After(now) {
+		return "unknown"
+	}
+	timeout := interval * 3
 	if timeout <= 0 {
 		timeout = 90 * time.Second
 	}
-	if s.now().Sub(lastSeen) <= timeout {
+	if now.Sub(lastSeen) <= timeout {
 		return "online"
 	}
 	return "offline"

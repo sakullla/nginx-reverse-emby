@@ -1549,7 +1549,7 @@ func (s *AlertService) attachAffectedServices(ctx context.Context, deliveries []
 	if err != nil || !ok || len(services) == 0 {
 		return
 	}
-	var certificates map[string]ManagedCertificate
+	var certificateUsage map[string][]ServiceReference
 	for index := range deliveries {
 		delivery := &deliveries[index]
 		target := strings.TrimSpace(delivery.TargetID)
@@ -1585,20 +1585,19 @@ func (s *AlertService) attachAffectedServices(ctx context.Context, deliveries []
 				delivery.AffectedServices = refs
 			}
 		case strings.HasPrefix(delivery.EventType, "cert."):
-			if certificates == nil {
-				certificates = map[string]ManagedCertificate{}
+			if certificateUsage == nil {
+				certificateUsage = map[string][]ServiceReference{}
 				if lister, ok := s.store.(alertCertificateRowLister); ok {
 					if rows, err := lister.ListManagedCertificates(ctx); err == nil {
-						for _, row := range rows {
-							certificates[strconv.Itoa(row.ID)] = managedCertificateFromRow(row)
+						certs := managedCertificatesFromRows(rows)
+						for i, refs := range servicesUsingCertificates(services, certs) {
+							certificateUsage[strconv.Itoa(certs[i].ID)] = refs
 						}
 					}
 				}
 			}
-			if cert, found := certificates[target]; found {
-				if refs := servicesUsingCertificate(services, cert); len(refs) > 0 {
-					delivery.AffectedServices = refs
-				}
+			if refs := certificateUsage[target]; len(refs) > 0 {
+				delivery.AffectedServices = refs
 			}
 		}
 	}

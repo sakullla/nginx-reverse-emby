@@ -661,15 +661,10 @@ func CertificateExpiresSoon(cert ManagedCertificate, now, defaultThreshold time.
 
 // List returns the certificates (of an agent) with their service usage.
 func (s *certificateService) List(ctx context.Context, agentID string) ([]ManagedCertificate, error) {
-	certs, err := s.listCertificates(ctx, agentID)
-	if err != nil {
-		return nil, err
-	}
-	return s.withServiceUsage(ctx, certs)
+	return s.listCertificates(ctx, ListQuery{AgentID: strings.TrimSpace(agentID)})
 }
 
-// ListPage returns one filtered page of certificates with their service
-// usage.
+// ListPage returns one filtered page of certificates with their service usage.
 func (s *certificateService) ListPage(ctx context.Context, query ListQuery) ([]ManagedCertificate, PageMeta, error) {
 	query = NormalizeListQuery(query)
 	filtered, err := s.listCertificatesFiltered(ctx, query)
@@ -677,176 +672,74 @@ func (s *certificateService) ListPage(ctx context.Context, query ListQuery) ([]M
 		return nil, PageMeta{}, err
 	}
 	certs, meta := ApplyPage(filtered, query)
-	if query.Referenced == nil {
-		certs, err = s.withServiceUsage(ctx, certs)
-	}
-	return certs, meta, err
+	return certs, meta, nil
 }
 
-// ListFiltered returns every certificate matching the query filters, sorted
-// and with service usage, without paging. Handlers that filter by
-// visibility page once after that filter.
+// ListFiltered returns every matching certificate with service usage,
+// sorted without paging. Handlers page once after filtering by visibility.
 func (s *certificateService) ListFiltered(ctx context.Context, query ListQuery) ([]ManagedCertificate, error) {
-	certs, err := s.listCertificatesFiltered(ctx, NormalizeListQuery(query))
-	if err != nil || query.Referenced != nil {
-		return certs, err
-	}
-	return s.withServiceUsage(ctx, certs)
+	return s.listCertificatesFiltered(ctx, NormalizeListQuery(query))
 }
 
-// withServiceUsage fills UsedByServices: certificate usage is shown as the
-// services that use the certificate (R15).
-func (s *certificateService) withServiceUsage(ctx context.Context, certs []ManagedCertificate) ([]ManagedCertificate, error) {
-	services, ok, err := listServicesIfSupported(ctx, s.store)
-	if err != nil || !ok {
-		return certs, err
-	}
-	// One host index over the services serves every certificate (O(S + C)
-	// instead of matching every certificate against every service).
-	for index, refs := range servicesUsingCertificates(services, certs) {
-		// nil is reserved for stores without the usage inventory.
-		certs[index].UsedByServices = refs
-	}
-	return certs, nil
-}
-
-func (s *certificateService) listCertificates(ctx context.Context, agentID string) ([]ManagedCertificate, error) {
-	if strings.TrimSpace(agentID) == "" {
-		names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
-		if err != nil {
-			return nil, err
-		}
-		rows, err := s.store.ListManagedCertificates(ctx)
-		if err != nil {
-			return nil, err
-		}
-		certs := make([]ManagedCertificate, 0, len(rows))
-		for _, row := range rows {
-			cert := managedCertificateFromRow(row)
-			if len(cert.TargetAgentIDs) > 0 {
-				cert.AgentID = cert.TargetAgentIDs[0]
-				cert.AgentName = resolveAgentDisplayName(names, cert.AgentID)
-			}
-			certs = append(certs, cert)
-		}
-		return certs, nil
-	}
-
-	resolvedID, err := s.ensureAgentExists(ctx, agentID)
-	if err != nil {
-		return nil, err
-	}
-
-	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
-	if err != nil {
-		return nil, err
-	}
-
-	rows, err := s.store.ListManagedCertificates(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	certs := make([]ManagedCertificate, 0, len(rows))
-	for _, row := range rows {
-		cert := managedCertificateFromRow(row)
-		if containsString(cert.TargetAgentIDs, resolvedID) {
-			cert = overlayManagedCertificateForAgent(cert, resolvedID)
-			cert.AgentID = resolvedID
-			cert.AgentName = resolveAgentDisplayName(names, resolvedID)
-			certs = append(certs, cert)
-		}
-	}
-	return certs, nil
-}
-
-// listCertificatesFiltered applies every list filter (q with the "#id=N"
-// exact form, agent_id, enabled, status, tags, referenced,
-// expiring_within_days, exclude_ids) and the sort, before paging.
 func (s *certificateService) listCertificatesFiltered(ctx context.Context, query ListQuery) ([]ManagedCertificate, error) {
-	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
+	certs, err := s.listCertificates(ctx, query)
 	if err != nil {
 		return nil, err
 	}
+	sortListItems(certs, query.Sort, certificateSortFields, certificateID)
+	return certs, nil
+}
 
-	rows, err := s.store.ListManagedCertificates(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	var refs certificateReferences
-	if query.Referenced != nil {
-		refs, err = certificateReferenceSets(ctx, s.cfg, s.store, query.CertificateReferenceVisible)
-		if err != nil {
-			return nil, err
-		}
-	}
-	now := time.Now()
-	matchesExtended := func(cert *ManagedCertificate) bool {
-		if !matchesTagsFilter(query.Tags, cert.Tags) {
-			return false
-		}
-		if !matchesExpiringWithinDays(query.ExpiringWithinDays, cert.NotAfter, now) {
-			return false
-		}
-		if !matchesExcludedIDs(query.ExcludeIDs, cert.ID) {
-			return false
-		}
-		return query.Referenced == nil || refs.populateUsageAndCheck(cert) == *query.Referenced
-	}
-
-	filtered := make([]ManagedCertificate, 0, len(rows))
+func (s *certificateService) listCertificates(ctx context.Context, query ListQuery) ([]ManagedCertificate, error) {
+	var agentID string
 	if query.AgentID != "" {
 		resolvedID, err := s.ensureAgentExists(ctx, query.AgentID)
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			cert := managedCertificateFromRow(row)
-			if !containsString(cert.TargetAgentIDs, resolvedID) {
-				continue
-			}
-			cert = overlayManagedCertificateForAgent(cert, resolvedID)
-			cert.AgentID = resolvedID
-			cert.AgentName = resolveAgentDisplayName(names, resolvedID)
-			if !matchesListSearch(query.Q, cert.ID, cert.Domain, cert.Status, cert.Usage, cert.AgentID, cert.AgentName, strings.Join(cert.Tags, " "), strings.Join(cert.TargetAgentIDs, " ")) {
-				continue
-			}
-			if !matchesEnabledFilter(query.Enabled, cert.Enabled) {
-				continue
-			}
-			if !matchesStatusFilter(query.Status, cert.Status) {
-				continue
-			}
-			if !matchesExtended(&cert) {
-				continue
-			}
-			filtered = append(filtered, cert)
-		}
-	} else {
-		for _, row := range rows {
-			cert := managedCertificateFromRow(row)
-			if len(cert.TargetAgentIDs) > 0 {
-				cert.AgentID = cert.TargetAgentIDs[0]
-				cert.AgentName = resolveAgentDisplayName(names, cert.AgentID)
-			}
-			if !matchesListSearch(query.Q, cert.ID, cert.Domain, cert.Status, cert.Usage, cert.AgentID, cert.AgentName, strings.Join(cert.Tags, " "), strings.Join(cert.TargetAgentIDs, " ")) {
-				continue
-			}
-			if !matchesEnabledFilter(query.Enabled, cert.Enabled) {
-				continue
-			}
-			if !matchesStatusFilter(query.Status, cert.Status) {
-				continue
-			}
-			if !matchesExtended(&cert) {
-				continue
-			}
-			filtered = append(filtered, cert)
-		}
+		agentID = resolvedID
 	}
-
-	sortListItems(filtered, query.Sort, certificateSortFields, certificateID)
+	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.store.ListManagedCertificates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	certs := managedCertificatesFromRows(rows)
+	// Resolve usage before filtering by agent, status or search. Filtering
+	// first could make a lower-priority certificate appear to be in use.
+	refs, err := certificateReferenceSets(ctx, s.cfg, s.store, query, certs)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	filtered := make([]ManagedCertificate, 0, len(certs))
+	for _, cert := range certs {
+		if agentID != "" {
+			if !containsString(cert.TargetAgentIDs, agentID) {
+				continue
+			}
+			cert = overlayManagedCertificateForAgent(cert, agentID)
+			cert.AgentID = agentID
+		} else if len(cert.TargetAgentIDs) > 0 {
+			cert.AgentID = cert.TargetAgentIDs[0]
+		}
+		if cert.AgentID != "" {
+			cert.AgentName = resolveAgentDisplayName(names, cert.AgentID)
+		}
+		if !matchesListSearch(query.Q, cert.ID, cert.Domain, cert.Status, cert.Usage, cert.AgentID, cert.AgentName, strings.Join(cert.Tags, " "), strings.Join(cert.TargetAgentIDs, " ")) ||
+			!matchesEnabledFilter(query.Enabled, cert.Enabled) || !matchesStatusFilter(query.Status, cert.Status) ||
+			!matchesTagsFilter(query.Tags, cert.Tags) || !matchesExpiringWithinDays(query.ExpiringWithinDays, cert.NotAfter, now) ||
+			!matchesExcludedIDs(query.ExcludeIDs, cert.ID) {
+			continue
+		}
+		if query.Referenced != nil && refs.referenced(cert) != *query.Referenced {
+			continue
+		}
+		filtered = append(filtered, cert)
+	}
 	return filtered, nil
 }
 
@@ -3160,6 +3053,14 @@ func normalizeManagedCertificateInput(input ManagedCertificateInput, fallback Ma
 		BackoffClass:    fallback.BackoffClass,
 		NotAfter:        notAfter,
 	}, nil
+}
+
+func managedCertificatesFromRows(rows []storage.ManagedCertificateRow) []ManagedCertificate {
+	certs := make([]ManagedCertificate, len(rows))
+	for i, row := range rows {
+		certs[i] = managedCertificateFromRow(row)
+	}
+	return certs
 }
 
 func managedCertificateFromRow(row storage.ManagedCertificateRow) ManagedCertificate {

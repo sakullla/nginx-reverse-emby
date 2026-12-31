@@ -88,19 +88,66 @@ func TestCertificateUsageMatchesTargetAgentDuringCutover(t *testing.T) {
 	moving.State.Cutover = &storage.ServiceCutover{Previous: &storage.ServiceCutoverEntry{Config: web(1, "edge-b")}}
 	services := []storage.Service{moving, web(2, "edge-b"), web(3, "edge-c")}
 	certs := []ManagedCertificate{
-		{Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-a"}},
-		{Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-b"}},
-		{Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-a", "edge-b"}},
-		{Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-d"}},
+		{ID: 1, Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-a"}, Revision: 3},
+		{ID: 2, Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-b"}, Revision: 2},
+		{ID: 3, Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-a", "edge-b"}, Revision: 1},
+		{ID: 4, Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-d"}, Revision: 4},
+		{ID: 5, Enabled: true, Domain: "*.example", TargetAgentIDs: []string{"edge-c"}, Revision: 5},
 	}
+	// A local target wins within exact matches. Without a local match, use
+	// the highest revision of that host before trying a wildcard.
 	for i, refs := range servicesUsingCertificates(services, certs) {
 		ids := []int{}
 		for _, ref := range refs {
 			ids = append(ids, ref.ID)
 		}
-		want := [][]int{{1}, {1, 2}, {1, 2}, {}}[i]
-		if refs == nil || !reflect.DeepEqual(ids, want) || !reflect.DeepEqual(refs, servicesUsingCertificate(services, certs[i])) {
-			t.Errorf("certificate %d usage %+v, want IDs %v", i, refs, want)
+		want := [][]int{{1}, {1, 2}, {}, {3}, {}}[i]
+		if refs == nil || !reflect.DeepEqual(ids, want) {
+			t.Errorf("certificate %d usage %+v, want IDs %v", certs[i].ID, refs, want)
+		}
+	}
+	if refs := servicesUsingCertificate(services, certs[4]); len(refs) != 3 {
+		t.Fatalf("sole wildcard must cover all matching entries including other nodes, got %+v", refs)
+	}
+}
+
+func TestCertificateUsageIsIndependentOfListFiltersAndPage(t *testing.T) {
+	svc, store := newCertsListFixture(t)
+	ctx := t.Context()
+	rows, err := store.ListManagedCertificates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// #3 is the only wildcard, assigned to edge-b. An exact match assigned
+	// to another node still wins for service #12 on edge-b.
+	exact := storage.ManagedCertificateRow{ID: 6, Domain: "media.wild.example", Enabled: true, Usage: "https", Scope: "domain", TargetAgentIDs: `["edge-a"]`}
+	if err := store.SaveManagedCertificates(ctx, append(rows, exact)); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []ListQuery{{Q: "#id=3"}, {AgentID: "edge-b"}, {Page: 3, PageSize: 1}} {
+		page, _, err := svc.ListPage(ctx, q)
+		if err != nil || len(page) == 0 || page[0].ID != 3 || page[0].UsedByServices == nil || len(page[0].UsedByServices) != 0 {
+			t.Fatalf("shadowed wildcard was selected after filtering: %+v, %v", page, err)
+		}
+	}
+	referenced := true
+	q := ListQuery{Referenced: &referenced, Q: "#id=6"}
+	got, err := svc.ListFiltered(ctx, q)
+	if err != nil || len(got) != 1 || len(got[0].UsedByServices) != 1 || got[0].UsedByServices[0].ID != 12 {
+		t.Fatalf("cross-node exact usage = %+v, %v", got, err)
+	}
+	q.CertificateReferenceVisible = func(kind, agent string, id int) (bool, error) { return id != 12, nil }
+	if got, err = svc.ListFiltered(ctx, q); err != nil || len(got) != 0 {
+		t.Fatalf("hidden service counted as a reference: %+v, %v", got, err)
+	}
+	c := &ruleScopeContext{svc: &AlertService{store: store}}
+	scope := AlertRuleScope{Mode: AlertRuleScopeServices, ServiceIDs: []int{12}}
+	for _, tc := range []struct {
+		cert ManagedCertificate
+		want bool
+	}{{managedCertificateFromRow(rows[2]), false}, {managedCertificateFromRow(exact), true}} {
+		if c.matchesCertificate(ctx, scope, tc.cert) != tc.want {
+			t.Errorf("certificate %d service alert scope disagrees with usage", tc.cert.ID)
 		}
 	}
 }

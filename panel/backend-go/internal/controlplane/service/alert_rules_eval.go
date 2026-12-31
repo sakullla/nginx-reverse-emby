@@ -84,8 +84,11 @@ func (c *ruleScopeContext) ensureCertificates(ctx context.Context) {
 	}
 	if lister, ok := c.svc.store.(alertCertificateRowLister); ok {
 		if rows, err := lister.ListManagedCertificates(ctx); err == nil {
-			for _, row := range rows {
-				cert := managedCertificateFromRow(row)
+			c.ensureServices(ctx)
+			certs := managedCertificatesFromRows(rows)
+			for i, usage := range servicesUsingCertificates(c.services, certs) {
+				cert := certs[i]
+				cert.UsedByServices = usage
 				c.certsByID[strconv.Itoa(cert.ID)] = cert
 			}
 		}
@@ -172,8 +175,11 @@ func (c *ruleScopeContext) matchesCertificate(ctx context.Context, scope AlertRu
 	case AlertRuleScopeTags:
 		return tagsOverlap(scope.Tags, cert.Tags)
 	case AlertRuleScopeServices:
-		c.ensureServices(ctx)
-		refs := servicesUsingCertificate(c.services, cert)
+		refs := cert.UsedByServices
+		if refs == nil {
+			c.ensureCertificates(ctx)
+			refs = c.certsByID[strconv.Itoa(cert.ID)].UsedByServices
+		}
 		for _, ref := range refs {
 			if intSliceContains(scope.ServiceIDs, ref.ID) {
 				return true

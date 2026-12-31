@@ -166,6 +166,7 @@ type PluginAgentStatus struct {
 	AgentID           string          `json:"agent_id"`
 	TargetScope       string          `json:"target_scope"`
 	Available         bool            `json:"available"`
+	ConnectionStatus  string          `json:"connection_status,omitempty"`
 	CurrentState      string          `json:"current_state"`
 	StatusSummary     json.RawMessage `json:"status_summary"`
 	OperationID       string          `json:"operation_id,omitempty"`
@@ -5328,11 +5329,40 @@ func permissionDiff(current, desired []string) PluginPermissionDiff {
 	return diff
 }
 
-func (s *PluginService) pluginAgentStatuses(ctx context.Context, installed storage.InstalledPluginRow, instances []storage.PluginInstanceRow, operations []storage.PluginOperationRow) ([]PluginAgentStatus, error) {
+// Available describes inventory membership. Only a recent heartbeat (or
+// the embedded agent) confirms that the last runtime report is still live.
+type pluginAgentInventory struct {
+	agents     map[string]storage.AgentRow
+	connection map[string]string
+}
+
+func (s *PluginService) pluginAgentInventory(ctx context.Context) (*pluginAgentInventory, error) {
 	byID, err := s.authoritativePluginAgents(ctx)
 	if err != nil {
 		return nil, err
 	}
+	now := s.now()
+	connection := make(map[string]string, len(byID))
+	for id, agent := range byID {
+		if agent.IsLocal {
+			connection[id] = "online"
+		} else {
+			connection[id] = agentHeartbeatStatus(agent.LastSeenAt, now, s.cfg.HeartbeatInterval)
+		}
+	}
+	return &pluginAgentInventory{agents: byID, connection: connection}, nil
+}
+
+func (s *PluginService) pluginAgentStatuses(ctx context.Context, installed storage.InstalledPluginRow, instances []storage.PluginInstanceRow, operations []storage.PluginOperationRow) ([]PluginAgentStatus, error) {
+	inventory, err := s.pluginAgentInventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.pluginAgentStatusesWithInventory(ctx, installed, instances, operations, inventory)
+}
+
+func (s *PluginService) pluginAgentStatusesWithInventory(ctx context.Context, installed storage.InstalledPluginRow, instances []storage.PluginInstanceRow, operations []storage.PluginOperationRow, inventory *pluginAgentInventory) ([]PluginAgentStatus, error) {
+	byID := inventory.agents
 	operationsByID := make(map[string]storage.PluginOperationRow, len(operations))
 	runtimeStatuses := make(map[string]storage.PluginAgentRuntimeStatusRow)
 	for _, operation := range operations {
@@ -5374,6 +5404,9 @@ func (s *PluginService) pluginAgentStatuses(ctx context.Context, installed stora
 			}
 			statuses = appendPluginAgentStatuses(statuses, byID, operationsByID, runtimeStatuses, installed, instance, pendingTargets, "pending", instance.PendingOperationID, summary)
 		}
+	}
+	for i := range statuses {
+		statuses[i].ConnectionStatus = inventory.connection[statuses[i].AgentID]
 	}
 	sort.Slice(statuses, func(i, j int) bool {
 		if statuses[i].InstanceID == statuses[j].InstanceID {

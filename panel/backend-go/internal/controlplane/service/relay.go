@@ -60,6 +60,19 @@ type RelayListener struct {
 	Revision                int        `json:"revision"`
 }
 
+func serviceListenerName(serviceID int) string {
+	return "service-" + strconv.Itoa(serviceID)
+}
+
+// NameWithoutOwner keeps custom names intact. Only the service-generated
+// name contains a service ID by design.
+func (listener RelayListener) NameWithoutOwner() string {
+	if owner := listener.ManagedByServiceID; owner != nil && *owner > 0 && strings.EqualFold(strings.TrimSpace(listener.Name), serviceListenerName(*owner)) {
+		return "relay-" + strconv.Itoa(listener.ID)
+	}
+	return listener.Name
+}
+
 type RelayListenerInput struct {
 	ID            *int      `json:"id,omitempty"`
 	Name          *string   `json:"name,omitempty"`
@@ -946,6 +959,9 @@ func (s *relayService) ListFiltered(ctx context.Context, query ListQuery) ([]Rel
 
 	filtered := make([]RelayListener, 0, len(listeners))
 	for _, listener := range listeners {
+		if query.RelayListenerName != nil {
+			listener.Name = query.RelayListenerName(listener)
+		}
 		searchFields := []string{listener.Name, listener.PublicHost, listener.ListenHost, strconv.Itoa(listener.ListenPort), listener.AgentID, listener.AgentName, strings.Join(listener.Tags, " ")}
 		if listener.PublicPort > 0 {
 			publicPort := strconv.Itoa(listener.PublicPort)
@@ -1028,14 +1044,15 @@ type RelayListenerOptionsQuery struct {
 	Enabled *bool
 	// Tags keeps listeners carrying any of the tags (OR, exact match), as
 	// the tags filter of /relay-listeners.
-	Tags       []string
-	ExcludeIDs []int
-	IDs        []int
-	Sort       string
-	Page       int
-	PageSize   int
-	IDsOnly    bool
-	Visible    func(RelayListener) (bool, error)
+	Tags              []string
+	ExcludeIDs        []int
+	IDs               []int
+	Sort              string
+	Page              int
+	PageSize          int
+	IDsOnly           bool
+	Visible           func(RelayListener) (bool, error)
+	RelayListenerName func(RelayListener) string `json:"-"`
 }
 
 // RelayListenerOptionsPage is one page of picker rows, or with IDsOnly every
@@ -1136,6 +1153,9 @@ func (s *relayService) Options(ctx context.Context, query RelayListenerOptionsQu
 		}
 		if !matchesExcludedIDs(query.ExcludeIDs, listener.ID) || !matchesEnabledFilter(query.Enabled, listener.Enabled) || !matchesTagsFilter(query.Tags, listener.Tags) {
 			continue
+		}
+		if query.RelayListenerName != nil {
+			listener.Name = query.RelayListenerName(listener)
 		}
 		if !relayListenerOptionMatches(RelayListenerOptionOf(listener), query.Q) {
 			continue

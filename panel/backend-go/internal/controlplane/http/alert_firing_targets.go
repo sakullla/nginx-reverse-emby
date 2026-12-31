@@ -54,10 +54,12 @@ func (d Dependencies) panelAlertRules(ctx context.Context, rules []service.Alert
 	for i, rule := range rules {
 		row := &rows[i]
 		row.AlertRule = rule
+		if restricted {
+			// The global historical maximum may belong to a resolved,
+			// hidden target or to a later delivery. It has no target key.
+			row.LastTriggeredAt = ""
+		}
 		if rule.FiringUnknown {
-			if restricted {
-				row.LastTriggeredAt = ""
-			}
 			continue
 		}
 		count := rule.FiringCount
@@ -69,10 +71,11 @@ func (d Dependencies) panelAlertRules(ctx context.Context, rules []service.Alert
 		if inventory == nil || len(rule.FiringTargets) != count {
 			// Preserve a trusted aggregate for unscoped callers only.
 			if restricted {
-				row.FiringCount, row.LastTriggeredAt = nil, ""
+				row.FiringCount = nil
 			}
 			continue
 		}
+		var latest time.Time
 		for _, target := range rule.FiringTargets {
 			item, ok := inventory[target.TargetKey]
 			if !ok {
@@ -80,13 +83,17 @@ func (d Dependencies) panelAlertRules(ctx context.Context, rules []service.Alert
 			}
 			if target.FiredAt != nil {
 				item.FiredAt = target.FiredAt.UTC()
+				if item.FiredAt.After(latest) {
+					latest = item.FiredAt
+				}
 			}
 			item.LastEvaluatedAt = target.LastEvaluatedAt.UTC()
 			row.FiringTargets = append(row.FiringTargets, item)
 		}
 		if restricted && len(row.FiringTargets) != count {
 			count = len(row.FiringTargets)
-			row.LastTriggeredAt = ""
+		} else if restricted && !latest.IsZero() {
+			row.LastTriggeredAt = latest.Format(time.RFC3339)
 		}
 	}
 	return rows

@@ -30,7 +30,7 @@ func (d Dependencies) handleRelayListeners(w http.ResponseWriter, r *http.Reques
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":        true,
-			"listeners": d.panelRelayListeners(r.Context(), listeners),
+			"listeners": d.relayListenerView(r.Context()).rows(listeners),
 		})
 	case http.MethodPost:
 		var body map[string]json.RawMessage
@@ -55,7 +55,7 @@ func (d Dependencies) handleRelayListeners(w http.ResponseWriter, r *http.Reques
 			writeJSON(w, status, body)
 			return
 		}
-		d.writeMutationResource(w, r, http.StatusCreated, "listener", listener, nil)
+		d.writeMutationResource(w, r, http.StatusCreated, "listener", d.relayListenerView(r.Context()).row(listener), nil)
 	default:
 		http.NotFound(w, r)
 	}
@@ -93,7 +93,7 @@ func (d Dependencies) handleRelayListener(w http.ResponseWriter, r *http.Request
 			writeJSON(w, status, body)
 			return
 		}
-		d.writeMutationResource(w, r, http.StatusOK, "listener", listener, nil)
+		d.writeMutationResource(w, r, http.StatusOK, "listener", d.relayListenerView(r.Context()).row(listener), nil)
 	case http.MethodDelete:
 		listener, err := d.RelayListenerService.Delete(r.Context(), agentID, listenerID)
 		if err != nil {
@@ -102,7 +102,7 @@ func (d Dependencies) handleRelayListener(w http.ResponseWriter, r *http.Request
 			writeJSON(w, status, body)
 			return
 		}
-		d.writeMutationResource(w, r, http.StatusOK, "listener", listener, nil)
+		d.writeMutationResource(w, r, http.StatusOK, "listener", d.relayListenerView(r.Context()).row(listener), nil)
 	default:
 		http.NotFound(w, r)
 	}
@@ -123,7 +123,11 @@ func (d Dependencies) handleRelayListenersList(w http.ResponseWriter, r *http.Re
 	var meta service.PageMeta
 	var facets map[string]map[string]int
 	var err error
-	restricted := d.accessFilteringActive(r.Context())
+	view := d.relayListenerView(r.Context())
+	restricted := view.restricted
+	if restricted {
+		query.RelayListenerName = view.name
+	}
 	if restricted || tagFacet {
 		request := listPageRequest[service.RelayListener]{
 			query:    query,
@@ -151,7 +155,7 @@ func (d Dependencies) handleRelayListenersList(w http.ResponseWriter, r *http.Re
 		writeJSON(w, status, payload)
 		return
 	}
-	writeListPageWithFacetsJSON(w, "listeners", d.panelRelayListeners(r.Context(), listeners), meta, facets)
+	writeListPageWithFacetsJSON(w, "listeners", view.rows(listeners), meta, facets)
 }
 
 // relayListenerOptionsLister serves the picker rows (relayService.Options).
@@ -218,6 +222,7 @@ func (d Dependencies) handleRelayListenerOptions(w http.ResponseWriter, r *http.
 			return
 		}
 		query.Visible = visible
+		query.RelayListenerName = d.relayListenerView(r.Context()).name
 	}
 	page, err := lister.Options(r.Context(), query)
 	if err != nil {

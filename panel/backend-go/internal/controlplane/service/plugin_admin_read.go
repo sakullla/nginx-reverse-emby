@@ -82,6 +82,7 @@ func (s *PluginService) ListProjectionsForActor(ctx context.Context, actor authz
 			return err
 		}
 		marketState := scoped.loadCachedMarketplaceCatalogs(ctx)
+		var inventory *pluginAgentInventory
 		result = make([]PluginListProjection, 0, len(rows))
 		for _, row := range rows {
 			packageRow, found, err := scoped.storedPackage(ctx, row.ActivePackageIdentity, row.ActivePackageDigest)
@@ -131,7 +132,13 @@ func (s *PluginService) ListProjectionsForActor(ctx context.Context, actor authz
 				if err != nil {
 					return err
 				}
-				agentStatuses, err = scoped.pluginAgentStatuses(ctx, row, visibleInstances, operations)
+				if inventory == nil {
+					inventory, err = scoped.pluginAgentInventory(ctx)
+					if err != nil {
+						return err
+					}
+				}
+				agentStatuses, err = scoped.pluginAgentStatusesWithInventory(ctx, row, visibleInstances, operations, inventory)
 				if err != nil {
 					return err
 				}
@@ -246,6 +253,9 @@ func summarizePluginAgentCounts(statuses []PluginAgentStatus) (targets, abnormal
 // revision and a positive execution state. A missing report or an
 // in-progress operation does not count as ready.
 func pluginListTargetReady(status *PluginAgentStatus) bool {
+	if status.ConnectionStatus != "" && status.ConnectionStatus != "online" {
+		return false
+	}
 	if max(int64(status.DesiredRevision), status.TargetRevision) > int64(status.CurrentRevision) {
 		return false
 	}
@@ -262,7 +272,7 @@ func pluginListTargetReady(status *PluginAgentStatus) bool {
 }
 
 func pluginListTargetFailed(status *PluginAgentStatus) bool {
-	if !status.Available {
+	if !status.Available || status.ConnectionStatus == "offline" {
 		return true
 	}
 	failed := func(state string) bool {
@@ -278,7 +288,7 @@ func pluginListTargetFailed(status *PluginAgentStatus) bool {
 }
 
 func pluginAgentStatusAbnormal(status PluginAgentStatus) bool {
-	if !status.Available {
+	if !status.Available || status.ConnectionStatus == "offline" {
 		return true
 	}
 	if runtimeState := strings.TrimSpace(status.RuntimeState); runtimeState != "" {

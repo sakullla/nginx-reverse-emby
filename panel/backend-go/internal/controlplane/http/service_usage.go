@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 )
@@ -109,26 +110,51 @@ type panelRelayListener struct {
 	RelatedServicesCount *int `json:"related_services_count,omitempty"`
 }
 
-func (d Dependencies) panelRelayListeners(ctx context.Context, listeners []service.RelayListener) []panelRelayListener {
+// A single visibility cache drives name search, ordering and the final
+// response. Unmanaged picker rows and writes do not need a usage lookup.
+type relayListenerView struct {
+	restricted bool
+	usage      func() *service.ServiceUsage
+}
+
+func (d Dependencies) relayListenerView(ctx context.Context) relayListenerView {
+	return relayListenerView{
+		restricted: d.accessFilteringActive(ctx),
+		usage:      sync.OnceValue(func() *service.ServiceUsage { return d.serviceUsage(ctx) }),
+	}
+}
+
+func (v relayListenerView) row(listener service.RelayListener) panelRelayListener {
+	row := panelRelayListener{RelayListener: listener}
+	owner := listener.ManagedByServiceID
+	if owner == nil || *owner <= 0 {
+		return row
+	}
+	row.ManagedByService = true
+	if v.restricted {
+		if usage := v.usage(); usage != nil {
+			if visible, err := usage.Visible(*owner); err == nil && visible {
+				return row
+			}
+		}
+		row.Name = listener.NameWithoutOwner()
+		row.ManagedByServiceID = nil
+	}
+	return row
+}
+
+func (v relayListenerView) name(listener service.RelayListener) string {
+	return v.row(listener).Name
+}
+
+func (v relayListenerView) rows(listeners []service.RelayListener) []panelRelayListener {
 	rows := make([]panelRelayListener, len(listeners))
 	if len(rows) == 0 {
 		return rows
 	}
-	usage := d.serviceUsage(ctx)
-	restricted := d.accessFilteringActive(ctx)
+	usage := v.usage()
 	for i, listener := range listeners {
-		row := panelRelayListener{RelayListener: listener}
-		if owner := listener.ManagedByServiceID; owner != nil && *owner > 0 {
-			row.ManagedByService = true
-			if restricted {
-				row.ManagedByServiceID = nil
-				if usage != nil {
-					if visible, err := usage.Visible(*owner); err == nil && visible {
-						row.ManagedByServiceID = owner
-					}
-				}
-			}
-		}
+		row := v.row(listener)
 		if usage != nil {
 			if count, err := usage.RelayCount(listener.ID); err == nil {
 				row.RelatedServicesCount = &count

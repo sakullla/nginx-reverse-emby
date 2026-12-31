@@ -40,9 +40,13 @@ func serviceProbeCheck(probe storage.ServiceProbe, monitored bool) ServiceCheck 
 	return check
 }
 
+// A one-off routing probe describes conditions at publication or retry.
+// It can support a current diagnosis for five minutes. Periodic monitors
+// use their own interval and timeout instead.
+const serviceRouteProbeMaxAge = 5 * time.Minute
+
 // Keep every observation for diagnosis. Only the newest evidence for each
 // configured target on the selected path may affect status, issues or RTT.
-// A route probe has no monitoring interval, so no synthetic age cutoff.
 func serviceProbeObservations(svc storage.Service, facts *serviceFacts, now time.Time) ([]ServiceCheck, []storage.ServiceProbe) {
 	dial := svc.EntryAgentID
 	switch serviceResolvedPathMode(svc) {
@@ -88,7 +92,7 @@ func serviceProbeObservations(svc storage.Service, facts *serviceFacts, now time
 		}
 		latest[probe.Target] = observation{index: i, checked: checked}
 	}
-	current := make([]storage.ServiceProbe, 0, len(latest))
+	route := make([]storage.ServiceProbe, 0, len(latest))
 	for i, probe := range svc.State.Probes {
 		item, ok := latest[probe.Target]
 		if !ok || item.index != i {
@@ -97,11 +101,17 @@ func serviceProbeObservations(svc storage.Service, facts *serviceFacts, now time
 		// Old records without timestamps may still carry a revision-bound
 		// latency sample. They cannot establish current success or failure.
 		checks[i].Stale = item.checked.IsZero()
+		if !item.checked.IsZero() && now.Sub(item.checked) > serviceRouteProbeMaxAge {
+			// Keep the explanation for the saved route, but do not use the
+			// expired sample for current faults or latency recommendations.
+			checks[i].Stale = true
+			probe.LatencyMs = 0
+		}
 		if checks[i].Status != ServiceCheckUntested {
-			current = append(current, probe)
+			route = append(route, probe)
 		}
 	}
-	return checks, current
+	return checks, route
 }
 
 func failedServiceProbe(view ServiceView) *ServiceCheck {

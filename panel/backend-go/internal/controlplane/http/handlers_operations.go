@@ -71,7 +71,7 @@ func (d Dependencies) writeMutationResource(
 			extra = replayExtra
 		}
 	}
-	payload, statusURL := buildAcceptedMutationPayload(r, result, resourceField, resource, extra)
+	payload, statusURL := d.buildAcceptedMutationPayload(r, result, resourceField, resource, extra)
 
 	if idempotencyKey != "" && d.RevisionService != nil {
 		cached := cachedMutationPayload(payload, result)
@@ -88,7 +88,7 @@ func (d Dependencies) writeMutationResource(
 	writeJSON(w, http.StatusAccepted, payload)
 }
 
-func buildAcceptedMutationPayload(
+func (d Dependencies) buildAcceptedMutationPayload(
 	r *http.Request,
 	result revision.MutationResult,
 	resourceField string,
@@ -130,7 +130,47 @@ func buildAcceptedMutationPayload(
 	if resourceField != "" {
 		payload[resourceField] = resource
 	}
+	if result.Replayed {
+		d.restrictReplayedUsage(r.Context(), payload)
+	}
 	return payload, statusURL
+}
+
+// Both the executor's receipt and older HTTP envelopes may contain global
+// counts or owner identifiers. Project these decoded JSON resources again
+// under the caller's current permissions, including after a scope change.
+func (d Dependencies) restrictReplayedUsage(ctx context.Context, payload map[string]any) {
+	if !d.accessFilteringActive(ctx) {
+		return
+	}
+	if agent, ok := payload["agent"].(map[string]any); ok {
+		// A mutation response, like panelAgent(ctx, agent, nil), does not
+		// carry the scoped service inventory.
+		delete(agent, "services_count")
+		delete(agent, "related_services_count")
+	}
+	listener, ok := payload["listener"].(map[string]any)
+	if !ok {
+		return
+	}
+	delete(listener, "related_services_count")
+	if _, managed := listener["managed_by_service_id"]; !managed {
+		return
+	}
+	var resource service.RelayListener
+	encoded, err := json.Marshal(listener)
+	if err != nil || json.Unmarshal(encoded, &resource) != nil {
+		delete(payload, "listener")
+		return
+	}
+	row := d.relayListenerView(ctx).row(resource)
+	if row.ManagedByService {
+		listener["managed_by_service"] = true
+	}
+	if row.ManagedByServiceID == nil {
+		delete(listener, "managed_by_service_id")
+		listener["name"] = row.Name
+	}
 }
 
 func cachedMutationPayload(payload map[string]any, result revision.MutationResult) map[string]any {
@@ -240,7 +280,7 @@ func (d Dependencies) replayPanelMutation(w http.ResponseWriter, r *http.Request
 			return true
 		}
 		result.Replayed = true
-		response, statusURL := buildAcceptedMutationPayload(r, result, field, resource, extra)
+		response, statusURL := d.buildAcceptedMutationPayload(r, result, field, resource, extra)
 		if cached, err := json.Marshal(cachedMutationPayload(response, result)); err == nil {
 			_ = d.RevisionService.SaveMutationResponse(
 				r.Context(), panelMutationIdempotencyScope(r.Context()), key, result.Operation.ID, cached,
@@ -256,6 +296,7 @@ func (d Dependencies) replayPanelMutation(w http.ResponseWriter, r *http.Request
 	delete(payload, "replay_resource_field")
 	delete(payload, "replay_resource")
 	delete(payload, "replay_extra")
+	d.restrictReplayedUsage(r.Context(), payload)
 	payload["replayed"] = true
 	w.Header().Set("Idempotency-Replayed", "true")
 	if statusURL, _ := payload["status_url"].(string); statusURL != "" {

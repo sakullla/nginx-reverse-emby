@@ -996,7 +996,7 @@ func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResu
 		plan.service.State.Cutover.LastError = ""
 	}
 	plan.force = true
-	failedCert := serviceCertificateState(plan.service, facts)
+	failedCert := s.serviceCertificateState(plan.service, facts)
 	result, err := s.persistPlan(ctx, facts, plan, "service.retry", map[string]any{"retry": id}, &previous)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -1344,6 +1344,7 @@ func (s *ServiceService) timestamp() string {
 // serviceFacts is one consistent read of the inputs planning and observation
 // need.
 type serviceFacts struct {
+	observedAt     time.Time
 	health         map[int][]storage.ServiceHealthTarget
 	services       []storage.Service
 	agents         map[string]AgentSummary
@@ -1358,6 +1359,15 @@ type serviceFacts struct {
 	listenerByID    map[int]int
 	listenerIndexed int
 	certHosts       *certificateHostIndex
+}
+
+// A list snapshot evaluates expiry, probe age and monitor freshness at
+// one instant. Outside a snapshot, operations may outlive a probe or retry.
+func (s *ServiceService) observationTime(facts *serviceFacts) time.Time {
+	if !facts.observedAt.IsZero() {
+		return facts.observedAt
+	}
+	return s.now().UTC()
 }
 
 func (s *ServiceService) loadFacts(ctx context.Context) (*serviceFacts, error) {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
@@ -59,6 +60,33 @@ func (s *firingStore) SummarizeAlertRuleStates(context.Context) (map[string]stor
 		"11": node, "12": cert, "13": node, "14": node, "15": node, "16": node,
 		"17": {LastFiredAt: &delivery}, "19": node,
 	}, s.err
+}
+
+func TestScopedLastTriggeredAtDoesNotReuseHiddenHistoryOrDeliveryTime(t *testing.T) {
+	d, _ := usageDependencies()
+	ctx := context.WithValue(t.Context(), actorContextKey{}, authz.Actor{ID: "caller", VisibleResourceGroups: []string{"visible"}})
+	fired := time.Date(2026, 12, 31, 14, 32, 0, 0, time.FixedZone("UTC+8", 8*3600))
+	later := fired.Add(7 * time.Minute).UTC().Format(time.RFC3339)
+	rules := []service.AlertRule{
+		{ID: "resolved", Enabled: true, TriggerType: service.AlertEventCertExpiring, LastTriggeredAt: later},
+		{ID: "active", Enabled: true, TriggerType: service.AlertEventCertExpiring, LastTriggeredAt: later, FiringCount: 1,
+			FiringTargets: []storage.AlertRuleFiringTarget{{TargetKey: "8", FiredAt: &fired}}},
+		{ID: "untimed", Enabled: true, TriggerType: service.AlertEventCertExpiring, LastTriggeredAt: later, FiringCount: 1,
+			FiringTargets: []storage.AlertRuleFiringTarget{{TargetKey: "8"}}},
+		{ID: "disabled", TriggerType: service.AlertEventCertExpiring, LastTriggeredAt: later},
+	}
+	rows := d.panelAlertRules(ctx, rules)
+	for i, want := range []string{"", fired.UTC().Format(time.RFC3339), "", ""} {
+		if rows[i].LastTriggeredAt != want {
+			t.Errorf("%s last_triggered_at=%q, want %q", rows[i].ID, rows[i].LastTriggeredAt, want)
+		}
+	}
+	if rows[0].FiringCount == nil || *rows[0].FiringCount != 0 || len(rows[1].FiringTargets) != 1 {
+		t.Fatalf("visible target or resolved state was lost: %+v", rows)
+	}
+	if admin := d.panelAlertRules(t.Context(), rules); admin[0].LastTriggeredAt != later {
+		t.Fatalf("unrestricted history lost: %+v", admin)
+	}
 }
 
 func TestFiringTargetsRespectScopeAndUseObservationTimes(t *testing.T) {

@@ -101,6 +101,62 @@ func pageNames(page ServiceListPage) string {
 	return strings.Join(names, ",")
 }
 
+func TestServiceSnapshotCertificateIssuesUseEntryReportAndExpiry(t *testing.T) {
+	h := newSnapshotHarness(t, false)
+	at := func(offset time.Duration) string { return h.scHarness.clock.Add(offset).Format(time.RFC3339Nano) }
+	h.certs.items = []ManagedCertificate{
+		{ID: 1, Domain: "expired.example", Enabled: true, Status: "active", NotAfter: at(-time.Second)},
+		{ID: 2, Domain: "soon.example", Enabled: true, Status: "active", NotAfter: at(time.Hour)},
+		{ID: 3, Domain: "local.example", Enabled: true, Status: "active", IssuerMode: "local_http01", NotAfter: at(time.Hour),
+			TargetAgentIDs: []string{"edge-a", "edge-b"}, AgentReports: map[string]ManagedCertificateAgentReport{
+				"edge-a": {Status: "error", LastError: "challenge failed", UpdatedAt: at(-time.Minute)},
+				"edge-b": {Status: "active", NotAfter: at(2 * time.Hour), UpdatedAt: at(-time.Second)},
+			}},
+		{ID: 4, Domain: "pending.example", Enabled: true, Status: "active", NotAfter: at(0)},
+		{ID: 5, Domain: "reported.example", Enabled: true, Status: "active", NotAfter: at(time.Hour),
+			AgentReports: map[string]ManagedCertificateAgentReport{"edge-b": {Status: "active", NotAfter: at(-time.Hour)}}},
+	}
+	for i, domain := range []string{"expired.example", "soon.example", "local.example", "local.example", "pending.example", "reported.example"} {
+		svc := storage.Service{ID: i + 1, Name: fmt.Sprintf("svc-%d", i+1), Enabled: true, Kind: storage.ServiceKindWeb, EntryAgentID: "edge-a",
+			Entry: storage.ServiceEntryPoint{FrontendURL: "https://" + domain}}
+		if i == 3 || i == 5 {
+			svc.EntryAgentID = "edge-b"
+		}
+		if i == 4 {
+			svc.Revision = 9
+		}
+		h.store.services[svc.ID] = svc
+	}
+	for status, want := range map[string]string{
+		"attention": "svc-1,svc-3,svc-5,svc-6", "impaired": "svc-1,svc-3,svc-6",
+		"active": "svc-2,svc-4", "pending": "svc-5",
+	} {
+		if page := h.page(ServiceListQuery{Status: status}); pageNames(page) != want {
+			t.Errorf("%s = %s, want %s", status, pageNames(page), want)
+		}
+	}
+	for _, svc := range h.page(ServiceListQuery{}).Items {
+		got, check := svc.Certificate, findCheck(svc, ServiceCheckCertificate, svc.EntryAgentID)
+		if got == nil || check == nil {
+			t.Fatalf("missing certificate check for %s", svc.Name)
+		}
+		switch svc.ID {
+		case 2, 4:
+			if got.State != "ready" || check.Status != ServiceCheckOK || svc.ID == 4 && got.NotAfter != at(2*time.Hour) {
+				t.Errorf("valid certificate %s: %+v %+v", svc.Name, got, check)
+			}
+		case 3:
+			if got.State != "error" || check.Status != ServiceCheckFailed || check.Message != "challenge failed" || check.CheckedAt != at(-time.Minute) {
+				t.Errorf("entry failure missing: %+v %+v", got, check)
+			}
+		default:
+			if got.State != "error" || check.Status != ServiceCheckFailed || !strings.Contains(check.Message, "expired") || !strings.Contains(check.Message, got.NotAfter) {
+				t.Errorf("expiry missing: %+v %+v", got, check)
+			}
+		}
+	}
+}
+
 func TestServiceSnapshotImpairedIsExactlyFailedAndDegraded(t *testing.T) {
 	h := newSnapshotHarness(t, false)
 	h.agents.agents["edge-a"] = AgentSummary{ID: "edge-a", Status: "online", LastApplyRevision: 9, LastApplyStatus: "failed", CurrentRevision: 7}
@@ -560,8 +616,8 @@ func TestCertificateHostIndexMatchesLinearScan(t *testing.T) {
 	}
 }
 
-// The batch certificate usage returns what matching each certificate
-// against every service returned.
+// The batch certificate usage must agree with a linear priority scan for
+// each entry, including overlapping wildcards and exact matches.
 func TestServicesUsingCertificatesMatchesPerCertificateScan(t *testing.T) {
 	web := func(id int, url string) storage.Service {
 		return storage.Service{ID: id, Name: fmt.Sprintf("s%d", id), Kind: storage.ServiceKindWeb, Enabled: true, EntryAgentID: "edge-a",
@@ -589,8 +645,30 @@ func TestServicesUsingCertificatesMatchesPerCertificateScan(t *testing.T) {
 		{ID: 10, Domain: "*.b.example.com", Enabled: true},
 	}
 	batch := servicesUsingCertificates(services, certs)
+	rows := make([]storage.ManagedCertificateRow, 0, len(certs))
+	for _, cert := range certs {
+		if cert.Usage != "relay_tunnel" {
+			rows = append(rows, managedCertificateToRow(cert))
+		}
+	}
 	for index, cert := range certs {
-		want := servicesUsingCertificate(services, cert)
+		want := []ServiceReference{}
+		for _, svc := range services {
+			for _, entry := range serviceRuntimeConfigs(svc) {
+				host, ok := serviceHTTPSHost(entry.Entry.FrontendURL)
+				if !ok {
+					continue
+				}
+				scope := "domain"
+				if isIPAddress(host) {
+					scope = "ip"
+				}
+				if winner, _, ok := findBestManagedCertificateForHost(rows, entry.EntryAgentID, host, scope); ok && winner.ID == cert.ID {
+					want = append(want, serviceReferenceOf(svc))
+					break
+				}
+			}
+		}
 		if !reflect.DeepEqual(batch[index], want) {
 			t.Fatalf("cert %d (%s): batch %v, scan %v", cert.ID, cert.Domain, batch[index], want)
 		}

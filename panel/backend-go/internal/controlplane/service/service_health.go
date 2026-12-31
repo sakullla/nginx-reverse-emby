@@ -80,7 +80,7 @@ func (s *ServiceService) serviceHealth(svc storage.Service, facts *serviceFacts)
 		protocol = "tcp"
 	}
 	saved := facts.health[svc.ID]
-	now := s.now().UTC()
+	now := s.observationTime(facts)
 	for i := range h.Targets {
 		t := storage.ServiceHealthTarget{HealthObservation: storage.HealthObservation{ServiceID: svc.ID, Revision: int64(svc.Revision), Backend: i, State: "unknown", Protocol: protocol}, Timeline: []storage.HealthObservation{}}
 		if i < len(saved) && saved[i].ServiceID == svc.ID && saved[i].Revision == int64(svc.Revision) && saved[i].Backend == i && saved[i].Protocol == protocol {

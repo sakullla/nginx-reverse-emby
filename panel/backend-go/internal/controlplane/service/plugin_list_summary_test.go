@@ -542,6 +542,47 @@ func TestPluginListForActorSummaryProjectionAndRBAC(t *testing.T) {
 	if viewerList[0].Summary.ReadyAgentCount == nil || *viewerList[0].Summary.ReadyAgentCount != 0 {
 		t.Fatalf("scoped node waiting for revision 1 must not count as ready: %+v", viewerList[0].Summary)
 	}
+
+	// Keep the stored active runtime report and catch up the revision.
+	// Only the heartbeat changes while the agent remains in the inventory.
+	now := time.Now().UTC().Truncate(time.Second)
+	svc.now = func() time.Time { return now }
+	svc.cfg.HeartbeatInterval = 10 * time.Second
+	agent, found, err := store.GetAgent(t.Context(), "edge-a")
+	if err != nil || !found {
+		t.Fatalf("read stored agent: %v, found %v", err, found)
+	}
+	agent.CurrentRevision, agent.DesiredRevision, agent.LastApplyRevision, agent.LastApplyStatus = 1, 1, 1, "success"
+	agents := NewAgentService(svc.cfg, store)
+	agents.now = svc.now
+	for _, tc := range []struct {
+		lastSeen        string
+		connection      string
+		ready, abnormal int
+	}{
+		{now.Add(-30 * time.Second).Format(time.RFC3339), "online", 1, 1},
+		{now.Add(-30*time.Second - time.Nanosecond).Format(time.RFC3339Nano), "offline", 0, 2},
+		{now.Add(-time.Hour).Format(time.RFC3339), "offline", 0, 2},
+		{"", "unknown", 0, 1}, {"invalid", "unknown", 0, 1}, {now.Add(time.Hour).Format(time.RFC3339), "unknown", 0, 1},
+	} {
+		agent.LastSeenAt = tc.lastSeen
+		if err := store.SaveAgent(t.Context(), agent); err != nil {
+			t.Fatal(err)
+		}
+		list, err := svc.ListProjectionsForActor(t.Context(), viewer)
+		if err != nil || len(list) != 1 || len(list[0].AgentStatuses) != 2 {
+			t.Fatalf("scoped plugin projection: %v, rows %d", err, len(list))
+		}
+		status := list[0].AgentStatuses[0]
+		if status.AgentID != agent.ID || !status.Available || status.RuntimeState != "active" || status.CurrentRevision != 1 || status.ConnectionStatus != tc.connection {
+			t.Fatalf("expected stored active status and %s connection: %+v", tc.connection, status)
+		}
+		summary := list[0].Plugin.Summary
+		option := AgentOptionOf(agents.agentSummaryFromInputs(agent, storage.AgentSummaryInputs{}))
+		if summary.ReadyAgentCount == nil || *summary.ReadyAgentCount != tc.ready || summary.AbnormalAgentCount != tc.abnormal || option.Online != (tc.ready == 1) {
+			t.Errorf("heartbeat %q: summary %+v, picker online=%t, want ready=%d abnormal=%d", tc.lastSeen, summary, option.Online, tc.ready, tc.abnormal)
+		}
+	}
 }
 
 func TestPluginAvailableUpdateFromCachedSnapshotsAndFaultTolerance(t *testing.T) {

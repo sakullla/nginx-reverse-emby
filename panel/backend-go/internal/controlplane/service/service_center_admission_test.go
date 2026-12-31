@@ -87,6 +87,32 @@ func TestServiceCenterAuthorizesReferencedResources(t *testing.T) {
 	}
 }
 
+func TestServiceCenterExplicitListenerPlanHidesUnauthorizedOwner(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	owner := h.create(webInput("edge-b", "", "http://private.example.com", "http://10.0.0.8:8096")).Service.ID
+	h.addListener(storage.RelayListenerRow{
+		ID: 9, AgentID: "home", ListenPort: 9443, PublicPort: 9443, PublicHost: "203.0.113.9",
+		Name: serviceListenerName(owner), ManagedByServiceID: &owner,
+	})
+	input := webInput("edge-a", "home", "http://public.example.com", "http://10.0.0.10:8096")
+	input.Routing = storage.ServiceRouting{PathMode: storage.ServicePathRelay, RelayLayers: [][]int{{9}}}
+	key := "http_rule|" + serviceEntryResourceID("edge-b", owner)
+	deny := &scAuthorizer{deny: map[string]bool{key: true}}
+	for want, authorizer := range map[string]*scAuthorizer{"relay-9": deny, serviceListenerName(owner): {}} {
+		preview, err := h.svc.Preview(authorizer.ctx(), nil, input)
+		if err != nil || !preview.Valid || preview.Plan == nil || preview.Plan.Listener == nil {
+			t.Fatalf("preview failed: %+v %v", preview, err)
+		}
+		if actual := preview.Plan.Listener.Name; actual != want {
+			t.Errorf("preview listener name = %q, want %q", actual, want)
+		}
+	}
+	result, err := h.svc.Create(deny.ctx(), input)
+	if err != nil || result.Plan == nil || result.Plan.Listener == nil || result.Plan.Listener.Name != "relay-9" || result.Plan.Listener.ListenerID != 9 {
+		t.Fatalf("managed listener write plan = %+v, %v", result.Plan, err)
+	}
+}
+
 func TestServiceCenterAutoListenerReuseAndCreationAreAuthorized(t *testing.T) {
 	h := newServiceCenterHarness(t)
 	h.addSharedListener(9, "home", 9443)
