@@ -1,5 +1,5 @@
 <template>
-  <article class="mcp-client" :data-testid="'mcp-client-card-' + client.id">
+  <article class="mcp-client" :class="{ 'mcp-client--expired': canReplace }" :data-testid="'mcp-client-card-' + client.id">
     <button
       type="button"
       class="client-summary"
@@ -33,6 +33,15 @@
         <span :class="expanded ? 'i-ph-caret-up' : 'i-ph-caret-down'"></span>
       </span>
     </button>
+    <BaseButton
+      v-if="canReplace"
+      variant="secondary"
+      size="sm"
+      :disabled="busy"
+      :aria-label="t('mcpCenter.clients.reissue') + ' · ' + (client.name || client.id)"
+      data-testid="mcp-reissue"
+      @click="$emit('reissue', client)"
+    >{{ t('mcpCenter.clients.reissue') }}</BaseButton>
     <div v-if="expanded" :id="detailId" class="client-panel">
       <div class="client-actions">
         <BaseButton
@@ -166,11 +175,12 @@ const props = defineProps({
   showId: Boolean,
   hasCatalog: Boolean,
   globalEnabled: Boolean,
+  canReissue: Boolean,
   secure: Boolean,
   busy: Boolean,
   now: { type: Number, required: true }
 })
-defineEmits(['tools', 'audit', 'restrict', 'rotate', 'revoke'])
+defineEmits(['tools', 'audit', 'restrict', 'rotate', 'revoke', 'reissue'])
 
 const { t } = useI18n()
 const detailId = useId()
@@ -181,6 +191,7 @@ const status = computed(() => {
   if (isInactiveClient(props.client, props.now)) return 'expired'
   return props.globalEnabled ? 'enabled' : 'paused'
 })
+const canReplace = computed(() => status.value === 'expired' && props.globalEnabled && props.secure && props.canReissue)
 const inactive = computed(() => status.value === 'revoked' || status.value === 'expired')
 const effectiveActions = computed(() => activeClientActions(props.client, props.now, props.globalEnabled))
 const canWrite = computed(() => effectiveActions.value.some(key => !NON_WRITE_ACTIONS.has(key)))
@@ -273,6 +284,11 @@ function formatDate(value) {
   overflow-wrap: anywhere;
 }
 
+.mcp-client--expired {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.mcp-client--expired .client-panel { grid-column: 1 / -1; }
 .client-summary {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;

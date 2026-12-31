@@ -135,12 +135,86 @@ describe('MCP access', () => {
     ))
     wrapper = mount(SettingsMCP, { global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
-    const control = wrapper.get('[data-testid="mcp-switch"] button')
-    expect(control.element.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-manage"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mcp-enable"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('*')
-    control.element.click()
     expect(admin).not.toHaveBeenCalledWith('settings', expect.objectContaining({ method: 'PUT' }))
     expect(wrapper.get('[data-testid="mcp-add"]').element.disabled).toBe(false)
+  })
+
+  it('starts a separate, read-only seven-day grant for an expired client without changing old credentials', async () => {
+    permission.mockReturnValue(true)
+    stubPickerDefaults()
+    const expired = {
+      id: 'expired-api', name: 'Media stats', resource_scope: 'selected',
+      actions: ['read', 'preview', 'update'], effective_actions: [], service_ids: [2], agent_ids: ['edge-1'],
+      requests_per_minute: 15, max_diagnostics: 1, expires_at: '2025-01-01T00:00:00Z'
+    }
+    const revoked = { ...expired, id: 'revoked-api', revoked_at: '2025-01-01T00:00:00Z' }
+    const writes = []
+    admin.mockImplementation(async (path, options) => {
+      if (options?.method) {
+        writes.push([path, options])
+        return { token: 'only-shown-on-demand' }
+      }
+      if (path === 'settings') return { enabled: true, actions: ALL_ACTIONS }
+      return { items: [expired, revoked] }
+    })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="mcp-toggle-inactive"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="mcp-reissue"]')).toHaveLength(1)
+    await wrapper.get('[data-testid="mcp-reissue"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="mcp-reissue-note"]').textContent).toContain('Media stats')
+    expect(writes).toHaveLength(0)
+    document.querySelector('[data-testid="mcp-grant-save"]').click()
+    await flushPromises()
+    expect(writes).toHaveLength(1)
+    const [path, { method, data }] = writes[0]
+    expect([path, method]).toEqual(['clients', 'POST'])
+    expect(data).toMatchObject({
+      name: 'Media stats', actions: ['read'], resource_scope: 'selected', service_ids: [2], agent_ids: ['edge-1'],
+      requests_per_minute: 15, max_diagnostics: 1
+    })
+    expect(Math.abs(Date.parse(data.expires_at) - Date.now() - 7 * 86400000)).toBeLessThan(61000)
+    expect(data).not.toHaveProperty('id')
+    expect(expired.actions).toEqual(['read', 'preview', 'update'])
+    expect(document.body.textContent).not.toContain('only-shown-on-demand')
+    document.querySelector('[data-testid="mcp-toggle-token"]').click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('only-shown-on-demand')
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    hidden.mockRestore()
+    await flushPromises()
+    expect(document.body.textContent).not.toContain('only-shown-on-demand')
+  })
+
+  it('clears client details and a just-issued token if the refresh loses permission', async () => {
+    permission.mockReturnValue(true)
+    stubPickerDefaults()
+    let signed = false
+    admin.mockImplementation(async (path, options) => {
+      if (options?.method) {
+        signed = true
+        return { token: 'newly-issued' }
+      }
+      if (signed) throw Object.assign(new Error('denied'), { response: { status: 403 } })
+      if (path === 'settings') return { enabled: true, actions: ['read'] }
+      return { items: [{ id: 'cli_a', name: 'Private client', resource_scope: 'all', actions: ['read'] }] }
+    })
+    wrapper = mount(SettingsMCP, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Private client')
+    await wrapper.get('[data-testid="mcp-add"]').trigger('click')
+    await flushPromises()
+    document.querySelector('[data-testid="mcp-grant-save"]').click()
+    await flushPromises()
+    expect(signed).toBe(true)
+    expect(document.body.textContent).not.toContain('Private client')
+    expect(document.querySelector('[data-testid="mcp-issued"]')).toBeNull()
+    expect(wrapper.find('[data-testid="mcp-add"]').exists()).toBe(false)
   })
 
   it('issues a read-only grant, verifies tool discovery, forgets the one-time credential and revokes after confirmation', async () => {
@@ -454,7 +528,8 @@ describe('MCP access', () => {
     wrapper = mount(SettingsMCP, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="mcp-add"]').element.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-add"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="mcp-enable"]').element.disabled).toBe(false)
     await wrapper.get('[data-testid="mcp-audit-toggle"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="mcp-audit-inspect"]').trigger('click')
@@ -651,20 +726,31 @@ describe('MCP access', () => {
     expect(ids()).toEqual(['one'])
     await filter('unlimited').trigger('click')
     expect(ids()).toEqual(['two'])
-    const control = wrapper.get('[data-testid="mcp-switch"] button')
-    await control.trigger('click')
+    const requestPause = async () => {
+      await wrapper.get('[data-testid="mcp-manage"] button').trigger('click')
+      document.querySelector('[data-testid="base-action-menu-item-pause"]').click()
+      await flushPromises()
+    }
+    await requestPause()
     expect(document.querySelector('[data-test="confirm-dialog"]').textContent).toContain('2')
     document.querySelector('[data-test="confirm-dialog-cancel"]').click()
     await flushPromises()
     expect(enabled).toBe(true)
     expect(admin).not.toHaveBeenCalledWith('settings', expect.objectContaining({ method: 'PUT' }))
-    await control.trigger('click')
+    await requestPause()
     document.querySelector('[data-test="confirm-dialog-confirm"]').click()
     await flushPromises()
     expect(enabled).toBe(false)
     expect(filter('writing').element.disabled).toBe(true)
     expect(ids()).toEqual(['one', 'two'])
-    expect(wrapper.get('[data-testid="mcp-add"]').element.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-add"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="mcp-enable"]').trigger('click')
+    expect(enabled).toBe(false)
+    expect(document.querySelector('[data-test="confirm-dialog"]').textContent).toContain('2')
+    document.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(enabled).toBe(true)
+    expect(wrapper.get('[data-testid="mcp-add"]').element.disabled).toBe(false)
   })
 
   it('keeps long service grants navigable and retries failed node labels without editing the client', async () => {

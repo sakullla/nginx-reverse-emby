@@ -16,13 +16,9 @@
             <div class="mcp-hero" data-testid="mcp-hero-card">
               <div class="mcp-heading">
                 <h2>{{ t('mcpCenter.hero.title') }}</h2>
-                <BaseSwitch
-                  :model-value="settings?.enabled === true"
-                  :disabled="busy || !settings || !can('*')"
-                  :aria-label="t('mcpCenter.hero.title')"
-                  data-testid="mcp-switch"
-                  @update:model-value="toggle"
-                />
+                <span v-if="settings" class="mcp-state" data-testid="mcp-state" :data-enabled="settings.enabled" role="status">
+                  {{ t(settings.enabled ? 'mcpCenter.hero.enabled' : 'mcpCenter.hero.disabled') }}
+                </span>
                 <BaseButton
                   variant="ghost"
                   size="sm"
@@ -36,14 +32,29 @@
                   <span v-if="!busy" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
                 </BaseButton>
                 <BaseButton
+                  v-if="settings && !settings.enabled && can('*')"
                   variant="primary"
-                  :disabled="!settings?.enabled || !settings?.actions?.length || !secure || busy"
+                  :disabled="busy"
+                  data-testid="mcp-enable"
+                  @click="toggle(true)"
+                >{{ t('mcpCenter.hero.resume') }}</BaseButton>
+                <BaseButton
+                  v-else-if="settings?.enabled"
+                  variant="primary"
+                  :disabled="!settings.actions?.length || !secure || busy"
                   data-testid="mcp-add"
                   @click="edit(null)"
                 >
                   <span class="i-ph-plus-bold" aria-hidden="true"></span>
                   {{ t('mcpCenter.clients.addBtn') }}
                 </BaseButton>
+                <BaseActionMenu
+                  v-if="settings?.enabled && can('*')"
+                  :label="t('common.moreActions') + ' · ' + t('mcpCenter.hero.title')"
+                  :items="[{ id: 'pause', label: t('mcpCenter.hero.pause'), disabled: busy, tone: 'danger' }]"
+                  data-testid="mcp-manage"
+                  @select="toggle(false)"
+                />
               </div>
               <p v-if="settings && !can('*')" class="mcp-hint">{{ t('mcpCenter.hero.globalSwitchReadOnly') }}</p>
               <p v-if="settings && !settings.enabled && activeClients.length" class="mcp-hint">
@@ -84,10 +95,12 @@
                 @tools="showClientTools"
                 :global-enabled="settings?.enabled === true"
                 :secure="secure"
+                :can-reissue="Boolean(settings?.actions?.length)"
                 :busy="busy"
                 :now="now"
                 @audit="auditClient"
                 @restrict="edit"
+                @reissue="reissue"
                 @rotate="ask('rotate', $event)"
                 @revoke="ask('revoke', $event)"
               />
@@ -107,7 +120,7 @@
               data-testid="mcp-toggle-inactive"
               @click="showInactive = !showInactive"
             >
-              {{ t('mcpCenter.clients.inactive', { count: inactiveCount }) }}
+              {{ t('mcpCenter.clients.revokedList', { count: revokedCount }) }}
               <span :class="showInactive ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
             </BaseButton>
           </div>
@@ -153,6 +166,7 @@
       <McpGrantDialog
         v-if="editing"
         :client="selected"
+        :expired-client="expiredClient"
         :actions="grantActions"
         :can-manage-ops="can('*')"
         :error="error"
@@ -167,7 +181,7 @@
         :message="pendingMessage"
         :detail="selected?.id || ''"
         :confirm-text="pendingLabel"
-        :tone="pending === 'rotate' ? 'warning' : 'danger'"
+        :tone="pending === 'rotate' || pending === 'resume' ? 'warning' : 'danger'"
         :loading="busy"
         :error="error"
         @cancel="cancel"
@@ -187,7 +201,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
-import { BaseButton, BaseCallout, BaseInput, BaseSwitch, BaseTabs, ConfirmDialog, CopyField, SectionCard, SkeletonList } from '../base'
+import { BaseActionMenu, BaseButton, BaseCallout, BaseInput, BaseTabs, ConfirmDialog, CopyField, SectionCard, SkeletonList } from '../base'
 import McpConnectWizard from '../mcp/McpConnectWizard.vue'
 import McpToolCatalog from '../mcp/McpToolCatalog.vue'
 import McpClientCard from '../mcp/McpClientCard.vue'
@@ -220,6 +234,7 @@ const auditError = ref('')
 const secret = ref('')
 const editing = ref(false)
 const selected = ref(null)
+const expiredClient = ref(null)
 const pending = ref('')
 const params = ref({})
 const auditSyncRevision = ref(0)
@@ -242,7 +257,9 @@ const tabs = computed(() => ['clients', 'audit', 'connect', 'catalog'].map(id =>
   testId: 'mcp-' + id + '-toggle'
 })))
 const activeClients = computed(() => clients.value.filter(client => !isInactiveClient(client, now.value)))
-const inactiveCount = computed(() => clients.value.length - activeClients.value.length)
+// Expired clients still have a next action. Only fold deliberately revoked credentials.
+const nonRevokedClients = computed(() => clients.value.filter(client => !client.revoked_at))
+const revokedCount = computed(() => clients.value.length - nonRevokedClients.value.length)
 const clientFilter = ref('all')
 const filters = [
   { key: 'all', icon: 'i-ph-key', match: () => true },
@@ -251,7 +268,7 @@ const filters = [
   { key: 'expiring', icon: 'i-ph-timer', tone: 'warning', match: client => isExpiringClient(client, now.value) },
   { key: 'unlimited', icon: 'i-ph-infinity', match: client => !client.expires_at && !client.revoked_at }
 ]
-const canFoldInactive = computed(() => clientFilter.value === 'all' && inactiveCount.value > 0 && activeClients.value.length > 0 && !search.value.trim())
+const canFoldInactive = computed(() => clientFilter.value === 'all' && revokedCount.value > 0 && nonRevokedClients.value.length > 0 && !search.value.trim())
 const matchingClients = computed(() => {
   const q = search.value.trim().toLowerCase()
   if (!q) return clients.value
@@ -263,7 +280,7 @@ const filterOptions = computed(() => filters.map(({ key, icon, tone, match }) =>
   key, icon, tone, label: t('mcpCenter.hero.' + key), count: matchingClients.value.filter(match).length
 })))
 const filteredClients = computed(() => {
-  if (canFoldInactive.value && !showInactive.value) return activeClients.value
+  if (canFoldInactive.value && !showInactive.value) return nonRevokedClients.value
   const selected = filters.find(filter => filter.key === clientFilter.value)
   return matchingClients.value.filter(selected.match)
 })
@@ -290,10 +307,12 @@ const grantActions = computed(() => (settings.value?.actions || []).filter(actio
 ))
 
 const pendingLabel = computed(() => {
+  if (pending.value === 'resume') return t('mcpCenter.hero.resume')
   if (pending.value === 'pause') return t('mcpCenter.hero.pause')
   return t(pending.value === 'rotate' ? 'mcpCenter.clients.rotateBtn' : 'mcpCenter.clients.revokeBtn')
 })
 const pendingTitle = computed(() => {
+  if (pending.value === 'resume') return t('mcpCenter.hero.resumeTitle')
   if (pending.value === 'pause') return t('mcpCenter.hero.pauseTitle')
   const name = selected.value?.name || ''
   return pending.value === 'rotate'
@@ -302,6 +321,7 @@ const pendingTitle = computed(() => {
 })
 
 const pendingMessage = computed(() => {
+  if (pending.value === 'resume') return t('mcpCenter.hero.resumeMessage', { count: activeClients.value.length })
   if (pending.value === 'pause') return t('mcpCenter.hero.pauseMessage', { count: activeClients.value.length })
   return t(pending.value === 'rotate' ? 'mcpCenter.clients.confirmRotateMessage' : 'mcpCenter.clients.confirmRevokeMessage')
 })
@@ -345,7 +365,10 @@ async function query(nextPage) {
     total.value = Number(result.total ?? records.value.length)
     page.value = nextPage
   } catch (err) {
-    if (active && queryRevision === revision) auditError.value = fail(err)
+    if (active && queryRevision === revision) {
+      if ((err?.response?.status || err?.status) === 403) clearAccess()
+      else auditError.value = fail(err)
+    }
   } finally {
     if (active && queryRevision === revision) searching.value = false
   }
@@ -384,21 +407,33 @@ function showClientTools(id) {
   focusView('catalog')
 }
 
+function clearAccess() {
+  denied.value = true
+  queryRevision++
+  searching.value = false
+  cancel()
+  forget()
+  settings.value = null
+  clients.value = []
+  records.value = []
+  total.value = 0
+}
+
 async function run(action) {
   if (busy.value || denied.value || !active) return
   busy.value = true
   error.value = ''
   try {
     if (action) await action()
-    if (!active) return
+    if (!active || denied.value) return
     const [nextSettings, list] = await Promise.all([mcpAdmin('settings'), mcpAdmin('clients')])
-    if (!active) return
+    if (!active || denied.value) return
     settings.value = nextSettings
     clients.value = list.items || []
     if (view.value === 'audit') query(1)
   } catch (err) {
     if (!active) return
-    if (!settings.value && (err?.status || err?.response?.status) === 403) denied.value = true
+    if ((err?.response?.status || err?.status) === 403) clearAccess()
     error.value = fail(err)
   } finally {
     busy.value = false
@@ -409,9 +444,12 @@ async function run(action) {
 async function load() {
   try {
     if (!actor.value && typeof refreshActor === 'function') await refreshActor()
-    denied.value = !can('system.admin')
-    if (!denied.value) await run()
-    else initialLoading.value = false
+    if (!can('system.admin')) {
+      clearAccess()
+      initialLoading.value = false
+      return
+    }
+    await run()
   } catch (err) {
     error.value = fail(err)
     initialLoading.value = false
@@ -421,8 +459,8 @@ async function load() {
 function toggle(enabled) {
   if (busy.value || !can('*') || !settings.value) return
   forget()
-  if (!enabled && activeClients.value.length) {
-    ask('pause', null)
+  if (!enabled || activeClients.value.length) {
+    ask(enabled ? 'resume' : 'pause', null)
     return
   }
   setEnabled(enabled)
@@ -437,7 +475,15 @@ function setEnabled(enabled) {
   })
 }
 
+function reissue(client) {
+  if (!secure || busy.value || !settings.value?.enabled || !settings.value?.actions?.length ||
+      client.revoked_at || !isInactiveClient(client, now.value)) return
+  edit(null)
+  expiredClient.value = client
+}
+
 function edit(client) {
+  expiredClient.value = null
   error.value = ''
   selected.value = client
   editing.value = true
@@ -451,13 +497,14 @@ function ask(action, client) {
 
 function cancel() {
   editing.value = false
+  expiredClient.value = null
   pending.value = ''
   selected.value = null
   error.value = ''
 }
 
 function issue(result, expectedToken = false) {
-  if (!active) return
+  if (!active || denied.value) return
   cancel()
   forget()
   if (expectedToken) {
@@ -474,7 +521,7 @@ function save(data) {
 }
 
 function confirm() {
-  if (pending.value === 'pause') return setEnabled(false)
+  if (pending.value === 'resume' || pending.value === 'pause') return setEnabled(pending.value === 'resume')
   if (!selected.value || !pending.value) return
   const path = 'clients/' + encodeURIComponent(selected.value.id) + '/' + pending.value
   const rotating = pending.value === 'rotate'
@@ -519,6 +566,8 @@ onBeforeUnmount(() => {
   font-weight: var(--font-semibold);
 }
 
+.mcp-state { font-size: var(--text-sm); color: var(--color-text-secondary); }
+.mcp-state[data-enabled="true"] { color: var(--color-success-text); }
 .mcp-heading .mcp-reload { margin-inline-start: auto; font-size: 1.1rem; }
 .mcp-endpoint {
   display: flex;

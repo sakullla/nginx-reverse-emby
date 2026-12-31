@@ -23,7 +23,7 @@
           <slot name="details" />
           <p v-if="name" class="delete-dialog__highlight">{{ name }}</p>
 
-          <p class="delete-dialog__warning">{{ t('common.irreversibleWarning') }}</p>
+          <p v-if="irreversible" class="delete-dialog__warning">{{ t('common.irreversibleWarning') }}</p>
           <p v-if="error" class="delete-dialog__error" role="alert">{{ error }}</p>
 
           <!-- 按钮区域 -->
@@ -68,6 +68,7 @@ const props = defineProps({
   message: { type: String, default: '' },
   name: { type: String, default: '' },
   confirmText: { type: String, default: '' },
+  irreversible: { type: Boolean, default: true },
   loading: { type: Boolean, default: false },
   error: { type: String, default: '' }
 })

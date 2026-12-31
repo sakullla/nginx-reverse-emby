@@ -38,16 +38,6 @@
       </div>
     </div>
 
-    <BaseSwitch
-      class="tg-bot__switch"
-      :model-value="Boolean(bot.enabled)"
-      size="sm"
-      :disabled="busy"
-      :aria-label="bot.enabled ? t('telegramCenter.card.toggleDisableAria', { name: bot.name }) : t('telegramCenter.card.toggleEnableAria', { name: bot.name })"
-      data-testid="telegram-bot-toggle"
-      @update:model-value="$emit('toggle', bot)"
-    />
-
     <div v-if="bot.enabled && (bot.runtime?.last_error || bot.runtime?.diagnostic_hint)" class="tg-bot__error" data-testid="telegram-bot-error-callout">
       <span v-if="bot.runtime.last_error">{{ telegramDiagnostic(bot.runtime.last_error) }}</span>
       <span v-if="bot.runtime.diagnostic_hint">{{ telegramDiagnostic(bot.runtime.diagnostic_hint) }}</span>
@@ -58,7 +48,7 @@
         variant="ghost"
         size="sm"
         class="tg-bot__bindings"
-        :class="{ 'tg-bot__bindings--pending': bot.pending_pairings > 0 }"
+        :class="{ 'tg-bot__bindings--pending': bot.pending_pairings > 0, 'tg-bot__bindings--pair': !bot.binding_count && !bot.pending_pairings }"
         :aria-label="bindingLabel + ' · ' + bot.name"
         :title="t('telegramCenter.card.actionBindings')"
         data-testid="telegram-bot-bindings-btn"
@@ -108,7 +98,7 @@
 
 <script setup>
 import { computed, ref, useId } from 'vue'
-import { BaseActionMenu, BaseButton, BaseSwitch, StatusMark } from '../base'
+import { BaseActionMenu, BaseButton, StatusMark } from '../base'
 import { useI18n } from '../../i18n'
 import { panelTimeZone } from '../../utils/panelDateTime'
 import { DEFAULT_TELEGRAM_API_BASE, botChatUrl, formatTelegramDateTime, runtimeStateLabel, runtimeStateTone, telegramDiagnostic } from './telegramModel'
@@ -146,6 +136,7 @@ const menuItems = computed(() => [
   { id: 'sync', label: t('telegramCenter.card.actionSync'), disabled: busy.value },
   { id: 'audit', label: t('telegramCenter.card.actionAudit') },
   { id: 'clone', label: t('telegramCenter.card.actionClone') },
+  { id: 'toggle', label: t(props.bot.enabled ? 'telegramCenter.card.disable' : 'telegramCenter.card.enable'), disabled: busy.value },
   { id: 'delete', label: t('telegramCenter.card.actionDelete'), tone: 'danger', disabled: busy.value }
 ])
 </script>
@@ -153,8 +144,8 @@ const menuItems = computed(() => [
 <style scoped>
 .tg-bot {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  grid-template-areas: 'glyph identity toggle actions';
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'glyph identity actions';
   align-items: center;
   gap: var(--space-2) var(--space-4);
   padding-block: var(--space-3);
@@ -174,7 +165,6 @@ const menuItems = computed(() => [
 }
 
 .tg-bot__identity { grid-area: identity; }
-.tg-bot__switch { grid-area: toggle; }
 .tg-bot__name {
   display: inline-flex;
   gap: var(--space-2);
@@ -199,6 +189,7 @@ const menuItems = computed(() => [
 }
 
 .tg-bot__name:hover, .tg-bot__chat:hover { color: var(--color-primary); }
+.tg-bot__bindings.tg-bot__bindings--pair { color: var(--color-primary); background: var(--color-primary-50); }
 .tg-bot__bindings.tg-bot__bindings--pending {
   color: var(--color-warning-text);
   background: var(--color-warning-soft);
@@ -258,8 +249,8 @@ const menuItems = computed(() => [
 
 @container telegram (max-width: 570px) {
   .tg-bot {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: 'name toggle menu' 'summary bindings bindings';
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'name menu' 'summary bindings';
     gap: var(--space-1);
   }
   .tg-bot__glyph { display: none; }
@@ -267,7 +258,6 @@ const menuItems = computed(() => [
   .tg-bot__name { grid-area: name; }
   .tg-bot__summary { grid-area: summary; gap: var(--space-0-5) var(--space-2); margin: 0; }
   .tg-bot__bindings { grid-area: bindings; justify-self: end; padding-inline: var(--space-1); }
-  .tg-bot__switch { margin-inline-end: var(--space-1); }
   .tg-bot__actions > :last-child { grid-area: menu; justify-self: end; }
   .tg-bot__details, .tg-bot__error { margin-top: var(--space-2); }
 }

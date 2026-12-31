@@ -438,10 +438,15 @@ export const steps = [
       await open('/settings?tab=mcp', L('系统设置', 'System Settings'))
       if (!await page.locator('script[src$="/@vite/client"]').count()) return
       await page.getByTestId('mcp-hero-card').waitFor({ timeout: 8000 })
-      const mcpSwitch = page.getByTestId('mcp-switch').getByRole('switch')
-      if ((await mcpSwitch.getAttribute('aria-checked')) !== 'true') {
-        await mcpSwitch.click()
+      const state = page.getByTestId('mcp-state')
+      await state.waitFor()
+      if ((await state.getAttribute('data-enabled')) !== 'true') {
+        await page.getByTestId('mcp-enable').click()
+        const confirm = page.locator('[data-test="confirm-dialog-confirm"]')
+        await confirm.or(page.getByTestId('mcp-add')).first().waitFor()
+        if (await confirm.isVisible()) await confirm.click()
       }
+      await page.getByTestId('mcp-add').waitFor()
       await page.getByTestId('mcp-client-details').first().waitFor()
       await capture('mcp-settings')
       await page.getByTestId('mcp-client-details').first().click()

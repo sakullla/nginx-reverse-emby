@@ -113,11 +113,14 @@
             >
               {{ t('plugins.repositories.refreshFailedPrefix', { error: sanitizePluginText(source.last_error) }) }}
             </span>
+            <span v-else-if="isFailed(source)" class="repository-card__error" data-test="repository-card-error">
+              {{ t('plugins.repositories.reasonUnknown') }}
+            </span>
           </template>
           <template #meta>
             <BaseBadge :tone="repositoryStatusBadgeTone(statusOf(source))" dot>{{ statusOf(source).label }}</BaseBadge>
             <time v-if="source.last_completed_at" :datetime="source.last_completed_at" :title="t('plugins.repositories.lastCompleted') + ' · ' + formatPanelDateTime(source.last_completed_at)">
-              {{ formatPanelDateTime(source.last_completed_at).slice(0, 16) }}
+              {{ t('plugins.repositories.lastCompleted') }} {{ formatPanelDateTime(source.last_completed_at).slice(0, 16) }}
             </time>
           </template>
           <template #actions>
@@ -131,7 +134,8 @@
               :aria-label="t('plugins.repositories.refreshCardAria', { name: sourceDisplayName(source) })"
               @click.stop="refreshOne(source)"
             >
-              <span v-if="!isRefreshing(source.id)" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+              <span v-if="isFailed(source)" class="repository-card__retry">{{ t('plugins.common.retry') }}</span>
+              <span v-else-if="!isRefreshing(source.id)" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
             </BaseButton>
           </template>
         </ResourceRow>
@@ -628,7 +632,7 @@ defineExpose({
 .repository-catalog :deep(.resource-row) {
   --row-leading-size: 2.5rem;
   display: grid;
-  grid-template-columns: var(--row-leading-size) minmax(0, 1fr) minmax(11rem, 22%) max-content;
+  grid-template-columns: var(--row-leading-size) minmax(0, 1fr) minmax(12.5rem, 25%) max-content;
   min-width: 0;
   padding-block: var(--space-3-5);
 }
@@ -695,7 +699,12 @@ defineExpose({
 }
 .repository-card__ref > span:first-child { flex-shrink: 0; font-size: 0.9375rem; }
 .repository-card__risk { font-size: var(--text-xs); line-height: 1.5; color: var(--color-warning-text); }
-.repository-card__error { color: var(--color-danger-text); }
+.repository-card__error {
+  color: var(--color-danger-text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.repository-card__retry { padding-inline: var(--space-1); font-size: var(--text-sm); }
 .repository-card__refresh { min-width: var(--control-height-md); padding-inline: var(--space-2); font-size: 1.125rem; }
 .repository-card[data-status="error"] .repository-card__refresh {
   color: var(--color-primary);
@@ -714,7 +723,7 @@ defineExpose({
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     white-space: normal;
-    overflow-wrap: break-word; word-break: normal;
+    overflow-wrap: anywhere;
   }
   .repository-catalog :deep(.resource-row__actions) { grid-row: 1; grid-column: 3; }
   .repository-catalog :deep(.resource-row__meta) {

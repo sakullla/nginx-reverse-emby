@@ -24,6 +24,7 @@ import { filterPluginDetailForActor, resourceGroupDisplayName, useAccessControl,
 import { messageStore } from '../../stores/messages'
 import { formatVersionTag, pluginLoadError } from '../../utils/pluginPresentation'
 import { describePluginPermission } from '../../utils/pluginPermissions'
+import PluginImpact from '../../components/plugins/PluginImpact.vue'
 import PluginPublishedEntry from '../../components/plugins/PluginPublishedEntry.vue'
 import PluginPermissionList from '../../components/plugins/PluginPermissionList.vue'
 import {
@@ -44,7 +45,7 @@ import DeleteConfirmDialog from '../../components/DeleteConfirmDialog.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import PageHeader from '../../components/base/PageHeader.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
-import { countPluginNodes, executionState, isExecutionIssue, pluginChange, pluginCondition, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus'
+import { countPluginNodes, executionState, pluginChange, pluginCondition } from '../../components/plugins/pluginAgentStatus'
 import PluginAgentStatusTable from '../../components/plugins/PluginAgentStatusTable.vue'
 import PluginDeployModal from '../../components/plugins/PluginDeployModal.vue'
 import PluginInstanceConfigModal from '../../components/plugins/PluginInstanceConfigModal.vue'
@@ -119,9 +120,10 @@ const change = computed(() => pluginChange({
   pendingOperationId: String(detail.value?.plugin?.pending_operation_id || '').trim()
 }))
 const isUpgrading = computed(() => change.value === 'upgrading')
+const rollout = computed(() => countPluginNodes(detail.value?.agent_statuses, agentsById.value))
 const condition = computed(() => {
   if (!hasInstances.value) return ''
-  const nodes = countPluginNodes(detail.value?.agent_statuses)
+  const nodes = rollout.value
   return pluginCondition({
     lifecycle: currentLifecycle.value,
     desiredLifecycle: desiredLifecycle.value,
@@ -136,6 +138,7 @@ const headerStatus = computed(() => {
   if (condition.value) {
     return { state: condition.value, label: t(`plugins.detail.lifecycle.${condition.value}`), tone: condition.value === 'degraded' ? 'warning' : 'neutral' }
   }
+  if (rollout.value.waiting) return { state: 'pending', label: t('plugins.rollout.pending'), tone: 'info' }
   return { state: taskState.value, label: taskStateLabel.value, tone: taskStateTone(taskState.value) }
 })
 const isAlreadyEnabled = computed(() => (
@@ -189,10 +192,22 @@ let refreshInFlight = false
 let requestId = 0
 let disposed = false
 
-const abnormalAgentCount = computed(() => uniqueAgentStatuses(detail.value?.agent_statuses).filter(status => {
-  const agent = agentsById.value.get(String(status.agent_id || '').trim())
-  return isExecutionIssue(executionState(status, agent))
-}).length)
+const abnormalAgentCount = computed(() => rollout.value.abnormal)
+const firstIssue = computed(() => rollout.value.issues.find(status => status.agent_id && status.instance_id))
+const firstIssueReason = computed(() => {
+  const status = firstIssue.value
+  if (!status) return ''
+  const state = executionState(status, agentsById.value.get(status.agent_id))
+  const reason = state === 'offline'
+    ? t('plugins.agentStatus.states.offline')
+    : sanitizePluginText(status.last_apply_message || status.runtime_error_code || state)
+  return t('plugins.rollout.issueDetail', { node: agentLabel(status.agent_id), reason })
+})
+
+function showRollout() {
+  setNodeView('all', abnormalAgentCount.value ? 'issues' : rollout.value.waiting ? 'pending' : 'all')
+  focusWorkbench()
+}
 
 const pendingOperations = computed(() => operations.value.filter(operation =>
   IN_PROGRESS_OPERATION_STATUSES.has(String(operation?.status || '').trim().toLowerCase())
@@ -385,7 +400,7 @@ const showsEntryNode = computed(() => new Set([
 const headerMenuItems = computed(() => {
   const items = [{ id: 'refresh', label: t('plugins.common.refresh'), disabled: manualRefreshing.value || Boolean(busy.value) }]
   if (admin.value && !hasPendingOperation.value && !isAlreadyDisabled.value && (isAlreadyEnabled.value || desiredLifecycle.value === 'enabled')) {
-    items.push({ id: 'disable', label: t('plugins.detail.disableTitle'), disabled: Boolean(busy.value) })
+    items.push({ id: 'disable', label: t('plugins.detail.disableTitle'), tone: 'danger', disabled: Boolean(busy.value) })
   }
   return items
 })
@@ -1279,6 +1294,31 @@ async function retryAgent(status) {
           role="tabpanel"
           data-test="plugin-overview-panel"
         >
+          <section
+            v-if="showAgentExecutionStatus && rollout.total && !isAlreadyDisabled"
+            class="plugin-rollout"
+            :class="{ 'plugin-rollout--issues': abnormalAgentCount }"
+            data-test="plugin-rollout"
+          >
+            <div>
+              <strong>{{ t('plugins.rollout.ready', { ready: rollout.ready, total: rollout.total }) }}</strong>
+              <span v-if="rollout.waiting">{{ t('plugins.rollout.waiting', { count: rollout.waiting }) }}</span>
+              <p v-if="firstIssueReason" :title="firstIssueReason">{{ firstIssueReason }}</p>
+            </div>
+            <BaseButton v-if="firstIssue" variant="secondary" size="sm" data-test="plugin-first-issue-logs" @click="viewAgentLogs(firstIssue)">
+              {{ t('plugins.agentStatus.viewLogs') }}
+            </BaseButton>
+            <BaseButton
+              v-if="abnormalAgentCount || rollout.waiting"
+              variant="secondary"
+              size="sm"
+              :data-test="abnormalAgentCount ? 'plugin-view-issues' : 'plugin-view-progress'"
+              @click="showRollout"
+            >
+              {{ abnormalAgentCount ? t('plugins.agentStatus.seeIssues', { count: abnormalAgentCount }) : t('plugins.rollout.nodeProgress') }}
+            </BaseButton>
+          </section>
+
           <section v-if="showsTask" class="plugin-task" data-test="plugin-task-center" :aria-label="t('plugins.detail.taskAria')">
             <span
               class="plugin-task__icon"
@@ -1291,7 +1331,7 @@ async function retryAgent(status) {
               <p v-if="!admin && showPrimaryTask" class="plugin-task__hint">{{ t('plugins.detail.readonlyNextHint') }}</p>
             </div>
             <BaseButton
-              v-if="taskState === 'published-unavailable' && showAgentExecutionStatus"
+              v-if="taskState === 'published-unavailable' && showAgentExecutionStatus && !abnormalAgentCount && !rollout.waiting"
               variant="secondary"
               @click="reviewTargets(Boolean(abnormalAgentCount))"
             >{{ t('plugins.agentStatus.showNodes') }}</BaseButton>
@@ -1392,17 +1432,6 @@ async function retryAgent(status) {
                 <BaseActionMenu :items="instanceMenuItems" data-test="plugin-instance-menu" @select="startDeleteInstance" />
               </div>
             </div>
-            <button
-              v-if="showAgentExecutionStatus && abnormalAgentCount"
-              type="button"
-              class="plugin-target__issue"
-              data-test="plugin-view-issues"
-              @click="reviewTargets(true)"
-            >
-              <span class="i-ph-warning-circle" aria-hidden="true"></span>
-              {{ t('plugins.agentStatus.seeIssues', { count: abnormalAgentCount }) }}
-              <span class="i-ph-arrow-right" aria-hidden="true"></span>
-            </button>
             <p v-if="selectedInstance && !canWrite" class="plugin-config-empty">{{ t('plugins.detail.readonlyInstance') }}</p>
           </section>
 
@@ -1611,9 +1640,20 @@ async function retryAgent(status) {
         :name="confirmName"
         :confirm-text="confirmCopy.confirmText"
         :loading="confirmDialog.loading"
+        :irreversible="!['disable', 'rollback'].includes(confirmDialog.action)"
         @confirm="confirmAction"
         @cancel="cancelConfirm"
-      />
+      >
+        <template #details>
+          <PluginImpact
+            v-if="confirmDialog.action !== 'delete-entry'"
+            :detail="{ ...detail, published_entries: publishedEntries }"
+            :instance-id="confirmDialog.action === 'delete-instance' ? confirmDialog.entry?.id : confirmDialog.entry?.instance_id"
+            :agent-id="confirmDialog.action === 'uninstall-agent' ? confirmDialog.entry?.agent_id : ''"
+            :services="services"
+          />
+        </template>
+      </DeleteConfirmDialog>
     </template>
   </div>
 </template>
@@ -1649,25 +1689,42 @@ async function retryAgent(status) {
   .plugin-workbench :deep(:is(button, a, input, select, summary)) { scroll-margin-top: 4rem; }
 }
 
-.plugin-progress,
-.plugin-task,
 .plugin-entries,
 .plugin-instances,
 .plugin-maintenance,
 .plugin-details {
+  padding-block: var(--space-3);
   min-width: 0;
-  padding: var(--space-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-surface);
-  box-shadow: none;
 }
+.plugin-details { border-top: 1px solid var(--color-border-subtle); }
+.plugin-progress,
+.plugin-task {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+.plugin-rollout {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+  padding-block: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.plugin-rollout > div { min-width: 0; flex: 1 1 17rem; }
+.plugin-rollout strong { font-size: var(--text-base); font-weight: var(--font-semibold); }
+.plugin-rollout span { color: var(--color-text-secondary); margin-inline-start: var(--space-3); }
+.plugin-rollout p { margin: var(--space-1) 0 0; color: var(--color-danger-text); overflow-wrap: anywhere; }
+.plugin-rollout--issues { padding: var(--space-4); border: 0; border-radius: var(--radius-lg); background: var(--color-danger-50); }
 .plugin-progress { border-color: var(--color-info-border); }
 .plugin-progress [role="status"] { color: var(--color-text-secondary); font-size: var(--text-xs); }
 .plugin-task { background: var(--color-primary-50); border-color: color-mix(in srgb, var(--color-primary) 20%, transparent); }
 .plugin-task__icon { color: var(--color-primary); font-size: 1.625rem; flex: none; }
-.plugin-target__jump,
-.plugin-target__issue {
+.plugin-target__jump {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
@@ -1684,16 +1741,16 @@ async function retryAgent(status) {
   overflow-wrap: anywhere;
 }
 .plugin-target__jump { font-size: var(--text-base); }
-.plugin-target__issue { color: var(--color-danger-text); justify-self: start; }
-.plugin-target__jump:hover, .plugin-target__issue:hover { text-decoration: underline; text-underline-offset: 3px; }
-.plugin-target__jump span, .plugin-target__issue span { flex: none; }
+.plugin-target__jump:hover { text-decoration: underline; text-underline-offset: 3px; }
+.plugin-target__jump span { flex: none; }
 .plugin-overview--paired .plugin-task, .plugin-details { grid-column: 1 / -1; }
 @container plugin-page (min-width: 880px) {
+  .plugin-overview--paired .plugin-instances { padding-inline-start: var(--space-6); border-inline-start: 1px solid var(--color-border-subtle); }
   .plugin-overview--paired { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
 }
 @container plugin-page (max-width: 720px) {
   .plugin-workbench__tabs :deep(.base-tabs__icon) { display: none; }
-  .plugin-task, .plugin-instances, .plugin-entries, .plugin-maintenance, .plugin-progress { padding: var(--space-3-5); }
+  .plugin-task, .plugin-progress { padding: var(--space-3-5); }
   .plugin-instances .plugin-section-heading, .plugin-entries .plugin-section-heading { gap: var(--space-2); }
 }
 .plugin-section { gap: var(--space-3); }

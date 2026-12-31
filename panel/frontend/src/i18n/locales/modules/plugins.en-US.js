@@ -1,5 +1,33 @@
 export default {
   plugins: {
+    requirements: {
+      title: 'Requirements',
+      host: 'Host {version}',
+      agent: 'Agent {version}',
+      anyVersion: 'any version',
+      unspecified: 'No version requirements declared'
+    },
+    impact: {
+      title: 'Affected instances and services',
+      loading: 'Checking references…',
+      unavailable: 'Could not verify references. Check the plugin details before continuing.',
+      targets: 'Instances {instances} · Nodes {nodes}',
+      services: ' · Linked services {count}',
+      instance: 'Instance {id}',
+      node: 'Node {id}',
+      empty: 'No deployed instances or service bindings.',
+      partial: 'Only verified, visible references are listed. Other resources may be affected.'
+    },
+    rollout: {
+      ready: '{ready}/{total} nodes ready',
+      waiting: 'Waiting for {count} nodes',
+      nodeProgress: 'View progress',
+      inspect: 'Inspect nodes',
+      needsReview: 'Check entry',
+      issueDetail: '{node} · {reason}',
+      enabled: 'Enabled',
+      pending: 'Awaiting nodes'
+    },
     center: {
       switcherAria: 'Plugin Center views',
       installedTab: 'Installed',
@@ -788,6 +816,7 @@ export default {
       searchEmptyTitle: 'No matching repository sources',
       searchEmptyDesc: 'Try a different keyword.',
       refreshCardAria: 'Refresh {name}',
+      reasonUnknown: 'No reason was reported. Retry the refresh.',
       refreshFailedPrefix: 'Refresh failed: {error}',
       lastRefreshFailedPrefix: 'Last refresh failed: {error}',
       copyUrl: 'Copy URL',

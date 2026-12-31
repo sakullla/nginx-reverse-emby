@@ -1,5 +1,33 @@
 export default {
   plugins: {
+    requirements: {
+      title: '运行要求',
+      host: '主程序 {version}',
+      agent: '节点 {version}',
+      anyVersion: '不限版本',
+      unspecified: '未声明版本要求'
+    },
+    impact: {
+      title: '涉及的实例和服务',
+      loading: '正在核对关联…',
+      unavailable: '暂时无法核对关联，请先查看插件详情。',
+      targets: '{instances} 个实例 · {nodes} 个节点',
+      services: ' · {count} 个关联服务',
+      instance: '实例 {id}',
+      node: '节点 {id}',
+      empty: '没有部署实例或服务绑定。',
+      partial: '仅列出已核实的可见关联，实际影响可能更多。'
+    },
+    rollout: {
+      ready: '{ready}/{total} 个节点已生效',
+      waiting: '{count} 个节点待确认',
+      nodeProgress: '查看进度',
+      inspect: '排查节点',
+      needsReview: '查看入口',
+      issueDetail: '{node} · {reason}',
+      enabled: '已启用',
+      pending: '等待节点确认'
+    },
     center: {
       switcherAria: '插件中心视图切换',
       installedTab: '已安装',
@@ -788,6 +816,7 @@ export default {
       searchEmptyTitle: '没有匹配的仓库源',
       searchEmptyDesc: '换一个关键词试试。',
       refreshCardAria: '刷新 {name}',
+      reasonUnknown: '仓库未返回失败原因，可重试刷新。',
       refreshFailedPrefix: '刷新失败：{error}',
       lastRefreshFailedPrefix: '最近刷新失败：{error}',
       copyUrl: '复制地址',

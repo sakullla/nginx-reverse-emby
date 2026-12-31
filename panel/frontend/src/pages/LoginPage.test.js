@@ -3,16 +3,21 @@ import { flushPromises, mount } from '@vue/test-utils'
 import LoginPage from './LoginPage.vue'
 import { setLocale } from '../i18n'
 
-const { verifyToken, push, setToken } = vi.hoisted(() => ({
+const { route, verifyToken, fetchPluginUIRoutes, push, setToken } = vi.hoisted(() => ({
+  route: { query: { return: '/services' } },
   verifyToken: vi.fn(),
+  fetchPluginUIRoutes: vi.fn(),
   push: vi.fn(),
   setToken: vi.fn()
 }))
 
-vi.mock('../api', () => ({ verifyToken }))
+vi.mock('../api', () => ({ verifyToken, fetchPluginUIRoutes }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: { return: '/services' } }),
-  useRouter: () => ({ push })
+  useRoute: () => route,
+  useRouter: () => ({
+    push,
+    resolve: (value) => ({ name: value.slice(1).split('?')[0], matched: value === '/missing' ? [] : [{}] })
+  })
 }))
 vi.mock('../context/useAuthState', () => ({
   useAuthState: () => ({ clearCredentials: vi.fn(), setToken })
@@ -22,6 +27,7 @@ vi.mock('../context/ThemeContext', () => ({ useOptionalTheme: () => null }))
 describe('LoginPage verification failures', () => {
   afterEach(() => {
     vi.resetAllMocks()
+    route.query.return = '/services'
     setLocale('zh-CN', { persist: false })
   })
 
@@ -62,6 +68,70 @@ describe('LoginPage verification failures', () => {
     expect(wrapper.get('#token-input').element.value).toBe('retry-me')
     expect(setToken).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each([
+    'https://outside.invalid', '//outside.invalid', '/\\outside.invalid', '/\n/outside.invalid',
+    '/%2Foutside.invalid', '/panel-api/plugins/allowed/../denied/', '/panel-api/auth/verify',
+    '/panel-api/plugins/allowed/api/config', '/login?return=/settings', '/setup', '/missing', ['/services']
+  ])('uses the overview when a return target is not a console destination (%j)', async (destination) => {
+    route.query.return = destination
+    verifyToken.mockResolvedValueOnce(true)
+    const wrapper = mount(LoginPage)
+    await wrapper.get('#token-input').setValue('valid')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith({ name: 'dashboard' })
+    expect(fetchPluginUIRoutes).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('preserves a known detail and its filters when returning after sign-in', async () => {
+    route.query.return = '/services/17?tab=diagnostics&agent_id=edge%201#checks'
+    verifyToken.mockResolvedValueOnce(true)
+    const wrapper = mount(LoginPage)
+    await wrapper.get('#token-input').setValue('valid')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith(route.query.return)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['/panel-api/plugins/allowed/reports?range=day', true],
+    ['/panel-api/plugins/allowed-other/reports', false],
+    ['/panel-api/plugins/private/', false]
+  ])('returns only to plugin pages currently available to the signed-in account (%s)', async (target, allowed) => {
+    route.query.return = target
+    verifyToken.mockResolvedValueOnce(true)
+    fetchPluginUIRoutes.mockResolvedValueOnce([{ href: '/panel-api/plugins/allowed/' }])
+    const wrapper = mount(LoginPage)
+    await wrapper.get('#token-input').setValue('valid')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(fetchPluginUIRoutes).toHaveBeenCalledOnce()
+    if (allowed) {
+      // The browser takes over for a permitted plugin document.
+      expect(wrapper.find('#login-error').exists()).toBe(false)
+      expect(push).not.toHaveBeenCalled()
+    } else {
+      expect(push).toHaveBeenCalledWith({ name: 'dashboard' })
+    }
+    wrapper.unmount()
+  })
+
+  it.each([
+    [401, 'token_expired', '已过期'], [403, 'forbidden', '无权登录'], [429, 'rate_limited', '尝试次数过多']
+  ])('explains a %s failure without exposing raw server text', async (status, code, message) => {
+    verifyToken.mockRejectedValueOnce({ response: { status, data: { code, message: 'hidden-staff-detail' } } })
+    const wrapper = mount(LoginPage)
+    await wrapper.get('#token-input').setValue('pending')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('#login-error').text()).toContain(message)
+    expect(wrapper.text()).not.toContain('hidden-staff-detail')
+    expect(setToken).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

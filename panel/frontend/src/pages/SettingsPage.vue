@@ -94,10 +94,10 @@ watch(activeTab, () => {
 <style scoped>
 .settings-page {
   display: grid;
-  grid-template-columns: clamp(10.75rem, 15vw, 12rem) minmax(0, 1fr);
+  grid-template-columns: clamp(11rem, 16vw, 13rem) minmax(0, 1fr);
   align-items: start;
   gap: clamp(var(--space-5), 3vw, var(--space-10));
-  max-width: min(var(--page-max-width), 1180px);
+  max-width: min(var(--page-max-width), 1160px);
   margin: 0 auto;
 }
 
@@ -109,8 +109,16 @@ watch(activeTab, () => {
 }
 
 .settings-content { min-width: 0; }
-.settings-content :deep(.page-header) { margin-bottom: var(--space-4); }
-.settings-content :deep(.page-header__title) { font-size: var(--text-xl); }
+.settings-sections :deep(.page-header) { margin-bottom: var(--space-5); }
+/* Keep the settings content level with its navigation. Inner controls
+   provide the only surfaces on this page. */
+.settings-content :deep(.section-block) {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.settings-content :deep(.section-block__body) { gap: var(--space-5); }
 
 @media (max-width: 839px) {
   .settings-page {
@@ -125,7 +133,7 @@ watch(activeTab, () => {
     justify-content: space-between;
     gap: var(--space-2);
   }
-  .settings-sections .page-header { margin: 0; }
+  .settings-sections :deep(.page-header) { margin: 0; }
 }
 
 @media (max-height: 520px) {

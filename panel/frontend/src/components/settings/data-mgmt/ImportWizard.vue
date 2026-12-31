@@ -49,7 +49,24 @@
           {{ t('settings.backup.wizard.removeFile') }}
         </BaseButton>
       </div>
-      <p v-if="errorMessage" class="import-error" role="alert">{{ errorMessage }}</p>
+    </template>
+    <div v-if="errorMessage" ref="errorNotice" class="import-error" role="alert" tabindex="-1">
+      {{ errorMessage }}
+    </div>
+    <details v-if="failure" class="import-attempt" data-testid="backup-failure-report">
+      <summary>{{ t(failure.unknown ? 'settings.backup.wizard.pendingDetails' : 'settings.backup.wizard.failureDetails') }}</summary>
+      <p>
+        {{ t(failure.preview ? 'settings.backup.wizard.previewStep' : 'settings.backup.wizard.writeStep') }}
+        · {{ formatPanelDateTime(failure.at) }} · {{ panelTimeZone }}
+        <span v-if="failure.status"> · HTTP {{ failure.status }}</span>
+      </p>
+      <p>{{ t('settings.backup.wizard.' + failure.hint) }}</p>
+      <template v-if="failure.previous">
+        <h4>{{ t('settings.backup.wizard.lastPreview') }}</h4>
+        <ImportSummary :result="failure.previous" preview />
+      </template>
+    </details>
+    <template v-if="!preview">
       <div v-if="selectedFile" class="import-actions">
         <small class="import-reassurance">{{ t('settings.backup.wizard.noWrite') }}</small>
         <BaseButton
@@ -71,7 +88,6 @@
         <span><bdi>{{ preview.file.name }}</bdi> · {{ formatBytes(preview.file.size) }}</span>
       </div>
       <ImportSummary :key="report ? 'report' : 'preview'" :result="report || preview.result" :preview="!report" />
-      <p v-if="errorMessage" class="import-error" role="alert">{{ errorMessage }}</p>
       <div v-if="report" class="import-actions">
         <BaseButton variant="secondary" data-testid="backup-done-btn" @click="resetImport">
           {{ t('settings.backup.wizard.doneBtn') }}
@@ -108,6 +124,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { BaseButton } from '../../base'
 import { importBackup, importBackupPreview } from '../../../api'
 import { formatBytes } from '../../../utils/trafficStats'
+import { formatPanelDateTime, panelTimeZone } from '../../../utils/panelDateTime'
 import { redactText } from '../../../utils/redactText'
 import { useI18n } from '../../../i18n'
 import ImportSummary from './ImportSummary.vue'
@@ -130,6 +147,8 @@ const nothingToRestore = computed(() => {
 const stage = computed(() => report.value ? 2 : preview.value ? 1 : 0)
 const selectedFile = shallowRef(null)
 const errorMessage = ref('')
+const errorNotice = ref(null)
+const failure = shallowRef(null)
 let revision = 0
 
 function chooseFiles(files) {
@@ -164,9 +183,35 @@ function failureText(error, key) {
   return [t('settings.backup.wizard.' + key), reason].filter(Boolean).join(' · ')
 }
 
+function recordFailure(phase, error) {
+  const status = error?.response?.status
+  const isPreview = phase === 'preview'
+  // A lost response doesn't establish whether the write was applied. Never
+  // display the previous preview as a restore report or reuse it for retry.
+  const unknown = !isPreview && (!status || status >= 500 || status === 408)
+  failure.value = {
+    preview: isPreview,
+    status,
+    unknown,
+    at: new Date().toISOString(),
+    hint: isPreview ? 'previewOnly' : unknown ? 'noResult' : 'declined',
+    previous: unknown ? preview.value?.result : null
+  }
+  if (unknown) {
+    errorMessage.value = t('settings.backup.wizard.unconfirmed')
+    preview.value = null
+    emit('recheck')
+  } else {
+    errorMessage.value = failureText(error, isPreview ? 'previewFailed' : 'importFailed')
+  }
+  nextTick(() => errorNotice.value?.focus())
+}
+
 function hasSummary(result) {
   const counts = result?.summary?.imported
-  return result?.ok !== false && counts && typeof counts === 'object' && !Array.isArray(counts)
+  if (result?.ok === false || !counts || typeof counts !== 'object' || Array.isArray(counts)) return false
+  const values = Object.values(counts)
+  return values.length > 0 && values.every(value => Number.isSafeInteger(value) && value >= 0)
 }
 
 async function handlePreview() {
@@ -174,19 +219,20 @@ async function handlePreview() {
   if (!file || previewing.value || preview.value) return
   const request = ++revision
   errorMessage.value = ''
+  failure.value = null
   previewing.value = true
   try {
     const result = await importBackupPreview(file)
     if (request !== revision || file !== selectedFile.value) return
     if (!hasSummary(result)) {
-      errorMessage.value = t('settings.backup.wizard.previewFailed')
+      recordFailure('preview')
       return
     }
     preview.value = { file, result }
     await nextTick()
     heading.value?.focus()
   } catch (error) {
-    if (request === revision) errorMessage.value = failureText(error, 'previewFailed')
+    if (request === revision) recordFailure('preview', error)
   } finally {
     if (request === revision) previewing.value = false
   }
@@ -203,14 +249,13 @@ async function handleConfirmImport() {
   if (!file || file !== selectedFile.value || importing.value || report.value || nothingToRestore.value) return
   importing.value = true
   errorMessage.value = ''
+  failure.value = null
   const request = revision
   try {
     const result = await importBackup(file)
     if (request !== revision) return
     if (!hasSummary(result)) {
-      errorMessage.value = t('settings.backup.wizard.unconfirmed')
-      preview.value = null
-      emit('recheck')
+      recordFailure('write')
       return
     }
     report.value = result
@@ -218,15 +263,7 @@ async function handleConfirmImport() {
     await nextTick()
     heading.value?.focus()
   } catch (error) {
-    if (request !== revision) return
-    const status = error?.response?.status
-    if (!status || status >= 500) {
-      preview.value = null
-      errorMessage.value = t('settings.backup.wizard.unconfirmed')
-      emit('recheck')
-    } else {
-      errorMessage.value = failureText(error, 'importFailed')
-    }
+    if (request === revision) recordFailure('write', error)
   } finally {
     importing.value = false
   }
@@ -238,6 +275,7 @@ function resetImport() {
   previewing.value = false
   preview.value = null
   report.value = null
+  failure.value = null
   selectedFile.value = null
   errorMessage.value = ''
   nextTick(() => picker.value?.focus({ preventScroll: true }))
@@ -304,6 +342,21 @@ onBeforeUnmount(() => { revision++ })
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
 }
+
+.import-attempt {
+  border-block: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.import-attempt summary {
+  cursor: pointer;
+  color: var(--color-primary);
+  padding-block: var(--space-3);
+  font-weight: var(--font-medium);
+}
+.import-attempt summary:focus-visible { outline: 2px solid var(--color-focus-ring); }
+.import-attempt p { margin: 0 0 var(--space-2); }
+.import-attempt h4 { margin-block: var(--space-3) var(--space-2); color: var(--color-text-primary); }
 
 .dropzone {
   display: grid;

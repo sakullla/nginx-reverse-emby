@@ -89,7 +89,7 @@ vi.mock('../../components/DeleteConfirmDialog.vue', () => ({
     name: 'DeleteConfirmDialog',
     props: ['show', 'title', 'message', 'name', 'confirmText', 'loading'],
     emits: ['confirm', 'cancel'],
-    template: '<div v-if="show" class="delete-dialog-stub"><div class="delete-dialog-title">{{ title }}</div><div class="delete-dialog-message">{{ message }}</div><div v-if="name" class="delete-dialog-name">{{ name }}</div><button class="delete-dialog-confirm" @click="$emit(\'confirm\')">{{ confirmText }}</button><button class="delete-dialog-cancel" @click="$emit(\'cancel\')">取消</button></div>'
+    template: '<div v-if="show" class="delete-dialog-stub"><div class="delete-dialog-title">{{ title }}</div><div class="delete-dialog-message">{{ message }}</div><slot name="details" /><div v-if="name" class="delete-dialog-name">{{ name }}</div><button class="delete-dialog-confirm" @click="$emit(\'confirm\')">{{ confirmText }}</button><button class="delete-dialog-cancel" @click="$emit(\'cancel\')">取消</button></div>'
   }
 }))
 vi.mock('../../components/base/BaseModal.vue', () => ({
@@ -1842,6 +1842,29 @@ describe('PluginDetailPage', () => {
     }))
     expect(localOnly.find('[data-test="plugin-tab-nodes"]').exists()).toBe(false)
     expect(localOnly.get('[data-test="plugin-tab-overview"]').attributes('aria-selected')).toBe('true')
+  })
+
+  it('opens the failing instance from the overview without first loading unrelated logs', async () => {
+    const wrapper = await mountPage(makeDetail({
+      instances: [
+        makeInstance({ id: 'waf-a', targets: ['edge-a'] }),
+        makeInstance({ id: 'waf-b', targets: ['edge-b'], bindings: [] })
+      ],
+      agent_statuses: [
+        { instance_id: 'waf-a', agent_id: 'edge-a', runtime_state: 'active' },
+        { instance_id: 'waf-b', agent_id: 'edge-b', runtime_state: 'failed', runtime_error_code: 'CONFIG_INVALID' }
+      ]
+    }))
+    const progress = wrapper.get('[data-test="plugin-rollout"]')
+    expect(progress.text()).toContain('1/2')
+    expect(progress.text()).toContain('Edge B')
+    expect(progress.text()).toContain('CONFIG_INVALID')
+    expect(mocks.fetchPluginLogs).not.toHaveBeenCalled()
+    await progress.get('[data-test="plugin-first-issue-logs"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchPluginLogs).toHaveBeenCalledWith('official.waf', 'waf-b', expect.objectContaining({ agentID: 'edge-b' }))
+    expect(wrapper.get('[data-testid="filter-chip-agent"]').text()).toContain('Edge B')
   })
 
   it('opens issues across visible instances and takes the affected node into its own logs', async () => {

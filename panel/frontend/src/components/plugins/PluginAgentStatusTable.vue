@@ -31,7 +31,11 @@ const page = ref(1)
 const root = ref(null)
 const query = ref('')
 const agentMap = computed(() => new Map(props.agents.map(agent => [String(agent.id || '').trim(), agent])))
-const visibleStatuses = computed(() => uniqueAgentStatuses(props.statuses))
+const visibleStatuses = computed(() => {
+  const groups = { issue: [], waiting: [], ready: [] }
+  for (const status of uniqueAgentStatuses(props.statuses)) groups[statusGroup(status)].push(status)
+  return [...groups.issue, ...groups.waiting, ...groups.ready]
+})
 const matched = computed(() => {
   const needle = query.value.trim().toLowerCase()
   if (!needle) return visibleStatuses.value

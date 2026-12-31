@@ -41,7 +41,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { BaseButton, BaseModal } from '../base'
 import CopyButton from '../common/CopyButton.vue'
 import McpConfigSnippet from './McpConfigSnippet.vue'
@@ -58,6 +58,11 @@ const client = defineModel({ type: String, required: true })
 
 const { t } = useI18n()
 const visible = ref(false)
+function concealWhenHidden() {
+  if (document.hidden) visible.value = false
+}
+onMounted(() => document.addEventListener('visibilitychange', concealWhenHidden))
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', concealWhenHidden))
 watch(() => props.secret, () => { visible.value = false }, { flush: 'sync' })
 const envCommand = computed(() => props.secret ? buildEnvExportCommand(props.secret) : '')
 </script>

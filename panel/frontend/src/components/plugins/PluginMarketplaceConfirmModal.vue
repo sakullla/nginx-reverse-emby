@@ -1,8 +1,10 @@
 <script setup>
-import { computed, proxyRefs } from 'vue'
+import { computed, proxyRefs, ref } from 'vue'
 import { packagePermissionChanges } from '../../utils/pluginPermissions.js'
 import BaseCallout from '../base/BaseCallout.vue'
 import PluginMark from './PluginMark.vue'
+import PluginImpact from './PluginImpact.vue'
+import PluginRequirements from './PluginRequirements.vue'
 import PluginPackageOrigin from './PluginPackageOrigin.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
@@ -13,6 +15,7 @@ const { t } = useI18n()
 
 const props = defineProps({ catalog: { type: Object, required: true } })
 const state = proxyRefs(props.catalog)
+const impactReview = ref(null)
 
 const hasUpgradeVersionDiff = computed(() => (
   state.isUpgrade
@@ -143,6 +146,12 @@ const submitLabel = computed(() => {
             </div>
           </div>
         </div>
+        <PluginRequirements v-if="state.detail" :detail="state.detail" />
+        <PluginImpact
+          v-if="state.confirmVisible && state.isUpgrade && state.selected?.plugin?.id"
+          :plugin-id="state.selected.plugin.id"
+          ref="impactReview"
+        />
         <details v-if="state.detailPrepared" class="confirmation__origin" data-test="marketplace-confirm-origin">
           <summary>{{ t('plugins.packageSummary.verificationDetails') }}</summary>
           <PluginPackageOrigin :detail="state.detail" :source="state.source" :plugin-id="state.selected.plugin.id" />
@@ -204,7 +213,7 @@ const submitLabel = computed(() => {
           variant="primary"
           data-test="marketplace-confirm-submit"
           :loading="state.actionBusy || state.detailLoading || state.statusRefreshing"
-          :disabled="state.actionBusy || state.detailLoading || state.statusRefreshing"
+          :disabled="impactReview?.loading || state.actionBusy || state.detailLoading || state.statusRefreshing"
           @click="state.applyPackage"
         >
           {{ submitLabel }}

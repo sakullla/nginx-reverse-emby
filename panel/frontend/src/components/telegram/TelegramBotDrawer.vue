@@ -250,6 +250,9 @@
 
     <template #footer>
       <div class="tg-drawer-footer">
+        <span v-if="isDirty && !saving" role="status" class="tg-unsaved" data-testid="telegram-unsaved">
+          {{ t('settings.unsaved') }}
+        </span>
         <BaseButton variant="ghost" :disabled="saving" data-testid="telegram-bot-cancel" @click="cancelForm">
           {{ t('common.cancel') }}
         </BaseButton>
@@ -661,8 +664,10 @@ async function submitForm() {
   text-underline-offset: 2px;
 }
 
+.tg-unsaved { margin-inline-end: auto; font-size: var(--text-xs); color: var(--color-warning-text); }
 .tg-drawer-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);

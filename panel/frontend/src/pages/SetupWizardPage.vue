@@ -106,6 +106,7 @@
         <BaseButton
           size="sm"
           variant="ghost"
+          :aria-pressed="!masked"
           data-testid="setup-toggle-secrets"
           @click="masked = !masked"
         >
@@ -193,7 +194,7 @@ const errorKey = ref('')
 const errorField = ref('')
 const completedTokens = ref(null)
 const saved = reactive({ panel: false, register: false })
-const masked = ref(false)
+const masked = ref(true)
 const retrySeconds = ref(0)
 const tokenTypes = [
   { key: 'panel', label: 'setup.panelTokenLabel' },
@@ -207,13 +208,21 @@ const bothTokens = computed(() => receivedTokens.value.map(({ key, label }) =>
   t(label) + ': ' + completedTokens.value[key]
 ).join('\n'))
 
+function concealTokens() {
+  if (document.hidden) masked.value = true
+}
+
 let disposed = false
 let retryTimer
 onBeforeUnmount(() => {
   disposed = true
   clearInterval(retryTimer)
+  document.removeEventListener('visibilitychange', concealTokens)
 })
-onMounted(checkSetupStatus)
+onMounted(() => {
+  document.addEventListener('visibilitychange', concealTokens)
+  checkSetupStatus()
+})
 
 function goToLogin() {
   markSetupCompleted()
@@ -265,6 +274,9 @@ function handleSetupError(err) {
   if (code === 'setup_already_completed') {
     alreadyCompleted.value = true
     nextTick(() => shell.value?.focusHeading())
+  } else if (code === 'setup_code_expired' || code === 'expired_setup_code') {
+    if (commandHelp.value) commandHelp.value.open = true
+    showError('setup.errorExpiredCode', 'code')
   } else if (code === 'invalid_setup_code') {
     if (commandHelp.value) commandHelp.value.open = true
     showError('setup.errorInvalidCode', 'code')
@@ -279,6 +291,8 @@ function handleSetupError(err) {
     }, 1000)
   } else if (code === 'invalid_token') {
     showError('setup.errorInvalidToken')
+  } else if ((!err?.response && !code) || err?.response?.status >= 500 || ['ERR_NETWORK', 'ECONNABORTED'].includes(code)) {
+    showError('setup.errorConnection')
   } else {
     showError('setup.errorFailed')
   }
@@ -337,7 +351,7 @@ async function handleSubmit() {
 .setup-status p, .setup-hint { margin: 0; color: var(--color-text-tertiary); }
 
 .setup-hint, .setup-command {
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   line-height: 1.6;
 }
 
@@ -520,8 +534,8 @@ async function handleSubmit() {
 .token-row code { user-select: all; min-width: 0; }
 .token-row__value :deep(.copy-button) {
   flex-shrink: 0;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: var(--control-height-lg);
+  height: var(--control-height-lg);
   background: var(--color-bg-surface);
 }
 

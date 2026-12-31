@@ -19,8 +19,8 @@
         secret
         @update:model-value="clearError"
       />
-      <FieldError v-if="serverError || (errorKey && !invalidToken)" id="login-error">
-        {{ serverError || t(errorKey) }}
+      <FieldError v-if="errorKey && !invalidToken" id="login-error">
+        {{ t(errorKey) }}
       </FieldError>
       <BaseButton type="submit" variant="primary" size="lg" :loading="loading">
         {{ t('login.submit') }}
@@ -60,11 +60,13 @@ import { useAuthState } from '../context/useAuthState'
 import { BaseButton, FieldError } from '../components/base'
 import AuthField from '../components/layout/AuthField.vue'
 import AuthShell from '../components/layout/AuthShell.vue'
+import { usePluginUIRoutesLoader } from '../components/plugins/pluginUIRoutesCache'
 import { BRAND_NAME, getBrandDocsUrl } from '../constants/brand'
 import { useI18n } from '../i18n'
 
 const router = useRouter()
 const route = useRoute()
+const loadPluginRoutes = usePluginUIRoutesLoader()
 const { clearCredentials, setToken } = useAuthState()
 const { t, locale } = useI18n()
 
@@ -73,21 +75,41 @@ const tokenField = ref(null)
 const showTokenHelp = ref(false)
 const loading = ref(false)
 const errorKey = ref('')
-const serverError = ref('')
-const invalidToken = computed(() => errorKey.value === 'login.errorEmpty' || errorKey.value === 'login.errorInvalid')
+const invalidToken = computed(() => ['login.errorEmpty', 'login.errorInvalid', 'login.errorExpired'].includes(errorKey.value))
 let disposed = false
 onBeforeUnmount(() => { disposed = true })
 
 function clearError() {
   errorKey.value = ''
-  serverError.value = ''
 }
 
-function safeReturnPath(value) {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) {
-    return null
+// Treat a saved destination as untrusted. Plugin documents are the only
+// return targets served outside the SPA, and must be visible after sign-in.
+async function returnAfterLogin(value) {
+  const fallback = { name: 'dashboard' }
+  if (typeof value !== 'string' || !/^\/(?!\/)/.test(value) || /[\\\u0000-\u001f\u007f]/.test(value)) {
+    return router.push(fallback)
   }
-  return value
+  const path = value.split(/[?#]/, 1)[0]
+  if (/%(?:2f|5c|00|0d|0a)/i.test(path) || /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(path)) {
+    return router.push(fallback)
+  }
+  if (path.startsWith('/panel-api/')) {
+    if (!/^\/panel-api\/plugins\/[^/]+(?:\/|$)/.test(path) || path.includes('/api/')) {
+      return router.push(fallback)
+    }
+    const routes = await loadPluginRoutes({ fresh: true })
+    if (disposed) return
+    const allowed = routes.some(({ href }) => {
+      const root = String(href || '').replace(/\/$/, '')
+      return root.startsWith('/panel-api/plugins/') && (path === root || path.startsWith(root + '/'))
+    })
+    if (allowed) return window.location.assign(value)
+    return router.push(fallback)
+  }
+  const target = router.resolve(value)
+  if (!target.matched.length || ['setup', 'login'].includes(target.name)) return router.push(fallback)
+  return router.push(value)
 }
 
 async function handleLogin() {
@@ -111,21 +133,18 @@ async function handleLogin() {
       return
     }
     setToken(token)
-    const next = safeReturnPath(route.query.return)
-    if (next?.startsWith('/panel-api/')) {
-      window.location.assign(next)
-      return
-    }
-    await router.push(next || { name: 'dashboard' })
+    await returnAfterLogin(route.query.return)
   } catch (e) {
     const status = e?.status ?? e?.response?.status
-    const detail = e?.response?.data?.message
-    if (status === 401) errorKey.value = 'login.errorInvalid'
-    else if (!(status >= 500) && typeof detail === 'string' && detail.trim()) serverError.value = detail.trim()
+    const code = e?.response?.data?.code || e?.code
+    if (code === 'token_expired' || code === 'expired_token') errorKey.value = 'login.errorExpired'
+    else if (status === 401) errorKey.value = 'login.errorInvalid'
+    else if (status === 403) errorKey.value = 'login.errorForbidden'
+    else if (status === 429) errorKey.value = 'login.errorThrottled'
     else errorKey.value = 'login.errorFailed'
   } finally {
     loading.value = false
-    if (!disposed && errorKey.value === 'login.errorInvalid') {
+    if (!disposed && invalidToken.value) {
       showTokenHelp.value = true
       await nextTick()
       if (document.activeElement === document.body) {
@@ -156,7 +175,7 @@ async function handleLogin() {
   justify-content: center;
   gap: var(--space-1-5);
   width: 100%;
-  min-height: var(--control-height-icon);
+  min-height: var(--control-height-lg);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-md);

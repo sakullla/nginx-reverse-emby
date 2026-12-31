@@ -574,7 +574,12 @@ function onRepositoriesUpdated() {
                     :data-test="'marketplace-status-' + installedStatusCode(item)"
                   />
                 </p>
-                <span class="marketplace-category">{{ pluginCategoryLabel(item, t) || t('plugins.marketplace.categories.other') }}</span>
+                <span class="marketplace-category">
+                  {{ pluginCategoryLabel(item, t) || t('plugins.marketplace.categories.other') }}
+                  <span v-if="sourceName(item.source) || item.source.kind === 'official'">
+                    · {{ sourceName(item.source) || sourceKindLabel(item.source.kind) }}
+                  </span>
+                </span>
               </template>
               <template #actions>
                 <button
@@ -652,7 +657,7 @@ function onRepositoriesUpdated() {
   font-variant-numeric: tabular-nums;
 }
 .catalog-refresh-label { font-size: var(--text-sm); }
-.marketplace-category { font-size: var(--text-xs); color: var(--color-text-secondary); }
+.marketplace-category { min-width: 0; font-size: var(--text-xs); color: var(--color-text-secondary); overflow-wrap: anywhere; }
 @media (max-width: 680px) {
   .catalog-sync { display: none; }
 }

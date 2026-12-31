@@ -19,7 +19,7 @@ import SkeletonList from '../../components/base/SkeletonList.vue'
 import StatusPill from '../../components/base/StatusPill.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import ListMoreMenu from '../../components/common/ListMoreMenu.vue'
-import { executionState, isExecutionIssue, pluginChange, pluginCondition, uniqueAgentStatuses } from '../../components/plugins/pluginAgentStatus.js'
+import { countPluginNodes, pluginChange, pluginCondition } from '../../components/plugins/pluginAgentStatus.js'
 import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { CATALOG_PAGE_SIZE as PAGE_SIZE, useCatalogFilters } from '../../components/plugins/useCatalogFilters.js'
 import PluginMark from '../../components/plugins/PluginMark.vue'
@@ -178,6 +178,8 @@ function normalizeSummaryItem(item) {
     instance_count: Number(summary.instance_count) || 0,
     target_agent_count: Number(summary.target_agent_count) || 0,
     abnormal_agent_count: Number(summary.abnormal_agent_count) || 0,
+    ready_agent_count: Number.isInteger(summary.ready_agent_count) && summary.ready_agent_count >= 0
+      && summary.ready_agent_count <= summary.target_agent_count ? summary.ready_agent_count : null,
     published_entry_count: Number(summary.published_entry_count) || 0,
     accessible_entry_count: Number(summary.accessible_entry_count) || 0,
     first_published_url: String(summary.first_published_url || '').trim(),
@@ -195,19 +197,9 @@ function normalizeDetailItem(detail) {
   const statuses = Array.isArray(detail?.agent_statuses) ? detail.agent_statuses : []
   const entries = publishedEntriesOf(detail)
 
-  const targetAgents = new Set()
-  const abnormalAgents = new Set()
-  let anonymousAbnormalCount = 0
-  for (const status of uniqueAgentStatuses(statuses)) {
-    const agentID = String(status?.agent_id || '').trim()
-    const isAbnormal = isExecutionIssue(executionState(status))
-    if (agentID) {
-      targetAgents.add(agentID)
-      if (isAbnormal) abnormalAgents.add(agentID)
-    } else if (isAbnormal) {
-      anonymousAbnormalCount += 1
-    }
-  }
+  const nodes = countPluginNodes(statuses)
+  const targetAgents = new Set(statuses.map(status => String(status?.agent_id || '').trim()).filter(Boolean))
+  const anonymousAbnormalCount = nodes.issues.filter(status => !String(status.agent_id || '').trim()).length
   for (const instance of instances) {
     for (const target of instance?.targets || []) {
       const id = String(target || '').trim()
@@ -246,7 +238,8 @@ function normalizeDetailItem(detail) {
     ui_route_id: String(manifest.ui_route_id || '').trim(),
     instance_count: instances.length,
     target_agent_count: targetAgents.size,
-    abnormal_agent_count: abnormalAgents.size + anonymousAbnormalCount,
+    abnormal_agent_count: nodes.abnormal + anonymousAbnormalCount,
+    ready_agent_count: nodes.total && nodes.total === targetAgents.size ? nodes.ready : null,
     published_entry_count: entries.length,
     accessible_entry_count: accessibleCount,
     first_published_url: firstAccessibleURL || firstAnyURL,
@@ -277,6 +270,20 @@ function conditionOf(item) {
   })
 }
 
+function waitingForNodes(item) {
+  return item.ready_agent_count != null && item.ready_agent_count < item.target_agent_count && !item.abnormal_agent_count
+}
+
+function entryHref(item) {
+  if (!item.has_http_backend || !item.accessible_entry_count || pluginTaskStatus(item) !== 'available') return ''
+  return publishedEntryHref(item.first_published_url)
+}
+
+function nodeProgressLabel(item) {
+  if (item.ready_agent_count == null) return t('plugins.list.targets', { count: item.target_agent_count })
+  return t('plugins.rollout.ready', { ready: item.ready_agent_count, total: item.target_agent_count })
+}
+
 function pluginTaskStatus(item) {
   if (item.detail_load_error) return 'abnormal'
   const change = changeOf(item)
@@ -285,6 +292,7 @@ function pluginTaskStatus(item) {
   const condition = conditionOf(item)
   if (condition === 'disabled') return 'disabled'
   if (condition) return 'abnormal'
+  if (waitingForNodes(item)) return 'pending'
   if (item.has_http_backend && item.published_entry_count <= 0) return 'unpublished'
   if (item.has_http_backend && item.accessible_entry_count <= 0) return 'abnormal'
   return 'available'
@@ -311,11 +319,20 @@ function itemStatus(item) {
   if (status === 'abnormal' && !item.detail_load_error && conditionOf(item) === 'degraded') {
     return { tone: 'warning', label: t('plugins.detail.lifecycle.degraded') }
   }
+  if (status === 'pending' && !changeOf(item) && waitingForNodes(item)) {
+    return { tone: 'info', label: t('plugins.rollout.pending') }
+  }
+  if (status === 'available' && item.target_agent_count && item.ready_agent_count == null && !item.accessible_entry_count) {
+    return { tone: 'neutral', label: t('plugins.rollout.enabled') }
+  }
   return { tone: taskStatusTone(status), label: taskStatusLabel(status) }
 }
 
 function quickActionLabel(item) {
   if (item.pending_operation_id || isUpgrading(item)) return t('plugins.detail.pendingProgressTitle')
+  if (item.abnormal_agent_count) return t('plugins.rollout.inspect')
+  if (pluginTaskStatus(item) === 'pending' && waitingForNodes(item)) return t('plugins.rollout.nodeProgress')
+  if (pluginTaskStatus(item) === 'abnormal' && item.published_entry_count && !item.accessible_entry_count) return t('plugins.rollout.needsReview')
   if (!actorIsAdmin() && ['undeployed', 'unpublished'].includes(pluginTaskStatus(item))) return t('plugins.list.quickActions.details')
   switch (pluginTaskStatus(item)) {
     case 'undeployed':
@@ -358,8 +375,11 @@ function nodeStatusLink(item, issues = false) {
 
 function actionHref(item) {
   const href = '/plugins/' + encodeURIComponent(item.plugin_id)
-  if (!actorIsAdmin() || item.pending_operation_id || isUpgrading(item)) return href
+  if (item.pending_operation_id || isUpgrading(item)) return href
+  if (item.abnormal_agent_count) return nodeStatusLink(item, true)
   const status = pluginTaskStatus(item)
+  if (status === 'pending' && waitingForNodes(item)) return nodeStatusLink(item) + '&state=pending'
+  if (!actorIsAdmin()) return href
   if (status === 'undeployed') return href + '?action=deploy'
   if (status === 'unpublished') return href + '?action=publish'
   return href
@@ -707,7 +727,7 @@ function openDetail(item) {
             clickable
             tabindex="-1"
             :muted="pluginTaskStatus(item) === 'disabled'"
-            :class="{ 'resource-row--published': publishedEntryHref(item.first_published_url) }"
+            :class="{ 'resource-row--published': entryHref(item) }"
             :data-test="view === 'list' ? 'plugin-row' : 'plugin-card'"
             @open="openDetail(item)"
           >
@@ -765,11 +785,11 @@ function openDetail(item) {
                 <RouterLink
                   v-if="item.target_agent_count"
                   :to="nodeStatusLink(item)"
-                  :aria-label="[t('plugins.list.targets', { count: item.target_agent_count }), t('plugins.list.goToNodes', { name: item.name })].join(' · ')"
+                  :aria-label="[nodeProgressLabel(item), t('plugins.list.goToNodes', { name: item.name })].join(' · ')"
                   data-test="plugin-nodes"
                 >
                   <span class="i-ph-hard-drives" aria-hidden="true"></span>
-                  {{ t('plugins.list.targets', { count: item.target_agent_count }) }}
+                  {{ nodeProgressLabel(item) }}
                 </RouterLink>
                 <RouterLink
                   v-if="item.published_entry_count"
@@ -781,9 +801,9 @@ function openDetail(item) {
             </template>
             <template #actions>
               <a
-                v-if="publishedEntryHref(item.first_published_url)"
+                v-if="entryHref(item)"
                 class="catalog-entry"
-                :href="publishedEntryHref(item.first_published_url)"
+                :href="entryHref(item)"
                 target="_blank"
                 rel="noopener noreferrer"
                 data-test="plugin-open-entry"
@@ -792,7 +812,7 @@ function openDetail(item) {
                 <span>{{ publishedEntryLabel(item.first_published_url) }}</span>
                 <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
               </a>
-              <a v-else-if="manageHref(item)" class="btn btn--ghost btn--sm" :href="manageHref(item)" data-test="plugin-open-manage">
+              <a v-else-if="manageHref(item) && !['pending', 'upgrading', 'disabled'].includes(pluginTaskStatus(item))" class="btn btn--ghost btn--sm" :href="manageHref(item)" data-test="plugin-open-manage">
                 {{ t('plugins.common.openManagePage') }}
               </a>
               <RouterLink

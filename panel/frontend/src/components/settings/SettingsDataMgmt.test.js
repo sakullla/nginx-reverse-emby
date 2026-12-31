@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -13,6 +14,14 @@ const apiMocks = vi.hoisted(() => ({
   exportBackupSelective: vi.fn(),
   importBackupPreview: vi.fn(),
   importBackup: vi.fn()
+}))
+
+const actor = ref(null)
+vi.mock('../../context/useAccessControl', () => ({
+  useAccessControl: () => ({
+    actor,
+    can: permission => actor.value?.permissions.includes(permission)
+  })
 }))
 
 vi.mock('../../api', () => ({
@@ -240,6 +249,7 @@ async function expand(wrapper, name) {
 describe('SettingsDataMgmt', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    actor.value = { id: 'owner', permissions: ['system.admin'] }
     setLocale('zh-CN', { persist: false })
     apiMocks.fetchBackupResourceCounts.mockResolvedValue({
       counts: {
@@ -305,6 +315,30 @@ describe('SettingsDataMgmt', () => {
     await flushPromises()
     expect(apiMocks.exportBackup).toHaveBeenCalledOnce()
     expect(button.element.disabled).toBe(false)
+  })
+
+  it('hides backup data and discards an unconfirmed preview if the account loses access', async () => {
+    actor.value = { id: 'viewer', permissions: ['resource.read'] }
+    const wrapper = mount(SettingsDataMgmt)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="backup-denied"]').exists()).toBe(true)
+    expect(apiMocks.fetchBackupResourceCounts).not.toHaveBeenCalled()
+    expect(apiMocks.fetchSystemInfo).not.toHaveBeenCalled()
+    actor.value = { id: 'owner', permissions: ['system.admin'] }
+    await flushPromises()
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="backup-confirm-btn"]').exists()).toBe(true)
+    actor.value = { id: 'owner', permissions: [] }
+    await flushPromises()
+    expect(wrapper.find('#panel-import').exists()).toBe(false)
+    actor.value = { id: 'other', permissions: ['system.admin'] }
+    await flushPromises()
+    expect(wrapper.find('[data-testid="backup-confirm-btn"]').exists()).toBe(false)
+    expect(apiMocks.importBackup).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('selects nonempty resources, including alert rules, without downloading automatically', async () => {
@@ -460,6 +494,19 @@ describe('SettingsDataMgmt', () => {
     expect(wrapper.find('[data-testid="backup-selected-file"]').exists()).toBe(false)
   })
 
+  it.each([{}, { services: -1 }, { agents: '1' }, { agents: 2.5 }])('blocks invalid preview counts %j before confirmation', async imported => {
+    apiMocks.importBackupPreview.mockResolvedValueOnce({ ok: true, summary: { imported } })
+    const wrapper = mount(SettingsDataMgmt, { attachTo: document.body })
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="backup-confirm-btn"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('#panel-import [role=alert]').element)
+    expect(apiMocks.importBackup).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('retains the file for another preview if the server response does not confirm a restore', async () => {
     apiMocks.importBackupPreview.mockResolvedValueOnce({ ok: true })
     apiMocks.importBackup.mockResolvedValueOnce({})
@@ -479,6 +526,60 @@ describe('SettingsDataMgmt', () => {
     expect(wrapper.find('[data-testid="backup-preview-btn"]').exists()).toBe(true)
     expect(wrapper.get('#panel-import [role=alert]').text()).toContain('未能确认')
     expect(wrapper.find('[data-testid="import-report"]').exists()).toBe(false)
+  })
+
+  it('reviews unsupported conversions and cancels the preview without making a write', async () => {
+    const wrapper = mount(SettingsDataMgmt)
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="import-preview"]').text()).toContain('不覆盖现有配置')
+    await wrapper.get('[data-testid="backup-review-incompatible"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="import-preview-conversion"]').element.open).toBe(true)
+    expect(wrapper.get('[data-testid="preview-unconvertible-list"]').text()).toContain('proxy_egress_mode')
+    await wrapper.get('[data-testid="backup-cancel-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="import-preview"]').exists()).toBe(false)
+    expect(apiMocks.importBackup).not.toHaveBeenCalled()
+  })
+
+  it('preserves a read-only preview but requires a fresh check after a lost write response', async () => {
+    apiMocks.importBackup.mockRejectedValueOnce({ response: { status: 504, data: { message: 'Authorization=secret' } } })
+    const wrapper = mount(SettingsDataMgmt)
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="backup-confirm-btn"]').trigger('click')
+    await flushPromises()
+    const attempt = wrapper.get('[data-testid="backup-failure-report"]')
+    expect(attempt.text()).toContain('HTTP 504')
+    expect(attempt.text()).toContain('上次预览')
+    expect(attempt.text()).not.toContain('secret')
+    expect(attempt.find('[data-testid="import-preview"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="import-report"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="backup-confirm-btn"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="backup-failure-report"]').exists()).toBe(false)
+    expect(apiMocks.importBackup).toHaveBeenCalledTimes(1)
+    expect(apiMocks.importBackupPreview).toHaveBeenCalledTimes(2)
+  })
+
+  it('distinguishes a rejected file from a write attempt without exposing raw credentials', async () => {
+    apiMocks.importBackupPreview.mockRejectedValueOnce({ response: { status: 400, data: { message: 'invalid token=private-value' } } })
+    const wrapper = mount(SettingsDataMgmt)
+    await wrapper.get('#tab-import').trigger('click')
+    await attachBackupFile(wrapper)
+    await wrapper.get('[data-testid="backup-preview-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('private-value')
+    expect(wrapper.get('[data-testid="backup-failure-report"]').text()).toContain('没有写入配置')
+    expect(wrapper.get('[data-testid="backup-failure-report"]').text()).toContain('HTTP 400')
+    await wrapper.get('[data-testid="backup-remove-file"]').trigger('click')
+    expect(wrapper.find('[data-testid="backup-failure-report"]').exists()).toBe(false)
+    expect(apiMocks.importBackup).not.toHaveBeenCalled()
   })
 
   it('can inspect skipped resources and traffic before committing a v2 restore', async () => {

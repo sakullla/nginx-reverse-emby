@@ -103,7 +103,7 @@
               :toggling="togglingBotIds.has(bot.id)"
               :testing="testingBotIds.has(bot.id)"
               :syncing="syncingBotIds.has(bot.id)"
-              @toggle="handleToggleBot"
+              @toggle="requestToggle"
               @test="handleTestBot"
               @sync="handleSyncCommands"
               @bindings="openBindings"
@@ -160,6 +160,19 @@
         :bot="managingBindingsBot"
         @close="managingBindingsBot = null"
         @changed="handleBindingsChanged"
+      />
+
+      <ConfirmDialog
+        :model-value="Boolean(pausingBot)"
+        :title="t('telegramCenter.card.disable')"
+        :message="t('telegramCenter.card.pauseImpact', { name: pausingBot?.name || pausingBot?.id })"
+        :detail="pausingBot?.bot_username ? '@' + pausingBot.bot_username : pausingBot?.id"
+        :confirm-text="t('telegramCenter.card.disable')"
+        :loading="togglingBotIds.has(pausingBot?.id)"
+        data-test="telegram-pause-confirm"
+        tone="warning"
+        @confirm="handleToggleBot(pausingBot)"
+        @cancel="pausingBot = null"
       />
 
       <!-- Delete Bot Confirmation & Reference Conflict Modal -->
@@ -261,6 +274,7 @@ import {
   BaseInput,
   BaseModal,
   CommandSnippet,
+  ConfirmDialog,
   ErrorState,
   SectionCard,
   SkeletonList
@@ -332,6 +346,7 @@ const savingBot = ref(false)
 const botDrawerError = ref('')
 
 const managingBindingsBot = ref(null)
+const pausingBot = ref(null)
 
 const deletingBot = ref(null)
 const deleting = ref(false)
@@ -498,6 +513,11 @@ async function submitBotForm(payload) {
   }
 }
 
+function requestToggle(bot) {
+  if (bot.enabled) pausingBot.value = bot
+  else handleToggleBot(bot)
+}
+
 async function handleToggleBot(bot) {
   if (!bot?.id || togglingBotIds.value.has(bot.id)) return
   const nextEnabled = !bot.enabled
@@ -515,6 +535,7 @@ async function handleToggleBot(bot) {
   } catch (err) {
     feedbackBanner.value = { ok: false, message: telegramDiagnostic(err?.message) || t('telegramCenter.feedback.actionFailed') }
   } finally {
+    if (pausingBot.value?.id === bot.id) pausingBot.value = null
     togglingBotIds.value.delete(bot.id)
   }
 }

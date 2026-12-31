@@ -4,6 +4,7 @@ import { packagePermissionChanges } from '../../utils/pluginPermissions.js'
 import BaseCallout from '../base/BaseCallout.vue'
 import { useI18n } from '../../i18n'
 import BaseButton from '../base/BaseButton.vue'
+import PluginRequirements from './PluginRequirements.vue'
 import PluginPackageSummary from './PluginPackageSummary.vue'
 import PluginPermissionList from './PluginPermissionList.vue'
 import PluginRiskNotices from './PluginRiskNotices.vue'
@@ -46,6 +47,7 @@ async function reviewChanges() {
         {{ t('plugins.marketplace.detail.upgradeNotice') }}
       </p>
     </div>
+    <PluginRequirements :detail="detail" />
     <section class="permission-review" :aria-busy="loading">
       <div class="permission-review__head">
         <component :is="inModal ? 'h3' : 'h2'" class="permission-review__title">

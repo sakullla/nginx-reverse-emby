@@ -2,6 +2,7 @@
 export default {
   settings: {
     pageDesc: '外观偏好、备份恢复、Telegram 机器人、AI 与 MCP 及系统关于',
+    unsaved: '尚未保存',
     navGroups: {
       appearance: '外观与偏好',
       operations: '数据与备份',
@@ -17,7 +18,7 @@ export default {
       themeStudioTitle: '视觉主题',
       themeStudioDesc: '五套主题都有完整的浅色与深色配色',
       languageDesc: '立即生效，保存在当前浏览器',
-      behaviorDesc: '偏好仅保存在当前浏览器。',
+      behaviorDesc: '更改立即生效，仅保存在当前浏览器。',
       trafficViewDesc: '流量趋势和排行榜默认按节点或按服务分组。',
       trafficViewRules: '按服务'
     },
@@ -67,6 +68,9 @@ export default {
       nonempty: '仅选有数据的项',
       records: '共 {count} 条记录',
       title: '备份恢复',
+      denied: '备份可能包含私有配置，仅系统管理员可导出和恢复。',
+      checking: '正在核对备份权限…',
+      permissionFailed: '暂时无法核对备份权限。',
       pkiBoundaryPrefix: '内部 PKI 需单独备份，配置备份不保存口令。',
       pkiBoundaryLink: '备份内部 PKI',
       tabsAria: '备份恢复操作',
@@ -115,6 +119,14 @@ export default {
       },
       wizard: {
         file: '选文件',
+        failureDetails: '查看失败报告',
+        pendingDetails: '查看核对记录',
+        lastPreview: '上次预览 · 非写入结果',
+        noResult: '未收到恢复报告。请先核对当前配置。',
+        declined: '服务器拒绝了本次恢复。请核对文件和操作权限。',
+        previewOnly: '此次仅预览，没有写入配置。',
+        previewStep: '预览备份',
+        writeStep: '提交恢复',
         review: '预览',
         results: '结果',
         restoreFlow: '恢复进度',
@@ -157,7 +169,8 @@ export default {
         skipTotal: '跳过 {count} 项',
         toAdd: '待新增',
         details: '查看变更明细',
-        policy: '仅新增可恢复的项目，保留现有配置。',
+        policy: '只新增可恢复的项目，不覆盖现有配置。',
+        incompatible: '{count} 项无法完整转换',
         addCount: '新增 {count}',
         conflictCount: '冲突 {count}',
         invalidCount: '无效 {count}',

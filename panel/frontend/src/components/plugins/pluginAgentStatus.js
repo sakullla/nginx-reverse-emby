@@ -15,7 +15,8 @@ function targetScopePriority(status) {
 }
 
 export function executionState(status, agent) {
-  const agentState = String(agent?.status || '').trim().toLowerCase()
+  const current = String(agent?.status || '').trim().toLowerCase()
+  const agentState = current || String(status.connection_status || '').trim().toLowerCase()
   if (status.available === false || ['offline', 'unreachable', 'disconnected'].includes(agentState)) return 'offline'
   const runtimeState = String(status.runtime_state || '').trim().toLowerCase()
   const currentState = String(status.current_state || '').trim().toLowerCase()
@@ -28,6 +29,7 @@ export function executionState(status, agent) {
       if (isExecutionIssue(value)) return value
     }
   }
+  if (agentState === 'unknown') return 'pending'
   if (desiredRevision(status) > (Number(status.current_revision) || 0)) return 'unsynced'
   return runtimeState || currentState
 }
@@ -57,14 +59,23 @@ export function executionTone(value) {
   return IN_PROGRESS_STATES.has(value) ? 'info' : 'neutral'
 }
 
-/** Nodes of a plugin and how many of them have issues, counted per node. */
-export function countPluginNodes(statuses = []) {
+// A single node may host several instances. Every reported execution must
+// be ready before that node can count as ready, including a pending target
+// that supersedes an older successful report for the same instance.
+export function countPluginNodes(statuses = [], agents = new Map()) {
   const nodes = new Map()
+  const issues = []
   for (const status of uniqueAgentStatuses(statuses)) {
     const id = String(status?.agent_id || '').trim()
-    if (id) nodes.set(id, Boolean(nodes.get(id)) || isExecutionIssue(executionState(status)))
+    const group = executionGroup(executionState(status, agents.get(id)))
+    if (group === 'issue') issues.push(status)
+    if (!id) continue
+    const previous = nodes.get(id)
+    if (!previous || group === 'issue' || (group === 'waiting' && previous === 'ready')) nodes.set(id, group)
   }
-  return { total: nodes.size, abnormal: [...nodes.values()].filter(Boolean).length }
+  const counts = { issue: 0, ready: 0, waiting: 0 }
+  for (const group of nodes.values()) counts[group]++
+  return { total: nodes.size, abnormal: counts.issue, ready: counts.ready, waiting: counts.waiting, issues }
 }
 
 /**

@@ -199,7 +199,7 @@ describe('SettingsPage', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="panel-about"]').exists()).toBe(true)
-    const aboutBtn = wrapper.findAll('.settings-nav__item').find((btn) => btn.text().includes('系统关于'))
+    const aboutBtn = wrapper.get('[data-testid="settings-nav-about"]')
     expect(aboutBtn.classes()).toContain('active')
   })
 

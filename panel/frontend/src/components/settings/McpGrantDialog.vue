@@ -1,7 +1,7 @@
 <template>
   <BaseDrawer
     :model-value="true"
-    :title="client ? t('mcpCenter.grant.restrictTitle') : t('mcpCenter.grant.createTitle')"
+    :title="client ? t('mcpCenter.grant.restrictTitle') : expiredClient ? t('mcpCenter.clients.reissue') : t('mcpCenter.grant.createTitle')"
     :subtitle="client ? t('mcpCenter.grant.restrictSubtitle') : ''"
     size="md"
     mobile-full
@@ -12,6 +12,9 @@
     @update:model-value="emit('cancel')"
   >
     <div ref="form" class="mcp-grant">
+      <p v-if="expiredClient" class="mcp-reissue-note" data-testid="mcp-reissue-note">
+        {{ t('mcpCenter.grant.reissueHint', { name: expiredClient.name || expiredClient.id }) }}
+      </p>
       <BaseField v-slot="field" :label="t('mcpCenter.grant.nameLabel')" required :error="message('name')" data-field="name">
         <BaseInput
           v-model="draft.name"
@@ -243,6 +246,7 @@
           </button>
         </div>
         <div class="mcp-grant-footer__actions">
+          <span v-if="isDirty && !busy" class="mcp-unsaved" role="status" data-testid="mcp-unsaved">{{ t('settings.unsaved') }}</span>
           <BaseButton variant="ghost" data-testid="mcp-grant-cancel" :disabled="busy" @click="guard.requestLeave(() => emit('cancel'))">{{ t('common.cancel') }}</BaseButton>
           <BaseButton variant="primary" data-testid="mcp-grant-save" :loading="busy" :disabled="blocked" @click="save">
             {{ client ? t('mcpCenter.grant.saveRestrict') : t('mcpCenter.grant.saveCreate') }}
@@ -276,6 +280,7 @@ import { NON_WRITE_ACTIONS, OPS_ACTIONS, SERVICE_ACTIONS, SCOPE_KEYS, grantDraft
 
 const props = defineProps({
   client: { type: Object, default: null },
+  expiredClient: { type: Object, default: null },
   actions: { type: Array, default: () => [] },
   canManageOps: Boolean,
   busy: { type: Boolean, default: false },
@@ -284,10 +289,17 @@ const props = defineProps({
 
 const emit = defineEmits(['cancel', 'save'])
 const { t, locale } = useI18n()
-const draft = ref(grantDraft(props.client, props.actions))
+const draft = ref(grantDraft(props.client || props.expiredClient, props.actions))
 if (props.client) draft.value.actions = draft.value.actions.filter(id => props.actions.includes(id))
-if (!props.client) draft.value.name = t('mcpCenter.grant.defaultName')
-const preset = ref(props.client ? 'custom' : 'full')
+if (props.expiredClient) {
+  // A replacement is a separate credential. Start with no write actions and
+  // never broaden a selected resource scope if its targets no longer exist.
+  draft.value.actions = draft.value.actions.filter(id => id === 'read' && props.actions.includes(id))
+  if (draft.value.resource_scope !== 'all') draft.value.resource_scope = 'selected'
+} else if (!props.client) {
+  draft.value.name = t('mcpCenter.grant.defaultName')
+}
+const preset = ref(props.client || props.expiredClient ? 'custom' : 'full')
 const form = ref(null)
 const limits = ref(null)
 const submitError = ref(null)
@@ -303,6 +315,7 @@ const loadMessage = computed(() => failedKeys.value.length === 1
 const rawServices = shallowRef([])
 const rawAgents = shallowRef([])
 const expiryPreset = ref(props.client?.expires_at ? 'custom' : 'never')
+if (props.expiredClient) selectExpiryPreset('d7')
 const isSelected = computed(() => draft.value.resource_scope === 'selected')
 const resourceTab = ref(draft.value.agent_ids.length && !draft.value.service_ids.length ? 'agent_ids' : 'service_ids')
 const resourceTabs = computed(() => SCOPE_KEYS.map(id => ({
@@ -666,6 +679,8 @@ async function save() {
 .mcp-grant__included [aria-hidden] { color: var(--color-primary); flex-shrink: 0; }
 .mcp-grant__missing { max-height: 8rem; overflow: auto; overflow-wrap: anywhere; }
 .mcp-grant__missing span { display: inline-block; margin-inline-end: var(--space-2); }
+.mcp-reissue-note { margin: 0; font-size: var(--text-sm); color: var(--color-text-secondary); line-height: 1.6; overflow-wrap: anywhere; }
+.mcp-unsaved { margin-inline-end: auto; font-size: var(--text-xs); color: var(--color-warning-text); }
 .mcp-grant-footer { display: grid; gap: var(--space-1-5); width: 100%; min-width: 0; }
 .mcp-grant-footer__actions { justify-content: flex-end; gap: var(--space-2); }
 .mcp-review { gap: 0 var(--space-3); line-height: 1.35; }

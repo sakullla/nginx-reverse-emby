@@ -8,7 +8,7 @@ import { messageStore } from '../../stores/messages'
 
 const mocks = vi.hoisted(() => ({
   fetchRepositorySources: vi.fn(), fetchRepositoryContents: vi.fn(), fetchPlugins: vi.fn(),
-  fetchPluginPackageDetail: vi.fn(), installPlugin: vi.fn(), upgradePlugin: vi.fn(), push: vi.fn(),
+  fetchPluginDetail: vi.fn(), fetchPluginPackageDetail: vi.fn(), installPlugin: vi.fn(), upgradePlugin: vi.fn(), push: vi.fn(),
   replace: vi.fn(),
   refreshRepositorySource: vi.fn(), createRepositorySource: vi.fn(), updateRepositorySource: vi.fn(),
   deleteRepositorySource: vi.fn()
@@ -17,6 +17,10 @@ const routeState = reactive({ query: {} })
 vi.mock('vue-router', () => ({
   useRoute: () => routeState,
   useRouter: () => ({ push: mocks.push, replace: mocks.replace })
+}))
+vi.mock('../../context/useAccessControl', async original => ({
+  ...await original(),
+  useAccessControl: () => ({ actor: { value: { permissions: ['*'] } }, can: () => true })
 }))
 vi.mock('../../api/pluginRepositories', () => ({
   fetchRepositorySources: mocks.fetchRepositorySources,
@@ -28,6 +32,7 @@ vi.mock('../../api/pluginRepositories', () => ({
 }))
 vi.mock('../../api/plugins', () => ({
   fetchPlugins: mocks.fetchPlugins,
+  fetchPluginDetail: mocks.fetchPluginDetail,
   fetchPluginPackageDetail: mocks.fetchPluginPackageDetail,
   installPlugin: mocks.installPlugin,
   upgradePlugin: mocks.upgradePlugin
@@ -128,6 +133,7 @@ beforeEach(() => {
   mocks.fetchRepositorySources.mockReset().mockResolvedValue([source])
   mocks.fetchRepositoryContents.mockReset().mockResolvedValue({ entries: [entry], directPlugin: null })
   mocks.fetchPlugins.mockReset().mockResolvedValue([])
+  mocks.fetchPluginDetail.mockReset().mockResolvedValue({ plugin: { plugin_id: entry.id }, instances: [] })
   mocks.fetchPluginPackageDetail.mockReset().mockResolvedValue(packageDetail)
   mocks.installPlugin.mockReset().mockResolvedValue({ plugin_id: entry.id })
   mocks.upgradePlugin.mockReset().mockResolvedValue({})
@@ -428,6 +434,46 @@ describe('PluginMarketplacePage', () => {
     expect(confirm.text()).toContain('确认前请核对来源、签名和授权范围')
     expect(wrapper.find('h1').text()).toBe('插件市场')
     expect(mocks.push).not.toHaveBeenCalled()
+  })
+
+  it('previews declared requirements, checks current references once for upgrade and never submits on cancel', async () => {
+    const pending = Promise.withResolvers()
+    mocks.fetchPluginDetail.mockReturnValueOnce(pending.promise)
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.0.0' }])
+    mocks.fetchRepositoryContents.mockResolvedValue({ entries: [{
+      ...entry,
+      compatibility: { host: '>=1.1', agent: '>=1.0' },
+      artifacts: [{ os: 'linux', arch: 'amd64' }, { os: 'linux', arch: 'arm64' }]
+    }] })
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-test="marketplace-package-official.waf"]').trigger('click')
+    await flushPromises()
+    const requirements = wrapper.get('[data-test="plugin-requirements"]').text()
+    expect(requirements).toContain('>=1.1')
+    expect(requirements).toContain('>=1.0')
+    expect(requirements).toContain('linux/arm64')
+    expect(mocks.fetchPluginDetail).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="marketplace-inspect-action"]').trigger('click')
+    await flushPromises()
+    const submit = wrapper.get('[data-test="marketplace-confirm-submit"]')
+    expect(submit.attributes('disabled')).toBeDefined()
+    pending.resolve({
+      plugin: { plugin_id: entry.id },
+      instances: [{ id: 'waf-main', targets: ['edge-a'] }],
+      published_entries: [{ instance_id: 'waf-main', service_id: 97, agent_id: 'edge-a' }]
+    })
+    await flushPromises()
+    expect(submit.attributes('disabled')).toBeUndefined()
+    const scope = wrapper.get('[data-test="plugin-impact"]')
+    expect(scope.get('summary').text()).toContain('1 个关联服务')
+    expect(scope.get('a').attributes('href')).toBe('/services/97')
+    expect(mocks.fetchPluginDetail).toHaveBeenCalledTimes(1)
+    await buttonByText(wrapper.get('[data-test="marketplace-confirm-modal"]'), '取消').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-impact"]').exists()).toBe(false)
+    expect(mocks.upgradePlugin).not.toHaveBeenCalled()
+    expect(mocks.installPlugin).not.toHaveBeenCalled()
   })
 
   it('keeps permission errors in the preview and lets users retry without submitting', async () => {
@@ -1175,7 +1221,7 @@ describe('PluginMarketplacePage', () => {
     expect(wrapper.find(`[data-test="marketplace-package-${officialPkg.id}"]`).exists()).toBe(true)
   })
 
-  it('marks an upgrade and an unofficial source in both views and leaves version, source and size to the preview', async () => {
+  it('identifies the exact repository before opening a package and keeps size in the preview', async () => {
     const sizedEntry = { ...entry, blob_size: Math.round(2.5 * 1024 * 1024) }
     mocks.fetchRepositoryContents.mockResolvedValue({ entries: [sizedEntry], directPlugin: null })
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.0.0', active_package_digest: 'c'.repeat(64) }])
@@ -1186,7 +1232,7 @@ describe('PluginMarketplacePage', () => {
     const expectMarks = (item) => {
       expect(item.get('[data-test="marketplace-status-upgrade"]').text()).toContain('可升级')
       expect(item.get('[data-test="marketplace-unofficial-source"]').text()).toBe('非官方来源')
-      expect(item.text()).not.toContain('Community')
+      expect(item.text()).toContain('Community')
       expect(item.text()).not.toContain('2.5 MB')
     }
     expectMarks(wrapper.get('[data-test="marketplace-table"]'))

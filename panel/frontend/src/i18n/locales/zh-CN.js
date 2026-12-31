@@ -183,6 +183,9 @@ const baseMessages = {
     errorEmpty: '请输入访问令牌',
     errorInvalid: '令牌无效，请检查是否完整复制了控制台登录令牌。',
     errorFailed: '登录失败，请检查面板连接后重试。',
+    errorExpired: '登录令牌已过期，请向管理员获取新令牌。',
+    errorForbidden: '此令牌无权登录控制台，请联系管理员。',
+    errorThrottled: '尝试次数过多，请稍后再登录。',
     legacySubtitle: '集群控制台',
     legacyPlaceholder: '请输入访问令牌',
     legacySubmit: '登录',
@@ -223,6 +226,8 @@ const baseMessages = {
     panelTokenLabel: '控制台登录令牌',
     registerTokenLabel: '节点加入令牌',
     enterPanel: '进入控制台',
+    errorExpiredCode: '安装码已过期，请从当前服务器最新的启动日志中获取安装码。',
+    errorConnection: '未收到初始化结果。请检查面板连接和安装状态后再试。',
     errorInvalidCode: '安装码无效，请核对当前服务器的 One-time Setup Code 后重试',
     errorTooManyAttempts: '尝试次数过多，请稍后再试',
     errorAlreadyCompleted: '初始化已完成，请前往登录页',
@@ -318,11 +323,11 @@ const baseMessages = {
     navLabel: '设置',
     tabs: {
       mcp: 'AI 与 MCP',
-      preferences: '偏好',
+      preferences: '外观与语言',
       backup: '备份恢复',
       egress: '网络出口',
       alerts: '告警通知',
-      about: '系统关于'
+      about: '系统信息'
     },
     general: {
       title: '偏好',

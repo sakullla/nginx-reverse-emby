@@ -1,5 +1,13 @@
 <template>
-  <SectionCard data-testid="backup-card" :aria-label="t('settings.backup.title')">
+  <BaseCallout v-if="!actor && accessError" tone="warning" role="alert">
+    {{ t('settings.backup.permissionFailed') }}
+    <BaseButton variant="secondary" size="sm" @click="checkAccess">{{ t('common.retry') }}</BaseButton>
+  </BaseCallout>
+  <p v-else-if="!actor" role="status">{{ t('settings.backup.checking') }}</p>
+  <BaseCallout v-else-if="!canManage" tone="warning" data-testid="backup-denied">
+    {{ t('settings.backup.denied') }}
+  </BaseCallout>
+  <SectionCard v-else :key="actor.id" data-testid="backup-card" :aria-label="t('settings.backup.title')">
     <div class="config-io-tabs" role="tablist" :aria-label="t('settings.backup.tabsAria')">
       <button
         id="tab-export"
@@ -75,9 +83,10 @@
 </template>
 
 <script setup>
-import { computed, inject, onMounted, ref } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import { routerKey } from 'vue-router'
-import { SectionCard } from '../base'
+import { BaseButton, BaseCallout, SectionCard } from '../base'
+import { useAccessControl } from '../../context/useAccessControl'
 import ExportPanel from './data-mgmt/ExportPanel.vue'
 import ImportWizard from './data-mgmt/ImportWizard.vue'
 import MigrationReportSection from './data-mgmt/MigrationReportSection.vue'
@@ -91,6 +100,8 @@ const props = defineProps({
 
 const { t } = useI18n()
 const router = inject(routerKey, null)
+const { actor, can, refreshActor, error: accessError } = useAccessControl()
+const canManage = computed(() => Boolean(actor.value && can('system.admin')))
 const counts = ref(null)
 const loadingCounts = ref(true)
 const countsFailed = ref(false)
@@ -160,28 +171,43 @@ async function refreshCounts() {
 // already loaded, so the Settings first load does not send GET /info twice.
 const queryClient = inject('VUE_QUERY_CLIENT', null)
 
+let migrationRequest = 0
 async function loadMigrationRecord() {
+  const request = ++migrationRequest
   if (props.migrationRecord) return
   migrationLoaded.value = false
   migrationFailed.value = false
   try {
     const info = await (queryClient ? queryClient.fetchQuery(systemInfoQuery) : fetchSystemInfo())
+    if (request !== migrationRequest) return
     if (info?.service_center_migration && typeof info.service_center_migration === 'object') {
       loadedMigrationRecord.value = info.service_center_migration
     } else if (import.meta.env.DEV && typeof window !== 'undefined' && window.__NRE_CAPTURE_MIGRATION_RECORD__) {
       loadedMigrationRecord.value = window.__NRE_CAPTURE_MIGRATION_RECORD__
     }
   } catch {
-    migrationFailed.value = true
+    if (request === migrationRequest) migrationFailed.value = true
   } finally {
-    migrationLoaded.value = true
+    if (request === migrationRequest) migrationLoaded.value = true
   }
 }
 
-onMounted(() => {
+function checkAccess() {
+  // The shared actor query exposes the failed state and de-duplicates reads.
+  if (!actor.value) refreshActor().catch(() => {})
+}
+
+onMounted(checkAccess)
+watch([canManage, () => actor.value?.id], ([allowed]) => {
+  countsRequest++
+  migrationRequest++
+  loadedMigrationRecord.value = null
+  counts.value = null
+  activeTab.value = 'export'
+  if (!allowed) return
   refreshCounts()
   loadMigrationRecord()
-})
+}, { immediate: true })
 </script>
 
 <style scoped>

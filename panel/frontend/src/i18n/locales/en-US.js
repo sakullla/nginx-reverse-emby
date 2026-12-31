@@ -183,6 +183,9 @@ const baseMessages = {
     errorEmpty: 'Please enter an access token',
     errorInvalid: 'Invalid token. Check that you copied the entire Panel token.',
     errorFailed: 'Could not sign in. Check your connection and try again.',
+    errorExpired: 'This sign-in token expired. Ask your administrator for a new one.',
+    errorForbidden: 'This token cannot access the console. Contact your administrator.',
+    errorThrottled: 'Too many attempts. Wait a moment and try signing in again.',
     legacySubtitle: 'Cluster Console',
     legacyPlaceholder: 'Enter access token',
     legacySubmit: 'Sign In',
@@ -223,6 +226,8 @@ const baseMessages = {
     panelTokenLabel: 'Console Sign-In Token',
     registerTokenLabel: 'Node Enrollment Token',
     enterPanel: 'Open Console',
+    errorExpiredCode: 'This setup code expired. Use the latest code from the server startup log.',
+    errorConnection: 'No setup result received. Check the server connection and setup status before retrying.',
     errorInvalidCode: 'Invalid setup code. Check the startup output and try again.',
     errorTooManyAttempts: 'Too many attempts. Please try again later.',
     errorAlreadyCompleted: 'Setup is already complete. Proceed to sign in.',
@@ -322,12 +327,12 @@ const baseMessages = {
       backup: 'Backup & Restore',
       egress: 'Network Egress',
       alerts: 'Alert Notifications',
-      about: 'About'
+      about: 'System info'
     },
     general: {
       title: 'Preferences',
       desc: 'Local appearance and panel behavior; changes take effect immediately',
-      themeTitle: 'Appearance Theme',
+      themeTitle: 'Appearance',
       themeDesc: 'Choose a palette; "Follow System" switches between light and dark automatically',
       behaviorTitle: 'Panel Behavior',
       behaviorDesc: 'Adjust local interface defaults such as dashboard view; stored in this browser only',

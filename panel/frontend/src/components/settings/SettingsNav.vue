@@ -93,17 +93,17 @@ const groupedTabs = computed(() => {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.settings-nav__groups { gap: var(--space-4); }
+.settings-nav__groups { gap: var(--space-1); }
 .settings-nav__list { gap: var(--space-1); }
 .settings-nav__picker { display: none; }
 
 .settings-nav__group-title {
-  padding: 0 var(--space-3) var(--space-1-5);
-  color: var(--color-text-muted);
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .settings-nav__item {

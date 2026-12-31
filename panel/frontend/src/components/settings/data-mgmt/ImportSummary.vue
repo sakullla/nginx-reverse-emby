@@ -1,5 +1,6 @@
 <template>
   <div class="import-summary" :data-testid="preview ? 'import-preview' : 'import-report'">
+    <p v-if="preview" class="import-policy">{{ t('settings.backup.preview.policy') }}</p>
     <div v-if="metadata.length" class="archive-meta">
       <span v-for="item in metadata" :key="item.label">
         <span class="meta-label">{{ item.label }}</span>
@@ -9,6 +10,16 @@
 
     <p class="import-totals">
       <strong>{{ t(preview ? 'settings.backup.preview.addTotal' : 'settings.backup.report.importTotal', { count: added }) }}</strong>
+      <button
+        v-if="unconvertibleCount && hasConversions"
+        class="review-skips"
+        type="button"
+        data-testid="backup-review-incompatible"
+        @click="openConversions"
+      >
+        {{ t('settings.backup.preview.incompatible', { count: unconvertibleCount }) }}
+        <span class="i-ph-arrow-down" aria-hidden="true" />
+      </button>
       <button
         v-if="skipped && hasSkippedDetails"
         type="button"
@@ -31,7 +42,6 @@
         </dd>
       </div>
     </dl>
-    <p v-if="preview" class="import-policy">{{ t('settings.backup.preview.policy') }}</p>
     <div v-if="notes.length" class="archive-notes" :data-testid="!preview ? 'backup-report-notes' : undefined">
       <p v-for="(note, index) in notes" :key="index" :data-testid="preview ? 'import-preview-note' : undefined">
         {{ note }}
@@ -40,6 +50,7 @@
 
     <details
       v-if="hasConversions"
+      ref="conversions"
       :data-testid="preview ? 'import-preview-conversion' : 'backup-conversion-report'"
       @toggle="conversionOpen = $event.target.open"
     >
@@ -155,6 +166,7 @@ const props = defineProps({
 const { t } = useI18n()
 const PAGE_SIZE = 50
 const details = ref(null)
+const conversions = ref(null)
 const limit = ref(PAGE_SIZE)
 const conversionLimit = ref(PAGE_SIZE)
 const onlySkipped = ref(false)
@@ -223,6 +235,14 @@ const visibleGroups = computed(() => {
     .filter(group => group.items.length)
 })
 
+async function openConversions() {
+  conversions.value.open = true
+  conversionOpen.value = true
+  await nextTick()
+  conversions.value?.querySelector('summary')?.focus({ preventScroll: true })
+  conversions.value?.scrollIntoView?.({ block: 'nearest' })
+}
+
 async function reviewSkipped() {
   onlySkipped.value = true
   search.value = ''
@@ -277,6 +297,11 @@ small {
   line-height: 1.65;
 }
 
+.import-summary > .import-policy:first-child {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
+}
 .archive-meta {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(0, auto) minmax(0, 1fr);

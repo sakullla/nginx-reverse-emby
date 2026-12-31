@@ -18,7 +18,7 @@ const markSetupCompleted = vi.fn()
 
 vi.mock('vue-router', () => ({
   useRoute: () => routeState,
-  useRouter: () => ({ push: routerPush, replace: routerReplace })
+  useRouter: () => ({ push: routerPush, replace: routerReplace, resolve: () => ({ matched: [{}], name: 'services' }) })
 }))
 
 vi.mock('../api', () => ({
@@ -124,6 +124,9 @@ describe('SetupWizardPage', () => {
     expect(markSetupCompleted).toHaveBeenCalledTimes(1)
     expect(setToken).toHaveBeenCalledWith('generated-panel-token-abcdefghijklmnopqrstuvwxyz')
     expect(wrapper.find('[data-testid="setup-complete-card"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('generated-panel-token')
+    expect(wrapper.text()).not.toContain('generated-register-token')
+    await wrapper.get('[data-testid="setup-toggle-secrets"]').trigger('click')
     expect(wrapper.get('[data-testid="generated-panel-token"]').text()).toBe('generated-panel-token-abcdefghijklmnopqrstuvwxyz')
     expect(wrapper.get('[data-testid="generated-register-token"]').text()).toBe('generated-register-token-abcdefghijklmnopqrstuvwxyz')
 
@@ -166,7 +169,7 @@ describe('SetupWizardPage', () => {
     await flushPromises()
 
     const toggle = wrapper.get('[data-testid="setup-toggle-secrets"]')
-    await toggle.trigger('click')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
     expect(wrapper.text()).not.toContain('sample-console-credential')
     expect(wrapper.text()).not.toContain('sample-node-credential')
     const status = wrapper.get('.setup-complete [role="status"]')
@@ -179,6 +182,13 @@ describe('SetupWizardPage', () => {
     expect(status.text()).toContain('2 / 2')
     await toggle.trigger('click')
     expect(wrapper.get('[data-testid="generated-register-token"]').text()).toBe('sample-node-credential')
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('sample-node-credential')
+    expect(status.text()).toContain('2 / 2')
+    hidden.mockRestore()
+    wrapper.unmount()
   })
 
   it('supports optional custom tokens and validates minimum length', async () => {
@@ -231,6 +241,26 @@ describe('SetupWizardPage', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.get('[data-testid="setup-error"]').text()).toContain('尝试次数过多')
+  })
+
+  it.each([
+    [{ response: { data: { code: 'setup_code_expired' } } }, '安装码已过期'],
+    [{ code: 'ERR_NETWORK' }, '检查面板连接'],
+    [{ response: { status: 502 } }, '检查面板连接']
+  ])('preserves the setup draft and distinguishes unavailable servers from expired codes (%j)', async (failure, expected) => {
+    completeSetup.mockRejectedValueOnce(failure)
+    const wrapper = mount(SetupWizardPage)
+    await flushPromises()
+    await wrapper.get('#setup-code-input').setValue('fixture-code')
+    await wrapper.get('[data-testid="setup-mode-custom"]').setValue('custom')
+    await wrapper.get('#setup-panel-token').setValue('sample-panel-credential')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('#setup-error').text()).toContain(expected)
+    expect(wrapper.get('#setup-panel-token').element.value).toBe('sample-panel-credential')
+    expect(wrapper.get('#setup-panel-token').attributes('type')).toBe('password')
+    expect(setToken).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('allows copying the Docker lookup command and revealing only the chosen secret', async () => {

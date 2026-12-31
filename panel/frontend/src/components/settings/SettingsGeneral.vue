@@ -2,6 +2,7 @@
   <SectionCard
     class="settings-general"
     :title="t('settings.general.themeTitle')"
+    :description="t('settings.general.behaviorDesc')"
     data-testid="pref-appearance"
   >
     <template #actions>
@@ -85,10 +86,6 @@
         :aria-label="pref.label"
       />
     </div>
-    <p class="settings-general__hint">
-      <span class="i-ph-device-mobile" aria-hidden="true" />
-      {{ t('settings.general.behaviorDesc') }}
-    </p>
   </SectionCard>
 </template>
 
@@ -227,8 +224,6 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
 .preference-row__label { display: grid; gap: var(--space-1); min-width: 0; }
 .settings-general h3 { margin: 0; font-size: var(--text-base); font-weight: var(--font-semibold); color: var(--color-text-primary); }
 .settings-general p { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); line-height: 1.5; }
-.settings-general .settings-general__hint { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); }
-.settings-general__hint > span { font-size: 1rem; flex-shrink: 0; }
 
 /* All five themes stay on one row; the swatch moves above the name first. */
 @container preferences (max-width: 44rem) {

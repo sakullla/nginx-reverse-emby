@@ -155,7 +155,8 @@ describe('PluginsPage', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('visible')
     expect(wrapper.text()).toContain('foreign')
-    expect(wrapper.text()).toContain('已可用')
+    // A legacy instance without per-node evidence confirms only its lifecycle.
+    expect(wrapper.text()).toContain('已启用')
     expect(wrapper.text()).toContain('尚未部署')
     // Only a source that is not official is worth a mark.
     expect(wrapper.text()).not.toContain('官方来源')
@@ -322,15 +323,37 @@ describe('PluginsPage', () => {
     expect(wrapper.find('[data-test="plugin-task-status-available"]').text()).toBe('已可用')
     expect(wrapper.find('[data-test="plugin-task-status-abnormal"]').text()).toBe('异常')
     expect(wrapper.findAll('[data-test="plugin-open-entry"]').map((link) => link.text().trim())).toEqual([
-      'ready.example.com',
-      'broken.example.com'
+      'ready.example.com'
     ])
+    expect(wrapper.get('[data-test="plugin-item-note"]').text()).toContain('当前没有可用入口')
     expect(wrapper.find('[data-test="plugin-open-manage"]').exists()).toBe(false)
+  })
+
+  it('separates ready, unconfirmed and old node counts without fetching individual plugins', async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      summaryItem('waiting', { summary: { target_agent_count: 2, ready_agent_count: 0 } }),
+      summaryItem('partial', { summary: { target_agent_count: 2, ready_agent_count: 1, abnormal_agent_count: 1 } }),
+      summaryItem('unknown')
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-test="plugin-row"]')
+    expect(rows[0].text()).toContain('0/2 个节点已生效')
+    expect(rows[0].text()).toContain('等待节点确认')
+    expect(rows[0].get('[data-test="plugin-quick-action"]').attributes('href')).toBe('/plugins/waiting?tab=nodes&scope=all&state=pending')
+    expect(rows[1].text()).toContain('1/2 个节点已生效')
+    expect(rows[1].get('[data-test="plugin-quick-action"]').attributes('href')).toBe('/plugins/partial?tab=nodes&scope=all&state=issues')
+    expect(rows[2].text()).toContain('已启用')
+    expect(rows[2].text()).not.toContain('已生效')
+    expect(mocks.fetchPluginDetail).not.toHaveBeenCalled()
   })
 
   it('does not treat a deployed non-HTTP plugin as waiting to publish', async () => {
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: 'helper' }])
-    mocks.fetchPluginDetail.mockResolvedValue(detail('helper', 'group-a', { published_entries: [] }))
+    mocks.fetchPluginDetail.mockResolvedValue(detail('helper', 'group-a', {
+      agent_statuses: [{ instance_id: 'helper-instance', agent_id: 'edge-a', runtime_state: 'ready' }],
+      published_entries: []
+    }))
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.find('[data-test="plugin-task-status-available"]').text()).toBe('已可用')

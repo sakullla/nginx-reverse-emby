@@ -2,12 +2,24 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { countPluginNodes } from './pluginAgentStatus'
 import PluginAgentStatusTable from './PluginAgentStatusTable.vue'
 import { chooseMenuAction } from './pluginTestHelpers.js'
 import { setPanelTimeZone } from '../../utils/panelDateTime.js'
 
 describe('PluginAgentStatusTable', () => {
   afterEach(() => setPanelTimeZone('UTC'))
+
+  it('does not count expired heartbeats or unknown connectivity as a ready deployment', () => {
+    const statuses = [
+      { instance_id: 'pro', agent_id: 'east', runtime_state: 'active', connection_status: 'offline' },
+      { instance_id: 'pro', agent_id: 'west', runtime_state: 'active', connection_status: 'unknown' },
+      { instance_id: 'pro', agent_id: 'north', runtime_state: 'active', connection_status: 'online' }
+    ]
+    expect(countPluginNodes(statuses)).toMatchObject({ total: 3, ready: 1, waiting: 1, abnormal: 1 })
+    const latest = new Map([['east', { status: 'online' }], ['north', { status: 'offline' }]])
+    expect(countPluginNodes(statuses, latest).issues).toEqual([statuses[2]])
+  })
 
   it('shows the agent name instead of the raw id when a matching agent is provided', () => {
     const wrapper = mount(PluginAgentStatusTable, {
@@ -129,8 +141,9 @@ describe('PluginAgentStatusTable', () => {
       }
     })
     const cards = wrapper.findAll('[data-test="plugin-agent-execution-status"]')
-    expect(cards[0].text()).toContain('运行正常')
-    expect(cards[2].text()).toContain('配置未同步')
+    expect(cards[0].text()).toContain('affected')
+    expect(cards[1].text()).toContain('配置未同步')
+    expect(cards[2].text()).toContain('运行正常')
     const retries = wrapper.findAll('[data-test="plugin-agent-retry"]')
     expect(retries).toHaveLength(1)
     await retries[0].trigger('click')
