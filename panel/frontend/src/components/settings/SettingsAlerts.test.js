@@ -72,6 +72,125 @@ afterEach(() => {
   setLocale('zh-CN', { persist: false })
 })
 
+it('opens the firing node, related service and certificate at the actual firing times without inferring recovery from deliveries', async () => {
+  const target = {
+    target_id: 'edge-1', agent_name: 'Hong Kong', fired_at: '2026-12-31T14:32:00+08:00',
+    last_evaluated_at: '2026-12-31T14:32:40+08:00',
+    affected_services: [{ id: 12, name: 'Media', entry_agent_id: 'local' }]
+  }
+  const rule = {
+    enabled: true, severity: 'critical', firing_count: 1, id: 'ruleA', name: 'CPU',
+    trigger_type: 'node.cpu_high', firing_targets: [target], channel_ids: [],
+    last_triggered_at: '2026-12-31T14:49:00+08:00'
+  }
+  fetchAlertRules.mockResolvedValue([
+    rule,
+    { ...rule, id: 'ruleB', trigger_type: 'cert.expiring', firing_targets: [{ ...target, target_id: '27', agent_name: '', certificate_domain: 'cert.example' }] },
+    { ...rule, id: 'disabled', enabled: false }
+  ])
+  fetchAlertDeliveries.mockResolvedValue([{
+    id: 1, rule_id: rule.id, event_type: 'node.cpu_recovered', status: 'sent',
+    target_id: 'edge-7', created_at: '2026-12-31T14:49:00+08:00', summary: 'token=not-a-query'
+  }])
+  wrapper = mount(SettingsAlerts, { props: { embedded: false } })
+  await flushPromises()
+  const rows = wrapper.findAll('[data-testid="alert-incident"]')
+  expect(rows).toHaveLength(2)
+  expect(rows[0].text()).toContain('Hong Kong')
+  expect(rows[0].text()).toContain('Media')
+  const link = (idx, id) => {
+    const url = new URL(rows[idx].get('[data-testid="' + id + '"]').attributes('href'), 'https://panel.test')
+    return [url.pathname, Object.fromEntries(url.searchParams)]
+  }
+  const range = { since: '2026-12-31T06:17:00.000Z', until: '2026-12-31T06:47:00.000Z' }
+  expect(link(0, 'incident-node-logs')).toEqual(['/logs', { tab: 'runtime', agent_id: 'edge-1', ...range }])
+  expect(link(0, 'incident-service')).toEqual(['/services/12', {
+    tab: 'diagnostics', agent_id: 'edge-1', alert_at: '2026-12-31T06:32:00.000Z', ...range
+  }])
+  expect(link(1, 'incident-certificate')).toEqual(['/certs', {
+    search: '#id=27', service_id: '12', alert_at: '2026-12-31T06:32:00.000Z', ...range
+  }])
+  await rows[0].get('[data-testid="incident-history"]').trigger('click')
+  await flushPromises()
+  expect(fetchAlertDeliveries).toHaveBeenLastCalledWith(expect.objectContaining({ rule_id: 'ruleA' }))
+})
+
+it('keeps legacy firing counts separate from historical targets and marks stale results until refresh succeeds', async () => {
+  fetchAlertRules.mockResolvedValueOnce([{
+    id: 'rule', name: 'Offline', trigger_type: 'node.offline', enabled: true,
+    firing_count: 2, last_triggered_at: '2026-01-03T00:00:00Z', channel_ids: []
+  }]).mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce([])
+  fetchAlertDeliveries.mockResolvedValue([{
+    id: 1, rule_id: 'rule', event_type: 'node.offline', target_id: 'unrelated',
+    created_at: '2026-01-01T00:00:00Z', status: 'failed'
+  }])
+  wrapper = mount(SettingsAlerts, { props: { embedded: false } })
+  await flushPromises()
+  const incidents = () => wrapper.get('[data-testid="alert-incidents"]')
+  expect(incidents().text()).toContain('2 个目标')
+  expect(incidents().text()).toContain('触发时间未获取')
+  expect(incidents().find('a').exists()).toBe(false)
+  await wrapper.get('[data-testid="alert-refresh-all"]').trigger('click')
+  await flushPromises()
+  expect(incidents().text()).toContain('timeout')
+  expect(incidents().text()).toContain('读取的结果')
+  await incidents().get('[role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('[data-testid="alert-incidents"]').exists()).toBe(false)
+})
+
+it('drops the previous firing targets and delivery records when access is revoked', async () => {
+  fetchAlertRules.mockResolvedValueOnce([{
+    id: 'rule', name: 'Offline', trigger_type: 'node.offline', enabled: true,
+    firing_count: 1, firing_targets: [{ target_id: 'private-edge', fired_at: '2026-01-03T00:00:00Z' }], channel_ids: []
+  }]).mockRejectedValueOnce({ response: { status: 403 } })
+  fetchAlertDeliveries.mockResolvedValueOnce([{
+    id: 1, event_type: 'service.backend_unhealthy', created_at: '2026-01-03T01:00:00Z',
+    affected_services: [{ id: 5, name: 'private-service' }], status: 'sent'
+  }]).mockRejectedValue({ status: 403 })
+  wrapper = mount(SettingsAlerts, { props: { embedded: false } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('private-edge')
+  expect(wrapper.text()).toContain('private-service')
+  await wrapper.get('[data-testid="alert-refresh-all"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('没有权限')
+  expect(wrapper.text()).not.toMatch(/private-edge|private-service|读取的结果/)
+  await wrapper.get('[data-testid="alerts-view-switcher"] [data-value="deliveries"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('没有权限')
+  expect(wrapper.find('[data-testid="alert-delivery-row"]').exists()).toBe(false)
+})
+
+it('preserves the explicit cross-day interval through the alert page, delivery row and inspector', async () => {
+  const range = { since: '2026-04-01T00:00:00+02:00', until: '2026-04-01T01:00:00+02:00' }
+  const expected = { since: '2026-03-31T22:00:00.000Z', until: '2026-03-31T23:00:00.000Z' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: ['/notifications', '/logs', '/services/:id'].map(path => ({ path, component: NotificationsPage }))
+  })
+  await router.push({ path: '/notifications', query: { ...range, q: 'private', token: 'secret', agent_id: 'edge?key=secret' } })
+  fetchAlertDeliveries.mockResolvedValue([{
+    id: 5, event_type: 'service.backend_unhealthy', status: 'suppressed', title: 'HTTP 503',
+    created_at: '2026-03-31T22:45:00Z',
+    affected_services: [{ id: 5, name: 'Media', entry_agent_id: 'edge' }]
+  }])
+  wrapper = mount(NotificationsPage, { global: { plugins: [router], stubs: { teleport: true } } })
+  await flushPromises()
+  const query = id => Object.fromEntries(new URL(wrapper.get('[data-testid="' + id + '"]').attributes('href'), 'https://panel.test').searchParams)
+  const access = { tab: 'access', agent_id: 'edge', service_id: '5', ...expected }
+  expect(query('incident-service-logs')).toEqual(access)
+  await wrapper.get('[data-testid="alerts-view-switcher"] [data-value="deliveries"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({ view: 'deliveries', ...expected })
+  expect(query('delivery-row-logs')).toEqual(access)
+  await wrapper.get('[data-testid="alert-delivery-row"]').trigger('click')
+  expect(query('delivery-detail-service-logs')).toEqual(access)
+  expect(query('delivery-detail-service-link')).toEqual({
+    tab: 'diagnostics', agent_id: 'edge', alert_at: '2026-03-31T22:45:00.000Z', ...expected
+  })
+})
+
 it('uses names in node history, expanded details, error and copied report without changing retry IDs', async () => {
   const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue({ ok: true })
   const failure = {

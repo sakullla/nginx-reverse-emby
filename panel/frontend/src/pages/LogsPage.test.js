@@ -724,6 +724,7 @@ describe('LogsPage', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('晚于')
     expect(document.activeElement).toBe(wrapper.get('[data-testid="access-filter-until"]').element)
 
+    fetchAgentAccessLogsMock.mockResolvedValue({ entries: [] })
     await wrapper.get('[data-testid="access-filter-until"]').setValue('2026-12-15T13:00')
     await wrapper.get('[data-testid="filter-toolbar-done"]').trigger('click')
     await flushPromises()
@@ -1783,6 +1784,9 @@ describe('LogsPage', () => {
   })
 
   it('keeps precise instants for related audit events and resets the temporary window on exit', async () => {
+    fetchAuditEventsPageMock.mockResolvedValue({ audit_events: [{
+      target_kind: 'service', target_id: '12', created_at: '2026-12-16T00:00:00Z', result: 'failed'
+    }] })
     fetchAgentRuntimeLogsMock.mockResolvedValue({ entries: [
       { timestamp: '2026-12-15T23:59:12.456Z', level: 'warn', source: 'sync.client' }
     ] })
@@ -1880,5 +1884,227 @@ describe('LogsPage', () => {
     expect(text.text()).toBe(message)
     expect(text.find('button').exists()).toBe(false)
     expect(text.findAll('mark').map(m => m.text())).toEqual(['Api[.]', 'api[.]'])
+  })
+
+  it('keeps the original incident window and target through polling, latest, restore and tab changes', async () => {
+    vi.useFakeTimers()
+    const route = { agent_id: 'local', service_id: '12', alert_at: '2026-12-31T14:32:00+08:00' }
+    const bounds = { since: '2026-12-31T06:17:00.000Z', until: '2026-12-31T06:47:00.000Z' }
+    mockRoute.query = { ...route, q: 'private phrase', token: 'destination-secret' }
+    fetchAgentAccessLogsMock.mockResolvedValue({ entries: [{ timestamp: route.alert_at, service_id: 12 }] })
+    fetchAgentRuntimeLogsMock.mockResolvedValue({ entries: [] })
+    fetchAuditEventsPageMock.mockResolvedValue({ audit_events: [] })
+    const wrapper = trackMount()
+    await flushPromises()
+    const initial = expect.objectContaining({ ...bounds, service_id: '12', q: '' })
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('local', initial)
+    const label = wrapper.get('[data-testid="logs-window"]').text()
+    expect(label).toContain('UTC')
+    expect(wrapper.get('[data-testid="logs-scope"]').text()).toContain('Media Theater')
+    await chooseMore(wrapper, 'auto-refresh')
+    await flushPromises()
+    const calls = fetchAgentAccessLogsMock.mock.calls.length
+    await vi.advanceTimersByTimeAsync(10010)
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock.mock.calls.length).toBeGreaterThan(calls)
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('local', initial)
+    expect(wrapper.get('[data-testid="logs-window"]').text()).toBe(label)
+    await wrapper.get('[data-testid="logs-latest"]').trigger('click')
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({
+      service_id: '12', since: '', until: ''
+    }))
+    expect(wrapper.find('[data-testid="logs-window"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="logs-restore"]').trigger('click')
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('local', initial)
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-scope-note"]').text()).toContain('按节点采集')
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining(bounds))
+    expect(fetchAgentRuntimeLogsMock.mock.calls.at(-1)[1]).not.toHaveProperty('service_id')
+    expect(mockRouter.replace).toHaveBeenLastCalledWith({ query: { ...route, tab: 'runtime' } })
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      ...bounds, target_kind: 'service', target_id: '12'
+    }))
+    expect(mockRouter.replace).toHaveBeenLastCalledWith({ query: { ...route, tab: 'audit' } })
+  })
+
+  it('prefers explicit cross-day bounds and shows only a reported backend host in the results', async () => {
+    mockRoute.query = {
+      service_id: '12', since: '2026-12-30T23:50:00.123+08:00', until: '2026-12-31T00:05:00.456+08:00',
+      alert_at: '2026-12-31T14:32:00+08:00'
+    }
+    const entry = { service_id: 12, timestamp: '2026-12-30T16:00:00Z', status: 502, method: 'GET', host: 'web.invalid' }
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({ entries: [
+      { ...entry, upstream: 'https://admin:password@api.invalid:8443/a?q=private' },
+      { ...entry, error: 'dial backend-that-was-not-reported.invalid' }
+    ] })
+    const wrapper = trackMount()
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({
+      service_id: '12', since: '2026-12-30T15:50:00.123Z', until: '2026-12-30T16:05:00.456Z'
+    }))
+    expect(wrapper.get('[data-testid="logs-window"]').text()).toContain('.123')
+    expect(wrapper.get('[data-testid="logs-window"]').text()).toContain('.456')
+    const rows = wrapper.findAll('[data-testid="access-log-row"]')
+    expect(rows[0].get('[data-testid="access-upstream"]').text()).toContain('api.invalid:8443')
+    expect(rows[0].text()).not.toMatch(/admin|password|private/)
+    expect(rows[1].find('[data-testid="access-upstream"]').exists()).toBe(false)
+    await rows[0].trigger('click')
+    const fields = document.querySelector('[data-testid="log-detail-fields"]').textContent
+    expect(fields).toContain('https://api.invalid:8443')
+    expect(fields).not.toMatch(/admin|password|private/)
+    document.querySelector('[data-testid="log-detail-close"]').click()
+    setLocale('en-US', { persist: false })
+    await nextTick()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+
+  it('can inspect context on the same tab and return to the exact search without persisting it', async () => {
+    mockRoute.query = { agent_id: 'local', alert_at: '2026-12-15T12:00:00Z' }
+    const wrapper = trackMount()
+    await flushPromises()
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('v1/fail')
+    await wrapper.get('[data-testid="access-show-errors"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="access-log-row"]').trigger('click')
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({ entries: [{ service_id: 99, timestamp: '2026-12-15T12:00:05Z' }] })
+    document.querySelector('[data-testid="log-related-access"]').click()
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({
+      service_id: '99', q: '', since: '2026-12-15T11:55:05.000Z', until: '2026-12-15T12:05:05.000Z'
+    }))
+    await wrapper.get('[data-testid="logs-comparison-back"]').trigger('click')
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith('local', expect.objectContaining({
+      service_id: '', q: 'v1/fail', since: '2026-12-15T11:45:00.000Z', until: '2026-12-15T12:15:00.000Z'
+    }))
+    expect(wrapper.get('[data-testid="filter-chip-status"]').exists()).toBe(true)
+    expect(JSON.stringify(mockRouter.replace.mock.calls)).not.toContain('v1/fail')
+  })
+
+  it.each([
+    { service_id: '404' },
+    { agent_id: 'deleted-node' },
+    { agent_id: 'local?password=secret' },
+    { service_id: ['12', '5'] },
+    { since: 'not-an-instant', until: '2026-12-31T12:00:00Z' },
+    { since: null },
+    { alert_at: ['2026-12-31T12:00:00Z'] }
+  ])('never falls back to all audit records for an invalid scope %j', async scope => {
+    mockRoute.query = { tab: 'audit', ...scope }
+    const wrapper = trackMount()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="logs-target-error"]').exists()).toBe(true)
+    expect(fetchAuditEventsPageMock).not.toHaveBeenCalled()
+    expect(fetchAgentAccessLogsMock).not.toHaveBeenCalled()
+    expect(fetchAgentRuntimeLogsMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the exact legacy audit target for nearby events without substituting the default log node', async () => {
+    const event = {
+      target_kind: 'http_rule', target_id: 'remote:12', service_id: 12, action: 'http_rule.update',
+      created_at: '2026-12-15T12:01:00Z'
+    }
+    fetchAuditEventsPageMock.mockResolvedValue({ audit_events: [event] })
+    mockRoute.query = { tab: 'audit' }
+    const wrapper = trackMount()
+    await flushPromises()
+    await wrapper.get('[data-testid="audit-log-row"]').trigger('click')
+    expect(document.querySelector('[data-testid="log-related-runtime"]')).toBeNull()
+    expect(document.querySelector('[data-testid="log-related-access"]')).toBeNull()
+    document.querySelector('[data-testid="log-related-audit"]').click()
+    await flushPromises()
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      target_kind: 'http_rule', target_id: 'remote:12', since: '2026-12-15T11:56:00.000Z', until: '2026-12-15T12:06:00.000Z'
+    }))
+    expect(wrapper.get('[data-testid="logs-scope-note"]').text()).toContain('remote:12')
+    expect(wrapper.get('[data-testid="audit-log-row"]').text()).toContain('http_rule.update')
+    await wrapper.get('[data-testid="logs-comparison-back"]').trigger('click')
+    await flushPromises()
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ target_kind: '', target_id: '' }))
+  })
+
+  it('blocks the audit query when a manually selected node has disappeared', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+    await pickNode(wrapper, 'access-filter-agent', 'missing')
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-target-error"]').text()).toContain('指定节点')
+    expect(fetchAuditEventsPageMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects unrelated service, time and audit responses if a server ignores the requested filters', async () => {
+    mockRoute.query = { service_id: '12', alert_at: '2026-12-15T12:00:00Z' }
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({ entries: [{ service_id: 5, host: 'other.invalid' }] })
+    fetchAgentRuntimeLogsMock.mockResolvedValueOnce({ entries: [{
+      timestamp: '2026-12-15T11:00:00Z', message: 'outside the requested time'
+    }] })
+    fetchAuditEventsPageMock.mockResolvedValueOnce({ audit_events: [{
+      target_kind: 'service', target_id: '5', action: 'other.action'
+    }] })
+    const wrapper = trackMount()
+    await flushPromises()
+    for (const tab of ['access', 'runtime', 'audit']) {
+      await wrapper.get('[data-testid="logs-tab-' + tab + '"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('与所选对象或时段不符')
+      expect(wrapper.text()).not.toMatch(/other.invalid|outside the requested time|other.action/)
+      expect(wrapper.find('.logs-row').exists()).toBe(false)
+    }
+  })
+
+  it('distinguishes an empty window, disabled collection, expiry and an unexpected reporting node', async () => {
+    mockRoute.query = { alert_at: '2026-12-15T12:00:00Z', agent_id: 'local' }
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({ entries: [] })
+      .mockResolvedValueOnce({ entries: [], enabled: false })
+      .mockResolvedValueOnce({ entries: [], expired: true })
+      .mockResolvedValueOnce({ agent_id: 'other', entries: [{ path: 'foreign-data' }] })
+    const wrapper = trackMount()
+    await flushPromises()
+    expect(wrapper.text()).toContain('此时段内未查到记录')
+    expect(wrapper.text()).not.toContain('所选时段已超出日志保留期')
+    await wrapper.get('[data-testid="access-refresh-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('访问日志已关闭')
+    await wrapper.get('[data-testid="access-refresh-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('所选时段已超出日志保留期')
+    await wrapper.get('[data-testid="access-retry-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('返回的记录属于其他节点')
+    expect(wrapper.text()).not.toContain('foreign-data')
+    await wrapper.get('[data-testid="access-retry-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="access-log-row"]').exists()).toBe(true)
+    fetchAgentRuntimeLogsMock.mockResolvedValueOnce({ entries: [], enabled: false })
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('未开启运行日志采集')
+  })
+
+  it.each([
+    ['access', fetchAgentAccessLogsMock, 403, '没有权限查看'],
+    ['runtime', fetchAgentRuntimeLogsMock, 404, '无法读取原对象'],
+    ['audit', fetchAuditEventsPageMock, 410, '已超出日志保留期']
+  ])('discards stale %s rows when the requested records become unavailable', async (tab, request, status, message) => {
+    mockRoute.query = { tab }
+    const wrapper = trackMount()
+    await flushPromises()
+    const rows = () => wrapper.findAll('.logs-row')
+    expect(rows().length).toBeGreaterThan(0)
+    request.mockRejectedValueOnce({ response: { status } })
+    await wrapper.get('[data-testid="' + tab + '-refresh-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain(message)
+    expect(rows()).toHaveLength(0)
+    expect(wrapper.find('[data-testid="logs-last-updated"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="' + tab + '-retry-btn"]').trigger('click')
+    await flushPromises()
+    expect(rows().length).toBeGreaterThan(0)
   })
 })

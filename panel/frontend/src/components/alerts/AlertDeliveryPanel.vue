@@ -126,7 +126,7 @@
 
     <ul v-else-if="deliveries.length" class="delivery-list" :aria-busy="loading">
       <li
-        v-for="{ item, title, headline, reason, review } in rows"
+        v-for="{ item, title, headline, reason, review, logs } in rows"
         :key="item.id"
         class="alert-delivery-row"
         :class="{ 'alert-delivery-row--failed': item.status === 'failed' }"
@@ -148,7 +148,7 @@
               :is="hasRouter ? RouterLink : 'a'"
               v-for="svc in item.affected_services.slice(0, 3)"
               :key="svc.id"
-              v-bind="hasRouter ? { to: deliveryServiceLink(svc.id, item) } : { href: deliveryServiceLink(svc.id, item) }"
+              v-bind="linkTo(incidentServiceLink(svc, item, incidentTime))"
               class="delivery-service"
               data-testid="delivery-service-chip"
               @click.stop
@@ -157,6 +157,14 @@
               {{ t('settings.alerts.affectedServicesMore', { count: item.affected_services.length - 3 }) }}
             </span>
           </div>
+          <component
+            v-if="logs"
+            :is="hasRouter ? RouterLink : 'a'"
+            v-bind="linkTo(logs)"
+            class="delivery-log-link"
+            data-testid="delivery-row-logs"
+            @click.stop
+          >{{ t('settings.alerts.incidents.logs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
           <span v-if="reason" class="delivery-reason" :title="reason" data-testid="delivery-reason">{{ reason }}</span>
           <span v-if="item.rule_name || item.rule_id" class="delivery-rule-tag" data-testid="delivery-rule-tag">
             <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
@@ -229,7 +237,7 @@ import {
 import ListMoreMenu from '../common/ListMoreMenu.vue'
 import ListPagination from '../common/ListPagination.vue'
 import AlertChannelIcon from './AlertChannelIcon.vue'
-import { deliveryServiceLink } from '../service/detail/serviceContext.js'
+import { incidentLogLink, incidentServiceLink } from './incidentLinks.js'
 import {
   TIME_RANGE_PRESETS,
   deliveryMessage,
@@ -247,6 +255,7 @@ const props = defineProps({
   muted: Boolean,
   disabledChannels: { type: Set, default: () => new Set() },
   deliveries: { type: Array, default: () => [] },
+  incidentTime: { type: Object, default: () => ({}) },
   loading: { type: Boolean, default: false },
   clearing: { type: Boolean, default: false },
   error: { type: String, default: '' },
@@ -306,10 +315,13 @@ const rows = computed(() => props.deliveries.map(item => {
     const note = deliveryMessage(item, item.summary).trim().split('\n').at(-1)
     reason = note && note !== title ? note : t('settings.alerts.deliveryNoAttempt')
   }
-  return { item, title, headline, reason, review }
+  const logs = incidentLogLink(item, null, props.incidentTime) ||
+    (services?.length === 1 ? incidentLogLink(item, services[0], props.incidentTime) : '')
+  return { item, title, headline, reason, review, logs }
 }))
 const injectedRouter = inject(routerKey, null)
 const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'function')
+const linkTo = url => hasRouter ? { to: url } : { href: url }
 
 // Refreshing from the menu shows its progress and result above the list.
 const refreshRequested = ref(false)
@@ -479,11 +491,7 @@ function changePage(page) {
   padding: 0;
   list-style: none;
   min-width: 0;
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  box-shadow: none;
-  overflow: hidden;
+  border-block: 1px solid var(--color-border-default);
 }
 
 .alert-delivery-row {
@@ -494,7 +502,7 @@ function changePage(page) {
   grid-template-areas: "main meta state retry";
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-4) var(--space-3) calc(var(--space-4) + 2.5px);
+  padding: var(--space-3) var(--space-2);
   min-height: 3.5rem;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -503,36 +511,21 @@ function changePage(page) {
   transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.alert-delivery-row::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2.5px;
-  background: transparent;
-  pointer-events: none;
+.alert-delivery-row + .alert-delivery-row { border-top: 1px solid var(--color-border-default); }
+.alert-delivery-row:hover { background: var(--color-bg-subtle); }
+.delivery-log-link {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  justify-self: start;
+  min-height: 1.75rem;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  color: var(--color-primary);
+  text-decoration: none;
 }
-
-.alert-delivery-row[data-tone="danger"] {
-  background: var(--color-danger-50);
-}
-
-.alert-delivery-row[data-tone="danger"]::before {
-  background: var(--color-danger-mark);
-}
-
-.alert-delivery-row[data-tone="warning"]::before {
-  background: var(--color-warning-mark);
-}
-
-.alert-delivery-row + .alert-delivery-row { border-top: 1px solid var(--color-border-subtle); }
-.alert-delivery-row:hover {
-  background: var(--color-bg-subtle);
-}
-.alert-delivery-row[data-tone="danger"]:hover {
-  background: var(--color-danger-soft);
-}
+.delivery-log-link:hover { text-decoration: underline; }
+.delivery-log-link:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
 .delivery-reason {
   flex: 1 0 100%;
   min-width: 0;
@@ -551,24 +544,25 @@ function changePage(page) {
   min-width: 0;
   width: fit-content;
   max-width: 100%;
-  padding: 1px var(--space-2);
+  padding: 0;
   border-radius: var(--radius-xs);
   border: 0;
-  background: var(--color-bg-sunken);
+  background: transparent;
   color: var(--color-text-secondary);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
   box-sizing: border-box;
   white-space: normal;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: normal;
 }
 .delivery-rule-tag > span:first-child { flex-shrink: 0; }
 .delivery-rule-tag > span:not(:first-child) { min-width: 0; }
 .delivery-state { grid-area: state; justify-self: end; }
 .delivery-main, .delivery-meta { min-width: 0; display: grid; gap: var(--space-1); }
-.delivery-main { grid-area: main; grid-template-columns: minmax(0, 1fr); }
-.delivery-main--linked { display: flex; align-items: baseline; flex-wrap: wrap; }
+.delivery-main { grid-area: main; display: flex; flex-wrap: wrap; gap: 0 var(--space-3); align-items: baseline; }
+.delivery-main:not(.delivery-main--linked) .delivery-inspect { flex-basis: 100%; }
+.delivery-main .delivery-rule-tag { flex-basis: 100%; }
 .delivery-main--linked .delivery-services { max-width: 100%; font-size: inherit; }
 .delivery-main--linked .delivery-service { color: var(--color-primary); }
 .delivery-meta { grid-area: meta; grid-template-columns: minmax(0, 1fr); color: var(--color-text-secondary); font-size: var(--text-xs); justify-items: start; }
@@ -578,10 +572,10 @@ function changePage(page) {
   gap: 5px;
   min-width: 0;
   max-width: 100%;
-  padding: 1px var(--space-2);
+  padding: 0;
   border-radius: var(--radius-xs);
   border: 0;
-  background: var(--color-bg-sunken);
+  background: transparent;
   color: var(--color-text-secondary);
   font-weight: var(--font-medium);
 }
@@ -600,7 +594,7 @@ function changePage(page) {
   min-width: 0;
   width: fit-content;
   max-width: 100%;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -647,9 +641,11 @@ function changePage(page) {
     grid-template-areas: "main state" "meta retry";
     align-items: start;
     gap: var(--space-1-5) var(--space-2);
-    padding: var(--space-3) var(--space-3-5);
+    padding: var(--space-3) 0;
   }
   .delivery-state { line-height: 1.75; }
+  .delivery-inspect, .delivery-log-link { min-height: 2.25rem; }
+  .delivery-service { line-height: 2.25rem; }
   .delivery-meta { font-size: var(--text-xs); gap: 2px; align-self: center; }
   .delivery-retry { min-height: 2.25rem; padding-inline: var(--space-1); margin-inline-end: calc(-1 * var(--space-1)); }
   .alert-delivery-row:not(.alert-delivery-row--failed) .delivery-meta {

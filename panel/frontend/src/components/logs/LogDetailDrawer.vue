@@ -78,7 +78,7 @@
               <span>
                 <a
                   v-if="field.serviceId"
-                  :href="resolveServiceHref(router, field.serviceId)"
+                  :href="resolveServiceHref(router, field.serviceId, linkWindow, agentId)"
                   :title="t('logs.openServiceHint')"
                   data-testid="log-detail-service-link"
                   @click="handleServiceLinkClick($event, field.serviceId)"
@@ -146,6 +146,7 @@ import DrawerNavigation from '../common/DrawerNavigation.vue'
 import { useRouter } from 'vue-router'
 import { httpDuration } from './logInsights.js'
 import { logNeighborhood } from './useLogView.js'
+import { upstreamAddress } from './logScope.js'
 import CopyButton from '../common/CopyButton.vue'
 import { safeChangeText } from '../../utils/safeChangeText.js'
 import { sanitizePluginText } from '../../api/pluginSecurity.js'
@@ -189,6 +190,8 @@ const props = defineProps({
   /** @deprecated alias for serviceLabel */
   ruleLabel: { type: String, default: '' },
   relatedTabs: { type: Array, default: () => [] },
+  linkWindow: { type: Object, default: () => ({}) },
+  agentId: { type: String, default: '' },
   agentName: { type: String, default: '' }
 })
 
@@ -261,7 +264,7 @@ const structuredFields = computed(() => {
       { key: 'service', label: t('logs.detailFieldService'), value: serviceText, serviceId, mono: !resolvedServiceLabel.value },
       { key: 'host', label: t('logs.detailFieldHost'), value: item.host, mono: true, breakable: true },
       { key: 'path', label: t('logs.detailFieldPath'), value: item.path, mono: true, breakable: true },
-      { key: 'upstream', label: t('logs.detailFieldUpstream'), value: item.upstream, mono: true, breakable: true },
+      { key: 'upstream', label: t('logs.detailFieldUpstream'), value: upstreamAddress(item, true), mono: true, breakable: true },
       { key: 'client_ip', label: t('logs.detailFieldClientIp'), value: item.client_ip, mono: true },
       { key: 'outcome', label: t('logs.detailFieldOutcome'), value: item.status ? item.outcome : '', mono: true },
       { key: 'bytes_in', label: t('logs.detailFieldBytesIn'), value: formatBytes(item.bytes_in, { mbDecimals: 2 }) },
@@ -302,7 +305,7 @@ function canCopyField(field) {
 }
 
 function handleServiceLinkClick(event, serviceId) {
-  if (navigateToService(router, event, serviceId)) {
+  if (navigateToService(router, event, serviceId, props.linkWindow, props.agentId)) {
     emit('update:modelValue', false)
   }
 }

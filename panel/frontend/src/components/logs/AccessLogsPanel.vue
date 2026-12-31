@@ -116,7 +116,7 @@
       data-testid="logs-agent-offline"
     >
       <span>{{ accessOfflineNotice }}</span>
-      <span v-if="filteredAccessEntries.length"> {{ t('logs.stale') }}</span>
+      <span v-if="filteredAccessEntries.length"> {{ t('logs.stale') }} {{ formatLogTime(updatedAt, locale) }}</span>
       <template #actions>
         <BaseButton variant="secondary" size="sm" :loading="resolving" @click="retryOffline">
           {{ t('common.retry') }}
@@ -132,7 +132,7 @@
       data-testid="logs-access-error"
     >
       <span>{{ effectiveAccessError }}</span>
-      <span v-if="filteredAccessEntries.length"> {{ t('logs.stale') }}</span>
+      <span v-if="filteredAccessEntries.length"> {{ t('logs.stale') }} {{ formatLogTime(updatedAt, locale) }}</span>
       <template #actions>
         <BaseButton
           type="button"
@@ -154,7 +154,7 @@
       compact
       data-testid="logs-access-disabled"
     >
-      <strong>{{ t('logs.accessDisabledTitle') }}</strong>{{ t('logs.accessDisabledDesc') }}
+      <strong>{{ t('logs.accessDisabledTitle') }}</strong> {{ t('logs.accessDisabledDesc') }}
     </BaseCallout>
 
     <LogSummary
@@ -268,7 +268,7 @@
                   <span :class="hasAccessFilters ? 'i-ph-magnifying-glass' : 'i-ph-globe'"></span>
                 </span>
                 <span class="logs-empty-state__title">{{ hasAccessFilters ? t('logs.emptyAccessFiltered') : t('logs.emptyAccess') }}</span>
-                <p class="logs-empty-state__hint">{{ hasAccessFilters ? t('logs.emptyFilteredHint') : t('logs.emptyAccessHint') }}</p>
+                <p class="logs-empty-state__hint">{{ fixedWindow.until ? t('logs.emptyWindow') : t(hasAccessFilters ? 'logs.emptyFilteredHint' : 'logs.emptyAccessHint') }}</p>
                 <BaseButton
                   v-if="hasAccessFilters"
                   type="button"
@@ -303,12 +303,12 @@
               <a
                 v-if="getEntryServiceId(entry)"
                 class="logs-service-link"
-                :href="resolveServiceHref(router, getEntryServiceId(entry))"
+                :href="resolveServiceHref(router, getEntryServiceId(entry), fixedWindow, currentAgentId)"
                 :title="serviceLinkTooltip(entry)"
                 data-testid="access-service-link"
                 @click="handleServiceLinkClick($event, getEntryServiceId(entry))"
               >{{ resolveServiceName(entry) || t('logs.serviceUnknown', { id: getEntryServiceId(entry) }) }}</a>
-              <span v-else class="visually-hidden">{{ t('logs.noService') }}</span>
+              <span v-else class="logs-unattributed">{{ t('logs.unattributed') }}</span>
             </td>
             <td class="logs-target">
               <div class="logs-target__row">
@@ -328,6 +328,10 @@
               </div>
               <div v-if="entry.error" class="logs-target__err" :title="entry.error">
                 <LogMatch :value="entry.error" :query="accessFilter.q" />
+              </div>
+              <div v-if="fixedWindow.since && upstreamAddress(entry)" class="logs-target__upstream" data-testid="access-upstream">
+                {{ t('logs.requestBackend') }}
+                <span class="logs-mono">{{ upstreamAddress(entry) }}</span>
               </div>
               <div v-if="hiddenMatches.has(entry)" class="logs-target__match" data-testid="access-hidden-match">
                 <span class="i-ph-magnifying-glass" aria-hidden="true"></span>
@@ -385,6 +389,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { useRouter } from 'vue-router'
 import { accessSample, httpDuration, isSlowRequest, logDuration, orderByResponseTime } from './logInsights.js'
 import { useLogView } from './useLogView.js'
+import { checkLogResponse, queryFailure, upstreamAddress } from './logScope.js'
 import LogTimeFilter from './LogTimeFilter.vue'
 import LogFilterChoices from './LogFilterChoices.vue'
 import LogPagination from './LogPagination.vue'
@@ -580,7 +585,7 @@ const {
   filter: accessFilter,
   page: accessPage,
   pageSize: accessPageSize,
-  originalTime, timeWindow, captureView
+  originalTime, timeWindow, captureView, fixedWindow
 } = useLogView(props, {
   protocol: '',
   statusClass: '',
@@ -652,7 +657,9 @@ const accessChips = computed(() => {
     const option = protocolOptions.value.find((item) => item.value === accessFilter.protocol)
     chips.push(logFilterChip(t, 'protocol', t('logs.protocolLabel'), option?.label || accessFilter.protocol))
   }
-  if (showServiceSelector.value && accessFilter.serviceId) {
+  // The page already identifies the linked service above the tabs.
+  if (showServiceSelector.value && accessFilter.serviceId &&
+    (props.manageDrawer || accessFilter.serviceId !== normalizedInitialServiceId.value)) {
     const option = accessServiceOptions.value.find((item) => item.value === accessFilter.serviceId)
     chips.push(logFilterChip(t, 'service', t('logs.serviceFilterLabel'), option?.label || `#${accessFilter.serviceId}`))
   }
@@ -663,7 +670,7 @@ const accessChips = computed(() => {
   if (slowOnly.value) {
     chips.push(logFilterChip(t, 'slow', 'HTTP', t('logs.slowRequests')))
   }
-  if (accessFilter.timeRange) {
+  if (accessFilter.timeRange && (props.manageDrawer || !originalTime.value || !props.initialTime?.since)) {
     chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), logTimeLabel(t, accessFilter)))
   }
   return chips
@@ -832,7 +839,7 @@ function selectMore() {
 }
 
 function handleServiceLinkClick(event, serviceId) {
-  navigateToService(router, event, serviceId)
+  navigateToService(router, event, serviceId, fixedWindow.value, currentAgentId.value)
 }
 
 function inspectRow(event, entry, idx) {
@@ -889,7 +896,7 @@ function handleAccessProtocolChange(nextVal) {
     slowOnly.value = false
     responseOrder.value = false
     accessFilter.protocol = nextProto
-    if (!lockedServiceId.value) {
+    if (!lockedServiceId.value && !normalizedInitialServiceId.value) {
       accessFilter.serviceId = ''
     }
   }
@@ -963,7 +970,7 @@ function resetAccessFilters() {
   accessFilter.since = ''
   accessFilter.until = ''
   if (!lockedServiceId.value) {
-    accessFilter.serviceId = ''
+    accessFilter.serviceId = normalizedInitialServiceId.value
   }
   accessFilter.q = ''
   accessPage.value = 1
@@ -1005,6 +1012,12 @@ function retryOffline() {
 }
 
 const updatedAt = ref(0)
+function clearSample() {
+  updatedAt.value = 0
+  accessEntries.value = []
+  accessTruncated.value = false
+}
+
 let lastQuery = ''
 async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
   if (fromPoll && (searchTimer !== null || props.resolving)) return
@@ -1019,9 +1032,7 @@ async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
   // Previous results are only useful while refreshing the same target and filters.
   const query = JSON.stringify([currentAgentId.value, lockedServiceId.value, accessFilter])
   if (query !== lastQuery) {
-    updatedAt.value = 0
-    accessEntries.value = []
-    accessTruncated.value = false
+    clearSample()
     if (lastQuery) accessPage.value = 1
     lastQuery = query
   }
@@ -1031,9 +1042,7 @@ async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
   accessLogEnabled.value = true
 
   if (!currentAgentId.value) {
-    updatedAt.value = 0
-    accessEntries.value = []
-    accessTruncated.value = false
+    clearSample()
     accessLoading.value = false
     if (effectiveAgentsError.value) emit('poll-pause')
     return
@@ -1041,9 +1050,7 @@ async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
 
   const selected = selectedAgent.value
   if (!retry && selected && !isAgentReachable(selected)) {
-    updatedAt.value = 0
-    accessEntries.value = []
-    accessTruncated.value = false
+    clearSample()
     accessOfflineNotice.value = t('logs.errorAgentOfflineDetail', { name: selected.name || selected.id })
     accessLoading.value = false
     emit('poll-pause')
@@ -1052,16 +1059,21 @@ async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
 
   try {
     const { since, until } = timeWindow()
+    const serviceId = effectiveFilterServiceId.value
     const res = await logsApi.fetchAgentAccessLogs(currentAgentId.value, {
       protocol: lockedServiceId.value ? '' : accessFilter.protocol,
       status_class: apiStatusClass.value,
-      service_id: effectiveFilterServiceId.value,
+      service_id: serviceId,
       q: String(accessFilter.q || '').trim(),
       since,
       until,
       limit: LOG_WINDOW_LIMIT
     })
     if (seq !== accessRequestSeq) return
+    checkLogResponse(res, {
+      agentId: currentAgentId.value, ...fixedWindow.value,
+      matches: serviceId ? entry => getEntryServiceId(entry) === serviceId : null
+    })
     updatedAt.value = Date.now()
     accessEntries.value = Array.isArray(res?.entries) ? res.entries : []
     accessTruncated.value = Boolean(res?.truncated)
@@ -1072,7 +1084,9 @@ async function loadAccessLogs({ fromPoll = false, retry = false } = {}) {
     if (err?.agent_offline || err?.code === 'agent_offline' || err?.response?.status === 503) {
       accessOfflineNotice.value = err?.serverMessage || t('logs.errorAgentOfflineFallback')
     } else {
-      accessError.value = err?.serverMessage || err?.message || t('logs.errorQueryAccess')
+      const failure = queryFailure(err, t, 'logs.errorQueryAccess')
+      if (failure.discard) clearSample()
+      accessError.value = failure.message
     }
     emit('poll-pause')
   } finally {

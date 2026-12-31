@@ -2,7 +2,7 @@
   <div
     v-if="showNode || total || active || autoRefresh === 'on' || autoRefresh === 'paused' || updatedAt || $slots.hint"
     class="log-summary"
-    :class="{ 'log-summary--compact': compact }"
+    :class="{ 'log-summary--compact': compact, 'log-summary--open': expanded }"
     data-testid="logs-metrics-strip"
   >
     <div class="log-summary__context">
@@ -31,6 +31,18 @@
         <span>{{ t('logs.updatedAt', { time }) }}</span>
       </span>
       <button
+        v-if="$slots.default"
+        type="button"
+        class="log-summary__toggle"
+        :aria-expanded="expanded"
+        :aria-controls="controlsId"
+        data-testid="logs-toggle-insights"
+        @click="expanded = !expanded"
+      >
+        {{ t('logs.insights') }}
+        <span :class="expanded ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
+      </button>
+      <button
         v-if="autoRefresh === 'on' || autoRefresh === 'paused'"
         type="button"
         :data-state="autoRefresh"
@@ -42,7 +54,7 @@
         {{ t(autoRefresh === 'on' ? 'logs.autoRefreshOn' : 'logs.autoRefreshPaused') }}
       </button>
     </div>
-    <div v-if="$slots.default" class="log-summary__controls"><slot /></div>
+    <div v-if="$slots.default" :id="controlsId" class="log-summary__controls"><slot /></div>
     <div v-if="$slots.hint" class="log-summary__hint">
       <span class="i-ph-info" aria-hidden="true"></span>
       <slot name="hint" />
@@ -51,7 +63,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
@@ -69,6 +81,8 @@ const props = defineProps({
 })
 defineEmits(['pick-node', 'toggle-auto-refresh'])
 const { t, locale } = useI18n()
+const controlsId = useId()
+const expanded = ref(false)
 const time = computed(() => new Date(props.updatedAt).toLocaleTimeString(locale.value, { hourCycle: 'h23' }))
 const timestampLabel = computed(() => new Date(props.updatedAt).toLocaleString(locale.value, { timeZoneName: 'short' }))
 </script>
@@ -79,13 +93,9 @@ const timestampLabel = computed(() => new Date(props.updatedAt).toLocaleString(l
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-3);
   min-width: 0;
-  padding: var(--space-2-5) var(--space-3-5);
-  border-radius: var(--radius-lg);
-  border: 0;
-  background: var(--color-bg-subtle);
-  box-shadow: none;
+  padding-block: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
@@ -97,7 +107,7 @@ const timestampLabel = computed(() => new Date(props.updatedAt).toLocaleString(l
   gap: var(--space-1-5) var(--space-2);
   min-width: 0;
 }
-.log-summary__context { flex: 1 1 100%; }
+.log-summary__context { flex: 1 1 auto; }
 .log-summary__controls, .log-summary__hint { flex: 1 0 100%; }
 @container log-summary (min-width: 50rem) {
   .log-summary--compact .log-summary__context { flex-basis: auto; }
@@ -105,6 +115,7 @@ const timestampLabel = computed(() => new Date(props.updatedAt).toLocaleString(l
   .log-summary--compact .log-summary__updated { margin-inline: var(--space-2) 0; }
 }
 .log-summary__controls:not(:has(> *)) { display: none; }
+.log-summary .log-summary__toggle { display: none; }
 .log-summary__matched { font-weight: var(--font-semibold); color: var(--color-primary); }
 .log-summary__count { font-weight: var(--font-medium); }
 .log-summary__updated { margin-inline-start: auto; gap: var(--space-1); }
@@ -136,8 +147,7 @@ const timestampLabel = computed(() => new Date(props.updatedAt).toLocaleString(l
 .log-summary .log-summary__node {
   max-width: 100%;
   color: var(--color-text-primary);
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-subtle);
+  padding-inline-start: 0;
   box-shadow: none;
   font-weight: var(--font-semibold);
 }
@@ -170,15 +180,11 @@ const timestampLabel = computed(() => new Date(props.updatedAt).toLocaleString(l
 }
 
 .log-summary :deep(button[data-tone="warning"]) {
-  border-color: var(--color-warning-border);
-  background: var(--color-warning-50);
   color: var(--color-warning-text);
   font-weight: var(--font-semibold);
 }
 
 .log-summary :deep(button[data-tone="danger"]) {
-  border-color: var(--color-danger-border);
-  background: var(--color-danger-50);
   color: var(--color-danger-text);
   font-weight: var(--font-semibold);
 }
@@ -220,18 +226,25 @@ const timestampLabel = computed(() => new Date(props.updatedAt).toLocaleString(l
 
 @container log-summary (max-width: 34rem) {
   .log-summary__context, .log-summary__controls { gap: var(--space-1-5); }
-  .log-summary__node { padding-inline: var(--space-2); }
-  .log-summary__updated { font-size: 0.6875rem; }
+  .log-summary__node { padding-inline: 0; }
+  .log-summary__updated { order: 2; font-size: var(--text-xs); }
+  .log-summary:has(.log-summary__controls > *) .log-summary__toggle {
+    display: inline-flex;
+    min-height: 2.75rem;
+    padding-inline: 0;
+    margin-inline-start: auto;
+    color: var(--color-primary);
+  }
+  .log-summary:has(.log-summary__controls > *):not(.log-summary--open) .log-summary__updated,
+  .log-summary:not(.log-summary--open) .log-summary__controls { display: none; }
+  .log-summary--open .log-summary__controls { padding-bottom: var(--space-2); }
+  .log-summary .log-summary__node { min-height: 2.75rem; }
 }
 @container log-summary (max-width: 21rem) {
   .log-summary__count { font-size: 0.6875rem; }
   .log-summary__updated > span:first-child { display: none; }
   .log-summary__controls > :deep(button:not(.logs-order)) { flex: auto; justify-content: center; }
 }
-@media (max-width: 640px) {
-  .log-summary { padding: var(--space-2-5); }
-}
-
 @media (pointer: coarse) {
   .log-summary :deep(button),
   .log-summary button { min-height: 2.25rem; }

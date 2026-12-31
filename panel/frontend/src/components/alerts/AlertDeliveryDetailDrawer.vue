@@ -97,17 +97,32 @@
             >{{ t('settings.alerts.deliveryNodeLogs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
           </dd>
         </template>
+        <template v-if="certificateLink">
+          <dt>{{ t('settings.alerts.detailTarget') }}</dt>
+          <dd class="delivery-services">
+            <component :is="hasRouter ? RouterLink : 'a'" v-bind="linkTo(certificateLink)" data-testid="delivery-certificate" @click="close">
+              {{ t('settings.alerts.incidents.certificate') }} #{{ delivery.target_id }} <span class="i-ph-arrow-right" aria-hidden="true"></span>
+            </component>
+          </dd>
+        </template>
         <template v-if="delivery.affected_services?.length">
           <dt>{{ t('settings.alerts.affectedServicesLabel') }}</dt>
           <dd class="delivery-services" data-testid="delivery-affected-services">
-            <component
-              :is="hasRouter ? RouterLink : 'a'"
-              v-for="svc in delivery.affected_services"
-              :key="svc.id"
-              v-bind="hasRouter ? { to: deliveryServiceLink(svc.id, delivery) } : { href: deliveryServiceLink(svc.id, delivery) }"
-              data-testid="delivery-detail-service-link"
-              @click="close"
-            >{{ svc.name || '#' + svc.id }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
+            <div v-for="svc in delivery.affected_services" :key="svc.id" class="delivery-links">
+              <component
+                :is="hasRouter ? RouterLink : 'a'"
+                v-bind="linkTo(incidentServiceLink(svc, delivery, incidentTime))"
+                data-testid="delivery-detail-service-link"
+                @click="close"
+              >{{ svc.name || '#' + svc.id }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
+              <component
+                v-if="incidentLogLink(delivery, svc, incidentTime)"
+                :is="hasRouter ? RouterLink : 'a'"
+                v-bind="linkTo(incidentLogLink(delivery, svc, incidentTime))"
+                data-testid="delivery-detail-service-logs"
+                @click="close"
+              >{{ t('settings.alerts.incidents.accessLogs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
+            </div>
           </dd>
         </template>
       </dl>
@@ -205,7 +220,7 @@ import DrawerNavigation from '../common/DrawerNavigation.vue'
 import ManualCopy from '../common/ManualCopy.vue'
 import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { BaseButton, BaseDrawer } from '../base'
-import { deliveryServiceLink, serviceTimeContext } from '../service/detail/serviceContext.js'
+import { incidentCertificateLink, incidentLogLink, incidentServiceLink } from './incidentLinks.js'
 import { getTroubleshootingGuide } from '../../utils/troubleshooting'
 import {
   channelTypeLabel,
@@ -221,6 +236,7 @@ import { useI18n } from '../../i18n'
 
 const props = defineProps({
   delivery: { type: Object, default: null },
+  incidentTime: { type: Object, default: () => ({}) },
   channels: { type: Array, default: () => [] },
   rules: { type: Array, default: () => [] },
   items: { type: Array, default: () => [] },
@@ -270,13 +286,9 @@ function close() {
 }
 
 const nodeName = computed(() => deliveryNodeName(props.delivery))
-const logLink = computed(() => {
-  const item = props.delivery
-  if (!nodeName.value || !item?.target_id) return ''
-  const { since, until } = serviceTimeContext({ alert_at: item.first_seen_at || item.created_at })
-  if (!since || !until) return ''
-  return '/logs?' + new URLSearchParams({ tab: 'runtime', agent_id: item.target_id, since, until }).toString()
-})
+const linkTo = url => hasRouter ? { to: url } : { href: url }
+const logLink = computed(() => incidentLogLink(props.delivery, null, props.incidentTime))
+const certificateLink = computed(() => incidentCertificateLink(props.delivery, props.incidentTime))
 const target = computed(() => nodeName.value ?? props.delivery?.target_id)
 const title = computed(() => props.delivery ? deliveryTitle(props.delivery, t) : '')
 const summary = computed(() => deliveryMessage(props.delivery, props.delivery?.summary))
@@ -334,6 +346,11 @@ function copyDetails() {
 </script>
 
 <style scoped>
+.delivery-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); width: 100%; }
+.delivery-links a { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .delivery-links a { min-height: 2.75rem; }
+}
 .delivery-detail {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

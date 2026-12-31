@@ -99,7 +99,7 @@
       data-testid="logs-agent-offline"
     >
       <span>{{ runtimeOfflineNotice }}</span>
-      <span v-if="runtimeEntries.length"> {{ t('logs.stale') }}</span>
+      <span v-if="runtimeEntries.length"> {{ t('logs.stale') }} {{ formatLogTime(updatedAt, locale) }}</span>
       <template #actions>
         <BaseButton variant="secondary" size="sm" :loading="resolving" @click="retryOffline">
           {{ t('common.retry') }}
@@ -115,7 +115,7 @@
       data-testid="logs-runtime-error"
     >
       <span>{{ effectiveRuntimeError }}</span>
-      <span v-if="runtimeEntries.length"> {{ t('logs.stale') }}</span>
+      <span v-if="runtimeEntries.length"> {{ t('logs.stale') }} {{ formatLogTime(updatedAt, locale) }}</span>
       <template #actions>
         <BaseButton
           type="button"
@@ -128,6 +128,10 @@
           {{ t('common.retry') }}
         </BaseButton>
       </template>
+    </BaseCallout>
+
+    <BaseCallout v-else-if="!runtimeEnabled" tone="warning" compact live data-testid="logs-runtime-disabled">
+      {{ t('logs.runtimeDisabled') }}
     </BaseCallout>
 
     <LogSummary
@@ -168,24 +172,24 @@
     </LogSummary>
 
     <div
-      v-if="runtimeEntries.length || (!effectiveRuntimeError && !runtimeOfflineNotice)"
+      v-if="runtimeEntries.length || (!effectiveRuntimeError && !runtimeOfflineNotice && runtimeEnabled)"
       class="logs-table-wrap"
       tabindex="-1"
       :aria-busy="runtimeLoading"
     >
       <table class="logs-table logs-table--runtime" data-testid="runtime-logs-table">
         <colgroup>
-          <col class="logs-col--runtime-time" />
-          <col class="logs-col--runtime-level" />
           <col class="logs-col--runtime-source" />
+          <col class="logs-col--runtime-level" />
           <col class="logs-col--runtime-message" />
+          <col class="logs-col--runtime-time" />
         </colgroup>
         <thead>
           <tr>
-            <th scope="col">{{ t('logs.colTime') }}</th>
-            <th scope="col">{{ t('logs.colLevel') }}</th>
             <th scope="col">{{ t('logs.colSource') }}</th>
+            <th scope="col">{{ t('logs.colLevel') }}</th>
             <th scope="col">{{ t('logs.colMessage') }}</th>
+            <th scope="col">{{ t('logs.colTime') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -199,7 +203,7 @@
                   <span :class="hasRuntimeFilters ? 'i-ph-magnifying-glass' : 'i-ph-terminal-window'"></span>
                 </span>
                 <span class="logs-empty-state__title">{{ hasRuntimeFilters ? t('logs.emptyRuntimeFiltered') : t('logs.emptyRuntime') }}</span>
-                <p class="logs-empty-state__hint">{{ hasRuntimeFilters ? t('logs.emptyFilteredHint') : t('logs.emptyRuntimeHint') }}</p>
+                <p class="logs-empty-state__hint">{{ fixedWindow.until ? t('logs.emptyWindow') : t(hasRuntimeFilters ? 'logs.emptyFilteredHint' : 'logs.emptyRuntimeHint') }}</p>
                 <BaseButton
                   v-if="hasRuntimeFilters"
                   type="button"
@@ -225,16 +229,6 @@
             @keydown.enter="inspectRow($event, entry, idx)"
             @keydown.space="inspectRow($event, entry, idx)"
           >
-            <td class="logs-time-cell" :title="formatLogTime(entry.timestamp, locale)">
-              {{ shortLogTime(entry.timestamp) }}
-            </td>
-            <td class="logs-result logs-mono" :data-tone="runtimeLevelTone(entry.level)">
-              <span
-                class="logs-status-pill logs-mono"
-                :data-tone="runtimeLevelTone(entry.level)"
-                data-testid="runtime-level-badge"
-              >{{ (entry.level || 'info').toUpperCase() }}</span>
-            </td>
             <td class="logs-mono logs-source-cell logs-ellipsis" :title="entry.source || ''">
               <button
                 v-if="entry.source"
@@ -250,8 +244,18 @@
               </button>
               <span v-else>—</span>
             </td>
+            <td class="logs-result logs-mono" :data-tone="runtimeLevelTone(entry.level)">
+              <span
+                class="logs-status-pill logs-mono"
+                :data-tone="runtimeLevelTone(entry.level)"
+                data-testid="runtime-level-badge"
+              >{{ (entry.level || '—').toUpperCase() }}</span>
+            </td>
             <td class="logs-message-cell">
               <span class="logs-mono logs-message-text"><LogMatch :value="entry.message || '—'" :query="runtimeFilter.q" /></span>
+            </td>
+            <td class="logs-time-cell" :title="formatLogTime(entry.timestamp, locale)">
+              {{ shortLogTime(entry.timestamp) }}
             </td>
           </tr>
         </tbody>
@@ -286,6 +290,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useLogView } from './useLogView.js'
+import { checkLogResponse, queryFailure } from './logScope.js'
 import LogTimeFilter from './LogTimeFilter.vue'
 import LogFilterChoices from './LogFilterChoices.vue'
 import LogPagination from './LogPagination.vue'
@@ -349,12 +354,13 @@ const {
   filter: runtimeFilter,
   page: runtimePage,
   pageSize: runtimePageSize,
-  originalTime, timeWindow, captureView
+  originalTime, timeWindow, captureView, fixedWindow
 } = useLogView(props, {
   level: ''
 })
 
 const runtimeEntries = ref([])
+const runtimeEnabled = ref(true)
 const selectedSource = ref(props.savedView?.source || '')
 const runtimeTruncated = ref(false)
 const runtimeLoading = ref(false)
@@ -509,7 +515,7 @@ const runtimeChips = computed(() => {
     const pill = runtimeLevelPills.value.find((item) => item.value === runtimeFilter.level)
     chips.push(logFilterChip(t, 'level', t('logs.levelLabel'), pill?.label || runtimeFilter.level))
   }
-  if (runtimeFilter.timeRange) {
+  if (runtimeFilter.timeRange && (props.manageDrawer || !originalTime.value || !props.initialTime?.since)) {
     chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), logTimeLabel(t, runtimeFilter)))
   }
   return chips
@@ -577,6 +583,12 @@ function retryOffline() {
 }
 
 const updatedAt = ref(0)
+function clearSample() {
+  updatedAt.value = 0
+  runtimeEntries.value = []
+  runtimeTruncated.value = false
+}
+
 let lastQuery = ''
 async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
   if (fromPoll && (searchTimer !== null || props.resolving)) return
@@ -585,20 +597,17 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
   // Previous results are only useful while refreshing the same target and filters.
   const query = JSON.stringify([props.agentId, runtimeFilter])
   if (query !== lastQuery) {
-    updatedAt.value = 0
-    runtimeEntries.value = []
-    runtimeTruncated.value = false
+    clearSample()
     if (lastQuery) runtimePage.value = 1
     lastQuery = query
   }
   runtimeLoading.value = true
   runtimeError.value = ''
   runtimeOfflineNotice.value = ''
+  runtimeEnabled.value = true
 
   if (!props.agentId) {
-    updatedAt.value = 0
-    runtimeEntries.value = []
-    runtimeTruncated.value = false
+    clearSample()
     runtimeLoading.value = false
     if (props.agentsError) emit('poll-pause')
     return
@@ -606,9 +615,7 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
 
   const selected = selectedAgent.value
   if (!retry && selected && !isAgentReachable(selected)) {
-    updatedAt.value = 0
-    runtimeEntries.value = []
-    runtimeTruncated.value = false
+    clearSample()
     runtimeOfflineNotice.value = t('logs.errorAgentOfflineRuntime', { name: selected.name || selected.id })
     runtimeLoading.value = false
     emit('poll-pause')
@@ -617,9 +624,7 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
 
   const fetchRuntimeFn = safeApiFn(logsApi, 'fetchAgentRuntimeLogs')
   if (!fetchRuntimeFn) {
-    updatedAt.value = 0
-    runtimeEntries.value = []
-    runtimeTruncated.value = false
+    clearSample()
     runtimeLoading.value = false
     return
   }
@@ -634,7 +639,9 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
       limit: LOG_WINDOW_LIMIT
     })
     if (seq !== runtimeRequestSeq) return
+    checkLogResponse(res, { agentId: props.agentId, ...fixedWindow.value })
     updatedAt.value = Date.now()
+    runtimeEnabled.value = res?.enabled !== false
     runtimeEntries.value = Array.isArray(res?.entries) ? res.entries : []
     runtimeTruncated.value = Boolean(res?.truncated)
     if (runtimePage.value > runtimeTotalPages.value) runtimePage.value = runtimeTotalPages.value
@@ -643,7 +650,9 @@ async function loadRuntimeLogs({ fromPoll = false, retry = false } = {}) {
     if (err?.agent_offline || err?.code === 'agent_offline' || err?.response?.status === 503) {
       runtimeOfflineNotice.value = err?.serverMessage || t('logs.errorAgentOfflineRuntimeFallback')
     } else {
-      runtimeError.value = err?.serverMessage || err?.message || t('logs.errorQueryRuntime')
+      const failure = queryFailure(err, t, 'logs.errorQueryRuntime')
+      if (failure.discard) clearSample()
+      runtimeError.value = failure.message
     }
     emit('poll-pause')
   } finally {

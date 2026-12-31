@@ -1,5 +1,7 @@
+import { logNodeId, upstreamAddress } from './logScope.js'
 import { getAgentStatus } from '../../utils/agentHelpers.js'
 import { agentOptionsQueryOptions } from '../../hooks/useAgentOptions.js'
+import { serviceTimeContext } from '../service/detail/serviceContext.js'
 
 export const PRESET_MS = Object.freeze({
   '15m': 15 * 60 * 1000,
@@ -125,7 +127,7 @@ export function formatBytePair(inBytes, outBytes) {
 
 export function formatAccessTarget(entry) {
   if (entry?.host && entry?.path) return `${entry.host}${entry.path}`
-  return entry?.host || entry?.path || entry?.upstream || '—'
+  return entry?.host || entry?.path || upstreamAddress(entry, true) || '—'
 }
 
 export function isAccessErrorEntry(entry) {
@@ -339,12 +341,16 @@ export function formatMetadataPreview(meta) {
   }
 }
 
-export function serviceDetailPath(serviceId) {
-  return `/services/${encodeURIComponent(String(serviceId))}`
+export function serviceDetailPath(serviceId, context, agentId) {
+  const path = `/services/${encodeURIComponent(String(serviceId))}`
+  const window = serviceTimeContext(context)
+  if (!window.since) return path
+  const node = logNodeId(agentId)
+  return path + '?' + new URLSearchParams({ ...window, ...(node ? { agent_id: node } : {}) })
 }
 
-export function resolveServiceHref(router, serviceId) {
-  const path = serviceDetailPath(serviceId)
+export function resolveServiceHref(router, serviceId, context, agentId) {
+  const path = serviceDetailPath(serviceId, context, agentId)
   try {
     return router?.resolve?.(path)?.href || path
   } catch {
@@ -366,7 +372,7 @@ export function shouldInspectRow(event) {
   return !selection || selection.isCollapsed || !event.currentTarget?.contains(selection.anchorNode)
 }
 
-export function navigateToService(router, event, serviceId) {
+export function navigateToService(router, event, serviceId, context, agentId) {
   const id = positiveIntString(serviceId)
   if (!id) return false
   if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || (typeof event.button === 'number' && event.button !== 0))) {
@@ -375,7 +381,7 @@ export function navigateToService(router, event, serviceId) {
   }
   event?.preventDefault?.()
   event?.stopPropagation?.()
-  router?.push?.(serviceDetailPath(id))?.catch?.(() => {})
+  router?.push?.(serviceDetailPath(id, context, agentId))?.catch?.(() => {})
   return true
 }
 

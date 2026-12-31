@@ -110,9 +110,9 @@ function createInitialChannels() {
         id: 104,
         status: 'sent',
         event_type: 'node.offline',
-        agent_name: L('美西转发', 'US West Relay'),
-        target_id: 'us-west-02',
-        title: L('节点离线告警: us-west-02', 'Node Offline Alert: us-west-02'),
+        agent_name: L('边缘节点-02', 'Edge Node 02'),
+        target_id: 'edge-2',
+        title: L('节点离线告警: edge-2', 'Node Offline Alert: edge-2'),
         created_at: '2026-12-22T07:30:02Z'
       },
       created_at: '2026-12-04T08:00:00Z',
@@ -136,8 +136,8 @@ function createInitialRules() {
       cooldown_seconds: 300,
       notify_recovery: true,
       quiet_hours: { enabled: false },
-      firing_count: 1,
-      last_triggered_at: '2026-12-23T09:12:00Z',
+      firing_count: 0,
+      last_triggered_at: '2026-12-22T06:45:00Z',
       created_at: '2026-12-10T08:00:00Z',
       updated_at: '2026-12-22T11:30:00Z'
     },
@@ -155,6 +155,15 @@ function createInitialRules() {
       notify_recovery: true,
       quiet_hours: { enabled: false },
       firing_count: 1,
+      firing_targets: [{
+        target_id: 'edge-2',
+        agent_name: L('边缘节点-02', 'Edge Node 02'),
+        fired_at: '2026-12-22T07:30:02Z',
+        last_evaluated_at: '2026-12-23T09:12:00Z',
+        affected_services: [
+          { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'local' }
+        ]
+      }],
       last_triggered_at: '2026-12-22T07:30:02Z',
       created_at: '2026-12-11T09:00:00Z',
       updated_at: '2026-12-21T16:00:00Z'
@@ -182,8 +191,17 @@ function createInitialRules() {
         timezone: 'Asia/Shanghai',
         days: []
       },
-      firing_count: 0,
-      last_triggered_at: '2026-12-22T08:40:00Z',
+      firing_count: 1,
+      firing_targets: [{
+        target_id: 'edge-1',
+        agent_name: L('香港边缘节点', 'Hong Kong Edge'),
+        fired_at: '2026-12-23T09:12:00Z',
+        last_evaluated_at: '2026-12-23T09:13:00Z',
+        affected_services: [
+          { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
+        ]
+      }],
+      last_triggered_at: '2026-12-23T09:12:00Z',
       created_at: '2026-12-12T10:00:00Z',
       updated_at: '2026-12-22T08:45:00Z'
     },
@@ -244,7 +262,7 @@ function createInitialDeliveries() {
       title: L('节点 CPU 持续超阈值: 香港边缘节点 (91.4%)', 'High Node CPU: Hong Kong Edge (91.4%)'),
       summary: L('节点香港边缘节点 CPU 使用率连续 5 分钟高于 85%，当前 91.4%', 'Node Hong Kong Edge CPU remained above 85% for 5 minutes (current 91.4%)'),
       affected_services: [
-        { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'edge-1' }
+        { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
       ],
       created_at: '2026-12-23T09:12:00Z'
     },
@@ -276,7 +294,8 @@ function createInitialDeliveries() {
       rule_id: '',
       rule_name: '',
       event_type: 'cert.renewal_failed',
-      target_id: 'media.example.com',
+      target_id: '1',
+      certificate_domain: 'media.example.com',
       severity: 'critical',
       status: 'failed',
       attempts: 3,
@@ -303,7 +322,7 @@ function createInitialDeliveries() {
       title: L('MCP 服务写变更: Emby 家庭影院', 'MCP Service Changed: Emby Media'),
       summary: L('客户端 Claude Code Ops 调用 service_update 更新了服务 #1 的上游策略（已附带快捷运维按钮）', 'Client Claude Code Ops invoked service_update on service #1 (sent with quick action buttons)'),
       affected_services: [
-        { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'edge-1' }
+        { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
       ],
       created_at: '2026-12-23T08:05:19Z'
     },
@@ -315,15 +334,15 @@ function createInitialDeliveries() {
       rule_id: 'alr_node_offline',
       rule_name: L('边缘节点离线超 2 分钟', 'Edge Node Offline > 2 min'),
       event_type: 'node.offline',
-      agent_name: L('美西转发', 'US West Relay'),
-      target_id: 'us-west-02',
+      agent_name: L('边缘节点-02', 'Edge Node 02'),
+      target_id: 'edge-2',
       severity: 'critical',
       status: 'sent',
       attempts: 1,
-      title: L('节点离线告警: us-west-02', 'Node Offline Alert: us-west-02'),
-      summary: L('节点 us-west-02 连续 3 次心跳超时，当前标记为离线', 'Node us-west-02 missed 3 consecutive heartbeats and is marked offline'),
+      title: L('节点离线告警: edge-2', 'Node Offline Alert: edge-2'),
+      summary: L('节点 edge-2 连续 3 次心跳超时，当前标记为离线', 'Node edge-2 missed 3 consecutive heartbeats and is marked offline'),
       affected_services: [
-        { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'us-west-02' }
+        { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'local' }
       ],
       created_at: '2026-12-22T07:30:02Z'
     },

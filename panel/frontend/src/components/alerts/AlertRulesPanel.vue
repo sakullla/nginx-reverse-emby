@@ -435,13 +435,13 @@ function triggerIcon(triggerType = '') {
 function ruleStateTone(rule) {
   if (!rule.enabled) return 'neutral'
   if (rule.firing_count > 0) return 'danger'
-  return 'success'
+  return 'neutral'
 }
 
 function ruleStateLabel(rule) {
   if (!rule.enabled) return t('settings.alerts.rules.statusDisabled')
   if (rule.firing_count > 0) return t('settings.alerts.rules.statusFiringCount', { count: rule.firing_count })
-  return t('settings.alerts.rules.statusMonitoring')
+  return t(rule.firing_count == null ? 'settings.alerts.incidents.unknown' : 'settings.alerts.rules.statusMonitoring')
 }
 
 function resolveRuleChannels(rule) {
@@ -561,7 +561,7 @@ function handleMenuSelect(item, rule) {
   height: 2rem;
   border-radius: var(--radius-md);
   border: 0;
-  background: var(--color-bg-sunken);
+  background: transparent;
   color: var(--color-text-secondary);
   font-size: 1rem;
   flex-shrink: 0;
@@ -609,12 +609,8 @@ function handleMenuSelect(item, rule) {
 }
 
 .rules-surface {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  box-shadow: none;
-  overflow: hidden;
   min-width: 0;
+  border-block: 1px solid var(--color-border-default);
 }
 
 .rules-list {
@@ -626,7 +622,6 @@ function handleMenuSelect(item, rule) {
 }
 
 .alert-rule-card {
-  --rule-band: var(--color-border-strong);
   --rule-icon-ink: var(--color-text-secondary);
   position: relative;
   display: grid;
@@ -634,75 +629,17 @@ function handleMenuSelect(item, rule) {
   grid-template-areas: "main routing actions";
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3-5) var(--space-4) var(--space-3-5) calc(var(--space-4) + 2.5px);
+  padding: var(--space-3) var(--space-2);
   min-width: 0;
   transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-/* The band is coloured only while the rule fires; severity is a setting. */
-.alert-rule-card::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2.5px;
-  background: var(--rule-band);
-  opacity: 0.85;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-default);
-}
-
-.alert-rule-card + .alert-rule-card {
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.alert-rule-card:first-child {
-  border-top-left-radius: calc(var(--radius-xl) - 1px);
-  border-top-right-radius: calc(var(--radius-xl) - 1px);
-}
-
-.alert-rule-card:last-child {
-  border-bottom-left-radius: calc(var(--radius-xl) - 1px);
-  border-bottom-right-radius: calc(var(--radius-xl) - 1px);
-}
-
-.alert-rule-card:hover {
-  background: var(--color-bg-subtle);
-}
-
-.alert-rule-card:hover::before {
-  opacity: 1;
-}
-
-.alert-rule-card--firing {
-  --rule-band: var(--color-danger-mark);
-  --rule-icon-ink: var(--color-danger-text);
-  background: var(--color-danger-50);
-}
-
-.alert-rule-card--firing:hover {
-  background: var(--color-danger-soft);
-}
-
-.alert-rule-card--highlighted {
-  --rule-band: var(--color-primary);
-  background: var(--color-primary-50);
-}
-
-.alert-rule-card--disabled {
-  --rule-band: var(--color-border-default);
-  --rule-icon-ink: var(--color-text-muted);
-}
-
-.alert-rule-card--disabled::before {
-  opacity: 0.55;
-}
-
+.alert-rule-card + .alert-rule-card { border-top: 1px solid var(--color-border-default); }
+.alert-rule-card:hover { background: var(--color-bg-subtle); }
+.alert-rule-card--firing { --rule-icon-ink: var(--color-danger-text); }
+.alert-rule-card--highlighted { background: var(--color-primary-50); }
 .alert-rule-card--disabled .rule-name,
-.alert-rule-card--disabled .rule-trigger-icon {
-  color: var(--color-text-muted);
-}
+.alert-rule-card--disabled .rule-trigger-icon { color: var(--color-text-secondary); }
 
 .rule-main {
   grid-area: main;
@@ -751,11 +688,11 @@ function handleMenuSelect(item, rule) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.875rem;
-  height: 1.875rem;
+  width: 1.125rem;
+  height: 1.5rem;
   border-radius: var(--radius-md);
   border: 0;
-  background: var(--color-bg-sunken);
+  background: transparent;
   color: var(--rule-icon-ink);
   font-size: 0.9375rem;
   flex-shrink: 0;
@@ -765,7 +702,7 @@ function handleMenuSelect(item, rule) {
   min-width: 0;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: normal;
 }
 
@@ -784,7 +721,7 @@ function handleMenuSelect(item, rule) {
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
-  padding-inline-start: calc(1.875rem + var(--space-2));
+  padding-inline-start: calc(1.125rem + var(--space-2));
 }
 
 .rule-condition {
@@ -841,9 +778,9 @@ function handleMenuSelect(item, rule) {
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  padding: 2px var(--space-2);
+  padding: 2px 0;
   border-radius: var(--radius-xs);
-  background: var(--color-bg-sunken);
+  background: transparent;
   border: 1px solid transparent;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -858,14 +795,13 @@ function handleMenuSelect(item, rule) {
 }
 
 .rule-channel-chip--warn {
-  border-color: var(--color-warning-border);
-  background: var(--color-warning-soft);
+  background: transparent;
   color: var(--color-warning-text);
 }
 
 .rule-channel-chip__note {
   min-width: 0;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: normal;
   font-size: 0.6875rem;
 }
@@ -911,6 +847,7 @@ function handleMenuSelect(item, rule) {
 
 @container rules (max-width: 46rem) {
   .alert-rule-card {
+    padding-inline: 0;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "name actions"
@@ -927,8 +864,8 @@ function handleMenuSelect(item, rule) {
   .rule-actions { gap: var(--space-1); }
   .rule-channel-chip { max-width: 100%; }
   .rule-routing { margin-top: var(--space-1); }
-  .rule-last-fired { min-height: 1.875rem; }
-  .rule-channel-chip { min-height: 1.875rem; }
+  .rule-last-fired, .rule-channel-chip { min-height: 2.25rem; }
+  .rule-name-btn { min-height: 2.75rem; }
   .rule-test-btn {
     display: none;
   }

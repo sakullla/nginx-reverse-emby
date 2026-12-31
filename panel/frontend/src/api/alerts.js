@@ -1,5 +1,5 @@
 import { api } from './client'
-import { normalizeAlertDelivery } from './serviceReferences.js'
+import { normalizeAlertDelivery, normalizeServiceReferences } from './serviceReferences.js'
 
 export const ALERT_CHANNEL_TYPES = [
   { id: 'webhook', label: 'Webhook' },
@@ -80,6 +80,8 @@ export function normalizeAlertRule(raw) {
   const mode = String(scope.mode || 'all').trim().toLowerCase() || 'all'
   const quiet = raw.quiet_hours && typeof raw.quiet_hours === 'object' ? raw.quiet_hours : {}
   const condition = raw.condition && typeof raw.condition === 'object' ? raw.condition : {}
+  const count = typeof raw.firing_count === 'string' && /^\d+$/.test(raw.firing_count)
+    ? Number(raw.firing_count) : raw.firing_count
   return {
     id: String(raw.id || ''),
     name: String(raw.name || ''),
@@ -106,7 +108,19 @@ export function normalizeAlertRule(raw) {
       timezone: String(quiet.timezone || ''),
       days: Array.isArray(quiet.days) ? quiet.days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : []
     },
-    firing_count: Math.max(0, Number(raw.firing_count || 0)),
+    firing_count: Number.isSafeInteger(count) && count >= 0 ? count : null,
+    firing_targets: Array.isArray(raw.firing_targets)
+      ? raw.firing_targets.filter(target => target?.target_id).map(target => ({
+          target_id: String(target.target_id),
+          fired_at: String(target.fired_at || ''),
+          last_evaluated_at: String(target.last_evaluated_at || ''),
+          agent_name: String(target.agent_name || ''),
+          certificate_domain: String(target.certificate_domain || ''),
+          ...(Array.isArray(target.affected_services)
+            ? { affected_services: normalizeServiceReferences(target.affected_services) }
+            : {})
+        }))
+      : [],
     last_triggered_at: String(raw.last_triggered_at || ''),
     created_at: String(raw.created_at || ''),
     updated_at: String(raw.updated_at || '')

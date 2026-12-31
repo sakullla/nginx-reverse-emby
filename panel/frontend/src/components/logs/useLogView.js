@@ -36,14 +36,16 @@ export function useLogView(props, defaults) {
     return resolveTimeWindow(filter)
   }
 
+  const fixedWindow = computed(() => filter.timeRange === 'custom' ? timeWindow() : {})
+
   function captureView() {
     return {
       filter: { ...filter },
       page: page.value,
       pageSize: pageSize.value,
-      window: filter.timeRange === 'custom' ? timeWindow() : {}
+      window: fixedWindow.value
     }
   }
 
-  return { filter, page, pageSize, timeWindow, originalTime, captureView }
+  return { filter, page, pageSize, timeWindow, originalTime, captureView, fixedWindow }
 }

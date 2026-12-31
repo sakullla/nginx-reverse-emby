@@ -98,7 +98,7 @@
       data-testid="logs-audit-error"
     >
       <span>{{ auditError }}</span>
-      <span v-if="auditEvents.length"> {{ t('logs.stale') }}</span>
+      <span v-if="auditEvents.length"> {{ t('logs.stale') }} {{ formatLogTime(updatedAt, locale) }}</span>
       <template #actions>
         <BaseButton
           type="button"
@@ -153,19 +153,19 @@
     >
       <table class="logs-table logs-table--audit" data-testid="audit-logs-table">
         <colgroup>
-          <col class="logs-col--audit-time" />
           <col class="logs-col--audit-actor" />
-          <col class="logs-col--audit-action" />
           <col class="logs-col--audit-target" />
+          <col class="logs-col--audit-action" />
           <col class="logs-col--audit-result" />
+          <col class="logs-col--audit-time" />
         </colgroup>
         <thead>
           <tr>
-            <th scope="col">{{ t('logs.colTime') }}</th>
             <th scope="col">{{ t('logs.colActor') }}</th>
-            <th scope="col">{{ t('logs.colAction') }}</th>
             <th scope="col">{{ t('logs.colTarget') }}</th>
+            <th scope="col">{{ t('logs.colAction') }}</th>
             <th scope="col">{{ t('logs.colResult') }}</th>
+            <th scope="col">{{ t('logs.colTime') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -179,7 +179,7 @@
                   <span :class="hasAuditFilters ? 'i-ph-magnifying-glass' : 'i-ph-clock-counter-clockwise'"></span>
                 </span>
                 <span class="logs-empty-state__title">{{ hasAuditFilters ? t('logs.emptyAuditFiltered') : t('logs.emptyAudit') }}</span>
-                <p class="logs-empty-state__hint">{{ hasAuditFilters ? t('logs.emptyFilteredHint') : t('logs.emptyAuditHint') }}</p>
+                <p class="logs-empty-state__hint">{{ fixedWindow.until ? t('logs.emptyWindow') : t(hasAuditFilters ? 'logs.emptyFilteredHint' : 'logs.emptyAuditHint') }}</p>
                 <BaseButton
                   v-if="hasAuditFilters"
                   type="button"
@@ -205,30 +205,30 @@
             @keydown.enter="inspectRow($event, ev, idx)"
             @keydown.space="inspectRow($event, ev, idx)"
           >
-            <td class="logs-time-cell" :title="formatLogTime(ev.created_at, locale)">
-              {{ shortLogTime(ev.created_at) }}
+            <td class="logs-actor" :title="ev.actor_id || t('common.unknown')">
+              <LogMatch :value="ev.actor_id || t('common.unknown')" :query="auditFilter.q" />
             </td>
-            <td class="logs-actor" :title="ev.actor_id || 'bootstrap'">
-              <LogMatch :value="ev.actor_id || 'bootstrap'" :query="auditFilter.q" />
-            </td>
-            <td class="logs-mono logs-action-cell"><LogMatch :value="ev.action" :query="auditFilter.q" breakable /></td>
             <td class="logs-audit-target-cell">
               <a
                 v-if="resolveAuditServiceId(ev)"
                 class="logs-service-link"
-                :href="resolveServiceHref(router, resolveAuditServiceId(ev))"
+                :href="resolveServiceHref(router, resolveAuditServiceId(ev), fixedWindow)"
                 :title="auditServiceTooltip(ev)"
                 data-testid="audit-service-link"
                 @click="handleServiceLinkClick($event, resolveAuditServiceId(ev))"
               ><LogMatch :value="formatAuditServiceLabel(ev)" :query="auditFilter.q" /></a>
               <span v-else class="logs-mono"><LogMatch :value="formatAuditTarget(ev)" :query="auditFilter.q" breakable /></span>
             </td>
+            <td class="logs-mono logs-action-cell"><LogMatch :value="ev.action" :query="auditFilter.q" breakable /></td>
             <td class="logs-result" :data-tone="auditResultTone(ev.result)">
               <span
                 class="logs-status-pill"
                 :data-tone="auditResultTone(ev.result)"
                 data-testid="audit-result-badge"
               >{{ formatAuditResultLabel(ev.result, t) }}</span>
+            </td>
+            <td class="logs-time-cell" :title="formatLogTime(ev.created_at, locale)">
+              {{ shortLogTime(ev.created_at) }}
             </td>
           </tr>
         </tbody>
@@ -265,6 +265,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { countBy } from './logInsights.js'
 import { useLogView } from './useLogView.js'
+import { checkLogResponse, queryFailure } from './logScope.js'
 import LogTimeFilter from './LogTimeFilter.vue'
 import LogFilterChoices from './LogFilterChoices.vue'
 import LogPagination from './LogPagination.vue'
@@ -303,6 +304,7 @@ const timeFilter = ref(null)
 const props = defineProps({
   savedView: { type: Object, default: null },
   initialTime: { type: Object, default: () => ({}) },
+  initialTarget: { type: Object, default: () => ({}) },
   serviceMap: { type: Object, default: () => new Map() },
   embedded: { type: Boolean, default: false },
   // Auto-refresh state owned by the Logs page; empty when it is not offered.
@@ -318,9 +320,10 @@ const {
   filter: auditFilter,
   page: auditPage,
   pageSize: auditPageSize,
-  originalTime, timeWindow, captureView
+  originalTime, timeWindow, captureView, fixedWindow
 } = useLogView(props, {
-  targetKind: '',
+  targetKind: props.initialTarget.kind || '',
+  targetId: props.initialTarget.id || '',
   result: ''
 })
 
@@ -425,7 +428,7 @@ function stepLocalDrawer(delta) {
 }
 
 function handleServiceLinkClick(event, serviceId) {
-  navigateToService(router, event, serviceId)
+  navigateToService(router, event, serviceId, fixedWindow.value)
 }
 
 function inspectRow(event, ev, idx) {
@@ -456,6 +459,7 @@ function handleInspect(ev, idx = -1) {
 }
 
 function handleAuditKindChange(nextVal) {
+  if (nextVal !== auditFilter.targetKind) auditFilter.targetId = ''
   auditFilter.targetKind = String(nextVal || '')
   loadAuditLogs(1)
 }
@@ -472,15 +476,16 @@ function selectAuditTimeRange(timeRange, since = '', until = '') {
 
 const auditChips = computed(() => {
   const chips = []
-  if (auditFilter.targetKind) {
+  if (auditFilter.targetKind && (!auditFilter.targetId || auditFilter.targetId !== props.initialTarget.id)) {
     const option = auditKindOptions.value.find((item) => item.value === auditFilter.targetKind)
-    chips.push(logFilterChip(t, 'kind', t('logs.resourceKindLabel'), option?.label || auditFilter.targetKind))
+    const target = auditFilter.targetId ? ' #' + auditFilter.targetId : ''
+    chips.push(logFilterChip(t, 'kind', t('logs.resourceKindLabel'), (option?.label || auditFilter.targetKind) + target))
   }
   if (auditFilter.result) {
     const pill = auditResultPills.value.find((item) => item.value === auditFilter.result)
     chips.push(logFilterChip(t, 'result', t('logs.resultLabel'), pill?.label || auditFilter.result))
   }
-  if (auditFilter.timeRange) {
+  if (auditFilter.timeRange && (props.manageDrawer || !originalTime.value || !props.initialTime?.since)) {
     chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), logTimeLabel(t, auditFilter)))
   }
   return chips
@@ -521,7 +526,8 @@ function handleAuditPageSizeChange(val) {
 }
 
 function resetAuditFilters() {
-  auditFilter.targetKind = ''
+  auditFilter.targetKind = props.initialTarget.kind || ''
+  auditFilter.targetId = props.initialTarget.id || ''
   auditFilter.result = ''
   auditFilter.timeRange = ''
   auditFilter.since = ''
@@ -531,6 +537,12 @@ function resetAuditFilters() {
 }
 
 const updatedAt = ref(0)
+function clearSample() {
+  updatedAt.value = 0
+  auditEvents.value = []
+  auditTotal.value = 0
+}
+
 let lastQuery = ''
 async function loadAuditLogs(targetPage = 1, { fromPoll = false, afterClear = false } = {}) {
   if (auditClearing.value && !afterClear) return
@@ -539,13 +551,11 @@ async function loadAuditLogs(targetPage = 1, { fromPoll = false, afterClear = fa
   if (!afterClear) auditNotice.value = ''
   const query = JSON.stringify([auditFilter, auditPageSize.value])
   if (lastQuery !== query) {
-    updatedAt.value = 0
-    auditEvents.value = []
+    clearSample()
     if (lastQuery) {
       auditPage.value = 1
       targetPage = 1
     }
-    auditTotal.value = 0
     lastQuery = query
   }
   const seq = ++auditRequestSeq
@@ -557,6 +567,7 @@ async function loadAuditLogs(targetPage = 1, { fromPoll = false, afterClear = fa
     const { since, until } = timeWindow()
     const page = await fetchAuditEventsPage({
       target_kind: auditFilter.targetKind,
+      target_id: auditFilter.targetId,
       result: auditFilter.result,
       q: String(auditFilter.q || '').trim(),
       since,
@@ -565,6 +576,12 @@ async function loadAuditLogs(targetPage = 1, { fromPoll = false, afterClear = fa
       page: nextPage
     })
     if (seq !== auditRequestSeq) return
+    checkLogResponse(page, {
+      ...fixedWindow.value,
+      matches: auditFilter.targetId
+        ? event => event?.target_kind === auditFilter.targetKind && String(event.target_id) === auditFilter.targetId
+        : null
+    })
     const nextEvents = Array.isArray(page.audit_events) ? page.audit_events : []
     const nextTotal = Number(page.total ?? nextEvents.length)
     const maxPages = Math.max(1, Math.ceil(nextTotal / auditPageSize.value))
@@ -577,7 +594,9 @@ async function loadAuditLogs(targetPage = 1, { fromPoll = false, afterClear = fa
     auditTotal.value = nextTotal
   } catch (err) {
     if (seq !== auditRequestSeq) return
-    auditError.value = err?.response?.data?.message || err?.message || t('logs.errorQueryAudit')
+    const failure = queryFailure(err, t, 'logs.errorQueryAudit')
+    if (failure.discard) clearSample()
+    auditError.value = failure.message
     emit('poll-pause')
   } finally {
     if (seq === auditRequestSeq) {

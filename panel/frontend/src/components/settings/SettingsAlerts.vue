@@ -53,7 +53,7 @@
       :active="activeMetric"
       :enabled-rules-count="rulesKnown ? enabledRulesCount : null"
       :total-rules-count="rules.length"
-      :firing-count="rulesKnown ? firingRulesTotal : null"
+      :firing-count="firingKnown ? firingRulesTotal : null"
       :failed-24h-count="failed24hCount"
       :enabled-channels-count="channelsReady && !channelsError ? enabledChannelsCount : null"
       :total-channels-count="channels.length"
@@ -67,6 +67,20 @@
       @select-failed="focusFailedDeliveries"
       @retry-failed="refreshFailures"
       @select-channels="focusEnabledChannels"
+    />
+
+    <AlertIncidents
+      v-if="!embedded && activeView === 'rules' && (rules.length || recentService)"
+      :rules="rules"
+      :recent-service="recentService"
+      :incident-time="incidentTime"
+      :known="firingKnown"
+      :loading="loadingRules"
+      :updated-at="rulesUpdatedAt"
+      :error="rulesError"
+      @retry="loadRules"
+      @history="showRuleDeliveries"
+      @inspect="openDeliveryDetail"
     />
 
     <BaseCallout v-if="muteLoadError" tone="warning" compact live data-testid="alerts-mute-error">
@@ -151,7 +165,7 @@
         :channels="channels"
         :channels-ready="channelsReady"
         :loading="loadingRules"
-        :error="rulesError"
+        :error="embedded || !rules.length ? rulesError : ''"
         :search-query="ruleSearch"
         :status-filter="ruleStatusFilter"
         :severity-filter="ruleSeverityFilter"
@@ -253,6 +267,7 @@
 
       <AlertDeliveryPanel
         v-if="activeView === 'deliveries'"
+        :incident-time="incidentTime"
         :sending="Boolean(testingChannelId || testingRuleId)"
         :deliveries="filteredDeliveries"
         :loading="loadingDeliveries"
@@ -342,6 +357,7 @@
     <!-- Delivery Detail Inspector Drawer -->
     <AlertDeliveryDetailDrawer
       :delivery="inspectingDelivery"
+      :incident-time="incidentTime"
       :items="activeView === 'deliveries' ? deliveries : []"
       :muted="muteState.active"
       @inspect="openDeliveryDetail"
@@ -461,6 +477,7 @@ import AlertRuleDrawer from '../alerts/AlertRuleDrawer.vue'
 import AlertRulesPanel from '../alerts/AlertRulesPanel.vue'
 import { useDeliveryFailures } from '../alerts/useDeliveryFailures.js'
 import AlertSummaryStrip from '../alerts/AlertSummaryStrip.vue'
+import AlertIncidents from '../alerts/AlertIncidents.vue'
 import {
   buildRuleTogglePayload,
   buildSafeTogglePayload,
@@ -484,6 +501,7 @@ const props = defineProps({
   initialView: { type: String, default: '' },
   initialRuleId: { type: String, default: '' },
   initialHistory: { type: Object, default: () => ({}) },
+  incidentTime: { type: Object, default: () => ({}) },
   initialCreateRule: { type: Boolean, default: false }
 })
 
@@ -496,6 +514,7 @@ const requestedView = ref(normalizeViewMode(props.initialView))
 
 // Rules state
 const rules = ref([])
+const rulesUpdatedAt = ref('')
 const loadingRules = ref(false)
 const rulesError = ref('')
 const ruleSearch = ref('')
@@ -699,7 +718,7 @@ function handlePrimaryAction() {
   }
 }
 
-// KPI summary counts
+// Live rule evaluations and notification delivery have separate lifetimes.
 const enabledRulesCount = computed(() => rules.value.filter((r) => r.enabled).length)
 const firingRulesTotal = computed(() =>
   rules.value.reduce((sum, r) => sum + (r.enabled ? Math.max(0, Number(r.firing_count) || 0) : 0), 0)
@@ -707,6 +726,9 @@ const firingRulesTotal = computed(() =>
 const disabledChannelIds = computed(() => new Set(channels.value.filter(ch => ch.enabled === false).map(ch => ch.id)))
 const enabledChannelsCount = computed(() => channels.value.filter((ch) => ch.enabled).length)
 const rulesKnown = computed(() => !rulesError.value && (!loadingRules.value || rules.value.length > 0))
+const firingKnown = computed(() => rulesKnown.value && rules.value.every(rule =>
+  !rule.enabled || Number.isSafeInteger(rule.firing_count)
+))
 const {
   count: failed24hCount,
   loading: loadingFailures,
@@ -889,6 +911,16 @@ const hasActiveDeliveryFilter = computed(() =>
     deliveryServiceFilter.value
   )
 )
+
+const recentService = computed(() => {
+  if (deliveriesError.value || hasActiveDeliveryFilter.value || deliveryPage.value !== 1) return null
+  // The backend reports backend checks as events, without a durable firing
+  // state. A delivery documents the event, never the current service health.
+  return deliveries.value.find(item =>
+    ['service.backend_unhealthy', 'service.backend_recovered'].includes(item.event_type) &&
+    item.affected_services?.length === 1
+  )
+})
 
 function recordKnownNames(list) {
   for (const item of list || []) {
@@ -1664,6 +1696,10 @@ async function loadMute() {
   }
 }
 
+function denied(error) {
+  return [401, 403].includes(error?.response?.status ?? error?.status) || error?.forbidden
+}
+
 let rulesRequestSeq = 0
 async function loadRules() {
   const request = ++rulesRequestSeq
@@ -1673,6 +1709,7 @@ async function loadRules() {
     const list = await fetchAlertRules()
     if (request === rulesRequestSeq) {
       rules.value = Array.isArray(list) ? list : []
+      rulesUpdatedAt.value = new Date().toISOString()
       for (const r of rules.value) {
         if (r?.id && r?.name) knownRuleNames[r.id] = r.name
       }
@@ -1686,7 +1723,14 @@ async function loadRules() {
     }
   } catch (err) {
     if (request === rulesRequestSeq) {
-      rulesError.value = err?.message || t('settings.alerts.rules.loadError')
+      if (denied(err)) {
+        rules.value = []
+        rulesUpdatedAt.value = ''
+        Object.keys(knownRuleNames).forEach(id => delete knownRuleNames[id])
+        rulesError.value = t('settings.alerts.incidents.denied')
+      } else {
+        rulesError.value = redactDeliveryText(err?.message) || t('settings.alerts.rules.loadError')
+      }
     }
   } finally {
     if (request === rulesRequestSeq) loadingRules.value = false
@@ -1705,7 +1749,14 @@ async function loadChannels() {
       channelsReady.value = true
     }
   } catch (err) {
-    if (request === channelsRequestSeq) channelsError.value = err?.message || t('settings.alerts.errorLoadChannels')
+    if (request !== channelsRequestSeq) return
+    if (denied(err)) {
+      channels.value = []
+      channelsReady.value = false
+      channelsError.value = t('settings.alerts.incidents.denied')
+    } else {
+      channelsError.value = redactDeliveryText(err?.message) || t('settings.alerts.errorLoadChannels')
+    }
   } finally {
     if (request === channelsRequestSeq) loadingChannels.value = false
   }
@@ -1777,7 +1828,17 @@ async function loadDeliveries(targetPage = deliveryPage.value, refreshSummary = 
     updateFailures?.(pageData)
   } catch (err) {
     if (requestSeq !== deliveriesRequestSeq) return
-    deliveriesError.value = err?.message || t('settings.alerts.errorLoadDeliveries')
+    if (denied(err)) {
+      deliveries.value = []
+      deliveryTotal.value = 0
+      deliveryHasMore.value = false
+      closeDeliveryDetail()
+      setFailureCount(null)
+      Object.keys(knownServiceNames).forEach(id => delete knownServiceNames[id])
+      deliveriesError.value = t('settings.alerts.incidents.denied')
+    } else {
+      deliveriesError.value = redactDeliveryText(err?.message) || t('settings.alerts.errorLoadDeliveries')
+    }
   } finally {
     if (requestSeq === deliveriesRequestSeq) {
       loadingDeliveries.value = false
@@ -1864,6 +1925,7 @@ onUnmounted(() => {
 
 .settings-alerts :deep(.page-header) { margin-bottom: 0; }
 .settings-alerts--standalone :deep(.page-header) { margin-bottom: calc(-1 * var(--space-1)); }
+.settings-alerts--standalone :deep(.incidents) { margin-top: calc(-1 * var(--space-2)); }
 
 .alerts-refresh {
   width: var(--control-height-md);
@@ -1922,8 +1984,7 @@ onUnmounted(() => {
   min-width: 0;
   list-style: none;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
+  border-block: 1px solid var(--color-border-default);
   box-shadow: none;
 }
 
@@ -1972,7 +2033,7 @@ onUnmounted(() => {
   border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-full);
 }
-.alerts-mute-banner__reason { min-width: 0; max-width: 100%; color: var(--color-text-secondary); overflow-wrap: break-word; word-break: normal; }
+.alerts-mute-banner__reason { min-width: 0; max-width: 100%; color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .alerts-mute-banner__actions { margin-inline-start: auto; }
 .alerts-onboarding p { margin: var(--space-1-5) 0 var(--space-4); color: var(--color-text-muted); font-size: var(--text-sm); }
 

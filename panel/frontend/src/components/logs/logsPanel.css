@@ -1,7 +1,7 @@
 .logs-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -45,10 +45,7 @@
   scroll-margin-top: 4rem;
   outline: none;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  box-shadow: none;
-  overflow: hidden;
+  border-block: 1px solid var(--color-border-default);
 }
 
 .logs-panel--embedded .logs-table-wrap {
@@ -81,19 +78,19 @@
 
 .logs-col--access-time,
 .logs-col--audit-time,
-.logs-col--runtime-time { width: 9.75rem; }
+.logs-col--runtime-time { width: 11rem; }
 .logs-col--access-service { width: 17%; }
-.logs-col--access-status { width: 5.5rem; }
+.logs-col--access-status { width: 5rem; }
 .logs-col--access-duration { width: 6.75rem; }
-.logs-col--runtime-level { width: 6.25rem; }
+.logs-col--runtime-level { width: 5.5rem; }
 .logs-col--runtime-source { width: 18%; }
 .logs-col--audit-actor { width: 15%; }
 .logs-col--audit-action { width: 27%; }
-.logs-col--audit-result { width: 7.5rem; }
+.logs-col--audit-result { width: 6.25rem; }
 
 .logs-table th,
 .logs-table td {
-  padding: var(--space-2-5) var(--space-3-5) var(--space-2-5) 0;
+  padding: var(--space-2-5) var(--space-3) var(--space-2-5) 0;
   text-align: left;
   vertical-align: middle;
   min-width: 0;
@@ -102,11 +99,11 @@
 }
 
 .logs-table :is(th, td):first-child {
-  padding-left: var(--space-4);
+  padding-left: var(--space-3);
 }
 
 .logs-table :is(th, td):last-child {
-  padding-right: var(--space-4);
+  padding-right: var(--space-3);
 }
 
 .logs-panel--embedded .logs-table :is(th, td):first-child {
@@ -119,13 +116,11 @@
 
 .logs-table th {
   padding-block: var(--space-2-5);
-  background: transparent;
-  border-bottom: 1px solid var(--color-border-subtle);
-  font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-muted);
+  background: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border-default);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
   vertical-align: middle;
 }
 
@@ -134,30 +129,12 @@
   border-bottom-color: var(--color-border-subtle);
 }
 
-.logs-table--access :is(th, .logs-duration):last-child { text-align: right; }
+.logs-table :is(th, .logs-time-cell, .logs-duration):last-child { text-align: right; }
 .logs-row td { border-top: 1px solid var(--color-border-subtle); }
 .logs-table tbody tr:first-child td { border-top: 0; }
 .logs-row { cursor: pointer; transition: background-color var(--duration-fast) var(--ease-default); }
 .logs-row:hover {
   background: var(--color-bg-subtle);
-}
-.logs-row[data-row-tone="warning"] {
-  background: var(--color-warning-50);
-}
-.logs-row[data-row-tone="warning"]:hover {
-  background: var(--color-warning-soft);
-}
-.logs-row[data-row-tone="warning"] td:first-child {
-  box-shadow: inset 2.5px 0 0 var(--color-warning-mark);
-}
-.logs-row[data-row-tone="danger"] {
-  background: var(--color-danger-50);
-}
-.logs-row[data-row-tone="danger"]:hover {
-  background: var(--color-danger-soft);
-}
-.logs-row[data-row-tone="danger"] td:first-child {
-  box-shadow: inset 2.5px 0 0 var(--color-danger-mark);
 }
 .logs-row:focus-visible {
   outline: 2px solid var(--color-focus-ring);
@@ -213,7 +190,7 @@
 .logs-time-cell {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .logs-service-link {
@@ -243,99 +220,45 @@
   color: var(--color-text-secondary);
 }
 
-/* HTTP method and protocol: neutral monospace micro-tag. */
 .logs-method {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex-shrink: 0;
-  min-width: 2.875rem;
-  height: 1.25rem;
-  margin-top: 1px;
-  padding: 0 0.375rem;
-  border-radius: var(--radius-xs);
-  border: 0;
-  background: var(--color-bg-sunken);
-  color: var(--color-text-secondary);
+  max-width: 26%;
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.8125rem;
   font-weight: var(--font-semibold);
-  letter-spacing: 0.02em;
-  line-height: 1;
+  color: var(--color-text-secondary);
+  overflow-wrap: break-word;
 }
-
+.logs-unattributed, .logs-target__upstream {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+.logs-target__upstream { margin-top: var(--space-1); }
+.logs-target__upstream span { margin-inline-start: var(--space-1); }
 .logs-target { overflow-wrap: break-word; }
 .logs-target__row { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
 .logs-target__row > .logs-target__main { min-width: 0; }
 .logs-target__main { word-break: normal; overflow-wrap: break-word; }
 .logs-target__err { margin-top: 3px; font-size: var(--text-xs); font-weight: var(--font-medium); }
 
-/* Status, level and result capsule. Redirects and INFO entries need no attention and stay neutral. */
-.logs-result { font-weight: var(--font-medium); }
-
+.logs-result, .logs-status-pill { font-weight: var(--font-semibold); }
 .logs-status-pill {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 2.75rem;
-  min-height: 1.375rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  gap: var(--space-1-5);
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  line-height: 1.2;
-  white-space: nowrap;
+  font-size: var(--text-sm);
+  line-height: 1.5;
 }
-
-.logs-status-pill[data-tone="success"] {
-  border-color: var(--color-success-border);
-  background: var(--color-success-soft);
-  color: var(--color-success-text);
-}
-
-.logs-status-pill[data-tone="warning"] {
-  border-color: var(--color-warning-border);
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
-}
-
-.logs-status-pill[data-tone="danger"] {
-  border-color: var(--color-danger-border);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-text);
-}
-
-/* Latency highlight */
+.logs-status-pill[data-tone="success"] { color: var(--color-success-text); }
+.logs-status-pill[data-tone="warning"] { color: var(--color-warning-text); }
+.logs-status-pill[data-tone="danger"] { color: var(--color-danger-text); }
 .logs-duration-val {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  white-space: nowrap;
 }
-
-.logs-latency--warn {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem 0.4375rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-warning-border);
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
-  font-weight: var(--font-semibold);
-}
-
-.logs-latency--danger {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem 0.4375rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-danger-border);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-text);
-  font-weight: var(--font-semibold);
-}
+.logs-latency--warn { color: var(--color-warning-text); font-weight: var(--font-medium); }
+.logs-latency--danger { color: var(--color-danger-text); font-weight: var(--font-medium); }
 
 .logs-panel :is(td, button)[data-tone="danger"],
 .logs-target__err { color: var(--color-danger-text, var(--color-danger)); }
@@ -381,8 +304,7 @@
 .logs-panel .logs-order {
   margin-inline-start: auto;
   color: var(--color-text-secondary);
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-subtle);
+  background: transparent;
   flex-wrap: wrap;
 }
 .logs-panel .logs-order[aria-pressed="true"] { color: var(--color-primary); }
@@ -450,7 +372,7 @@
 
 /* The same records also appear inside service details, where tablet-sized
    layouts can occur on a wide viewport. Reflow at the table's own width. */
-@container logs (max-width: 48rem) {
+@container logs (max-width: 42rem) {
   .logs-table,
   .logs-table tbody { display: block; }
 
@@ -471,7 +393,7 @@
     display: grid;
     align-items: baseline;
     gap: var(--space-2) var(--space-2);
-    padding: var(--space-3) var(--space-3-5);
+    padding: var(--space-4) 0;
   }
 
   .logs-panel--embedded .logs-row {
@@ -480,10 +402,8 @@
 
   .logs-row + .logs-row { border-top: 1px solid var(--color-border-subtle); }
   .logs-row td { padding: 0 !important; border: 0; box-shadow: none !important; }
-  .logs-row[data-row-tone="warning"] { box-shadow: inset 3px 0 0 var(--color-warning-mark); }
-  .logs-row[data-row-tone="danger"] { box-shadow: inset 3px 0 0 var(--color-danger-mark); }
   .logs-time-cell, .logs-duration, .logs-actor { font-size: var(--text-xs); }
-  .logs-time-cell { color: var(--color-text-tertiary); }
+  .logs-time-cell { color: var(--color-text-secondary); }
   .logs-result { grid-area: result; text-align: right; }
   .logs-table--access .logs-row {
     grid-template-columns: minmax(0, 1fr) auto auto;
@@ -495,15 +415,15 @@
   }
   .logs-time-cell { grid-area: time; }
   .logs-service-cell { grid-area: service; }
-  .logs-service-cell .logs-service-link { font-size: var(--text-xs); }
+  .logs-service-cell .logs-service-link { font-size: var(--text-sm); }
   .logs-duration { grid-area: duration; }
   .logs-target { grid-area: target; }
   .logs-target__main { -webkit-line-clamp: 3; }
 
   .logs-table--runtime .logs-row {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:
-      "time source result"
+      "source time result"
       "message message message";
   }
 
@@ -513,17 +433,27 @@
   .logs-table--audit .logs-row {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "action result"
+      "actor result"
       "target target"
-      "actor time";
+      "action time";
   }
-  .logs-actor { grid-area: actor; }
+  .logs-actor { grid-area: actor; font-size: var(--text-sm); color: var(--color-text-primary); font-weight: var(--font-semibold); }
   .logs-action-cell { grid-area: action; font-weight: var(--font-medium); }
   .logs-audit-target-cell { grid-area: target; }
   .logs-table--audit .logs-result { font-size: var(--text-xs); }
 }
 
 @container logs (max-width: 22rem) {
+  .logs-table--access .logs-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "time result"
+      "target target"
+      "service duration";
+  }
+}
+
+@container logs (max-width: 25rem) {
   .logs-table--access .logs-row { column-gap: var(--space-2); }
   .logs-table--runtime .logs-row {
     grid-template-columns: minmax(0, 1fr) auto;

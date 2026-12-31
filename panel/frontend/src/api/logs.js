@@ -56,6 +56,7 @@ export function fetchAgentAccessLogs(agentId, params = {}) {
     .then((data) => ({
       agent_id: data?.agent_id || String(agentId || '').trim(),
       entries: Array.isArray(data?.entries) ? data.entries.map(normalizeAccessLogEntry) : [],
+      ...(data?.expired === true ? { expired: true } : {}),
       total: Number(data?.total ?? 0),
       truncated: Boolean(data?.truncated),
       enabled: data?.enabled !== false
@@ -71,6 +72,7 @@ export function fetchAgentRuntimeLogs(agentId, params = {}) {
     .then((data) => ({
       agent_id: data?.agent_id || String(agentId || '').trim(),
       entries: Array.isArray(data?.entries) ? data.entries : [],
+      ...(data?.expired === true ? { expired: true } : {}),
       total: Number(data?.total ?? 0),
       truncated: Boolean(data?.truncated),
       enabled: data?.enabled !== false

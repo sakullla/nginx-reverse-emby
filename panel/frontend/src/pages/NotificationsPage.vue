@@ -7,6 +7,7 @@
       :initial-view="initialView"
       :initial-rule-id="initialRuleId"
       :initial-history="initialHistory"
+      :incident-time="incidentTime"
       @update:history="applyQueryPatch"
       :initial-create-rule="initialCreateRule"
       @update:service-filter="handleServiceFilterChange"
@@ -21,7 +22,9 @@
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import { computed, nextTick, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { normalizeDeliveryFilters } from '../components/alerts/alertModel.js'
+import { normalizeDeliveryFilters, normalizeViewMode } from '../components/alerts/alertModel.js'
+import { logNodeId } from '../components/logs/logScope.js'
+import { serviceTimeContext } from '../components/service/detail/serviceContext.js'
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 
 const route = useRoute()
@@ -36,6 +39,9 @@ const initialServiceId = computed(() => normalizeQueryString(route?.query?.servi
 const initialView = computed(() => normalizeQueryString(route?.query?.view))
 const initialRuleId = computed(() => normalizeQueryString(route?.query?.rule_id))
 const initialHistory = computed(() => normalizeDeliveryFilters(route?.query))
+const incidentTime = computed(() => serviceTimeContext({
+  since: route?.query?.since, until: route?.query?.until
+}))
 const initialCreateRule = computed(() => {
   const raw = normalizeQueryString(route?.query?.create).toLowerCase()
   return raw === '1' || raw === 'true'
@@ -53,6 +59,26 @@ onBeforeUnmount(() => {
   flushScheduled = false
 })
 
+// Start from known identifiers and time fields. A pasted URL may contain
+// sensitive search text or request parameters that do not belong in history.
+function historyQuery(query) {
+  const { view, service_id, rule_id, create, agent_id, since, until, alert_at } = query
+  const result = {
+    view: normalizeViewMode(view),
+    ...normalizeDeliveryFilters(query),
+    ...serviceTimeContext({ since, until })
+  }
+  const alert = serviceTimeContext({ alert_at })
+  if (alert.alert_at) result.alert_at = alert.alert_at
+  if (typeof service_id === 'string' && /^[1-9]\d*$/.test(service_id) && Number.isSafeInteger(Number(service_id))) {
+    result.service_id = service_id
+  }
+  if (typeof rule_id === 'string' && /^[\w.-]{1,128}$/.test(rule_id)) result.rule_id = rule_id
+  if (logNodeId(agent_id)) result.agent_id = agent_id
+  if (create === '1' || create === 'true') result.create = create
+  return Object.fromEntries(Object.entries(result).filter(([, value]) => value))
+}
+
 function flushPendingQueryPatch() {
   flushScheduled = false
   if (unmounted || !router || !route || !pendingPatch) {
@@ -65,22 +91,9 @@ function flushPendingQueryPatch() {
   pendingPatch = null
   pendingPush = false
 
-  const nextQuery = { ...(route.query || {}) }
-  let changed = false
-  for (const [key, rawVal] of Object.entries(patch)) {
-    const nextVal = normalizeQueryString(rawVal)
-    const currentVal = normalizeQueryString(nextQuery[key])
-    if (nextVal) {
-      if (currentVal !== nextVal) {
-        nextQuery[key] = nextVal
-        changed = true
-      }
-    } else if (Object.prototype.hasOwnProperty.call(nextQuery, key)) {
-      delete nextQuery[key]
-      changed = true
-    }
-  }
-  if (!changed) return
+  const nextQuery = historyQuery({ ...route.query, ...patch })
+  if (Object.keys(route.query).length === Object.keys(nextQuery).length &&
+    Object.keys(nextQuery).every(key => route.query[key] === nextQuery[key])) return
   const navigate = shouldPush && typeof router.push === 'function' ? router.push : router.replace
   if (typeof navigate === 'function') {
     navigate.call(router, { query: nextQuery }).catch(() => {})
@@ -130,15 +143,9 @@ function handleConsumeCreate() {
 
 <style scoped>
 .notifications-page {
-  max-width: min(var(--page-max-width), 1200px);
-  margin: 0 auto;
+  min-width: 0;
   width: 100%;
   box-sizing: border-box;
 }
 
-@media (max-width: 767px) {
-  .notifications-page {
-    max-width: 100%;
-  }
-}
 </style>
