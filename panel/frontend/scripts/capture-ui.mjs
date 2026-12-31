@@ -216,6 +216,7 @@ const consoleErrors = []
 const overlayBoxes = []
 const serviceFirstScreen = []
 const stepRecords = []
+const screenshots = []
 const browser = await launchBrowser()
 
 // Scale mode: keep the DEV mock `scale` flag set across reloads, merged with
@@ -264,7 +265,7 @@ try {
           consoleErrors.push({ step: activeStepName, theme: theme.slug, width, text: msg.text() })
         }
       })
-      const ctx = { ...createHelpers({ page, theme, width, failures, overlayBoxes }), state }
+      const ctx = { ...createHelpers({ page, theme, width, failures, overlayBoxes, screenshots }), state }
 
       const beginStep = (name = '') => {
         activeStepName = name
@@ -283,7 +284,11 @@ try {
       }
 
       for (const step of steps) {
-        if (onlySteps.size && !onlySteps.has(step.name)) continue
+        if (onlySteps.size) {
+          if (!onlySteps.has(step.name)) continue
+        } else if ((step.scenario === 'scale') !== (captureScale === 'large')) {
+          continue
+        }
         beginStep(step.name)
         try {
           await step.run(ctx)
@@ -339,10 +344,11 @@ fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({
     longTasks: stepRecords.reduce((sum, entry) => sum + entry.longTasks.count, 0),
     longTaskMs: stepRecords.reduce((sum, entry) => sum + entry.longTasks.totalMs, 0)
   },
+  screenshots,
   stepRecords,
   overlayBoxes,
   consoleErrors,
   failures
 }, null, 2))
-console.log(JSON.stringify({ failures, consoleErrorCount: consoleErrors.length }, null, 2))
+console.log(JSON.stringify({ failures, screenshotCount: screenshots.length, consoleErrorCount: consoleErrors.length }, null, 2))
 if (failures.length) process.exitCode = 1

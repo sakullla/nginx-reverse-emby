@@ -156,7 +156,8 @@ export const steps = [
       await page.locator('[data-testid="filter-toolbar-done"]').filter({ visible: true }).first().click()
 
       // Multi NodePicker: plugin deployment targets (multi-select, select all matching).
-      await open('/plugins/official.waf', L('网站防火墙', 'Web Application Firewall'))
+      // The package name comes from the fixture and stays the same in both locales.
+      await open('/plugins/official.waf', '网站防火墙')
       const primary = page.locator('[data-test="plugin-task-primary"]').first()
       await primary.waitFor({ timeout: 8000 })
       await primary.click()
@@ -207,9 +208,7 @@ export const steps = [
           await page.locator(ENABLED_OPTION).filter({ hasText: LISTENER_SEARCH }).first().waitFor({ timeout: 8000 })
           await capture('scale-relay-hops-picker')
         }
-        // capture() scrolls the page to its end and back, which can leave the
-        // anchored panel outside the viewport; a dispatched click still chooses.
-        await page.locator(ENABLED_OPTION).first().dispatchEvent('click')
+        await page.locator(ENABLED_OPTION).first().click()
         await closePicker(page)
         // Hop pickers hold their listeners as chips.
         await page.locator(`[data-testid="relay-layer-picker-${hop}"] .resource-picker__chip`).first().waitFor({ timeout: 5000 })

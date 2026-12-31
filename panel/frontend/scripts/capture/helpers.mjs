@@ -1,10 +1,11 @@
 // Page helpers shared by every scenario. One helper set per browser context.
 import path from 'node:path'
-import { baseURL, DEV_MOCK_FLAGS_KEY, isEnglishLocale, L, outDir } from './config.mjs'
+import { baseURL, DEV_MOCK_FLAGS_KEY, isEnglishLocale, L, onlySteps, outDir } from './config.mjs'
 import { json } from './fixtures.mjs'
 import { findNestedBoxes } from './nested-boxes.mjs'
+import { keepScreenshot } from './screenshots.mjs'
 
-export function createHelpers({ page, theme, width, failures, overlayBoxes = [] }) {
+export function createHelpers({ page, theme, width, failures, overlayBoxes = [], screenshots = [] }) {
   const desktop = width >= 1024
 
   async function settle() {
@@ -44,8 +45,13 @@ export function createHelpers({ page, theme, width, failures, overlayBoxes = [] 
       document.documentElement.dataset.theme = mode
       document.documentElement.dataset.accent = accent
     }, { mode: theme.mode, accent: theme.accent })
-    const file = path.join(outDir, `${name}-${theme.slug}-${width}.png`)
-    await page.screenshot({ path: file, animations: 'disabled' })
+    if (keepScreenshot(name, { width, mode: theme.mode, english: isEnglishLocale, focused: onlySteps.size === 1 })) {
+      const filename = `${name}-${theme.slug}-${width}.png`
+      const file = path.join(outDir, filename)
+      await page.screenshot({ path: file, animations: 'disabled' })
+      screenshots.push(filename)
+      console.log(file)
+    }
     const over = await page.evaluate(() => [...document.querySelectorAll('main, section, article, input, textarea, select, button, table')]
       .filter((el) => el.getClientRects().length && el.getBoundingClientRect().right > window.innerWidth + 1)
       .slice(0, 8)
@@ -53,29 +59,6 @@ export function createHelpers({ page, theme, width, failures, overlayBoxes = [] 
     if (over.length) failures.push({ name, theme: theme.slug, width, over })
     const boxes = await findNestedBoxes(page)
     overlayBoxes.push(...boxes.map((box) => ({ name, theme: theme.slug, width, ...box })))
-    // The "-end" shot shows the end of the open dialog or drawer, or else of the page.
-    const scrolled = await page.evaluate(() => {
-      const scrolls = (node) => node.scrollHeight > node.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(node).overflowY)
-      const overlay = [...document.querySelectorAll('[aria-modal="true"]')].filter((node) => node.getClientRects().length).at(-1)
-      const el = overlay
-        ? [overlay, ...overlay.querySelectorAll('*')].filter((node) => scrolls(node) && node.clientHeight > 160)
-            .sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0]
-        : document.querySelector('.app-shell .content')
-      if (!el || el.scrollHeight <= el.clientHeight + 40) return false
-      window.__nreCaptureScroll = { el, top: overlay ? el.scrollTop : 0 }
-      el.scrollTop = el.scrollHeight
-      return true
-    })
-    if (scrolled) {
-      await page.waitForTimeout(80)
-      const endFile = path.join(outDir, `${name}-end-${theme.slug}-${width}.png`)
-      await page.screenshot({ path: endFile, animations: 'disabled' })
-      await page.evaluate(() => {
-        const { el, top } = window.__nreCaptureScroll
-        el.scrollTop = top
-      })
-    }
-    console.log(file)
   }
 
   async function open(urlPath, readyText) {
