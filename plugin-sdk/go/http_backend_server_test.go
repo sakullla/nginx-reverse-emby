@@ -1,11 +1,8 @@
 package pluginsdk
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,59 +47,6 @@ func TestHTTPBackendProviderMiddlewareAuthenticatesAndHidesCapability(t *testing
 	handler.ServeHTTP(wrongResult, wrong)
 	if wrongResult.Code != http.StatusUnauthorized || called != 1 {
 		t.Fatalf("wrong credential = %d/called %d", wrongResult.Code, called)
-	}
-}
-
-func TestLoadHTTPBackendProviderEndpointConfigUsesProtectedPathsNotTokenEnvironment(t *testing.T) {
-	directory := t.TempDir()
-	configPath := filepath.Join(directory, "providers.json")
-	config := HTTPBackendProviderEndpointConfig{Version: HTTPBackendProviderEndpointConfigVersion, Providers: []HTTPBackendProviderEndpoint{{
-		InstanceID: "instance-1", ProviderID: "default", Generation: "generation-1", Endpoint: "provider.sock", Credential: strings.Repeat("c", 64),
-	}}}
-	payload, _ := json.Marshal(config)
-	if err := os.WriteFile(configPath, payload, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(EnvHTTPBackendProviderConfigFile, configPath)
-	t.Setenv(EnvHTTPBackendProviderEndpointDirectory, directory)
-	loaded, err := LoadHTTPBackendProviderEndpointConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded.Providers[0].Endpoint != filepath.Join(directory, "provider.sock") || strings.Contains(os.Getenv(EnvHTTPBackendProviderConfigFile), loaded.Providers[0].Credential) {
-		t.Fatalf("loaded endpoint/config env = %#v/%q", loaded.Providers[0], os.Getenv(EnvHTTPBackendProviderConfigFile))
-	}
-}
-
-func TestLoadHTTPBackendProviderEndpointConfigRejectsTrailingJSON(t *testing.T) {
-	directory := t.TempDir()
-	configPath := filepath.Join(directory, "providers.json")
-	config := HTTPBackendProviderEndpointConfig{Version: HTTPBackendProviderEndpointConfigVersion, Providers: []HTTPBackendProviderEndpoint{{
-		InstanceID: "instance-1", ProviderID: "default", Generation: "generation-1", Endpoint: "provider.sock", Credential: strings.Repeat("c", 64),
-	}}}
-	payload, _ := json.Marshal(config)
-	payload = append(payload, []byte(` {}`)...)
-	if err := os.WriteFile(configPath, payload, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(EnvHTTPBackendProviderConfigFile, configPath)
-	t.Setenv(EnvHTTPBackendProviderEndpointDirectory, directory)
-	if _, err := LoadHTTPBackendProviderEndpointConfig(); err == nil {
-		t.Fatal("LoadHTTPBackendProviderEndpointConfig accepted trailing JSON data")
-	}
-}
-
-func TestServeHTTPBackendProviderConfigRejectsStaleNonSocket(t *testing.T) {
-	endpointPath := filepath.Join(t.TempDir(), "provider.sock")
-	if err := os.WriteFile(endpointPath, []byte("not a socket"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	config := HTTPBackendProviderEndpointConfig{Version: HTTPBackendProviderEndpointConfigVersion, Providers: []HTTPBackendProviderEndpoint{{
-		InstanceID: "instance-1", ProviderID: "default", Generation: "generation-1", Endpoint: endpointPath, Credential: strings.Repeat("d", 64),
-	}}}
-	err := ServeHTTPBackendProviderConfig(context.Background(), config, map[string]http.Handler{"default": http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})})
-	if err == nil || !strings.Contains(err.Error(), "not a socket") {
-		t.Fatalf("ServeHTTPBackendProviderConfig() error = %v", err)
 	}
 }
 

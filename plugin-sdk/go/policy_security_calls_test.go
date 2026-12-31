@@ -68,8 +68,13 @@ func testPolicySecurityCallsEnforceGrantBindingAndAdmissionBudget(t *testing.T) 
 	if _, err := CallPolicyDatasetHost(t.Context(), host, foreign, frame, budget); err == nil {
 		t.Fatal("foreign binding reached Host")
 	}
+	limited := budget
+	limited.OutputFrameBytes = int64(query.Budget.MaxResponseBytes - 1)
+	if _, err := CallPolicyDatasetHost(t.Context(), host, authorization, frame, limited); PolicySecurityCallStatus(err) != PolicyStatusResourceExhausted {
+		t.Fatalf("query exceeding response budget = %v", err)
+	}
 	if calls != 1 {
-		t.Fatal("unauthorized query invoked Host")
+		t.Fatal("rejected query invoked Host")
 	}
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -99,4 +104,8 @@ func testPolicySecurityCallsEnforceGrantBindingAndAdmissionBudget(t *testing.T) 
 	if _, err := CallPolicyTrustedSourceHost(t.Context(), sourceHost, authorization, []byte{0x08, 1}, budget); err == nil {
 		t.Fatal("self-reported trusted request accepted")
 	}
+}
+
+func policyDatasetTestQuery() PolicyDatasetQueryRequest {
+	return PolicyDatasetQueryRequest{Reference: datasetTestReference(), Classifications: []DatasetClassification{{Name: "cn-44", Kind: DatasetClassificationRegion}}, Budget: DatasetQueryBudget{MaxDurationMicros: 1000, MaxResponseBytes: 4096}}
 }

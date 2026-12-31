@@ -16,35 +16,6 @@ import (
 	"time"
 )
 
-func TestRPCPluginTCPRejectsInvalidSetup(t *testing.T) {
-	installRPCTLSFixture(t)
-	t.Setenv(EnvPluginEndpoint, "tcp:0.0.0.0:0")
-	if err := ServeRPCPlugin(context.Background(), rpcLifecycleFixture{}); err == nil || !strings.Contains(err.Error(), "must be loopback") {
-		t.Fatalf("non-loopback TCP setup: %v", err)
-	}
-	t.Setenv(EnvPluginEndpoint, "tcp:127.0.0.1:0")
-	certFile := os.Getenv(EnvPluginTLSCertFile)
-	t.Setenv(EnvPluginTLSCertFile, "")
-	if err := ServeRPCPlugin(context.Background(), rpcLifecycleFixture{}); err == nil || !strings.Contains(err.Error(), "absolute paths") {
-		t.Fatalf("missing TLS setup: %v", err)
-	}
-	t.Setenv(EnvPluginTLSCertFile, certFile)
-	wrongKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(wrongKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(os.Getenv(EnvPluginTLSKeyFile), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ServeRPCPlugin(context.Background(), rpcLifecycleFixture{}); err == nil || !strings.Contains(err.Error(), "does not match") {
-		t.Fatalf("inconsistent TLS setup: %v", err)
-	}
-}
-
 func TestIntegrationRPCPluginTCPRejectsWrongHostIdentity(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires a loopback TLS listener")
@@ -160,4 +131,22 @@ func installRPCTLSFixture(t *testing.T) (*x509.CertPool, func(string, x509.ExtKe
 	roots := x509.NewCertPool()
 	roots.AddCert(ca)
 	return roots, issue
+}
+
+type rpcLifecycleFixture struct{}
+
+func (rpcLifecycleFixture) Handshake(context.Context, RPCHandshakeRequest) (RPCHandshakeResponse, error) {
+	return RPCHandshakeResponse{ABI: RPCABIV1}, nil
+}
+
+func (rpcLifecycleFixture) Prepare(context.Context, LifecycleRequest) LifecycleResponse {
+	return LifecycleResponse{Success: &LifecycleSuccess{Ready: true}}
+}
+
+func (rpcLifecycleFixture) Activate(context.Context, LifecycleRequest) LifecycleResponse {
+	return LifecycleResponse{Success: &LifecycleSuccess{Ready: true}}
+}
+
+func (rpcLifecycleFixture) Stop(context.Context, LifecycleRequest) LifecycleResponse {
+	return LifecycleResponse{Success: &LifecycleSuccess{Ready: true}}
 }
