@@ -289,7 +289,7 @@ export const steps = [
       await capture('services-composer-conflict')
       await hostInput.fill('cinema.example.com')
 
-      // One-step direct publish: returns straight to /services with an actionable toast (no confirm modal or result wizard).
+      // One-step direct publish: returns straight to /services with an actionable receipt (no confirm modal or result wizard).
       await waitSubmitReady()
       await page.locator('[data-testid="wizard-submit-btn"]').click()
       await page.waitForURL(/\/services(?:\?|$)/, { timeout: 10000 })
@@ -299,8 +299,14 @@ export const steps = [
       if (await page.locator('[data-testid="wizard-submit-result"]').count()) {
         throw new Error('one-step publish must not render full-screen wizard-submit-result')
       }
-      await page.locator('[data-testid="toast-copy-service-address"]').waitFor({ timeout: 8000 })
-      await page.locator('[data-testid="toast-view-service-detail"]').waitFor({ timeout: 8000 })
+      // The inline receipt dismisses the duplicate toast once it is in view.
+      const receipt = page.getByTestId('recent-service-publish')
+      const published = receipt.getByTestId('recent-publish-copy')
+      await published.waitFor({ timeout: 8000 })
+      await receipt.getByTestId('recent-publish-open').waitFor({ timeout: 8000 })
+      if (new URL(await published.getAttribute('title')).hostname !== 'cinema.example.com') {
+        throw new Error('Publication receipt must point to the newly accepted address')
+      }
       await capture('services-composer-published')
       const closeToast = page.locator('.status-message__close').first()
       if (await closeToast.isVisible().catch(() => false)) {
