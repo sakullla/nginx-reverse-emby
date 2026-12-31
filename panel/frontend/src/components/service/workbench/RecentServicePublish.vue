@@ -14,7 +14,7 @@
       <p v-if="restricted">{{ title(errorCode === 403 ? 'denied' : 'gone') }}</p>
       <p v-else-if="query.isError.value && !onPage">{{ title('refreshFailed', { time: lastUpdate }) }}</p>
       <p v-else-if="progress.detail">{{ progress.detail }}</p>
-      <p v-else-if="!address.copy">{{ t('serviceWizard.workbench.publishedWithoutAddress') }}</p>
+      <p v-if="!restricted && !address.copy">{{ t('serviceWizard.workbench.publishedWithoutAddress') }}</p>
     </div>
     <div class="recent-publish__actions">
       <BaseButton

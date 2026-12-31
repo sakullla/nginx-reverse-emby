@@ -87,7 +87,8 @@ api.interceptors.response.use(
     const err = new Error(details ? `${message}: ${details}` : message)
     err.response = error.response
     err.status = status
-    err.code = error.response?.data?.code
+    // With no HTTP response a write may still have reached the server.
+    err.code = error.response ? error.response.data?.code : error.code
     err.context = error.response?.data?.permission_context || error.response?.data?.quota_context
     if (status === 503 && err.code === 'setup_required' && !error.config?.skipSetupRedirect) {
       for (const listener of setupRequiredListeners) {

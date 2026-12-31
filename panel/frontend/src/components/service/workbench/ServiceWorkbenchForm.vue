@@ -841,6 +841,7 @@ let initialCloneHost = ''
 let initialClonePort = ''
 
 const webScenePresets = getWebScenePresets()
+const disabledPresetPills = { rillight_acceleration: 'streamingOff', pass_proxy_headers: 'proxyHeadersOff' }
 
 const nameTestId = computed(() => (props.mode === 'edit' ? 'editor-service-name-input' : 'wizard-service-name-input'))
 const autoNamePreview = computed(() => {
@@ -973,8 +974,7 @@ function initDraft() {
         portPreset.value = props.initialTemplate
       }
       if (webScenePresets.some((item) => item.id === props.initialTemplate)) {
-        retainedPreset = beforePreset
-        selectedTemplate.value = props.initialTemplate
+        rememberWebPreset(props.initialTemplate, beforePreset)
       }
     }
   }
@@ -1130,18 +1130,21 @@ async function revealFocusedField() {
   const footerTop = footerRef.value?.getBoundingClientRect().top ?? viewport.bottom
   const bounds = container.getBoundingClientRect()
   const limit = Math.min(footerTop, viewport.bottom, bounds.bottom)
-  const box = field.closest('.base-field')?.getBoundingClientRect()
-  const start = Math.max(viewport.top, bounds.top)
-  const { top, bottom } = box?.height < Math.min(200, limit - start - 24) ? box : field.getBoundingClientRect()
-  if (bottom > limit - 8) container.scrollTop += bottom - limit + 16
+  // A backend field can contain many rows. Keep the focused row and its
+  // own error together without trying to fit the entire list on screen.
+  const box = field.closest('.svc-list-row, .svc-port-backend-row, .base-field')?.getBoundingClientRect()
+  const tabInset = parseFloat(getComputedStyle(field).scrollMarginBlockStart) || 0
+  const start = Math.max(viewport.top, bounds.top + tabInset)
+  const { top, bottom } = box?.height <= Math.min(200, limit - start - 16) ? box : field.getBoundingClientRect()
+  if (bottom > limit - 8) container.scrollTop += bottom - limit + 8
   else if (viewport.top > 0 && top < start) container.scrollTop -= start - top + 8
 }
 
 function onViewportChange() {
-  // BaseDrawer already follows the visual viewport. On the standalone page
-  // the keyboard can leave the shell at full height, including the nav bar.
+  // BaseDrawer follows the visual viewport itself. Both the create page
+  // and the embedded settings editor scroll inside the full-height shell.
   const root = rootRef.value
-  if (!props.inDrawer && root && props.mode === 'create') {
+  if (!props.inDrawer && root) {
     const bounds = scrollerOf(root)?.getBoundingClientRect()
     if (bounds) {
       const inset = Math.max(0, bounds.bottom - getViewportBounds().bottom)
@@ -1356,23 +1359,29 @@ watch(() => [draft.listen_mode, draft.port_range_enabled], () => {
   keepInPlace(accessModeRef.value)
 })
 
+function rememberWebPreset(templateId, before, enabled = []) {
+  const disabled = Object.entries(disabledPresetPills).filter(([key]) => !draft[key] && (before[key] || enabled.includes(key)))
+  retainedPreset = { before, disabled }
+  selectedTemplate.value = templateId
+}
+
 function selectWebPreset(templateId) {
   presetPickerOpen.value = false
   if (selectedTemplate.value === templateId) {
     resetActivePreset()
     return
   }
+  // Explain changes from the visible settings, including an option the
+  // previous preset enabled. Clearing still restores the user's own values.
+  const enabled = Object.keys(disabledPresetPills).filter(key => draft[key])
   resetActivePreset()
   const before = clonePlain(draft)
-  if (applyWizardTemplate(draft, templateId)) {
-    retainedPreset = before
-    selectedTemplate.value = templateId
-  }
+  if (applyWizardTemplate(draft, templateId)) rememberWebPreset(templateId, before, enabled)
 }
 
 function resetActivePreset() {
   if (!selectedTemplate.value) return
-  revertWizardTemplate(draft, selectedTemplate.value, retainedPreset)
+  revertWizardTemplate(draft, selectedTemplate.value, retainedPreset?.before)
   retainedPreset = null
   selectedTemplate.value = ''
 }
@@ -1385,9 +1394,12 @@ const activePresetPills = computed(() => {
     if (draft.redirect_http_to_https && draft.redirect_http_status === 301) keys.push('redirect301')
   } else keys.push('httpKept')
   if (draft.rillight_acceleration) keys.push('rillightAccel')
+  for (const [field, pill] of retainedPreset?.disabled || []) {
+    if (!draft[field]) keys.push(pill)
+  }
   if (selectedTemplate.value === 'webEmby' && draft.proxy_redirect) keys.push('redirectRewrite')
   const tag = webScenePresets.find(item => item.id === selectedTemplate.value)?.patch.tags_text
-  if (tag && tag === draft.tags_text && retainedPreset?.tags_text !== tag) {
+  if (tag && tag === draft.tags_text && retainedPreset?.before.tags_text !== tag) {
     keys.push({ media: 'tagMedia', nas: 'tagNas', web: 'tagWeb' }[tag])
   }
   return keys.map((key) => t(`serviceWizard.workbench.presetPills.${key}`))
@@ -1732,7 +1744,10 @@ async function jumpToField(field) {
     || sectionEl.querySelector('.workbench-section--error .workbench-section__trigger')
     || sectionEl.querySelector('input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)')
   scrollToElement(target || sectionEl)
-  target?.focus?.({ preventScroll: true })
+  // A keyboard shortcut may leave focus on this input, with no focusin
+  // event to correct scrollIntoView's layout-viewport position.
+  if (target === document.activeElement) revealFocusedField()
+  else target?.focus?.({ preventScroll: true })
 }
 
 // ---- Actions ----
@@ -2483,6 +2498,13 @@ button.svc-wb__missing-chip:hover {
 
   .svc-wb__footer-actions :deep(.btn--primary) {
     flex: 1 1 min-content;
+  }
+
+  .svc-wb--edit .svc-wb__footer-actions :deep(.btn) {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: var(--space-1-5);
+    text-wrap: balance;
   }
 
   .svc-wb :deep(input),

@@ -3,7 +3,7 @@ import { onCredentialIdentityChange } from '../../../api/authState'
 import { copyText } from '../../../utils/clipboard'
 import { messageStore } from '../../../stores/messages'
 import { serviceDetailLocation } from '../detail/serviceContext.js'
-import { parseWebAddress } from '../fields/serviceAddress'
+import { parseWebClientAddress } from '../fields/serviceAddress'
 import { serviceBackendEntries, serviceCertificateInfo, serviceClientAddress, servicePublicationState } from '../list/servicePresenter.js'
 
 // Only the latest accepted object lives in memory. Never retain a draft,
@@ -53,7 +53,7 @@ export function resolvePublishedAddress(service, input, agents = []) {
   }
   if (candidate.kind !== 'port') {
     const value = String(candidate.entry.frontend_url || '').trim()
-    const url = parseWebAddress(value) ? value : ''
+    const url = parseWebClientAddress(value) ? value : ''
     return { display: url, copy: url }
   }
   const access = serviceClientAddress(candidate, agents)

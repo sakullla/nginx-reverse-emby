@@ -1,5 +1,8 @@
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AxiosError } from 'axios'
+import { api } from '../../../api/client'
+import { createService } from '../../../api/services'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { nextTick, ref } from 'vue'
@@ -430,6 +433,34 @@ describe('ServiceWorkbenchDrawer', () => {
     backendInput.dispatchEvent(new Event('input'))
     await flushPromises()
     expect(document.body.textContent).not.toContain('Backend URL rejected by control plane')
+  })
+
+  it('keeps an aborted clone available for verification and replays the same HTTP request', async () => {
+    const { wrapper } = mountDrawer({ modelValue: true, mode: 'clone', service: EXISTING_WEB_SERVICE })
+    await flushPromises()
+    const requests = []
+    const original = api.defaults.adapter
+    api.defaults.adapter = async config => {
+      requests.push({ url: config.url, body: config.data, key: config.headers.get('Idempotency-Key') })
+      if (requests.length === 1) throw new AxiosError('Request aborted', 'ECONNABORTED', config)
+      return { data: { service: { ...EXISTING_WEB_SERVICE, id: 43 } }, status: 200, config }
+    }
+    mockCreateMutateAsync.mockImplementation(({ input, idempotencyKey }) => createService(input, { idempotencyKey }))
+    try {
+      const submit = document.body.querySelector('[data-testid="wizard-submit-btn"]')
+      submit.click()
+      await flushPromises()
+      expect(requests[0]).toMatchObject({ url: '/services', key: expect.any(String) })
+      expect(document.body.querySelector('[data-testid="workbench-submit-error"] a')?.target).toBe('_blank')
+      expect(document.body.querySelector('[data-testid="workbench-core-section"]').hasAttribute('inert')).toBe(true)
+      expect(wrapper.emitted('created')).toBeUndefined()
+      submit.click()
+      await flushPromises()
+      expect(requests).toEqual([requests[0], requests[0]])
+      expect(wrapper.emitted('created')).toHaveLength(1)
+    } finally {
+      api.defaults.adapter = original
+    }
   })
 
   it('keeps incomplete examples out of the payload and treats a timed out publication as unknown with stable idempotency key', async () => {

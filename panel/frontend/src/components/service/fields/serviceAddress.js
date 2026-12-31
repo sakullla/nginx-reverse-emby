@@ -1,3 +1,5 @@
+import { isWildcardHost } from '../serviceHosts.js'
+
 // The HTTP proxy routes by path prefix. A query on the configured URL would
 // be replaced by the client's query. Reject it before URL() can normalize it.
 const SCHEME_WORDS = /^(https?|ftp|ws|wss|mailto|tcp|udp)$/i
@@ -21,10 +23,19 @@ export function parseWebAddress(value) {
     if (/^\d+(\.\d+){3}$/.test(url.hostname) && url.hostname !== host) return null
     if (!url.hostname || /(^|\/)\.{1,2}(\/|$)|\/\//.test(decodeURIComponent(path)) || /%2f|%5c/i.test(path)) return null
     const protocol = scheme.toLowerCase()
-    return { protocol, host, port: Number(port || (protocol === 'https' ? 443 : 80)), path }
+    return {
+      protocol, host, port: Number(port || (protocol === 'https' ? 443 : 80)), path,
+      unspecifiedHost: isWildcardHost(url.hostname)
+    }
   } catch {
     return null
   }
+}
+
+// A listener can bind to all interfaces. A client needs a concrete host.
+export function parseWebClientAddress(value) {
+  const parsed = parseWebAddress(value)
+  return parsed?.unspecifiedHost ? null : parsed
 }
 
 export function normalizeWebBackendUrl(value) {

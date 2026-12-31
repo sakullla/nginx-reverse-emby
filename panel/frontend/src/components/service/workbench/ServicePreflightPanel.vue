@@ -253,7 +253,9 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { BaseButton, CopyField } from '../../base'
 import * as panelApi from '../../../api'
 import { isLoopbackHost } from '../serviceHosts.js'
-import { isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebAddress, portTarget } from '../fields/serviceAddress'
+import {
+  isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebAddress, parseWebClientAddress, portTarget
+} from '../fields/serviceAddress'
 import { formatPreflightBackendReason } from '../serviceBackendMessages.js'
 import { formatServiceTimestamp } from '../list/servicePresenter.js'
 import { useI18n } from '../../../i18n'
@@ -361,7 +363,7 @@ const hasBackendInput = computed(() => {
   return targets.value.every(item => isValidPortHost(item.host) && isValidPort(item.port))
 })
 
-const domain = computed(() => props.draft.kind === 'web' && parseWebAddress(props.draft.frontend_protocol + props.draft.frontend_host))
+const domain = computed(() => props.draft.kind === 'web' && parseWebClientAddress(props.draft.frontend_protocol + props.draft.frontend_host))
 const hasDomainInput = computed(() => (
   Boolean(props.draft.entry_agent_id && domain.value)
 ))
@@ -514,9 +516,9 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
       {
         kind: props.input.kind,
         entry_agent_id: props.input.entry_agent_id,
-        // Only the probe uses the chosen last-hop node. Do not rewrite the
-        // service's custom route or imply that this test traverses the hops.
-        service_agent_id: checkBackend && props.routeInfo?.viaRelay ? probeNode.value.id : props.input.service_agent_id || '',
+        // A saved auto route can dial directly from the entry. Probe from
+        // the displayed node without changing the draft or its routing mode.
+        service_agent_id: checkBackend ? probeNode.value.id : props.input.service_agent_id || '',
         entry: checkEntry(),
         backends: checkBackend ? targets.value : [],
         ...(index === null ? {} : { backend_index: index }),

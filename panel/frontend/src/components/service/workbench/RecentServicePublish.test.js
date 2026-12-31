@@ -131,6 +131,21 @@ describe('recent publication', () => {
     expect(publishProgress({ ...pending, status: '', nodes: [] }, t).title).toBe('已保存，进度待确认')
   })
 
+  it.each(['http://0.0.0.0:8080', 'http://[::]:8000', 'https://[0:0:0:0:0:0:0:0]/app'])(
+    'omits a wildcard Web address %s from both copy actions until corrected', async frontend_url => {
+      const service = { ...pending, entry: { frontend_url } }
+      notifyServicePublished({ service, input: pending, t })
+      showList([service])
+      expect(recentPublish.value.address).toEqual({ display: '', copy: '' })
+      expect(messageStore.state.messages[0].actions.map(action => action.id)).toEqual(['view-detail'])
+      expect(wrapper.find('[data-testid="recent-publish-copy"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain(t('serviceWizard.workbench.publishedWithoutAddress'))
+      const updated = { ...pending, entry: { frontend_url: 'https://[2001:db8::9]:8043/app' } }
+      await wrapper.setProps({ items: [updated] })
+      expect(wrapper.get('[data-testid="recent-publish-copy"]').attributes('title')).toBe(updated.entry.frontend_url)
+    }
+  )
+
   it('does not keep disclosing data when a lookup is denied or credentials change', async () => {
     fetchService.mockRejectedValueOnce({ status: 403 })
     notifyServicePublished({ service: pending, t })

@@ -125,7 +125,7 @@ import ServiceAddressPreview from './ServiceAddressPreview.vue'
 import ServiceSwitch from './ServiceSwitch.vue'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
-import { parseWebAddress } from './serviceAddress'
+import { parseWebClientAddress } from './serviceAddress'
 
 const props = defineProps({
   draft: { type: Object, required: true },
@@ -148,7 +148,7 @@ const { t } = useI18n()
 const hostInputRef = ref(null)
 
 const isHttps = computed(() => props.draft.frontend_protocol === 'https://')
-const parsed = computed(() => parseWebAddress(props.draft.frontend_protocol + props.draft.frontend_host))
+const parsed = computed(() => parseWebClientAddress(props.draft.frontend_protocol + props.draft.frontend_host))
 const entryHint = computed(() => {
   const port = parsed.value?.port
   if (port && port !== (isHttps.value ? 443 : 80)) {

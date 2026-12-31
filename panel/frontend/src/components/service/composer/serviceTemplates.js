@@ -377,6 +377,8 @@ export function validateComposerDraft(draft, t, original = null) {
       const parsed = parseWebAddress(url)
       if (/^[a-z][\w+.-]*:\/\//i.test(host)) {
         errors['entry.frontend_url'] = t('serviceWizard.validation.protocolConflict')
+      } else if (parsed?.unspecifiedHost && url !== original?.entry?.frontend_url) {
+        errors['entry.frontend_url'] = t('serviceWizard.validation.unspecifiedWebHost')
       } else if (!parsed && url !== original?.entry?.frontend_url) {
         errors['entry.frontend_url'] = webAddressError(url, t, 'frontendUrlRequired')
       } else if (parsed?.protocol === 'https' && parsed.port === 80 && draft.redirect_http_to_https) {

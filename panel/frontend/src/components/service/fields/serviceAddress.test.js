@@ -49,6 +49,25 @@ describe('publisher address handling', () => {
     }
   })
 
+  it.each(['0.0.0.0:8080', '[::]:8000', '[0:0:0:0:0:0:0:0]/app', '[0:0::0]:81'])(
+    'rejects an unspecified Web host %s but allows an unrelated edit to an existing service', host => {
+      const draft = { ...web(), frontend_host: host }
+      expect(validateComposerDraft(draft, translate).errors).toEqual({
+        'entry.frontend_url': 'serviceWizard.validation.unspecifiedWebHost'
+      })
+      const original = draftToServiceInput(draft)
+      draft.name = 'Renamed'
+      expect(validateComposerDraft(draft, translate, original).errors).toEqual({})
+      draft.frontend_host = '[::1]:8096'
+      expect(validateComposerDraft(draft, translate).errors).toEqual({})
+    }
+  )
+
+  it.each(['0.0.0.0', '[::]', '0:0:0:0:0:0:0:0'])('keeps %s valid as a port binding', listen_host => {
+    const draft = { ...port(), listen_host }
+    expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })
+  })
+
   it('validates every port target, even with a usable first target, and never needs a fixed target for a proxy', () => {
     const draft = port()
     expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })

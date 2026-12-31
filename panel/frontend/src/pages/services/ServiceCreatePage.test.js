@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import ServiceCreatePage from './ServiceCreatePage.vue'
 import { LAST_ENTRY_AGENT_KEY } from '../../components/service/composer'
 import { messageStore } from '../../stores/messages'
+import { setLocale } from '../../i18n'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 import { resetPickerStack } from '../../components/pickers/pickerStack.js'
 import { resetRecentPicksCache } from '../../components/pickers/recentPicks.js'
@@ -579,6 +580,51 @@ describe('ServiceCreatePage — streamlined one-step publisher', () => {
       entry: { frontend_url: 'http://[2001:db8::1]:8443/files' },
       backends: [{ url: 'http://[fd00::1]:5000/media' }]
     })
+  })
+
+  it.each(['webEmby', 'webNas', 'webSite'])('explains options disabled by %s and retains manual changes on reset', async template => {
+    const { wrapper } = await mountPage()
+    const advanced = wrapper.get('[data-testid="workbench-advanced-toggle"]')
+    const toggle = name => wrapper.get(`[data-testid="${name}-switch"] button[role="switch"]`)
+    await advanced.trigger('click')
+    for (const section of ['backend-connection', 'media']) {
+      await wrapper.get(`[data-test="workbench-section-${section}"] .workbench-section__trigger`).trigger('click')
+    }
+    await toggle('pass-proxy-headers').trigger('click')
+    await toggle('rillight').trigger('click')
+    await advanced.trigger('click')
+    await wrapper.get(`[data-testid="wizard-template-${template}"]`).trigger('click')
+    const effects = () => wrapper.get('[data-testid="workbench-preset-pills"]').text()
+    expect(effects()).toContain('关闭代理头透传')
+    expect(effects().includes('关闭流式加速')).toBe(template !== 'webEmby')
+    try {
+      setLocale('en-US', { persist: false })
+      await nextTick()
+      expect(effects()).toContain('Proxy header forwarding off')
+      expect(effects().includes('Streaming acceleration off')).toBe(template !== 'webEmby')
+    } finally {
+      setLocale('zh-CN', { persist: false })
+    }
+    await advanced.trigger('click')
+    expect(toggle('pass-proxy-headers').attributes('aria-checked')).toBe('false')
+    expect(toggle('rillight').attributes('aria-checked')).toBe(String(template === 'webEmby'))
+    await toggle('rillight').trigger('click')
+    expect(effects()).not.toContain('关闭流式加速')
+    await wrapper.get('[data-testid="workbench-preset-reset"]').trigger('click')
+    expect(toggle('pass-proxy-headers').attributes('aria-checked')).toBe('true')
+    expect(toggle('rillight').attributes('aria-checked')).toBe(String(template !== 'webEmby'))
+  })
+
+  it('reports streaming being turned off when switching from Emby without claiming unchanged defaults', async () => {
+    const { wrapper } = await mountPage('/services/new?template=webEmby')
+    await wrapper.get('[data-testid="workbench-preset-banner"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-template-webNas"]').trigger('click')
+    const summary = wrapper.get('[data-testid="workbench-preset-pills"]').text()
+    expect(summary).toContain('关闭流式加速')
+    expect(summary).not.toContain('关闭代理头透传')
+    await wrapper.get('[data-testid="workbench-preset-reset"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-template-webSite"]').trigger('click')
+    expect(wrapper.get('[data-testid="workbench-preset-pills"]').text()).not.toContain('关闭')
   })
 
   it('requires an explicit protocol conflict to be reconciled and reveals the HTTPS redirect error', async () => {

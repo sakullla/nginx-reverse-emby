@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { afterEach, describe, expect, it } from 'vitest'
+import { AxiosError } from 'axios'
 import { api } from './client'
 import { clearCredentials, getStoredAuthToken, setAuthToken } from './authState'
 
@@ -59,6 +60,18 @@ describe('api client', () => {
       code: 'quota_exceeded',
       context: quota
     })
+  })
+
+  it('preserves transport codes only when no HTTP response was received', async () => {
+    api.defaults.adapter = async config => {
+      throw new AxiosError('Request aborted', 'ECONNABORTED', config)
+    }
+    await expect(api.post('/services', {})).rejects.toMatchObject({ code: 'ECONNABORTED' })
+
+    api.defaults.adapter = async config => {
+      throw new AxiosError('Bad request', 'ERR_BAD_REQUEST', config, null, { status: 400, data: {} })
+    }
+    await expect(api.post('/services', {})).rejects.toMatchObject({ status: 400, code: undefined })
   })
 
   it('clears the current credentials after a 401 response', async () => {

@@ -9,6 +9,7 @@ import { resetPickerStack } from '../../pickers/pickerStack.js'
 import { resetRecentPicksCache } from '../../pickers/recentPicks.js'
 
 const preview = vi.fn()
+const preflight = vi.fn()
 const latest = vi.fn()
 const mockFetchHTTPBackendProviders = vi.fn()
 const mockFetchPluginCapabilitiesStatus = vi.fn()
@@ -24,6 +25,7 @@ vi.mock('../../../api', async (importOriginal) => {
   return {
     ...actual,
     previewService: (...args) => preview(...args),
+    preflightService: (...args) => preflight(...args),
     fetchService: (...args) => latest(...args),
     fetchHTTPBackendProviders: (...args) => mockFetchHTTPBackendProviders(...args),
     fetchAgentOptions: (...args) => mockFetchAgentOptions(...args),
@@ -152,6 +154,7 @@ async function confirmModal() {
 
 beforeEach(() => {
   document.body.innerHTML = ''
+  preflight.mockReset().mockResolvedValue({})
   resetPickerStack()
   resetRecentPicksCache()
   localStorage.clear()
@@ -407,6 +410,52 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     domain.element.focus()
     await nextTick()
     expect(hints.filter((hint) => hint.isVisible())).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['direct', 'local', 'Local Node'],
+    ['relay', 'edge-1', 'Edge HK']
+  ])('probes the resolved %s node without rewriting a legacy auto route', async (mode, id, name) => {
+    const service = {
+      ...BASE_WEB_SERVICE,
+      service_agent_id: 'edge-1',
+      path: { mode },
+      backends: [{ url: 'http://origin.example.com' }]
+    }
+    const wrapper = mountEditor({ service, agents: AGENTS })
+    await flushPromises()
+    expect(preflight).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="workbench-preflight-toggle"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="preflight-scope"]').text()).toContain(`从「${name}」检查后端连接`)
+    expect(preflight).toHaveBeenCalledTimes(1)
+    expect(preflight.mock.calls[0][0]).toMatchObject({
+      entry_agent_id: 'local', service_agent_id: id, check_backend: true, routing: { path_mode: 'auto' }
+    })
+    expect(wrapper.vm.getInput()).toMatchObject({ service_agent_id: 'edge-1', routing: { path_mode: 'auto' } })
+    expect(wrapper.vm.diff.hasChanges).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('checks only the backend of a saved wildcard Web entry until the user supplies a concrete host', async () => {
+    const service = { ...BASE_WEB_SERVICE, entry: { frontend_url: 'http://[::]:8080' } }
+    const wrapper = mountEditor({ service, agents: AGENTS })
+    await flushPromises()
+    const toggle = wrapper.get('[data-testid="workbench-preflight-toggle"]')
+    await toggle.trigger('click')
+    await flushPromises()
+    const [request] = preflight.mock.calls[0]
+    expect(request).toMatchObject({ check_backend: true, check_dns: false })
+    expect(request.entry).not.toHaveProperty('frontend_url')
+    expect(wrapper.find('[data-testid="frontend-parsed-address"]').exists()).toBe(false)
+    await toggle.trigger('click')
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com:8080')
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(preflight.mock.calls[1][0]).toMatchObject({
+      check_backend: true, check_dns: true, entry: { frontend_url: 'http://media.example.com:8080' }
+    })
     wrapper.unmount()
   })
 
@@ -865,6 +914,79 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
       Element.prototype.scrollIntoView = origScrollIntoView
       wrapper.unmount()
       scrollContainer.remove()
+    }
+  })
+
+  it('keeps the edit footer above a reduced visual viewport and restores it after an error', async () => {
+    const viewport = Object.assign(new EventTarget(), { scale: 1, height: 844, offsetTop: 0 })
+    vi.stubGlobal('visualViewport', viewport)
+    const container = document.createElement('div')
+    container.className = 'content'
+    document.body.appendChild(container)
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 56, 390, 724))
+    const wrapper = mountEditor({ service: BASE_WEB_SERVICE, agents: AGENTS }, { attachTo: container })
+    try {
+      await flushPromises()
+      const form = wrapper.get('[data-testid="service-workbench-form"]').element
+      const input = wrapper.get('[data-testid="frontend-host-input"] input')
+      await input.setValue('media.example.com/?query')
+      input.element.focus()
+      viewport.height = 495
+      viewport.dispatchEvent(new Event('resize'))
+      expect(form.style.getPropertyValue('--wb-keyboard-inset')).toBe('285px')
+      const save = wrapper.get('[data-testid="editor-save-btn"]')
+      save.element.focus()
+      await save.trigger('click')
+      await flushPromises()
+      expect(document.activeElement).toBe(input.element)
+      expect(input.attributes('aria-invalid')).toBe('true')
+      expect(wrapper.emitted('save')).toBeUndefined()
+      viewport.offsetTop = 40
+      viewport.dispatchEvent(new Event('scroll'))
+      expect(form.style.getPropertyValue('--wb-keyboard-inset')).toBe('245px')
+      viewport.height = 844
+      viewport.offsetTop = 0
+      viewport.dispatchEvent(new Event('resize'))
+      expect(form.style.getPropertyValue('--wb-keyboard-inset')).toBe('0px')
+      await input.setValue('cinema.example.com')
+      await save.trigger('click')
+      expect(wrapper.emitted('save')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+      container.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('reveals the error of the focused backend row when saving with Ctrl+S', async () => {
+    const container = document.createElement('div')
+    container.className = 'content'
+    document.body.appendChild(container)
+    const service = { ...BASE_WEB_SERVICE, backends: [...BASE_WEB_SERVICE.backends, { url: 'http://nas:80' }] }
+    const wrapper = mountEditor({ service, agents: AGENTS }, { attachTo: container })
+    try {
+      await flushPromises()
+      const input = wrapper.get('[data-testid="web-backend-url-1"] input')
+      await input.setValue('ftp://invalid.example.com')
+      input.element.focus()
+      await flushPromises()
+      const row = input.element.closest('.svc-list-row')
+      const footer = wrapper.get('[data-testid="workbench-footer-wrap"]').element
+      expect(row.querySelector('[role="alert"]')).toBeTruthy()
+      vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 56, 390, 724))
+      vi.spyOn(footer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 398, 356, 97))
+      vi.spyOn(input.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(65, 338, 292, 44))
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(33, 338, 324, 121))
+      vi.spyOn(row.closest('.base-field'), 'getBoundingClientRect').mockReturnValue(new DOMRect(33, 177, 324, 372))
+      container.scrollTop = 0
+      await input.trigger('keydown', { key: 's', ctrlKey: true })
+      await flushPromises()
+      expect(wrapper.emitted('save')).toBeUndefined()
+      expect(document.activeElement).toBe(input.element)
+      expect(row.getBoundingClientRect().bottom - container.scrollTop).toBeLessThan(footer.getBoundingClientRect().top)
+    } finally {
+      wrapper.unmount()
+      container.remove()
     }
   })
 
