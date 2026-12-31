@@ -131,6 +131,98 @@ func writeGenerationArtifactFile(dataRoot, digest string, payload []byte) (strin
 	return relative, nil
 }
 
+func ensureGenerationArtifactFileFromPath(dataRoot, digest, sourcePath string, expectedSize int64, verifiedExternal map[string]struct{}) (string, error) {
+	digest = strings.ToLower(strings.TrimSpace(digest))
+	relative, err := generationArtifactRelativePath(digest)
+	if err != nil {
+		return "", err
+	}
+	destPath, err := generationArtifactFilePath(dataRoot, relative, digest)
+	if err != nil {
+		return "", err
+	}
+	directory := filepath.Dir(destPath)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return "", err
+	}
+	destPath, err = generationArtifactFilePath(dataRoot, relative, digest)
+	if err != nil {
+		return "", err
+	}
+	directory = filepath.Dir(destPath)
+	if verifiedExternal != nil {
+		if _, ok := verifiedExternal[digest]; ok {
+			if lstat, err := os.Lstat(destPath); err == nil && lstat.Mode()&os.ModeSymlink == 0 && lstat.Mode().IsRegular() && lstat.Size() == expectedSize {
+				return relative, nil
+			}
+		}
+	}
+	if err := verifyGenerationArtifactFile(destPath, digest, expectedSize, nil); err == nil {
+		if verifiedExternal != nil {
+			verifiedExternal[digest] = struct{}{}
+		}
+		return relative, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	srcFile, err := os.Open(sourcePath)
+	if err != nil {
+		return "", err
+	}
+	defer srcFile.Close()
+	info, err := srcFile.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != expectedSize {
+		if err == nil {
+			err = errors.New("generation artifact source file size is inconsistent")
+		}
+		return "", err
+	}
+	temporary, err := os.CreateTemp(directory, ".artifact-*")
+	if err != nil {
+		return "", err
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporary.Chmod(0o600); err != nil {
+		temporary.Close()
+		return "", err
+	}
+	checksum := sha256.New()
+	buffer := make([]byte, 256<<10)
+	written, copyErr := io.CopyBuffer(io.MultiWriter(temporary, checksum), io.LimitReader(srcFile, expectedSize+1), buffer)
+	if copyErr != nil {
+		temporary.Close()
+		return "", copyErr
+	}
+	if written != expectedSize || !strings.EqualFold(hex.EncodeToString(checksum.Sum(nil)), digest) {
+		temporary.Close()
+		return "", errors.New("generation artifact file payload digest is inconsistent")
+	}
+	if err := temporary.Sync(); err != nil {
+		temporary.Close()
+		return "", err
+	}
+	if err := temporary.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(temporaryPath, destPath); err != nil {
+		if validationErr := verifyGenerationArtifactFile(destPath, digest, expectedSize, nil); validationErr == nil {
+			if verifiedExternal != nil {
+				verifiedExternal[digest] = struct{}{}
+			}
+			return relative, nil
+		}
+		return "", err
+	}
+	if err := syncDirectory(directory); err != nil {
+		return "", err
+	}
+	if verifiedExternal != nil {
+		verifiedExternal[digest] = struct{}{}
+	}
+	return relative, nil
+}
+
 // ArtifactPrefix lets a resuming caller include the already downloaded bytes
 // in its own integrity check without keeping them in the response buffer.
 type ArtifactPrefix struct {
@@ -185,7 +277,8 @@ func verifyGenerationArtifactFile(path, digest string, size int64, payload *gene
 		}
 		dest = io.MultiWriter(checksum, &payload.data)
 	}
-	written, err := io.Copy(dest, io.LimitReader(file, remaining+1))
+	buffer := make([]byte, 256<<10)
+	written, err := io.CopyBuffer(dest, io.LimitReader(file, remaining+1), buffer)
 	if err != nil {
 		return err
 	}

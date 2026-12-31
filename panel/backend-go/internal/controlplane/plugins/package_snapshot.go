@@ -133,9 +133,6 @@ func createPackageSnapshot(root string, options ValidatorOptions) (result packag
 	if err != nil {
 		return packageSnapshot{}, err
 	}
-	if err := snapshot.verifySource(); err != nil {
-		return packageSnapshot{}, err
-	}
 	cleanup = false
 	return snapshot, nil
 }
@@ -179,7 +176,8 @@ func copyStableRegularFile(source, destination string, expected os.FileInfo) ([s
 		return digest, err
 	}
 	hash := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(destinationFile, hash), io.LimitReader(file, expected.Size()+1))
+	buffer := make([]byte, 256<<10)
+	written, copyErr := io.CopyBuffer(io.MultiWriter(destinationFile, hash), io.LimitReader(file, expected.Size()+1), buffer)
 	closeErr := destinationFile.Close()
 	if copyErr != nil || closeErr != nil {
 		return digest, errors.Join(copyErr, closeErr)
@@ -221,7 +219,7 @@ func (snapshot PackageSource) verifySource() error {
 		return validationError("snapshot_changed", ".", err)
 	}
 	seen := make(map[string]struct{}, len(snapshot.entries))
-	buffer := make([]byte, 32<<10)
+	buffer := make([]byte, 256<<10)
 	err = filepath.WalkDir(snapshot.sourceRoot, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr

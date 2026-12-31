@@ -72,10 +72,18 @@ type revisionRuntimeArtifactIdentity struct {
 // issued snapshot into the immutable revision ledger. The copy makes retries
 // independent of later package lifecycle and cache cleanup.
 func (s *GormStore) BuildAgentRevisionPolicyArtifacts(ctx context.Context, agentID string, revision int64, snapshot Snapshot, now time.Time) ([]GenerationArtifactRow, []AgentRevisionArtifactRow, error) {
-	return buildAgentRevisionPolicyArtifacts(ctx, s.db, s.dataRoot, agentID, revision, snapshot, now, &officialAgentPackageVerifier{})
+	verifier := s.txOfficialVerifier
+	if verifier == nil {
+		verifier = &officialAgentPackageVerifier{}
+	}
+	var verifiedExternal map[string]struct{}
+	if s.transactionScoped && s.txRevisionCacheActive {
+		verifiedExternal = s.txVerifiedExternalArtifacts
+	}
+	return buildAgentRevisionPolicyArtifacts(ctx, s.db, s.dataRoot, agentID, revision, snapshot, now, verifier, verifiedExternal)
 }
 
-func buildAgentRevisionPolicyArtifacts(ctx context.Context, db *gorm.DB, dataRoot, agentID string, revision int64, snapshot Snapshot, now time.Time, official *officialAgentPackageVerifier) ([]GenerationArtifactRow, []AgentRevisionArtifactRow, error) {
+func buildAgentRevisionPolicyArtifacts(ctx context.Context, db *gorm.DB, dataRoot, agentID string, revision int64, snapshot Snapshot, now time.Time, official *officialAgentPackageVerifier, verifiedExternal map[string]struct{}) ([]GenerationArtifactRow, []AgentRevisionArtifactRow, error) {
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" || revision <= 0 || snapshot.Revision != revision {
 		return nil, nil, fmt.Errorf("agent revision policy artifact identity is invalid")
@@ -157,16 +165,12 @@ func buildAgentRevisionPolicyArtifacts(ctx context.Context, db *gorm.DB, dataRoo
 	sort.Strings(runtimeArtifactIDs)
 	for _, artifactID := range runtimeArtifactIDs {
 		generation, identity := runtimeGenerations[artifactID], runtimeIdentities[artifactID]
-		payload, err := loadIssuedRuntimeArtifact(ctx, db, dataRoot, generation, official)
+		externalPath, err := ensureIssuedRuntimeArtifactFile(ctx, db, dataRoot, generation, official, verifiedExternal)
 		if err != nil {
 			return nil, nil, err
 		}
-		externalPath, err := writeGenerationArtifactFile(dataRoot, identity.ArtifactDigest, payload)
-		if err != nil {
-			return nil, nil, fmt.Errorf("persist plugin runtime artifact %q: %w", artifactID, err)
-		}
 		blobID := revisionRuntimeArtifactBlobID(identity.ArtifactDigest)
-		blob := GenerationArtifactRow{ID: blobID, Kind: revisionRuntimeArtifactKind, SHA256: identity.ArtifactDigest, Payload: []byte{}, ExternalPath: externalPath, SizeBytes: int64(len(payload)), CreatedAt: now}
+		blob := GenerationArtifactRow{ID: blobID, Kind: revisionRuntimeArtifactKind, SHA256: identity.ArtifactDigest, Payload: []byte{}, ExternalPath: externalPath, SizeBytes: identity.SizeBytes, CreatedAt: now}
 		if existing, found := blobs[blobID]; found {
 			if existing.Kind != blob.Kind || existing.SHA256 != blob.SHA256 || existing.SizeBytes != blob.SizeBytes || existing.ExternalPath != blob.ExternalPath {
 				return nil, nil, fmt.Errorf("plugin runtime artifact blob %q has conflicting content", blobID)
@@ -238,56 +242,85 @@ func loadIssuedPolicyArtifact(ctx context.Context, db *gorm.DB, dataRoot string,
 	return payload.Bytes(), nil
 }
 
-func loadIssuedRuntimeArtifact(ctx context.Context, db *gorm.DB, dataRoot string, generation PluginGeneration, official *officialAgentPackageVerifier) ([]byte, error) {
+func ensureIssuedRuntimeArtifactFile(ctx context.Context, db *gorm.DB, dataRoot string, generation PluginGeneration, official *officialAgentPackageVerifier, verifiedExternal map[string]struct{}) (string, error) {
+	artifactPath, verifiedByOfficial, err := resolveVerifiedRuntimeArtifactSource(ctx, db, dataRoot, generation, official)
+	if err != nil {
+		return "", err
+	}
+	descriptor := generation.Artifact
+	if !verifiedByOfficial {
+		if err := verifyRuntimeArtifactSourceFile(artifactPath, descriptor); err != nil {
+			return "", err
+		}
+	}
+	externalPath, err := ensureGenerationArtifactFileFromPath(dataRoot, descriptor.SHA256, artifactPath, descriptor.SizeBytes, verifiedExternal)
+	if err != nil {
+		return "", fmt.Errorf("persist plugin runtime artifact %q: %w", descriptor.ArtifactID, err)
+	}
+	return externalPath, nil
+}
+
+func resolveVerifiedRuntimeArtifactSource(ctx context.Context, db *gorm.DB, dataRoot string, generation PluginGeneration, official *officialAgentPackageVerifier) (string, bool, error) {
 	descriptor := generation.Artifact
 	var packageRow PluginPackageRow
 	if err := db.WithContext(ctx).Where("identity = ?", descriptor.PackageIdentity).First(&packageRow).Error; err != nil {
-		return nil, fmt.Errorf("plugin runtime artifact %q package identity: %w", descriptor.ArtifactID, err)
+		return "", false, fmt.Errorf("plugin runtime artifact %q package identity: %w", descriptor.ArtifactID, err)
 	}
 	if !strings.EqualFold(packageRow.Digest, generation.PackageDigest) || packageRow.SignatureVerdict != "verified" ||
 		packageRow.SignatureKeyID != descriptor.SignerKeyID || !strings.EqualFold(packageRow.SignatureFingerprint, descriptor.SignerFingerprint) {
-		return nil, fmt.Errorf("plugin runtime artifact %q package evidence differs from snapshot", descriptor.ArtifactID)
+		return "", false, fmt.Errorf("plugin runtime artifact %q package evidence differs from snapshot", descriptor.ArtifactID)
 	}
 	if err := official.verify(ctx, db, dataRoot, packageRow); err != nil {
-		return nil, fmt.Errorf("verify package for plugin runtime artifact %q: %w", descriptor.ArtifactID, err)
+		return "", false, fmt.Errorf("verify package for plugin runtime artifact %q: %w", descriptor.ArtifactID, err)
 	}
 	var artifact PluginArtifactRow
 	if err := db.WithContext(ctx).Where("id = ? AND package_identity = ?", descriptor.ArtifactID, descriptor.PackageIdentity).First(&artifact).Error; err != nil {
-		return nil, fmt.Errorf("plugin runtime artifact %q durable identity: %w", descriptor.ArtifactID, err)
+		return "", false, fmt.Errorf("plugin runtime artifact %q durable identity: %w", descriptor.ArtifactID, err)
 	}
 	if artifact.Path != descriptor.RelativePath || artifact.RuntimeKind != generation.Runtime.Kind || artifact.RuntimeABI != generation.Runtime.ABI ||
 		!strings.EqualFold(artifact.PackageDigest, generation.PackageDigest) ||
 		!strings.EqualFold(artifact.SHA256, descriptor.SHA256) || artifact.SizeBytes != descriptor.SizeBytes {
-		return nil, fmt.Errorf("plugin runtime artifact %q durable evidence differs from snapshot", descriptor.ArtifactID)
+		return "", false, fmt.Errorf("plugin runtime artifact %q durable evidence differs from snapshot", descriptor.ArtifactID)
 	}
 	var manifest pluginsdk.Manifest
 	if err := json.Unmarshal([]byte(packageRow.ManifestJSON), &manifest); err != nil {
-		return nil, fmt.Errorf("plugin runtime artifact %q package manifest: %w", descriptor.ArtifactID, err)
+		return "", false, fmt.Errorf("plugin runtime artifact %q package manifest: %w", descriptor.ArtifactID, err)
 	}
 	if !pluginsdk.RuntimeDurableArtifactHostScopeMatches(manifest.Runtime, generation.Runtime.HostScope, artifact.HostScope) {
-		return nil, fmt.Errorf("plugin runtime artifact %q durable evidence differs from snapshot", descriptor.ArtifactID)
+		return "", false, fmt.Errorf("plugin runtime artifact %q durable evidence differs from snapshot", descriptor.ArtifactID)
 	}
 	artifactPath := filepath.Join(packageRow.CachePath, filepath.FromSlash(artifact.Path))
 	relative, err := filepath.Rel(packageRow.CachePath, artifactPath)
 	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("plugin runtime artifact %q path escapes verified package cache", descriptor.ArtifactID)
+		return "", false, fmt.Errorf("plugin runtime artifact %q path escapes verified package cache", descriptor.ArtifactID)
 	}
+	info, err := os.Stat(artifactPath)
+	if err != nil {
+		return "", false, fmt.Errorf("open plugin runtime artifact %q: %w", descriptor.ArtifactID, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != descriptor.SizeBytes {
+		return "", false, fmt.Errorf("plugin runtime artifact %q size differs from snapshot", descriptor.ArtifactID)
+	}
+	return artifactPath, official != nil && isOfficialPluginPackage(packageRow), nil
+}
+
+func verifyRuntimeArtifactSourceFile(artifactPath string, descriptor PluginGenerationArtifact) error {
 	file, err := os.Open(artifactPath)
 	if err != nil {
-		return nil, fmt.Errorf("open plugin runtime artifact %q: %w", descriptor.ArtifactID, err)
+		return fmt.Errorf("open plugin runtime artifact %q: %w", descriptor.ArtifactID, err)
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() != descriptor.SizeBytes {
-		return nil, fmt.Errorf("plugin runtime artifact %q size differs from snapshot", descriptor.ArtifactID)
+		return fmt.Errorf("plugin runtime artifact %q size differs from snapshot", descriptor.ArtifactID)
 	}
-	hash := sha256.New()
-	var payload bytes.Buffer
-	written, err := io.Copy(io.MultiWriter(hash, &payload), io.LimitReader(file, descriptor.SizeBytes+1))
-	if err != nil || written != descriptor.SizeBytes || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), descriptor.SHA256) {
-		return nil, fmt.Errorf("plugin runtime artifact %q digest differs from snapshot", descriptor.ArtifactID)
+	checksum := sha256.New()
+	buffer := make([]byte, 256<<10)
+	written, err := io.CopyBuffer(checksum, io.LimitReader(file, descriptor.SizeBytes+1), buffer)
+	if err != nil || written != descriptor.SizeBytes || !strings.EqualFold(hex.EncodeToString(checksum.Sum(nil)), descriptor.SHA256) {
+		return fmt.Errorf("plugin runtime artifact %q digest differs from snapshot", descriptor.ArtifactID)
 	}
-	return payload.Bytes(), nil
+	return nil
 }
 
 // ResolveLocalPluginGenerationArtifact returns the already-verified immutable
@@ -295,17 +328,12 @@ func loadIssuedRuntimeArtifact(ctx context.Context, db *gorm.DB, dataRoot string
 // same bytes through the revision artifact endpoint.
 func (s *GormStore) ResolveLocalPluginGenerationArtifact(ctx context.Context, generation PluginGeneration) (string, error) {
 	resolve := func(scoped *GormStore) (string, error) {
-		if _, err := loadIssuedRuntimeArtifact(ctx, scoped.db, scoped.dataRoot, generation, nil); err != nil {
+		artifactPath, _, err := resolveVerifiedRuntimeArtifactSource(ctx, scoped.db, scoped.dataRoot, generation, nil)
+		if err != nil {
 			return "", err
 		}
-		var packageRow PluginPackageRow
-		if err := scoped.db.WithContext(ctx).Where("identity = ?", generation.Artifact.PackageIdentity).First(&packageRow).Error; err != nil {
+		if err := verifyRuntimeArtifactSourceFile(artifactPath, generation.Artifact); err != nil {
 			return "", err
-		}
-		artifactPath := filepath.Join(packageRow.CachePath, filepath.FromSlash(generation.Artifact.RelativePath))
-		relative, err := filepath.Rel(packageRow.CachePath, artifactPath)
-		if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return "", fmt.Errorf("plugin runtime artifact %q path escapes verified package cache", generation.Artifact.ArtifactID)
 		}
 		return artifactPath, nil
 	}
@@ -356,7 +384,7 @@ func (s *GormStore) EnsureAgentHeartbeatRevision(ctx context.Context, agentID st
 			if !complete {
 				// This repairs missing copies for an already issued immutable
 				// revision using the evidence committed with that revision.
-				policyArtifacts, policyRefs, err := buildAgentRevisionPolicyArtifacts(ctx, tx, s.dataRoot, agentID, snapshot.Revision, snapshot, now, nil)
+				policyArtifacts, policyRefs, err := buildAgentRevisionPolicyArtifacts(ctx, tx, s.dataRoot, agentID, snapshot.Revision, snapshot, now, nil, nil)
 				if err != nil {
 					return err
 				}
@@ -382,7 +410,7 @@ func (s *GormStore) EnsureAgentHeartbeatRevision(ctx context.Context, agentID st
 			return err
 		}
 
-		policyArtifacts, policyRefs, err := buildAgentRevisionPolicyArtifacts(ctx, tx, s.dataRoot, agentID, snapshot.Revision, snapshot, now, &officialAgentPackageVerifier{})
+		policyArtifacts, policyRefs, err := buildAgentRevisionPolicyArtifacts(ctx, tx, s.dataRoot, agentID, snapshot.Revision, snapshot, now, &officialAgentPackageVerifier{}, nil)
 		if err != nil {
 			return err
 		}

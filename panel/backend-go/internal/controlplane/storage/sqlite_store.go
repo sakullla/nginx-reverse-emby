@@ -699,7 +699,9 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 		return Snapshot{}, err
 	}
 	view := &policyCatalogView{allPending: true}
-	if runtimeFiltered && s.rootStore != nil {
+	if s.transactionScoped && s.txOfficialVerifier != nil {
+		view.officialRef = s.txOfficialVerifier
+	} else if runtimeFiltered && s.rootStore != nil {
 		view.official.sources = &s.rootStore.agentPackageSources
 	}
 	policyCatalog, err := s.loadAgentPluginPolicyCatalog(ctx, resolvedAgentID, view)
@@ -710,7 +712,7 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 	if err != nil {
 		return Snapshot{}, err
 	}
-	pluginGenerations, err := s.loadAgentPluginGenerations(ctx, resolvedAgentID, input.Platform, &view.official)
+	pluginGenerations, err := s.loadAgentPluginGenerations(ctx, resolvedAgentID, input.Platform, view.officialVerifier())
 	if err != nil {
 		return Snapshot{}, err
 	}

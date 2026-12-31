@@ -98,7 +98,7 @@ func hasOfficialPackageEnvelopeV1(root string) (bool, error) {
 	return false, nil
 }
 
-func (v *Validator) validateOfficialPackageV1Snapshot(root, sourceRoot string, expected PackageExpectation) (ValidatedPackage, error) {
+func (v *Validator) validateOfficialPackageV1Snapshot(root, sourceRoot string, expected PackageExpectation, precomputed *PackageSource) (ValidatedPackage, error) {
 	manifestData, err := readBoundedFile(filepath.Join(root, PackageManifestFile), v.options.MaxFileBytes)
 	if err != nil {
 		return ValidatedPackage{}, validationError("manifest", PackageManifestFile, err)
@@ -114,18 +114,22 @@ func (v *Validator) validateOfficialPackageV1Snapshot(root, sourceRoot string, e
 	if signerIdentity == "" {
 		signerIdentity = manifest.Signature.KeyID
 	}
-	envelope, err := v.verifyOfficialPackageEnvelopeV1(root, officialMarketPackageV1{
+	envelope, err := v.verifyOfficialPackageEnvelopeV1WithSource(root, officialMarketPackageV1{
 		ID:             manifest.ID,
 		Version:        manifest.Version,
 		Runtime:        manifest.Runtime.Kind,
 		ABI:            manifest.Runtime.ABI,
 		PackageSHA256:  strings.ToLower(strings.TrimSpace(expected.SHA256)),
 		SignerIdentity: signerIdentity,
-	})
+	}, precomputed)
 	if err != nil {
 		return ValidatedPackage{}, err
 	}
-	validated, err := v.validatePackageContent(root, sourceRoot, expected, envelope.stats, func(string, PackageExpectation) (string, error) {
+	verifiedDigests := make(map[string]string, len(envelope.records))
+	for _, record := range envelope.records {
+		verifiedDigests[record.Path] = record.SHA256
+	}
+	validated, err := v.validatePackageContent(root, sourceRoot, expected, envelope.stats, verifiedDigests, func(string, PackageExpectation) (string, error) {
 		return envelope.digest, nil
 	}, v.verifyOfficialManifestSignatureV1)
 	if err != nil {
@@ -192,7 +196,11 @@ func (v *Validator) validateOfficialMarketV1EagerSnapshot(root, sourceRoot strin
 		}
 		sourcePackageRoot := filepath.Clean(filepath.Join(sourceRoot, filepath.FromSlash(entry.PackageURL)))
 		expected := PackageExpectation{ID: entry.ID, Version: entry.Version, SignatureKeyID: entry.SignerIdentity}
-		validated, err := v.validatePackageContent(packageRoot, sourcePackageRoot, expected, envelope.stats, func(string, PackageExpectation) (string, error) {
+		verifiedDigests := make(map[string]string, len(envelope.records))
+		for _, record := range envelope.records {
+			verifiedDigests[record.Path] = record.SHA256
+		}
+		validated, err := v.validatePackageContent(packageRoot, sourcePackageRoot, expected, envelope.stats, verifiedDigests, func(string, PackageExpectation) (string, error) {
 			return envelope.digest, nil
 		}, v.verifyOfficialManifestSignatureV1)
 		if err != nil {
@@ -342,6 +350,10 @@ func validateOfficialSDKProvenance(commit, descriptorDigest string) error {
 }
 
 func (v *Validator) verifyOfficialPackageEnvelopeV1(root string, entry officialMarketPackageV1) (officialPackageEnvelopeV1, error) {
+	return v.verifyOfficialPackageEnvelopeV1WithSource(root, entry, nil)
+}
+
+func (v *Validator) verifyOfficialPackageEnvelopeV1WithSource(root string, entry officialMarketPackageV1, precomputed *PackageSource) (officialPackageEnvelopeV1, error) {
 	if err := v.checkOfficialPackageTrust(entry.ID, entry.Version, entry.PackageSHA256, entry.SignerIdentity); err != nil {
 		return officialPackageEnvelopeV1{}, validationError("package_trust", OfficialPackageSignatureFile, err)
 	}
@@ -356,7 +368,13 @@ func (v *Validator) verifyOfficialPackageEnvelopeV1(root string, entry officialM
 	if manifest.SchemaVersion != 1 || !hexDigestPattern.MatchString(manifest.PayloadSHA256) || len(manifest.Files) == 0 {
 		return officialPackageEnvelopeV1{}, validationError("package_files", OfficialPackageFilesFile, errors.New("schema_version 1, payload digest, and files are required"))
 	}
-	actual, stats, err := collectOfficialPackageFilesV1(root, v.options)
+	var actual []officialFileRecordV1
+	var stats packageStats
+	if precomputed != nil {
+		actual, stats, err = officialPackageFilesFromSource(*precomputed, v.options)
+	} else {
+		actual, stats, err = collectOfficialPackageFilesV1(root, v.options)
+	}
 	if err != nil {
 		return officialPackageEnvelopeV1{}, err
 	}
@@ -414,10 +432,31 @@ func (v *Validator) verifyOfficialPackageEnvelopeV1(root string, entry officialM
 	return officialPackageEnvelopeV1{digest: packageDigest, stats: stats, records: manifest.Files}, nil
 }
 
+func officialPackageFilesFromSource(source PackageSource, options ValidatorOptions) ([]officialFileRecordV1, packageStats, error) {
+	records := make([]officialFileRecordV1, 0, len(source.entries))
+	var stats packageStats
+	for canonical, entry := range source.entries {
+		if entry.isDir {
+			continue
+		}
+		records = append(records, officialFileRecordV1{
+			Path:   canonical,
+			SHA256: hex.EncodeToString(entry.digest[:]),
+			Size:   entry.size,
+		})
+		stats.files++
+		stats.bytes += entry.size
+		if stats.files > options.MaxFiles || stats.bytes > options.MaxPackageBytes {
+			return nil, packageStats{}, validationError("size_limit", canonical, errors.New("package size or file count limit exceeded"))
+		}
+	}
+	return records, stats, nil
+}
+
 func collectOfficialPackageFilesV1(root string, options ValidatorOptions) ([]officialFileRecordV1, packageStats, error) {
 	var records []officialFileRecordV1
 	var stats packageStats
-	buffer := make([]byte, 32<<10)
+	buffer := make([]byte, 256<<10)
 	err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr

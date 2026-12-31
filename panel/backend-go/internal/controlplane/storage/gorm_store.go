@@ -38,27 +38,33 @@ func newStoreGormConfig() *gorm.Config {
 }
 
 type GormStore struct {
-	db                       *gorm.DB
-	writeDB                  *gorm.DB
-	writeDSN                 string
-	dataRoot                 string
-	localAgentID             string
-	localAgentPresent        atomic.Bool
-	driver                   string
-	transactionScoped        bool
-	rootStore                *GormStore
-	certificateGCDomains     map[string]struct{}
-	sqliteWrite              sync.Mutex
-	databaseLifecycle        *databaseLifecycle
-	storeConfig              StoreConfig
-	pluginRuntimeSchemaReady atomic.Bool
-	knownTables              sync.Map
-	agentPackageSources      agentPackageSources
-	auditPruneRunning        atomic.Bool
-	auditPruneMu             sync.Mutex
-	auditPruneCancel         context.CancelFunc
-	auditPruneWG             sync.WaitGroup
-	auditPruneClosed         bool
+	db                          *gorm.DB
+	writeDB                     *gorm.DB
+	writeDSN                    string
+	dataRoot                    string
+	localAgentID                string
+	localAgentPresent           atomic.Bool
+	driver                      string
+	transactionScoped           bool
+	rootStore                   *GormStore
+	certificateGCDomains        map[string]struct{}
+	txRevisionCacheActive       bool
+	txOfficialVerifier          *officialAgentPackageVerifier
+	txVerifiedExternalArtifacts map[string]struct{}
+	txPKIStateLoaded            bool
+	txPKIState                  PKICanonicalState
+	txAgentsByID                map[string]AgentRow
+	sqliteWrite                 sync.Mutex
+	databaseLifecycle           *databaseLifecycle
+	storeConfig                 StoreConfig
+	pluginRuntimeSchemaReady    atomic.Bool
+	knownTables                 sync.Map
+	agentPackageSources         agentPackageSources
+	auditPruneRunning           atomic.Bool
+	auditPruneMu                sync.Mutex
+	auditPruneCancel            context.CancelFunc
+	auditPruneWG                sync.WaitGroup
+	auditPruneClosed            bool
 }
 
 type StoreConfig struct {
@@ -139,6 +145,68 @@ func (s *GormStore) transactionView(tx *gorm.DB) *GormStore {
 	}
 	view.localAgentPresent.Store(s.localAgentPresent.Load())
 	return view
+}
+
+// BeginRevisionMutationCache enables per-transaction caches on a
+// transaction-scoped store for one revision.Executor execution.
+// txOfficialVerifier starts empty with sources==nil so every revision mutation
+// still performs a fresh private-copy verification of referenced official
+// packages against current policy and disk bytes, while deduplicating repeated
+// checks across before/after/intent/artifact stages and multiple target agents.
+func (s *GormStore) BeginRevisionMutationCache() {
+	if s == nil || !s.transactionScoped {
+		return
+	}
+	s.txRevisionCacheActive = true
+	s.txOfficialVerifier = &officialAgentPackageVerifier{}
+	s.txVerifiedExternalArtifacts = make(map[string]struct{})
+	s.txPKIStateLoaded = false
+	s.txPKIState = PKICanonicalState{}
+	s.txAgentsByID = make(map[string]AgentRow)
+}
+
+// ResetRevisionMutationCaches refreshes transaction-scoped caches after the
+// resource Mutate callback runs. Callers only preserve caches whose underlying
+// tables cannot have been modified by the mutation kind.
+func (s *GormStore) ResetRevisionMutationCaches(keepOfficialVerifier, keepPKIState bool) {
+	if s == nil || !s.transactionScoped || !s.txRevisionCacheActive {
+		return
+	}
+	s.txAgentsByID = make(map[string]AgentRow)
+	if !keepOfficialVerifier {
+		s.txOfficialVerifier = &officialAgentPackageVerifier{}
+		s.txVerifiedExternalArtifacts = make(map[string]struct{})
+	}
+	if !keepPKIState {
+		s.txPKIStateLoaded = false
+		s.txPKIState = PKICanonicalState{}
+	}
+}
+
+// GetAgentByIDForRevision fetches a single agent row by primary key, reusing
+// the per-transaction agent cache when active.
+func (s *GormStore) GetAgentByIDForRevision(ctx context.Context, agentID string) (AgentRow, bool, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return AgentRow{}, false, nil
+	}
+	if s.transactionScoped && s.txRevisionCacheActive && s.txAgentsByID != nil {
+		if row, ok := s.txAgentsByID[agentID]; ok {
+			return row, true, nil
+		}
+	}
+	var row AgentRow
+	if err := s.db.WithContext(ctx).Where("id = ?", agentID).Limit(1).Find(&row).Error; err != nil {
+		return AgentRow{}, false, err
+	}
+	if strings.TrimSpace(row.ID) == "" {
+		return AgentRow{}, false, nil
+	}
+	normalizeAgentRow(&row)
+	if s.transactionScoped && s.txRevisionCacheActive && s.txAgentsByID != nil {
+		s.txAgentsByID[agentID] = row
+	}
+	return row, true, nil
 }
 
 func (s *GormStore) hasCachedTable(model any, tableName string) bool {

@@ -312,6 +312,7 @@ func (e *Executor) Execute(ctx context.Context, request MutationRequest) (Mutati
 
 	var result MutationResult
 	err = e.store.WithRevisionMutation(ctx, func(tx *storage.GormStore) (storage.RevisionMutationDecision, error) {
+		tx.BeginRevisionMutationCache()
 		var expiredIdempotencyRecord *storage.IdempotencyRecordRow
 		if key != "" {
 			replay, found, expired, replayErr := loadReplayFromStore(ctx, tx, scope, key, fingerprint, now)
@@ -391,6 +392,7 @@ func (e *Executor) Execute(ctx context.Context, request MutationRequest) (Mutati
 		if mutateErr := request.Mutate(ctx, tx, cloneRevisionMap(allocated)); mutateErr != nil {
 			return storage.RevisionMutationDecision{}, mutateErr
 		}
+		tx.ResetRevisionMutationCaches(mutationPreservesPluginPackages(kind), mutationPreservesPKI(kind))
 
 		ledger := storage.RevisionLedgerWrite{}
 		allNoOp := true
@@ -916,38 +918,35 @@ func buildStorageSnapshotMode(ctx context.Context, store *storage.GormStore, tar
 		}
 		return projectRevisionPKIRelayListeners(ctx, store, target.AgentID, snapshot)
 	}
-	agents, err := store.ListAgents(ctx)
+	agent, found, err := store.GetAgentByIDForRevision(ctx, target.AgentID)
 	if err != nil {
 		return storage.Snapshot{}, err
 	}
-	for _, agent := range agents {
-		if agent.ID != target.AgentID {
-			continue
-		}
-		desiredVersion := strings.TrimSpace(target.DesiredVersion)
-		if desiredVersion == "" {
-			desiredVersion = agent.DesiredVersion
-		}
-		platform := strings.TrimSpace(target.Platform)
-		if platform == "" {
-			platform = agent.Platform
-		}
-		input := storage.AgentSnapshotInput{
-			DesiredVersion: desiredVersion, DesiredRevision: agent.DesiredRevision,
-			CurrentRevision: agent.CurrentRevision, Platform: platform,
-		}
-		var snapshot storage.Snapshot
-		if intent {
-			snapshot, err = store.LoadAgentIntentSnapshot(ctx, target.AgentID, input)
-		} else {
-			snapshot, err = store.LoadAgentSnapshot(ctx, target.AgentID, input)
-		}
-		if err != nil {
-			return storage.Snapshot{}, err
-		}
-		return projectRevisionPKIRelayListeners(ctx, store, target.AgentID, snapshot)
+	if !found {
+		return storage.Snapshot{}, wrapError(ErrorCodeNotFound, "agent %q was not found", target.AgentID)
 	}
-	return storage.Snapshot{}, wrapError(ErrorCodeNotFound, "agent %q was not found", target.AgentID)
+	desiredVersion := strings.TrimSpace(target.DesiredVersion)
+	if desiredVersion == "" {
+		desiredVersion = agent.DesiredVersion
+	}
+	platform := strings.TrimSpace(target.Platform)
+	if platform == "" {
+		platform = agent.Platform
+	}
+	input := storage.AgentSnapshotInput{
+		DesiredVersion: desiredVersion, DesiredRevision: agent.DesiredRevision,
+		CurrentRevision: agent.CurrentRevision, Platform: platform,
+	}
+	var snapshot storage.Snapshot
+	if intent {
+		snapshot, err = store.LoadAgentIntentSnapshot(ctx, target.AgentID, input)
+	} else {
+		snapshot, err = store.LoadAgentSnapshot(ctx, target.AgentID, input)
+	}
+	if err != nil {
+		return storage.Snapshot{}, err
+	}
+	return projectRevisionPKIRelayListeners(ctx, store, target.AgentID, snapshot)
 }
 
 func projectRevisionPKIRelayListeners(ctx context.Context, store *storage.GormStore, agentID string, snapshot storage.Snapshot) (storage.Snapshot, error) {
@@ -1012,33 +1011,54 @@ func resolveTargetMetadata(ctx context.Context, store *storage.GormStore, target
 		target.persistedCurrent = int64(state.CurrentRevision)
 		return target, nil
 	}
-	agents, err := store.ListAgents(ctx)
+	agent, found, err := store.GetAgentByIDForRevision(ctx, target.AgentID)
 	if err != nil {
 		return Target{}, err
 	}
-	for _, agent := range agents {
-		if agent.ID != target.AgentID {
-			continue
-		}
-		if strings.TrimSpace(target.DesiredVersion) == "" {
-			target.DesiredVersion = agent.DesiredVersion
-		}
-		if strings.TrimSpace(target.Platform) == "" {
-			target.Platform = agent.Platform
-		}
-		target.persistedDesired = int64(agent.DesiredRevision)
-		target.persistedCurrent = int64(agent.CurrentRevision)
-		target.Capabilities = nil
-		if strings.TrimSpace(agent.CapabilitiesJSON) != "" {
-			if err := json.Unmarshal([]byte(agent.CapabilitiesJSON), &target.Capabilities); err != nil {
-				return Target{}, NewError(ErrorCodeInternal, fmt.Sprintf("agent %q capabilities are invalid", target.AgentID), err)
-			}
-		}
-		target.Capabilities = normalizedCapabilities(target.Capabilities)
-		target.configBlocked = storage.AgentConfigBlockedReason(agent, agent.ID == store.LocalAgentID())
-		return target, nil
+	if !found {
+		return Target{}, wrapError(ErrorCodeNotFound, "agent %q was not found", target.AgentID)
 	}
-	return Target{}, wrapError(ErrorCodeNotFound, "agent %q was not found", target.AgentID)
+	if strings.TrimSpace(target.DesiredVersion) == "" {
+		target.DesiredVersion = agent.DesiredVersion
+	}
+	if strings.TrimSpace(target.Platform) == "" {
+		target.Platform = agent.Platform
+	}
+	target.persistedDesired = int64(agent.DesiredRevision)
+	target.persistedCurrent = int64(agent.CurrentRevision)
+	target.Capabilities = nil
+	if strings.TrimSpace(agent.CapabilitiesJSON) != "" {
+		if err := json.Unmarshal([]byte(agent.CapabilitiesJSON), &target.Capabilities); err != nil {
+			return Target{}, NewError(ErrorCodeInternal, fmt.Sprintf("agent %q capabilities are invalid", target.AgentID), err)
+		}
+	}
+	target.Capabilities = normalizedCapabilities(target.Capabilities)
+	target.configBlocked = storage.AgentConfigBlockedReason(agent, agent.ID == store.LocalAgentID())
+	return target, nil
+}
+
+func mutationPreservesPluginPackages(kind string) bool {
+	for _, prefix := range []string{
+		"service.", "http_rule.", "l4_rule.", "rule.",
+		"relay_listener.", "egress_profile.", "certificate.", "ddns.", "agent.",
+	} {
+		if strings.HasPrefix(kind, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func mutationPreservesPKI(kind string) bool {
+	for _, prefix := range []string{
+		"service.", "http_rule.", "l4_rule.", "rule.",
+		"egress_profile.", "certificate.", "ddns.",
+	} {
+		if strings.HasPrefix(kind, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func configBlockedEvent(operationID, agentID string, desiredRevision int64, reason string, now time.Time) storage.RevisionEventRow {

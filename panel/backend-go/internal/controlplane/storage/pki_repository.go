@@ -1664,7 +1664,18 @@ func cloneCanonicalPKIStrings(values []string) []string {
 
 func (s *GormStore) LoadPKICanonicalState(ctx context.Context) (PKICanonicalState, error) {
 	if s.transactionScoped {
-		return loadPKICanonicalStateFromDB(ctx, s.db)
+		if s.txRevisionCacheActive && s.txPKIStateLoaded {
+			return s.txPKIState, nil
+		}
+		state, err := loadPKICanonicalStateFromDB(ctx, s.db)
+		if err != nil {
+			return PKICanonicalState{}, err
+		}
+		if s.txRevisionCacheActive {
+			s.txPKIState = state
+			s.txPKIStateLoaded = true
+		}
+		return state, nil
 	}
 	var state PKICanonicalState
 	var loadErr error

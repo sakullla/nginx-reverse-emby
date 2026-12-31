@@ -64,8 +64,12 @@ type officialAgentPackageVerifier struct {
 	sources   *agentPackageSources
 }
 
+func isOfficialPluginPackage(pkg PluginPackageRow) bool {
+	return pkg.SourceID == marketplace.OfficialSourceID || pkg.SourceKind == marketplace.SourceKindOfficial
+}
+
 func (v *officialAgentPackageVerifier) verify(ctx context.Context, db *gorm.DB, dataRoot string, pkg PluginPackageRow) error {
-	if v == nil || (pkg.SourceID != marketplace.OfficialSourceID && pkg.SourceKind != marketplace.SourceKindOfficial) {
+	if v == nil || !isOfficialPluginPackage(pkg) {
 		return nil
 	}
 	if err, verified := v.results[pkg]; verified {

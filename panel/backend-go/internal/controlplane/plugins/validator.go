@@ -280,7 +280,7 @@ func (v *Validator) ValidatePackageWithSource(root string, expected PackageExpec
 	return v.validatePackage(root, expected, v.validatePackageSnapshot)
 }
 
-func (v *Validator) validatePackage(root string, expected PackageExpectation, validateSnapshot func(string, string, PackageExpectation) (ValidatedPackage, error)) (result ValidatedPackage, source PackageSource, resultErr error) {
+func (v *Validator) validatePackage(root string, expected PackageExpectation, validateSnapshot func(string, string, PackageExpectation, *PackageSource) (ValidatedPackage, error)) (result ValidatedPackage, source PackageSource, resultErr error) {
 	snapshot, err := createPackageSnapshot(root, v.options)
 	if err != nil {
 		return ValidatedPackage{}, PackageSource{}, err
@@ -293,7 +293,11 @@ func (v *Validator) validatePackage(root string, expected PackageExpectation, va
 		}
 	}()
 	v.runSnapshotHook("copied", snapshot.sourceRoot, snapshot.packageRoot)
-	result, resultErr = validateSnapshot(snapshot.packageRoot, snapshot.sourceRoot, expected)
+	var precomputed *PackageSource
+	if v.snapshotHook == nil {
+		precomputed = &snapshot.PackageSource
+	}
+	result, resultErr = validateSnapshot(snapshot.packageRoot, snapshot.sourceRoot, expected, precomputed)
 	if resultErr != nil {
 		return ValidatedPackage{}, PackageSource{}, resultErr
 	}
@@ -348,19 +352,19 @@ func (v *Validator) runSnapshotHook(stage, sourceRoot, snapshotRoot string) {
 	}
 }
 
-func (v *Validator) validatePackageSnapshot(root, sourceRoot string, expected PackageExpectation) (ValidatedPackage, error) {
+func (v *Validator) validatePackageSnapshot(root, sourceRoot string, expected PackageExpectation, precomputed *PackageSource) (ValidatedPackage, error) {
 	official, err := hasOfficialPackageEnvelopeV1(root)
 	if err != nil {
 		return ValidatedPackage{}, err
 	}
 	if official {
-		return v.validateOfficialPackageV1Snapshot(root, sourceRoot, expected)
+		return v.validateOfficialPackageV1Snapshot(root, sourceRoot, expected, precomputed)
 	}
 	stats, err := inspectPackageTree(root, v.options)
 	if err != nil {
 		return ValidatedPackage{}, err
 	}
-	return v.validatePackageContent(root, sourceRoot, expected, stats, v.validateLegacyPackageDigest, v.verifyPackageSignature)
+	return v.validatePackageContent(root, sourceRoot, expected, stats, nil, v.validateLegacyPackageDigest, v.verifyPackageSignature)
 }
 
 func (v *Validator) validateLegacyPackageDigest(root string, expected PackageExpectation) (string, error) {
@@ -382,7 +386,7 @@ func (v *Validator) validateLegacyPackageDigest(root string, expected PackageExp
 	return digest, nil
 }
 
-func (v *Validator) validatePackageContent(root, sourceRoot string, expected PackageExpectation, stats packageStats, packageDigest func(string, PackageExpectation) (string, error), verifySignature func(string, Manifest, string, string) error) (ValidatedPackage, error) {
+func (v *Validator) validatePackageContent(root, sourceRoot string, expected PackageExpectation, stats packageStats, verifiedDigests map[string]string, packageDigest func(string, PackageExpectation) (string, error), verifySignature func(string, Manifest, string, string) error) (ValidatedPackage, error) {
 	manifestPath := filepath.Join(root, PackageManifestFile)
 	manifestData, err := readBoundedFile(manifestPath, v.options.MaxFileBytes)
 	if err != nil {
@@ -393,7 +397,7 @@ func (v *Validator) validatePackageContent(root, sourceRoot string, expected Pac
 		return ValidatedPackage{}, validationError("manifest_schema", PackageManifestFile, err)
 	}
 	v.runSnapshotHook("manifest", sourceRoot, root)
-	if err := v.validateManifest(root, manifest, expected); err != nil {
+	if err := v.validateManifest(root, manifest, expected, verifiedDigests); err != nil {
 		return ValidatedPackage{}, err
 	}
 
@@ -649,7 +653,7 @@ func (v *Validator) validateMarketSnapshot(root, sourceRoot string, officialSour
 		validated, err := v.validatePackageSnapshot(packagePath, sourcePackagePath, PackageExpectation{
 			ID: entry.ID, Version: entry.Version, SHA256: entry.PackageSHA256, Compatibility: entry.Compatibility,
 			Capabilities: entry.Capabilities, Runtime: entry.Runtime, Artifacts: entry.Artifacts, SignatureKeyID: entry.SignatureKeyID,
-		})
+		}, nil)
 		if err != nil {
 			return ValidatedMarket{}, err
 		}
@@ -792,7 +796,7 @@ func inspectMarketTree(root string, manifest MarketManifest, options ValidatorOp
 	})
 }
 
-func (v *Validator) validateManifest(root string, manifest Manifest, expected PackageExpectation) error {
+func (v *Validator) validateManifest(root string, manifest Manifest, expected PackageExpectation, verifiedDigests map[string]string) error {
 	if manifest.SchemaVersion != 1 || !identifierPattern.MatchString(manifest.ID) || !IsSemanticVersion(manifest.Version) {
 		return validationError("manifest_schema", PackageManifestFile, errors.New("schema_version 1, a canonical id, and semantic version are required"))
 	}
@@ -808,7 +812,7 @@ func (v *Validator) validateManifest(root string, manifest Manifest, expected Pa
 	if strings.TrimSpace(manifest.Name) == "" || strings.TrimSpace(manifest.ConfigSchema) == "" || len(manifest.ExtensionPoints) == 0 {
 		return validationError("manifest_schema", PackageManifestFile, errors.New("name, config_schema, and extension_points are required"))
 	}
-	if err := v.validateRuntime(root, manifest, expected); err != nil {
+	if err := v.validateRuntime(root, manifest, expected, verifiedDigests); err != nil {
 		return err
 	}
 	if err := validateCompatibility(manifest.Compatibility, expected.Compatibility, v.options); err != nil {
@@ -973,7 +977,7 @@ func sameStringSet(left, right []string) bool {
 	return true
 }
 
-func (v *Validator) validateRuntime(root string, manifest Manifest, expected PackageExpectation) error {
+func (v *Validator) validateRuntime(root string, manifest Manifest, expected PackageExpectation, verifiedDigests map[string]string) error {
 	if err := v.validateRuntimeIdentity(manifest.Runtime.Kind, manifest.Runtime.ABI, manifest.Runtime.HostScope); err != nil {
 		return validationError("runtime", PackageManifestFile, err)
 	}
@@ -1029,8 +1033,14 @@ func (v *Validator) validateRuntime(root string, manifest Manifest, expected Pac
 		if info.Size() != artifact.Size {
 			return validationError("artifact_size", artifact.Path, errors.New("declared artifact size does not match content"))
 		}
-		actual, err := digestFile(resolved)
-		if err != nil || actual != artifact.SHA256 {
+		actual, ok := verifiedDigests[canonical]
+		if !ok {
+			actual, err = digestFile(resolved)
+			if err != nil {
+				return validationError("artifact_digest", artifact.Path, errors.New("declared artifact digest does not match content"))
+			}
+		}
+		if actual != artifact.SHA256 {
 			return validationError("artifact_digest", artifact.Path, errors.New("declared artifact digest does not match content"))
 		}
 		isPolicyWASM := artifact.Mode == "wasm" || (policyEntry != "" && canonical == policyEntry)
@@ -1486,7 +1496,8 @@ func digestFile(name string) (string, error) {
 		return "", err
 	}
 	hash := sha256.New()
-	_, copyErr := io.Copy(hash, file)
+	buffer := make([]byte, 256<<10)
+	_, copyErr := io.CopyBuffer(hash, file, buffer)
 	closeErr := file.Close()
 	if copyErr != nil || closeErr != nil {
 		return "", errors.Join(copyErr, closeErr)

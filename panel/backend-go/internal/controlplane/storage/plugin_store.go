@@ -1177,8 +1177,16 @@ type policyCatalogView struct {
 	// Only the package evidence is shared within one catalog pass. Scopes,
 	// targets and entry overrides must still be projected for each Agent.
 	official        officialAgentPackageVerifier
+	officialRef     *officialAgentPackageVerifier
 	allPending      bool
 	pendingPluginID string
+}
+
+func (v *policyCatalogView) officialVerifier() *officialAgentPackageVerifier {
+	if v.officialRef != nil {
+		return v.officialRef
+	}
+	return &v.official
 }
 
 func (v *policyCatalogView) includesPending(pluginID string) bool {
@@ -1331,7 +1339,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		if manifest.Metadata["policy.ip-stage"] != "" && !integrated {
 			return nil, fmt.Errorf("plugin instance %s has an unsupported IP stage", instance.ID)
 		}
-		if err := view.official.verify(ctx, s.db, s.dataRoot, packageRow); err != nil {
+		if err := view.officialVerifier().verify(ctx, s.db, s.dataRoot, packageRow); err != nil {
 			if errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
 				if integrated {
 					catalog.unavailableDefaultIP = true
