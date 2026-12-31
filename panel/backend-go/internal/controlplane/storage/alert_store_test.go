@@ -549,7 +549,9 @@ func TestAlertRuleCRUDCascadeStatesAndDeliveryRuleFilter(t *testing.T) {
 		t.Fatalf("unexpected rule summary: %+v", s)
 	}
 
-	// Record deliveries with and without rule_id and verify filtering
+	// A new event advances the rule summary, independently of the active
+	// target's original firing time and the later delivery time.
+	occurred := firedAt.Add(time.Second)
 	if _, err := store.RecordAlertDelivery(ctx, AlertDeliveryRow{
 		ChannelID:   "alch_1",
 		ChannelName: "Ops Hook",
@@ -564,7 +566,8 @@ func TestAlertRuleCRUDCascadeStatesAndDeliveryRuleFilter(t *testing.T) {
 		Summary:     "edge-1 CPU 92.5%",
 		Status:      "sent",
 		Attempts:    1,
-		CreatedAt:   firedAt.Add(time.Second),
+		OccurredAt:  &occurred,
+		CreatedAt:   firedAt.Add(2 * time.Second),
 	}); err != nil {
 		t.Fatalf("RecordAlertDelivery rule failed: %v", err)
 	}
@@ -591,7 +594,7 @@ func TestAlertRuleCRUDCascadeStatesAndDeliveryRuleFilter(t *testing.T) {
 	}
 	summaries, err = store.SummarizeAlertRuleStates(ctx)
 	if s := summaries["alrl_cpu_1"]; err != nil || len(s.FiringTargets) != 1 || s.FiringTargets[0].FiredAt == nil ||
-		!s.FiringTargets[0].FiredAt.Equal(firedAt) || s.LastFiredAt == nil || !s.LastFiredAt.Equal(firedAt.Add(time.Second)) {
+		!s.FiringTargets[0].FiredAt.Equal(firedAt) || s.LastFiredAt == nil || !s.LastFiredAt.Equal(occurred) {
 		t.Fatalf("delivery changed the incident time: %+v err=%v", s, err)
 	}
 	byRuleName, err := store.QueryAlertDeliveries(ctx, AlertDeliveryQuery{Query: "high cpu critical"})

@@ -21,7 +21,7 @@
         >{{ t('logs.latest') }}</BaseButton>
       </template>
     </PageHeader>
-    <ServiceReturnLink />
+    <ServiceReturnLink :agent-id="incident?.agentId" />
     <section v-if="!scopeError && (hasContext || fixedLabel)" class="logs-scope" data-testid="logs-scope">
       <div v-if="!resolvingAgent" class="logs-scope__target">
         <strong v-if="activeTab !== 'audit' && selectedNode">{{ selectedNode.name || selectedNode.id }}</strong>
@@ -96,6 +96,7 @@
         :agents-error="agentsError"
         :resolving="resolvingAgent"
         :agent-id="selectedAgentId"
+        :linked-agent-id="incident?.agentId"
         node-picker
         :services="services"
         :service-map="serviceMap"
@@ -104,6 +105,7 @@
         @update:agent-id="handleAgentChange"
         @retry-agents="handleRetryAgents"
         @inspect="handleInspect"
+        @invalidate-sample="detailOpen = false"
         @poll-pause="handlePollPause"
       />
 
@@ -124,6 +126,7 @@
         @update:agent-id="handleAgentChange"
         @retry-agents="handleRetryAgents"
         @inspect="handleInspect"
+        @invalidate-sample="detailOpen = false"
         @poll-pause="handlePollPause"
       />
 
@@ -137,8 +140,10 @@
         @toggle-auto-refresh="toggleAutoRefresh"
         :service-map="serviceMap"
         :initial-target="auditTarget"
+        :incident="incident"
         :manage-drawer="false"
         @inspect="handleInspect"
+        @invalidate-sample="detailOpen = false"
         @poll-pause="handlePollPause"
       />
     </div>
@@ -153,7 +158,7 @@
       :service-label="detailServiceLabel"
       :agent-name="detailAgentName"
       :link-window="currentWindow"
-      :agent-id="activeTab === 'audit' ? '' : selectedAgentId"
+      :agent-id="detailKind === 'audit' ? auditIncidentNode(detailEntry, incident) : accessPanelRef?.serviceLinkNode"
       :related-tabs="relatedTabs"
       @related="showRelated"
       @prev="stepDetail(-1)"
@@ -167,7 +172,9 @@ import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from '
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/base/PageHeader.vue'
 import BaseButton from '../components/base/BaseButton.vue'
-import { getEntryServiceId, isLegacyRuleAuditTarget, resolveAuditServiceId, shortLogTime } from '../components/logs/logHelpers.js'
+import {
+  auditIncidentNode, auditResourceKinds, getEntryServiceId, isLegacyRuleAuditTarget, resolveAuditServiceId, shortLogTime
+} from '../components/logs/logHelpers.js'
 import { formatLogWindow, parseLogLink } from '../components/logs/logScope.js'
 import BaseTabs from '../components/base/BaseTabs.vue'
 import ErrorState from '../components/base/ErrorState.vue'
@@ -224,6 +231,7 @@ const agents = computed(() => (selectedNode.value ? [selectedNode.value] : []))
 const agentsError = ref('')
 const nodeServices = ref([])
 const deepLinkedService = ref(null)
+const incident = ref(null)
 const services = computed(() => {
   const list = [...nodeServices.value]
   const linked = deepLinkedService.value
@@ -308,9 +316,11 @@ watch(detailOpen, (open) => {
     detailIndex.value = -1
     detailEntries.value = []
     detailFallbackEntry.value = null
+    detailFallbackServiceLabel.value = ''
     detailResolveServiceLabel.value = null
+    detailAgentName.value = ''
   }
-})
+}, { flush: 'sync' })
 
 function clearAutoRefreshTimer() {
   if (autoRefreshTimer !== null) {
@@ -372,13 +382,16 @@ const comparison = ref(null)
 const manualNode = ref(false)
 const latest = ref(false)
 const viewRevision = ref(0)
-const routeScope = computed(() => JSON.stringify([
-  route.query?.agent_id, route.query?.service_id, route.query?.since, route.query?.until, route.query?.alert_at
-]))
+const routeScope = computed(() => {
+  // Vue Router uses null for a present key without a value. Distinguish
+  // malformed links such as ?since from an absent time filter.
+  const { agent_id, service_id, since, until, alert_at } = route.query || {}
+  return JSON.stringify({ agent_id, service_id, since, until, alert_at })
+})
 const panelKey = computed(() => routeScope.value + '-' + viewRevision.value + (comparison.value ? '-related' : ''))
 const savedView = computed(() => comparison.value ? null : savedViews.value[activeTab.value])
 const initialTime = computed(() => comparison.value?.window || (latest.value ? {} : link.value.window))
-const scopeServiceId = computed(() => comparison.value?.serviceId || (manualNode.value ? '' : initialServiceId.value))
+const scopeServiceId = computed(() => comparison.value?.serviceId ?? (manualNode.value ? '' : initialServiceId.value))
 const auditTarget = computed(() => {
   if (comparison.value?.auditTarget) return comparison.value.auditTarget
   if (scopeServiceId.value) return { kind: 'service', id: scopeServiceId.value }
@@ -398,13 +411,15 @@ const scopeNote = computed(() => {
   if (activeTab.value === 'runtime') return t('logs.nodeScope')
   const filter = panelView.value?.filter
   if (activeTab.value === 'audit') {
-    const id = filter ? filter.targetId : auditTarget.value.id
-    if (!id) return t('logs.auditScope')
-    const kind = filter?.targetKind || auditTarget.value.kind
-    if (kind === 'http_rule' || kind === 'l4_rule') {
-      return t('logs.auditRuleScope', { type: t(kind === 'http_rule' ? 'logs.legacyKindHttpRule' : 'logs.legacyKindL4Rule'), id })
-    }
-    return t(kind === 'service' ? 'logs.auditServiceScope' : 'logs.auditNodeScope', { id })
+    const id = filter?.targetId ?? auditTarget.value.id
+    const kind = filter?.targetKind ?? auditTarget.value.kind
+    if (!kind && !id) return t(comparison.value?.auditTarget ? 'logs.auditUntargetedScope' : 'logs.auditScope')
+    if (!kind) return t('logs.auditIdScope', { id })
+    const type = auditResourceKinds(t).find(option => option.value === kind)?.label || kind
+    if (!id) return t('logs.auditKindScope', { type })
+    if (kind === 'service') return t('logs.auditServiceScope', { id })
+    if (kind === 'agent') return t('logs.auditNodeScope', { id })
+    return t('logs.auditRuleScope', { type, id })
   }
   return contextServiceName.value ? '' : t('logs.accessNodeScope')
 })
@@ -436,10 +451,16 @@ const detailHasNode = computed(() => {
   if (isLegacyRuleAuditTarget(entry) && String(entry.target_id).includes(':')) {
     return entry.target_id === node + ':' + id
   }
-  return id === scopeServiceId.value || serviceMap.value.get(id)?.raw?.entry_agent_id === node
+  return auditIncidentNode(entry, incident.value) === node || serviceMap.value.get(id)?.raw?.entry_agent_id === node
 })
-const relatedTabs = computed(() => tabItems.value.filter(tab => tab.id === 'audit' || detailHasNode.value)
-  .map(tab => tab.id === detailKind.value ? { ...tab, label: t('logs.sameTabContext') } : tab))
+const relatedTabs = computed(() => {
+  const entry = detailEntry.value
+  const untargeted = detailKind.value === 'audit' && !entry?.target_kind && !entry?.target_id
+  return tabItems.value.filter(tab => tab.id === 'audit' || detailHasNode.value)
+    .map(tab => tab.id === detailKind.value
+      ? { ...tab, label: t(untargeted ? 'logs.nearbyAllAudit' : 'logs.sameTabContext') }
+      : tab)
+})
 
 function switchPanel(next, context = null) {
   if (activeTab.value === next && !context && !comparison.value) return
@@ -471,9 +492,10 @@ function showRelated(target, window) {
   const serviceId = detailKind.value === 'access' ? getEntryServiceId(entry)
     : detailKind.value === 'audit' ? resolveAuditServiceId(entry) : scopeServiceId.value
   const context = { origin: comparison.value?.origin || activeTab.value, timestamp, window, serviceId }
-  if (detailKind.value === 'audit' && target === 'audit' &&
-    (isLegacyRuleAuditTarget(entry) || entry.target_kind === 'agent') && entry.target_id) {
-    context.auditTarget = { kind: entry.target_kind, id: String(entry.target_id) }
+  if (detailKind.value === 'audit' && target === 'audit') {
+    // An incomplete target still belongs to this record. Never inherit the
+    // service or node that happened to open the logs page.
+    context.auditTarget = { kind: entry.target_kind || '', id: String(entry.target_id ?? '') }
   }
   selectTab(target, context)
   focusTab()
@@ -511,6 +533,7 @@ watch([routeScope, () => route.query?.tab], ([scope, tab], [previousScope, previ
     comparison.value = null
     detailOpen.value = false
     activeTab.value = normalizeTab(tab)
+    resolveInitialAgent()
   } else if (tab !== previousTab && normalizeTab(tab) !== activeTab.value) switchPanel(normalizeTab(tab))
 })
 
@@ -520,6 +543,7 @@ async function handleAgentChange(nextId) {
   const id = String(nextId || '')
   if (id === selectedAgentId.value && !agentsError.value) return
   if (id !== selectedAgentId.value) {
+    detailOpen.value = false
     savedViews.value = {}
     comparison.value = null
     manualNode.value = true
@@ -609,6 +633,7 @@ async function resolveInitialAgent() {
   agentsError.value = ''
   targetError.value = ''
   deepLinkedService.value = null
+  incident.value = null
   detailOpen.value = false
   selectAgent('')
   try {
@@ -626,6 +651,7 @@ async function resolveInitialAgent() {
       const found = nodes.find(node => node.id === id)
       if (!found) throw new Error(t('logs.missingNode'))
       deepLinkedService.value = service
+      if (service && requestedNode) incident.value = { serviceId, agentId: found.id }
       return selectAgent(found.id, found)
     }
     const preferred = await resolvePreferredLogNode(panelApi, nodeLookup)
@@ -644,8 +670,6 @@ async function resolveInitialAgent() {
     if (request === targetRequest) resolvingAgent.value = false
   }
 }
-
-watch([routeAgentId, () => route.query?.service_id, () => link.value.error], resolveInitialAgent)
 
 async function handleRetryAgents(offlineId) {
   if (offlineId && selectedAgentId.value === offlineId) {

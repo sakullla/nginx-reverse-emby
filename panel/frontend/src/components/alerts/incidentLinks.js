@@ -8,11 +8,17 @@ function positiveId(raw) {
   return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? value : ''
 }
 
+// created_at belongs to the delivery attempt. Older histories cannot tell
+// us when the alert happened, even if we know when it was sent.
+export function incidentTimestamp(item) {
+  const value = item?.fired_at || item?.occurred_at || item?.first_seen_at
+  return serviceTimeContext({ alert_at: value }).alert_at || ''
+}
+
 export function incidentWindow(item, explicit = {}) {
   const source = item?.since && item?.until ? item : explicit
   const { since, until } = serviceTimeContext({ since: source.since, until: source.until })
-  const alert = item?.fired_at || item?.first_seen_at || item?.created_at
-  return serviceTimeContext({ since, until, alert_at: alert })
+  return serviceTimeContext({ since, until, alert_at: incidentTimestamp(item) })
 }
 
 function isNodeEvent(item) {

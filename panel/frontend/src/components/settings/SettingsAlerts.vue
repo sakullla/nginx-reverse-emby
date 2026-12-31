@@ -476,6 +476,7 @@ import AlertMuteDialog from '../alerts/AlertMuteDialog.vue'
 import AlertRuleDrawer from '../alerts/AlertRuleDrawer.vue'
 import AlertRulesPanel from '../alerts/AlertRulesPanel.vue'
 import { useDeliveryFailures } from '../alerts/useDeliveryFailures.js'
+import { incidentTimestamp } from '../alerts/incidentLinks.js'
 import AlertSummaryStrip from '../alerts/AlertSummaryStrip.vue'
 import AlertIncidents from '../alerts/AlertIncidents.vue'
 import {
@@ -916,10 +917,18 @@ const recentService = computed(() => {
   if (deliveriesError.value || hasActiveDeliveryFilter.value || deliveryPage.value !== 1) return null
   // The backend reports backend checks as events, without a durable firing
   // state. A delivery documents the event, never the current service health.
-  return deliveries.value.find(item =>
-    ['service.backend_unhealthy', 'service.backend_recovered'].includes(item.event_type) &&
-    item.affected_services?.length === 1
-  )
+  let recent = null
+  let latest = -Infinity
+  for (const item of deliveries.value) {
+    if (item.retry_of_delivery_id || item.affected_services?.length !== 1 ||
+        !['service.backend_unhealthy', 'service.backend_recovered'].includes(item.event_type)) continue
+    const at = Date.parse(incidentTimestamp(item))
+    if (at > latest) {
+      recent = item
+      latest = at
+    }
+  }
+  return recent
 })
 
 function recordKnownNames(list) {
@@ -1382,6 +1391,8 @@ async function handleTest(channel) {
             agent_name: delivery.agent_name,
             title: delivery.title,
             error_message: delivery.error_message || '',
+            occurred_at: delivery.occurred_at,
+            retry_of_delivery_id: delivery.retry_of_delivery_id,
             created_at: delivery.created_at
           }
         }
@@ -1616,6 +1627,8 @@ async function handleRetryDelivery(item) {
             agent_name: retried.agent_name,
             title: retried.title,
             error_message: retried.error_message || '',
+            occurred_at: retried.occurred_at,
+            retry_of_delivery_id: retried.retry_of_delivery_id,
             created_at: retried.created_at
           }
         }

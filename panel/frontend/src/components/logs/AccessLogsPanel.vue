@@ -303,7 +303,7 @@
               <a
                 v-if="getEntryServiceId(entry)"
                 class="logs-service-link"
-                :href="resolveServiceHref(router, getEntryServiceId(entry), fixedWindow, currentAgentId)"
+                :href="resolveServiceHref(router, getEntryServiceId(entry), fixedWindow, serviceLinkNode)"
                 :title="serviceLinkTooltip(entry)"
                 data-testid="access-service-link"
                 @click="handleServiceLinkClick($event, getEntryServiceId(entry))"
@@ -378,6 +378,8 @@
       :total="pagedAccessEntries.length"
       :service-label="localDrawerServiceLabel"
       :agent-name="detailAgentName"
+      :link-window="fixedWindow"
+      :agent-id="serviceLinkNode"
       @prev="stepLocalDrawer(-1)"
       @next="stepLocalDrawer(1)"
     />
@@ -460,6 +462,7 @@ const props = defineProps({
   agentsError: { type: String, default: '' },
   // Controlled or initial agent ID.
   agentId: { type: String, default: '' },
+  linkedAgentId: { type: String, default: '' },
   // Hide or disable agent selector when locked to a specific node.
   lockAgent: { type: Boolean, default: false },
   // Pick from every node with NodePicker (Logs page). Without it a given
@@ -479,7 +482,7 @@ const props = defineProps({
   initialServiceId: { type: [String, Number], default: '' }
 })
 
-const emit = defineEmits(['update:agentId', 'retry-agents', 'inspect', 'poll-pause', 'toggle-auto-refresh'])
+const emit = defineEmits(['update:agentId', 'retry-agents', 'inspect', 'invalidate-sample', 'poll-pause', 'toggle-auto-refresh'])
 
 // Monotonic request guard
 let accessRequestSeq = 0
@@ -838,8 +841,12 @@ function selectMore() {
   emit('toggle-auto-refresh')
 }
 
+const serviceLinkNode = computed(() => (
+  fixedWindow.value.since || currentAgentId.value === props.linkedAgentId ? currentAgentId.value : ''
+))
+
 function handleServiceLinkClick(event, serviceId) {
-  navigateToService(router, event, serviceId, fixedWindow.value, currentAgentId.value)
+  navigateToService(router, event, serviceId, fixedWindow.value, serviceLinkNode.value)
 }
 
 function inspectRow(event, entry, idx) {
@@ -1013,6 +1020,7 @@ function retryOffline() {
 
 const updatedAt = ref(0)
 function clearSample() {
+  emit('invalidate-sample')
   updatedAt.value = 0
   accessEntries.value = []
   accessTruncated.value = false
@@ -1165,6 +1173,7 @@ onBeforeUnmount(() => {
 
 defineExpose({
   originalTime,
+  serviceLinkNode,
   keyword: computed(() => accessFilter.q.trim()),
   captureView: () => ({ ...captureView(), slowOnly: slowOnly.value, responseOrder: responseOrder.value }),
   pollBlocked: computed(() => toolbar.value?.isOpen),

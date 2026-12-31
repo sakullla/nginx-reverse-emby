@@ -126,7 +126,7 @@
 
     <ul v-else-if="deliveries.length" class="delivery-list" :aria-busy="loading">
       <li
-        v-for="{ item, title, headline, reason, review, logs } in rows"
+        v-for="{ item, title, headline, reason, review, logs, occurred } in rows"
         :key="item.id"
         class="alert-delivery-row"
         :class="{ 'alert-delivery-row--failed': item.status === 'failed' }"
@@ -180,8 +180,12 @@
             <span class="delivery-channel-chip__name">{{ item.channel_name || item.channel_id }}</span>
           </span>
           <time :datetime="item.created_at" :title="formatDateTime(item.created_at, locale)">
-            {{ formatDeliveryTime(item.created_at, locale) }}
+            {{ t('settings.alerts.deliveryTime', { time: formatDeliveryTime(item.created_at, locale) }) }}
           </time>
+          <span v-if="item.retry_of_delivery_id" class="delivery-origin">
+            {{ t('settings.alerts.deliveryRetryOf', { id: item.retry_of_delivery_id }) }}
+          </span>
+          <span v-if="!occurred" class="delivery-origin">{{ t('settings.alerts.deliveryEventUnknown') }}</span>
         </div>
         <StatusPill class="delivery-state" :status="deliveryStatusTone(item.status)" :label="deliveryStatusLabel(item.status, t)" size="sm" />
         <BaseButton
@@ -237,7 +241,7 @@ import {
 import ListMoreMenu from '../common/ListMoreMenu.vue'
 import ListPagination from '../common/ListPagination.vue'
 import AlertChannelIcon from './AlertChannelIcon.vue'
-import { incidentLogLink, incidentServiceLink } from './incidentLinks.js'
+import { incidentLogLink, incidentServiceLink, incidentTimestamp } from './incidentLinks.js'
 import {
   TIME_RANGE_PRESETS,
   deliveryMessage,
@@ -317,7 +321,7 @@ const rows = computed(() => props.deliveries.map(item => {
   }
   const logs = incidentLogLink(item, null, props.incidentTime) ||
     (services?.length === 1 ? incidentLogLink(item, services[0], props.incidentTime) : '')
-  return { item, title, headline, reason, review, logs }
+  return { item, title, headline, reason, review, logs, occurred: incidentTimestamp(item) }
 }))
 const injectedRouter = inject(routerKey, null)
 const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'function')
@@ -581,6 +585,7 @@ function changePage(page) {
 }
 .delivery-channel-chip__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delivery-meta time { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--color-text-tertiary); }
+.delivery-origin { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .delivery-inspect {
   margin: 0;
   padding: 0;

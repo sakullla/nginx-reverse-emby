@@ -212,10 +212,10 @@
               <a
                 v-if="resolveAuditServiceId(ev)"
                 class="logs-service-link"
-                :href="resolveServiceHref(router, resolveAuditServiceId(ev), fixedWindow)"
+                :href="resolveServiceHref(router, resolveAuditServiceId(ev), fixedWindow, auditIncidentNode(ev, incident))"
                 :title="auditServiceTooltip(ev)"
                 data-testid="audit-service-link"
-                @click="handleServiceLinkClick($event, resolveAuditServiceId(ev))"
+                @click="handleServiceLinkClick($event, ev)"
               ><LogMatch :value="formatAuditServiceLabel(ev)" :query="auditFilter.q" /></a>
               <span v-else class="logs-mono"><LogMatch :value="formatAuditTarget(ev)" :query="auditFilter.q" breakable /></span>
             </td>
@@ -254,6 +254,8 @@
       :index="localDrawerIndex"
       :total="auditEvents.length"
       :service-label="localDrawerServiceLabel"
+      :link-window="fixedWindow"
+      :agent-id="auditIncidentNode(localDrawerEntry, incident)"
       @prev="stepLocalDrawer(-1)"
       @next="stepLocalDrawer(1)"
     />
@@ -281,6 +283,8 @@ import LogDetailDrawer from './LogDetailDrawer.vue'
 import { clearAuditEvents, fetchAuditEventsPage } from '../../api/access'
 import { useI18n } from '../../i18n'
 import {
+  auditIncidentNode,
+  auditResourceKinds,
   auditResultTone,
   autoRefreshItems,
   formatAuditResultLabel,
@@ -305,6 +309,7 @@ const props = defineProps({
   savedView: { type: Object, default: null },
   initialTime: { type: Object, default: () => ({}) },
   initialTarget: { type: Object, default: () => ({}) },
+  incident: { type: Object, default: null },
   serviceMap: { type: Object, default: () => new Map() },
   embedded: { type: Boolean, default: false },
   // Auto-refresh state owned by the Logs page; empty when it is not offered.
@@ -312,7 +317,7 @@ const props = defineProps({
   manageDrawer: { type: Boolean, default: true }
 })
 
-const emit = defineEmits(['inspect', 'poll-pause', 'toggle-auto-refresh'])
+const emit = defineEmits(['inspect', 'invalidate-sample', 'poll-pause', 'toggle-auto-refresh'])
 
 let auditRequestSeq = 0
 
@@ -344,6 +349,7 @@ const localDrawerIndex = ref(-1)
 const hasAuditFilters = computed(() =>
   Boolean(
     auditFilter.targetKind ||
+    auditFilter.targetId ||
     auditFilter.result ||
     auditFilter.timeRange ||
     (auditFilter.timeRange === 'custom' && (auditFilter.since || auditFilter.until)) ||
@@ -351,21 +357,7 @@ const hasAuditFilters = computed(() =>
   )
 )
 
-const auditKindOptions = computed(() => [
-  { value: '', label: t('logs.allResources') },
-  { value: 'service', label: t('logs.kindService') },
-  { value: 'certificate', label: t('logs.kindCert') },
-  { value: 'relay_listener', label: t('logs.kindRelay') },
-  { value: 'egress_profile', label: t('logs.kindEgress') },
-  { value: 'agent', label: t('logs.kindAgent') },
-  { value: 'alert_channel', label: t('logs.kindAlertChannel') },
-  { value: 'alert_delivery', label: t('logs.kindAlertDelivery') },
-  { value: 'plugin', label: t('logs.kindPlugin') },
-  { value: 'pki', label: t('logs.kindPki') },
-  { value: 'system', label: t('logs.kindSystem') },
-  { value: 'http_rule', label: t('logs.legacyKindHttpRule') },
-  { value: 'l4_rule', label: t('logs.legacyKindL4Rule') }
-])
+const auditKindOptions = computed(() => auditResourceKinds(t))
 
 const auditResultPills = computed(() => [
   { key: 'all', value: '', label: t('logs.resultAll') },
@@ -427,8 +419,8 @@ function stepLocalDrawer(delta) {
   }
 }
 
-function handleServiceLinkClick(event, serviceId) {
-  navigateToService(router, event, serviceId, fixedWindow.value)
+function handleServiceLinkClick(event, entry) {
+  navigateToService(router, event, resolveAuditServiceId(entry), fixedWindow.value, auditIncidentNode(entry, props.incident))
 }
 
 function inspectRow(event, ev, idx) {
@@ -538,6 +530,7 @@ function resetAuditFilters() {
 
 const updatedAt = ref(0)
 function clearSample() {
+  emit('invalidate-sample')
   updatedAt.value = 0
   auditEvents.value = []
   auditTotal.value = 0
@@ -578,8 +571,9 @@ async function loadAuditLogs(targetPage = 1, { fromPoll = false, afterClear = fa
     if (seq !== auditRequestSeq) return
     checkLogResponse(page, {
       ...fixedWindow.value,
-      matches: auditFilter.targetId
-        ? event => event?.target_kind === auditFilter.targetKind && String(event.target_id) === auditFilter.targetId
+      matches: auditFilter.targetKind || auditFilter.targetId
+        ? event => (!auditFilter.targetKind || event?.target_kind === auditFilter.targetKind) &&
+          (!auditFilter.targetId || String(event?.target_id) === auditFilter.targetId)
         : null
     })
     const nextEvents = Array.isArray(page.audit_events) ? page.audit_events : []
@@ -637,10 +631,8 @@ async function handleClearAuditLogs() {
   try {
     const res = await clearAuditEvents()
     if (request !== auditRequestSeq) return
-    updatedAt.value = 0
-    auditEvents.value = []
+    clearSample()
     auditPage.value = 1
-    auditTotal.value = 0
     auditNotice.value = t('logs.clearAuditSuccess', { deleted: res.deleted })
     confirmClearAudit.value = false
     await loadAuditLogs(1, { afterClear: true })

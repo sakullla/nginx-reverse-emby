@@ -55,4 +55,18 @@ describe('alert incident references', () => {
     expect(incidentServiceLink({ id: '12/../danger' }, malformed)).toBe('')
     expect(incidentServiceLink(service, malformed)).not.toContain('private')
   })
+
+  it('never substitutes dispatch time for missing event time and honors explicit bounds', () => {
+    const delivery = {
+      event_type: 'node.offline', target_id: 'relay-3', retry_of_delivery_id: 8,
+      created_at: '2026-12-31T16:00:00+08:00'
+    }
+    expect(incidentWindow(delivery)).toEqual({})
+    expect(incidentLogLink(delivery, service)).toBe('')
+    expect(incidentWindow({ ...delivery, occurred_at: 'unknown' })).toEqual({})
+    expect(incidentWindow(delivery, bounds)).toEqual(bounds)
+    expect(incidentWindow({ ...delivery, occurred_at: time })).toEqual({ alert_at: '2026-12-31T06:32:00.000Z', ...bounds })
+    const certificate = { ...delivery, target_id: 77, event_type: 'cert.expiring' }
+    expect(query(incidentCertificateLink(certificate))).toEqual({ search: '#id=77' })
+  })
 })

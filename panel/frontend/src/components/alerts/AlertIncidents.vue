@@ -71,7 +71,7 @@
     <div v-if="recentService" class="recent-event" data-testid="alert-recent-service">
       <span>{{ t('settings.alerts.incidents.recent') }}</span>
       <button type="button" @click="emit('inspect', recentService)">{{ eventLabel(recentService.event_type, t) }}</button>
-      <time :datetime="recentService.created_at">{{ formatDeliveryTime(recentService.created_at, locale) }}</time>
+      <time :datetime="recentTime" :title="formatDateTime(recentTime, locale)">{{ formatDeliveryTime(recentTime, locale) }}</time>
       <component :is="link" v-bind="destination(incidentServiceLink(recentService.affected_services[0], recentService, incidentTime))">
         {{ recentService.affected_services[0].name || '#' + recentService.affected_services[0].id }}
       </component>
@@ -91,7 +91,7 @@ import { RouterLink, routerKey } from 'vue-router'
 import BaseButton from '../base/BaseButton.vue'
 import { useI18n } from '../../i18n'
 import { eventLabel, formatDateTime, formatDeliveryTime } from './alertModel.js'
-import { incidentCertificateLink, incidentLogLink, incidentServiceLink } from './incidentLinks.js'
+import { incidentCertificateLink, incidentLogLink, incidentServiceLink, incidentTimestamp } from './incidentLinks.js'
 
 const props = defineProps({
   rules: { type: Array, required: true },
@@ -109,6 +109,7 @@ const destination = url => link === 'a' ? { href: url } : { to: url }
 const expanded = ref(false)
 const previewLimit = 3
 const priority = { critical: 0, warning: 1, info: 2 }
+const recentTime = computed(() => incidentTimestamp(props.recentService))
 const recentLog = computed(() => props.recentService &&
   incidentLogLink(props.recentService, props.recentService.affected_services[0], props.incidentTime))
 

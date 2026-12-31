@@ -37,6 +37,7 @@ function createInitialChannels() {
         event_type: 'cert.renewal_failed',
         title: L('证书续签失败: media.example.com', 'Certificate Renewal Failed: media.example.com'),
         error_message: 'POST https://open.feishu.cn/open-apis/bot/v2/hook/... -> HTTP 502 Bad Gateway',
+        occurred_at: '2026-12-22T09:15:00Z',
         created_at: '2026-12-22T09:15:44Z'
       },
       created_at: '2026-12-01T08:00:00Z',
@@ -66,6 +67,7 @@ function createInitialChannels() {
         status: 'sent',
         event_type: 'mcp.service_changed',
         title: L('MCP 服务写变更: Emby 家庭影院', 'MCP Service Changed: Emby Media'),
+        occurred_at: '2026-12-23T08:05:18Z',
         created_at: '2026-12-23T08:05:19Z'
       },
       created_at: '2026-12-02T08:00:00Z',
@@ -113,6 +115,7 @@ function createInitialChannels() {
         agent_name: L('边缘节点-02', 'Edge Node 02'),
         target_id: 'edge-2',
         title: L('节点离线告警: edge-2', 'Node Offline Alert: edge-2'),
+        occurred_at: '2026-12-22T07:30:02Z',
         created_at: '2026-12-22T07:30:02Z'
       },
       created_at: '2026-12-04T08:00:00Z',
@@ -264,7 +267,8 @@ function createInitialDeliveries() {
       affected_services: [
         { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
       ],
-      created_at: '2026-12-23T09:12:00Z'
+      occurred_at: '2026-12-23T09:12:00Z',
+      created_at: '2026-12-23T09:12:03Z'
     },
     {
       id: 101,
@@ -284,6 +288,7 @@ function createInitialDeliveries() {
       affected_services: [
         { id: 2, name: L('Jellyfin 平滑切换', 'Jellyfin Cutover'), kind: 'web', entry_agent_id: 'edge-1' }
       ],
+      occurred_at: '2026-12-22T09:42:00Z',
       created_at: '2026-12-22T09:42:10Z'
     },
     {
@@ -305,6 +310,7 @@ function createInitialDeliveries() {
         { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
       ],
       error_message: 'POST https://open.feishu.cn/open-apis/bot/v2/hook/... -> HTTP 502 Bad Gateway: upstream gateway timeout after 10000ms (attempt 3/3)',
+      occurred_at: '2026-12-22T09:15:00Z',
       created_at: '2026-12-22T09:15:44Z'
     },
     {
@@ -324,6 +330,7 @@ function createInitialDeliveries() {
       affected_services: [
         { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
       ],
+      occurred_at: '2026-12-23T08:05:18Z',
       created_at: '2026-12-23T08:05:19Z'
     },
     {
@@ -344,6 +351,7 @@ function createInitialDeliveries() {
       affected_services: [
         { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'local' }
       ],
+      occurred_at: '2026-12-22T07:30:02Z',
       created_at: '2026-12-22T07:30:02Z'
     },
     {
@@ -363,7 +371,8 @@ function createInitialDeliveries() {
       affected_services: [
         { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
       ],
-      created_at: '2026-12-22T06:45:00Z'
+      occurred_at: '2026-12-22T06:45:00Z',
+      created_at: '2026-12-22T06:45:10Z'
     }
   ]
 }
@@ -506,6 +515,7 @@ export async function testAlertChannel(id) {
     title: L('测试告警通知', 'Test Alert Notification'),
     summary: L('测试通知发送成功', 'Test notification delivered successfully'),
     affected_services: [],
+    occurred_at: nowISO(),
     created_at: nowISO()
   }
   deliveriesState.unshift(delivery)
@@ -514,6 +524,7 @@ export async function testAlertChannel(id) {
     status: delivery.status,
     event_type: delivery.event_type,
     title: delivery.title,
+    occurred_at: delivery.occurred_at,
     created_at: delivery.created_at
   }
   return normalizeAlertDelivery(clone(delivery))
@@ -534,6 +545,7 @@ export async function testAlertChannelDraft(payload = {}) {
     title: L('测试告警通知', 'Test Alert Notification'),
     summary: L('草稿配置连通性测试成功', 'Draft channel test delivered successfully'),
     affected_services: [],
+    occurred_at: nowISO(),
     created_at: nowISO()
   })
 }
@@ -627,6 +639,7 @@ export async function retryAlertDelivery(id) {
   const delivery = {
     ...clone(original),
     id: ++nextDeliveryId,
+    retry_of_delivery_id: original.id,
     status: 'sent',
     attempts: 1,
     error_message: '',
@@ -638,6 +651,8 @@ export async function retryAlertDelivery(id) {
     status: delivery.status,
     event_type: delivery.event_type,
     title: delivery.title,
+    occurred_at: delivery.occurred_at,
+    retry_of_delivery_id: delivery.retry_of_delivery_id,
     created_at: delivery.created_at
   }
   return normalizeAlertDelivery(clone(delivery))
@@ -803,6 +818,7 @@ export async function testAlertRule(id) {
         `Dry-run test notification from alert rule "${rule.name}" (trigger: ${rule.trigger_type}).`
       ),
       affected_services: [],
+      occurred_at: now,
       created_at: now
     }
     deliveriesState.unshift(delivery)
@@ -811,6 +827,7 @@ export async function testAlertRule(id) {
       status: delivery.status,
       event_type: delivery.event_type,
       title: delivery.title,
+      occurred_at: delivery.occurred_at,
       created_at: delivery.created_at
     }
     return normalizeAlertDelivery(clone(delivery))

@@ -326,6 +326,34 @@ export function isLegacyRuleAuditTarget(ev) {
   return (kind === 'http_rule' || kind === 'l4_rule') && Boolean(resolveAuditServiceId(ev))
 }
 
+// Audit rows are panel-wide. A default log node is not evidence that the
+// audit target belongs to that node.
+export function auditIncidentNode(entry, incident) {
+  if (!entry || !incident?.agentId || resolveAuditServiceId(entry) !== incident.serviceId) return ''
+  if (entry.target_kind === 'service' && entry.target_id && String(entry.target_id) !== incident.serviceId) return ''
+  if (isLegacyRuleAuditTarget(entry) && String(entry.target_id).includes(':') &&
+      entry.target_id !== incident.agentId + ':' + incident.serviceId) return ''
+  return incident.agentId
+}
+
+export function auditResourceKinds(t) {
+  return [
+    { value: '', label: t('logs.allResources') },
+    { value: 'service', label: t('logs.kindService') },
+    { value: 'certificate', label: t('logs.kindCert') },
+    { value: 'relay_listener', label: t('logs.kindRelay') },
+    { value: 'egress_profile', label: t('logs.kindEgress') },
+    { value: 'agent', label: t('logs.kindAgent') },
+    { value: 'alert_channel', label: t('logs.kindAlertChannel') },
+    { value: 'alert_delivery', label: t('logs.kindAlertDelivery') },
+    { value: 'plugin', label: t('logs.kindPlugin') },
+    { value: 'pki', label: t('logs.kindPki') },
+    { value: 'system', label: t('logs.kindSystem') },
+    { value: 'http_rule', label: t('logs.legacyKindHttpRule') },
+    { value: 'l4_rule', label: t('logs.legacyKindL4Rule') }
+  ]
+}
+
 export function formatAuditTarget(ev) {
   if (ev?.target_kind && ev?.target_id) return `${ev.target_kind}:${ev.target_id}`
   return ev?.target_kind || ev?.target_id || '—'
@@ -344,8 +372,8 @@ export function formatMetadataPreview(meta) {
 export function serviceDetailPath(serviceId, context, agentId) {
   const path = `/services/${encodeURIComponent(String(serviceId))}`
   const window = serviceTimeContext(context)
-  if (!window.since) return path
   const node = logNodeId(agentId)
+  if (!window.since && !node) return path
   return path + '?' + new URLSearchParams({ ...window, ...(node ? { agent_id: node } : {}) })
 }
 

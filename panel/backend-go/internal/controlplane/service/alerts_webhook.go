@@ -72,14 +72,16 @@ func (s *AlertService) sendWebhook(ctx context.Context, cfg map[string]any, secr
 	switch preset {
 	case WebhookPresetGeneric:
 		payload := map[string]any{
-			"event_type":  event.EventType,
-			"severity":    event.Severity,
-			"target_id":   event.TargetID,
-			"dedup_key":   event.DedupKey,
-			"title":       event.Title,
-			"summary":     event.Summary,
-			"occurred_at": event.OccurredAt.UTC().Format(time.RFC3339),
-			"details":     event.Details,
+			"event_type": event.EventType,
+			"severity":   event.Severity,
+			"target_id":  event.TargetID,
+			"dedup_key":  event.DedupKey,
+			"title":      event.Title,
+			"summary":    event.Summary,
+			"details":    event.Details,
+		}
+		if !event.OccurredAt.IsZero() {
+			payload["occurred_at"] = event.OccurredAt.UTC().Format(time.RFC3339)
 		}
 		body, err = json.Marshal(payload)
 		if err != nil {
@@ -178,8 +180,10 @@ func (s *AlertService) sendWebhook(ctx context.Context, cfg map[string]any, secr
 			"description": event.Summary,
 			"color":       discordEmbedColor(event.Severity),
 			"fields":      fields,
-			"timestamp":   event.OccurredAt.UTC().Format(time.RFC3339),
 			"footer":      map[string]any{"text": "NRE Alert Center"},
+		}
+		if !event.OccurredAt.IsZero() {
+			embed["timestamp"] = event.OccurredAt.UTC().Format(time.RFC3339)
 		}
 		body, err = json.Marshal(map[string]any{"embeds": []map[string]any{embed}})
 		if err != nil {
@@ -217,7 +221,9 @@ func (s *AlertService) sendWebhook(ctx context.Context, cfg map[string]any, secr
 		if target := strings.TrimSpace(event.TargetID); target != "" {
 			fieldBlocks = append(fieldBlocks, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Target*\n`%s`", target)})
 		}
-		fieldBlocks = append(fieldBlocks, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Time*\n%s", event.OccurredAt.UTC().Format(time.RFC3339))})
+		if !event.OccurredAt.IsZero() {
+			fieldBlocks = append(fieldBlocks, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Time*\n%s", event.OccurredAt.UTC().Format(time.RFC3339))})
+		}
 		blocks = append(blocks, map[string]any{
 			"type":   "section",
 			"fields": fieldBlocks,
@@ -344,7 +350,9 @@ func buildWebhookMarkdown(event AlertEvent) string {
 		b.WriteString(fmt.Sprintf("- **目标对象**: `%s`\n", target))
 	}
 	b.WriteString(fmt.Sprintf("- **严重级别**: %s\n", strings.ToUpper(event.Severity)))
-	b.WriteString(fmt.Sprintf("- **触发时间**: %s", event.OccurredAt.UTC().Format(time.RFC3339)))
+	if !event.OccurredAt.IsZero() {
+		b.WriteString(fmt.Sprintf("- **触发时间**: %s", event.OccurredAt.UTC().Format(time.RFC3339)))
+	}
 	return b.String()
 }
 

@@ -346,7 +346,7 @@ const props = defineProps({
   manageDrawer: { type: Boolean, default: true }
 })
 
-const emit = defineEmits(['update:agentId', 'retry-agents', 'inspect', 'poll-pause', 'toggle-auto-refresh'])
+const emit = defineEmits(['update:agentId', 'retry-agents', 'inspect', 'invalidate-sample', 'poll-pause', 'toggle-auto-refresh'])
 
 let runtimeRequestSeq = 0
 
@@ -584,6 +584,7 @@ function retryOffline() {
 
 const updatedAt = ref(0)
 function clearSample() {
+  emit('invalidate-sample')
   updatedAt.value = 0
   runtimeEntries.value = []
   runtimeTruncated.value = false

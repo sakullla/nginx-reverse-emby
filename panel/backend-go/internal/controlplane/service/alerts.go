@@ -118,18 +118,21 @@ type AlertEvent struct {
 	Details          map[string]any `json:"details,omitempty"`
 	OccurredAt       time.Time      `json:"occurred_at"`
 	// Keep the original issuer identity for history when sending a named HTTP-01 notification.
-	issuerSummary string
+	issuerSummary     string
+	retryOfDeliveryID uint64
 }
 
 type AlertChannelLastDelivery struct {
-	TargetID     string `json:"target_id,omitempty"`
-	AgentName    string `json:"agent_name,omitempty"`
-	ID           uint64 `json:"id"`
-	Status       string `json:"status"`
-	EventType    string `json:"event_type"`
-	Title        string `json:"title"`
-	ErrorMessage string `json:"error_message,omitempty"`
-	CreatedAt    string `json:"created_at"`
+	TargetID          string `json:"target_id,omitempty"`
+	AgentName         string `json:"agent_name,omitempty"`
+	ID                uint64 `json:"id"`
+	Status            string `json:"status"`
+	EventType         string `json:"event_type"`
+	Title             string `json:"title"`
+	ErrorMessage      string `json:"error_message,omitempty"`
+	CreatedAt         string `json:"created_at"`
+	OccurredAt        string `json:"occurred_at,omitempty"`
+	RetryOfDeliveryID uint64 `json:"retry_of_delivery_id,omitempty"`
 }
 
 type AlertChannel struct {
@@ -179,24 +182,26 @@ type AlertMuteInput struct {
 }
 
 type AlertDelivery struct {
-	issuerAgentID string
-	AgentName     string `json:"agent_name,omitempty"`
-	ID            uint64 `json:"id"`
-	ChannelID     string `json:"channel_id"`
-	ChannelName   string `json:"channel_name"`
-	ChannelType   string `json:"channel_type"`
-	RuleID        string `json:"rule_id,omitempty"`
-	RuleName      string `json:"rule_name,omitempty"`
-	EventType     string `json:"event_type"`
-	TargetID      string `json:"target_id"`
-	DedupKey      string `json:"dedup_key"`
-	Severity      string `json:"severity"`
-	Title         string `json:"title"`
-	Summary       string `json:"summary"`
-	Status        string `json:"status"`
-	Attempts      int    `json:"attempts"`
-	ErrorMessage  string `json:"error_message,omitempty"`
-	CreatedAt     string `json:"created_at"`
+	issuerAgentID     string
+	AgentName         string `json:"agent_name,omitempty"`
+	ID                uint64 `json:"id"`
+	ChannelID         string `json:"channel_id"`
+	ChannelName       string `json:"channel_name"`
+	ChannelType       string `json:"channel_type"`
+	RuleID            string `json:"rule_id,omitempty"`
+	RuleName          string `json:"rule_name,omitempty"`
+	EventType         string `json:"event_type"`
+	TargetID          string `json:"target_id"`
+	DedupKey          string `json:"dedup_key"`
+	Severity          string `json:"severity"`
+	Title             string `json:"title"`
+	Summary           string `json:"summary"`
+	Status            string `json:"status"`
+	Attempts          int    `json:"attempts"`
+	ErrorMessage      string `json:"error_message,omitempty"`
+	CreatedAt         string `json:"created_at"`
+	OccurredAt        string `json:"occurred_at,omitempty"`
+	RetryOfDeliveryID uint64 `json:"retry_of_delivery_id,omitempty"`
 	// AffectedServices lists the services the event concerns, resolved from
 	// its target (node events: services on the agent; certificate events:
 	// services whose HTTPS host the certificate covers). Data keys stay
@@ -1241,6 +1246,7 @@ func (s *AlertService) TestChannelDraft(ctx context.Context, input AlertChannelT
 		Attempts:     1,
 		ErrorMessage: errMsg,
 		CreatedAt:    now.Format(time.RFC3339),
+		OccurredAt:   event.OccurredAt.UTC().Format(time.RFC3339Nano),
 	}, nil
 }
 
@@ -1494,7 +1500,6 @@ func (s *AlertService) RetryDelivery(ctx context.Context, id uint64) (AlertDeliv
 		return AlertDelivery{}, ErrAlertChannelDisabled
 	}
 
-	now := s.now().UTC()
 	event := AlertEvent{
 		EventType: orig.EventType,
 		Severity:  orig.Severity,
@@ -1509,7 +1514,10 @@ func (s *AlertService) RetryDelivery(ctx context.Context, id uint64) (AlertDeliv
 			"channel_id":           chRow.ID,
 			"channel_name":         chRow.Name,
 		},
-		OccurredAt: now,
+		retryOfDeliveryID: orig.ID,
+	}
+	if orig.OccurredAt != nil {
+		event.OccurredAt = orig.OccurredAt.UTC()
 	}
 	delivery, err := s.deliverToChannel(ctx, chRow, s.labelAlertEvent(ctx, event), 0)
 	if err != nil {
@@ -2374,66 +2382,45 @@ func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertCh
 	// If shutdown canceled an in-flight async delivery, return immediately
 	// without stalling Close() on a canceled DB write.
 	if ctx.Err() != nil && event.EventType != AlertEventTest {
-		return AlertDelivery{
-			ChannelID:    row.ID,
-			ChannelName:  row.Name,
-			ChannelType:  row.Type,
-			RuleID:       event.RuleID,
-			RuleName:     event.RuleName,
-			EventType:    event.EventType,
-			TargetID:     event.TargetID,
-			DedupKey:     event.DedupKey,
-			Severity:     event.Severity,
-			Title:        event.Title,
-			Summary:      event.Summary,
-			Status:       status,
-			Attempts:     attempts,
-			ErrorMessage: errMsg,
-			CreatedAt:    s.now().UTC().Format(time.RFC3339),
-		}, nil
+		return alertDeliveryFromRow(s.deliveryRow(row, event, status, attempts, errMsg)), nil
 	}
 
 	return s.recordDelivery(ctx, row, event, status, attempts, errMsg), nil
 }
 
+func (s *AlertService) deliveryRow(row storage.AlertChannelRow, event AlertEvent, status string, attempts int, errMsg string) storage.AlertDeliveryRow {
+	result := storage.AlertDeliveryRow{
+		ChannelID:         row.ID,
+		ChannelName:       row.Name,
+		ChannelType:       row.Type,
+		RuleID:            event.RuleID,
+		RuleName:          event.RuleName,
+		EventType:         event.EventType,
+		TargetID:          event.TargetID,
+		DedupKey:          event.DedupKey,
+		Severity:          event.Severity,
+		Title:             event.Title,
+		Summary:           event.Summary,
+		Status:            status,
+		Attempts:          attempts,
+		ErrorMessage:      errMsg,
+		CreatedAt:         s.now().UTC(),
+		RetryOfDeliveryID: event.retryOfDeliveryID,
+	}
+	if !event.OccurredAt.IsZero() {
+		occurred := event.OccurredAt.UTC()
+		result.OccurredAt = &occurred
+	}
+	return result
+}
+
 func (s *AlertService) recordDelivery(ctx context.Context, row storage.AlertChannelRow, event AlertEvent, status string, attempts int, errMsg string) AlertDelivery {
 	event.restoreIssuerSummary()
-	saved, saveErr := s.store.RecordAlertDelivery(ctx, storage.AlertDeliveryRow{
-		ChannelID:    row.ID,
-		ChannelName:  row.Name,
-		ChannelType:  row.Type,
-		RuleID:       event.RuleID,
-		RuleName:     event.RuleName,
-		EventType:    event.EventType,
-		TargetID:     event.TargetID,
-		DedupKey:     event.DedupKey,
-		Severity:     event.Severity,
-		Title:        event.Title,
-		Summary:      event.Summary,
-		Status:       status,
-		Attempts:     attempts,
-		ErrorMessage: errMsg,
-		CreatedAt:    s.now().UTC(),
-	})
+	result := s.deliveryRow(row, event, status, attempts, errMsg)
+	saved, saveErr := s.store.RecordAlertDelivery(ctx, result)
 	if saveErr != nil {
 		s.logger.Printf("[alerts] failed to record delivery for channel %s: %v", row.ID, saveErr)
-		return AlertDelivery{
-			ChannelID:    row.ID,
-			ChannelName:  row.Name,
-			ChannelType:  row.Type,
-			RuleID:       event.RuleID,
-			RuleName:     event.RuleName,
-			EventType:    event.EventType,
-			TargetID:     event.TargetID,
-			DedupKey:     event.DedupKey,
-			Severity:     event.Severity,
-			Title:        event.Title,
-			Summary:      event.Summary,
-			Status:       status,
-			Attempts:     attempts,
-			ErrorMessage: errMsg,
-			CreatedAt:    s.now().UTC().Format(time.RFC3339),
-		}
+		return alertDeliveryFromRow(result)
 	}
 	return alertDeliveryFromRow(saved)
 }
@@ -2816,7 +2803,9 @@ func formatAlertPlainText(event AlertEvent) string {
 	if strings.TrimSpace(event.TargetID) != "" && !nodeAlert(event.EventType) {
 		b.WriteString(fmt.Sprintf("目标对象: %s\n", event.TargetID))
 	}
-	b.WriteString(fmt.Sprintf("触发时间: %s", event.OccurredAt.UTC().Format(time.RFC3339)))
+	if !event.OccurredAt.IsZero() {
+		b.WriteString(fmt.Sprintf("触发时间: %s", event.OccurredAt.UTC().Format(time.RFC3339)))
+	}
 	return b.String()
 }
 
@@ -2973,10 +2962,14 @@ func parsePositiveOptionalInt64(cfg map[string]any, key string) (int64, bool, er
 }
 
 func formatAlertBody(event AlertEvent) string {
-	if strings.TrimSpace(event.Summary) != "" {
-		return fmt.Sprintf("%s\n(%s · %s)", event.Summary, event.EventType, event.OccurredAt.UTC().Format(time.RFC3339))
+	detail := event.EventType
+	if !event.OccurredAt.IsZero() {
+		detail += " · " + event.OccurredAt.UTC().Format(time.RFC3339)
 	}
-	return fmt.Sprintf("%s · %s", event.EventType, event.OccurredAt.UTC().Format(time.RFC3339))
+	if strings.TrimSpace(event.Summary) != "" {
+		return fmt.Sprintf("%s\n(%s)", event.Summary, detail)
+	}
+	return detail
 }
 
 func normalizeAlertEvents(events []string) ([]string, error) {
@@ -3065,12 +3058,14 @@ func alertChannelFromRow(row storage.AlertChannelRow) AlertChannel {
 
 func alertChannelLastDeliveryFromRow(row storage.AlertDeliveryRow, names func(string) string) *AlertChannelLastDelivery {
 	last := &AlertChannelLastDelivery{
-		ID:           row.ID,
-		Status:       row.Status,
-		EventType:    row.EventType,
-		Title:        row.Title,
-		ErrorMessage: row.ErrorMessage,
-		CreatedAt:    row.CreatedAt.UTC().Format(time.RFC3339),
+		ID:                row.ID,
+		Status:            row.Status,
+		EventType:         row.EventType,
+		Title:             row.Title,
+		ErrorMessage:      row.ErrorMessage,
+		CreatedAt:         row.CreatedAt.UTC().Format(time.RFC3339),
+		OccurredAt:        alertDeliveryEventTime(row),
+		RetryOfDeliveryID: row.RetryOfDeliveryID,
 	}
 	if nodeAlert(row.EventType) {
 		last.TargetID = row.TargetID
@@ -3102,24 +3097,33 @@ func parseAlertTimestamp(raw string) (time.Time, error) {
 	return time.Parse(time.RFC3339, trimmed)
 }
 
+func alertDeliveryEventTime(row storage.AlertDeliveryRow) string {
+	if row.OccurredAt == nil || row.OccurredAt.IsZero() {
+		return ""
+	}
+	return row.OccurredAt.UTC().Format(time.RFC3339Nano)
+}
+
 func alertDeliveryFromRow(row storage.AlertDeliveryRow) AlertDelivery {
 	return AlertDelivery{
-		ID:           row.ID,
-		ChannelID:    row.ChannelID,
-		ChannelName:  row.ChannelName,
-		ChannelType:  row.ChannelType,
-		RuleID:       row.RuleID,
-		RuleName:     row.RuleName,
-		EventType:    row.EventType,
-		TargetID:     row.TargetID,
-		DedupKey:     row.DedupKey,
-		Severity:     row.Severity,
-		Title:        row.Title,
-		Summary:      row.Summary,
-		Status:       row.Status,
-		Attempts:     row.Attempts,
-		ErrorMessage: row.ErrorMessage,
-		CreatedAt:    row.CreatedAt.UTC().Format(time.RFC3339),
+		ID:                row.ID,
+		ChannelID:         row.ChannelID,
+		ChannelName:       row.ChannelName,
+		ChannelType:       row.ChannelType,
+		RuleID:            row.RuleID,
+		RuleName:          row.RuleName,
+		EventType:         row.EventType,
+		TargetID:          row.TargetID,
+		DedupKey:          row.DedupKey,
+		Severity:          row.Severity,
+		Title:             row.Title,
+		Summary:           row.Summary,
+		Status:            row.Status,
+		Attempts:          row.Attempts,
+		ErrorMessage:      row.ErrorMessage,
+		CreatedAt:         row.CreatedAt.UTC().Format(time.RFC3339),
+		OccurredAt:        alertDeliveryEventTime(row),
+		RetryOfDeliveryID: row.RetryOfDeliveryID,
 	}
 }
 

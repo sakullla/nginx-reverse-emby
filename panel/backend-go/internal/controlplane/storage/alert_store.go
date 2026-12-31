@@ -111,6 +111,14 @@ func (s *SQLiteStore) RecordAlertDelivery(ctx context.Context, row AlertDelivery
 	} else {
 		row.CreatedAt = row.CreatedAt.UTC().Truncate(time.Microsecond)
 	}
+	if row.OccurredAt != nil {
+		occurred := row.OccurredAt.UTC().Truncate(time.Microsecond)
+		if occurred.IsZero() {
+			row.OccurredAt = nil
+		} else {
+			row.OccurredAt = &occurred
+		}
+	}
 	if row.Attempts < 0 || (row.Attempts == 0 && row.Status != "suppressed") {
 		row.Attempts = 1
 	}
@@ -270,7 +278,7 @@ func (s *SQLiteStore) QueryAlertDeliveries(ctx context.Context, query AlertDeliv
 func (s *SQLiteStore) LatestAlertDeliveriesByChannel(ctx context.Context) (map[string]AlertDeliveryRow, error) {
 	var rows []AlertDeliveryRow
 	err := s.db.WithContext(ctx).
-		Raw(`SELECT d.id, d.channel_id, d.channel_name, d.channel_type, d.rule_id, d.rule_name, d.event_type, d.target_id, d.dedup_key, d.severity, d.title, d.summary, d.status, d.attempts, d.error_message, d.created_at
+		Raw(`SELECT d.*
 FROM alert_deliveries d
 WHERE NOT EXISTS (
 	SELECT 1 FROM alert_deliveries d2
@@ -763,32 +771,34 @@ func (s *SQLiteStore) SummarizeAlertRuleStates(ctx context.Context) (map[string]
 			result[row.RuleID] = summary
 		}
 	}
-	if s.hasCachedTable(&AlertDeliveryRow{}, (AlertDeliveryRow{}).TableName()) {
+	// Event-only rules have no firing state. A failed or silenced dispatch
+	// still records a trigger. Recovery, test and manual retry timestamps
+	// cannot advance it, nor can the delivery time on a pre-upgrade row.
+	if s.hasCachedTable(&AlertDeliveryRow{}, (AlertDeliveryRow{}).TableName()) &&
+		s.hasCachedTable(&AlertRuleRow{}, (AlertRuleRow{}).TableName()) {
 		var deliveryRows []AlertDeliveryRow
 		if err := s.db.WithContext(ctx).
-			Raw(`SELECT d.rule_id, d.created_at
-FROM alert_deliveries d
-WHERE d.rule_id <> ''
-  AND d.event_type <> 'alert.test'
-  AND d.status = 'sent'
-  AND NOT EXISTS (
-	SELECT 1 FROM alert_deliveries d2
-	WHERE d2.rule_id = d.rule_id
-	  AND d2.event_type <> 'alert.test'
-	  AND d2.status = 'sent'
-	  AND (d2.created_at > d.created_at OR (d2.created_at = d.created_at AND d2.id > d.id))
+			Raw(`SELECT d.rule_id, d.occurred_at
+FROM alert_rules r
+JOIN alert_deliveries d ON d.id = (
+	SELECT candidate.id FROM alert_deliveries candidate
+	WHERE candidate.rule_id = r.id
+	  AND candidate.event_type = r.trigger_type
+	  AND candidate.retry_of_delivery_id = 0
+	  AND candidate.occurred_at IS NOT NULL
+	ORDER BY candidate.occurred_at DESC, candidate.id DESC LIMIT 1
 )`).
 			Scan(&deliveryRows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range deliveryRows {
-			if row.RuleID == "" || row.CreatedAt.IsZero() {
+			if row.RuleID == "" || row.OccurredAt == nil || row.OccurredAt.IsZero() {
 				continue
 			}
 			summary := result[row.RuleID]
-			created := row.CreatedAt.UTC()
-			if summary.LastFiredAt == nil || created.After(*summary.LastFiredAt) {
-				summary.LastFiredAt = &created
+			occurred := row.OccurredAt.UTC()
+			if summary.LastFiredAt == nil || occurred.After(*summary.LastFiredAt) {
+				summary.LastFiredAt = &occurred
 			}
 			result[row.RuleID] = summary
 		}

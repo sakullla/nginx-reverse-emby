@@ -38,6 +38,10 @@ type AlertDeliveryRow struct {
 	Attempts     int       `gorm:"column:attempts;not null"`
 	ErrorMessage string    `gorm:"column:error_message;type:text;not null;default:''"`
 	CreatedAt    time.Time `gorm:"column:created_at;not null;index:idx_alert_deliveries_created;index:idx_alert_deliveries_channel_created,priority:2;index:idx_alert_deliveries_dedup,priority:3"`
+	// Old deliveries have no recorded event time. A retry copies that time
+	// directly so that it survives pruning of the previous delivery.
+	OccurredAt        *time.Time `gorm:"column:occurred_at"`
+	RetryOfDeliveryID uint64     `gorm:"column:retry_of_delivery_id;not null;default:0"`
 }
 
 func (AlertDeliveryRow) TableName() string { return "alert_deliveries" }

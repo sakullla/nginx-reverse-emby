@@ -21,7 +21,7 @@ import {
 import * as clipboard from '../../utils/clipboard'
 import SettingsAlerts from './SettingsAlerts.vue'
 import NotificationsPage from '../../pages/NotificationsPage.vue'
-import { setLocale } from '../../i18n'
+import { prepareLocale, setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
 
 vi.mock('../../api/alerts', async importOriginal => ({
@@ -145,7 +145,7 @@ it('drops the previous firing targets and delivery records when access is revoke
     firing_count: 1, firing_targets: [{ target_id: 'private-edge', fired_at: '2026-01-03T00:00:00Z' }], channel_ids: []
   }]).mockRejectedValueOnce({ response: { status: 403 } })
   fetchAlertDeliveries.mockResolvedValueOnce([{
-    id: 1, event_type: 'service.backend_unhealthy', created_at: '2026-01-03T01:00:00Z',
+    id: 1, event_type: 'service.backend_unhealthy', occurred_at: '2026-01-03T00:59:00Z', created_at: '2026-01-03T01:00:00Z',
     affected_services: [{ id: 5, name: 'private-service' }], status: 'sent'
   }]).mockRejectedValue({ status: 403 })
   wrapper = mount(SettingsAlerts, { props: { embedded: false } })
@@ -172,7 +172,7 @@ it('preserves the explicit cross-day interval through the alert page, delivery r
   await router.push({ path: '/notifications', query: { ...range, q: 'private', token: 'secret', agent_id: 'edge?key=secret' } })
   fetchAlertDeliveries.mockResolvedValue([{
     id: 5, event_type: 'service.backend_unhealthy', status: 'suppressed', title: 'HTTP 503',
-    created_at: '2026-03-31T22:45:00Z',
+    occurred_at: '2026-03-31T22:45:00Z', created_at: '2026-03-31T22:46:00Z',
     affected_services: [{ id: 5, name: 'Media', entry_agent_id: 'edge' }]
   }])
   wrapper = mount(NotificationsPage, { global: { plugins: [router], stubs: { teleport: true } } })
@@ -189,6 +189,94 @@ it('preserves the explicit cross-day interval through the alert page, delivery r
   expect(query('delivery-detail-service-link')).toEqual({
     tab: 'diagnostics', agent_id: 'edge', alert_at: '2026-03-31T22:45:00.000Z', ...expected
   })
+})
+
+it('orders original service events by occurrence and keeps a retry of a retry in the original window', async () => {
+  const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue({ ok: true })
+  const failure = {
+    id: 1, event_type: 'service.backend_unhealthy', status: 'failed', channel_id: 'ops',
+    occurred_at: '2026-12-31T14:32:00+08:00', created_at: '2026-12-31T14:34:00+08:00',
+    target_id: '12', affected_services: [{ id: 12, name: 'Media', entry_agent_id: 'entry' }]
+  }
+  const recovery = {
+    ...failure, id: 2, event_type: 'service.backend_recovered', status: 'sent',
+    occurred_at: '2026-12-31T14:50:00+08:00', created_at: '2026-12-31T14:51:00+08:00'
+  }
+  const delayed = { ...failure, id: 3, created_at: '2026-12-31T15:30:00+08:00' }
+  const retry = { ...failure, id: 4, retry_of_delivery_id: 1, created_at: '2026-12-31T16:00:00+08:00' }
+  const retried = { ...retry, id: 5, status: 'sent', retry_of_delivery_id: 4, created_at: '2026-12-31T16:30:00+08:00' }
+  const history = [retry, delayed, recovery, failure]
+  retryAlertDelivery.mockImplementationOnce(async () => {
+    history.unshift(retried)
+    return retried
+  })
+  fetchAlertDeliveries.mockImplementation(async () => [...history])
+  wrapper = mount(SettingsAlerts, { props: { embedded: false }, global: { stubs: { teleport: true } } })
+  await flushPromises()
+  const recent = () => wrapper.get('[data-testid="alert-recent-service"]')
+  const query = (element, testId) => Object.fromEntries(new URL(
+    element.get('[data-testid="' + testId + '"]').attributes('href'), 'https://panel.test'
+  ).searchParams)
+  expect(query(recent(), 'incident-service-logs')).toMatchObject({
+    since: '2026-12-31T06:35:00.000Z', until: '2026-12-31T07:05:00.000Z'
+  })
+  expect(recent().get('time').attributes('datetime')).toBe('2026-12-31T06:50:00.000Z')
+  await wrapper.get('[data-testid="alerts-view-switcher"] [data-value="deliveries"]').trigger('click')
+  await flushPromises()
+  const row = wrapper.get('[data-testid="alert-delivery-row"]')
+  const bounds = { since: '2026-12-31T06:17:00.000Z', until: '2026-12-31T06:47:00.000Z' }
+  expect(query(row, 'delivery-row-logs')).toMatchObject(bounds)
+  expect(row.text()).toContain('重发')
+  await row.trigger('click')
+  const detail = () => wrapper.get('[data-testid="delivery-detail-drawer"]')
+  expect(query(detail(), 'delivery-detail-service-link')).toMatchObject({
+    ...bounds, alert_at: '2026-12-31T06:32:00.000Z'
+  })
+  await detail().get('[data-testid="delivery-detail-retry-btn"]').trigger('click')
+  await flushPromises()
+  expect(retryAlertDelivery).toHaveBeenCalledWith(4)
+  expect(query(detail(), 'delivery-detail-service-logs')).toMatchObject(bounds)
+  expect(detail().text()).toContain('#4')
+  await detail().get('[data-testid="delivery-copy-detail-btn"]').trigger('click')
+  expect(JSON.parse(copy.mock.calls.at(-1)[0])).toMatchObject({
+    id: 5, occurred_at: retried.occurred_at, created_at: retried.created_at, retry_of_delivery_id: 4
+  })
+  await detail().get('.drawer__close').trigger('click')
+  await wrapper.get('[data-testid="alerts-view-switcher"] [data-value="rules"]').trigger('click')
+  await flushPromises()
+  expect(recent().get('time').attributes('datetime')).toBe('2026-12-31T06:50:00.000Z')
+})
+
+it('never turns legacy delivery times or retries into new service incidents', async () => {
+  const old = {
+    id: 9, event_type: 'service.backend_unhealthy', status: 'failed', channel_id: 'ops',
+    created_at: '2026-12-31T14:32:00+08:00', target_id: '12',
+    affected_services: [{ id: 12, name: 'Media', entry_agent_id: 'entry' }]
+  }
+  fetchAlertDeliveries.mockResolvedValue([
+    old,
+    { ...old, id: 10, retry_of_delivery_id: 7, occurred_at: '2026-12-20T14:32:00+08:00' }
+  ])
+  wrapper = mount(SettingsAlerts, { props: { embedded: false }, global: { stubs: { teleport: true } } })
+  await flushPromises()
+  expect(wrapper.find('[data-testid="alert-recent-service"]').exists()).toBe(false)
+  await wrapper.get('[data-testid="alerts-view-switcher"] [data-value="deliveries"]').trigger('click')
+  await flushPromises()
+  const row = wrapper.get('[data-testid="alert-delivery-row"]')
+  expect(row.text()).toContain('事件时间未记录')
+  expect(row.find('[data-testid="delivery-row-logs"]').exists()).toBe(false)
+  expect(row.get('[data-testid="delivery-service-chip"]').attributes('href')).toBe('/services/12')
+  await row.trigger('click')
+  const drawer = wrapper.get('[data-testid="delivery-detail-drawer"]')
+  expect(drawer.text()).toContain('事件时间未记录')
+  expect(drawer.find('[data-testid="delivery-detail-service-logs"]').exists()).toBe(false)
+  expect(drawer.get('[data-testid="delivery-detail-service-link"]').attributes('href')).toBe('/services/12')
+  await prepareLocale('en-US')
+  setLocale('en-US', { persist: false })
+  await nextTick()
+  const translated = wrapper.get('[data-testid="delivery-detail-drawer"]')
+  expect(translated.text()).toContain('Event time unavailable')
+  expect(collectLeakedChinese(translated.element)).toEqual([])
 })
 
 it('uses names in node history, expanded details, error and copied report without changing retry IDs', async () => {
