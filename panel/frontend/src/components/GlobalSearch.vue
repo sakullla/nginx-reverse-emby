@@ -871,7 +871,7 @@ const indexedResults = computed(() => {
       primary: itemPrimaryText(item),
       secondary: itemSecondaryText(item),
       copy: item._type === 'service' && item._access.copy,
-      href: item._type === 'service' && item.kind === 'web' && item._access.copy,
+      href: item._type === 'service' && item.kind === 'web' && !item._access.loopback && item._access.copy,
       copyLabel: t(item._type === 'service' && item._access.portOnly ? 'common.copyPort' : 'globalSearch.actions.copyAddress')
     }))
   }))

@@ -381,7 +381,7 @@ const access = computed(() => serviceClientAddress(createdService.value || {}, p
 const addressLabel = computed(() => createdService.value?.kind === 'port'
   ? t('serviceCenter.guide.portLabel', { protocol: formatServiceProtocol(createdService.value.entry?.protocol) })
   : t('serviceWizard.progressStep.accessUrlLabel'))
-const openHref = computed(() => (createdService.value?.kind === 'web' ? safeHttpHref(createdService.value?.entry?.frontend_url) : ''))
+const openHref = computed(() => (createdService.value?.kind === 'web' && !access.value.loopback ? safeHttpHref(access.value.copy) : ''))
 const verifyCommand = computed(() => serviceConnectivityCommand(createdService.value || {}, props.agents))
 const operationId = computed(() => props.result?.service_operation?.id || props.result?.operation?.id || '')
 

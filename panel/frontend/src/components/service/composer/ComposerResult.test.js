@@ -34,6 +34,21 @@ afterEach(() => {
 })
 
 describe('ComposerResult live progress timeline & inline remediation', () => {
+  it('keeps a loopback address local when the live web entry changes', async () => {
+    const service = {
+      id: 19, kind: 'web', status: 'active', entry_agent_id: 'home',
+      entry: { frontend_url: 'https://app.example.com' },
+      nodes: [{ agent_id: 'home', state: 'applied', applied_revision: 2, required_revision: 2 }],
+      certificate: { state: 'ready' }
+    }
+    const wrapper = mount(ComposerResult, { props: { result: { service } } })
+    mounted.push(wrapper)
+    expect(wrapper.get('[data-testid="wizard-open-entry"]').attributes('href')).toBe(service.entry.frontend_url)
+    await wrapper.setProps({ liveService: { ...service, entry: { frontend_url: 'http://localhost:8096' } } })
+    expect(wrapper.find('[data-testid="wizard-open-entry"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('localhost:8096')
+  })
+
   it('requires fresh client evidence and a current deployment even when an internal probe succeeds', async () => {
     const service = {
       id: 19, kind: 'web', status: 'active', entry_agent_id: 'home',

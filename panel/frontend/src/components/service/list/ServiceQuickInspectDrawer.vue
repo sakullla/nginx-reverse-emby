@@ -594,7 +594,7 @@ const access = computed(() => (
 ))
 
 const openHref = computed(() => (
-  resolvedService.value?.kind === 'web'
+  resolvedService.value?.kind === 'web' && !access.value.loopback
     ? safeHttpHref(access.value.copy)
     : ''
 ))

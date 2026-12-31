@@ -2159,6 +2159,22 @@ describe('ServicesListPage', () => {
     expect(trigger.textContent).toContain('Edge HK')
   })
 
+  it.each([
+    ['http://127.0.0.1:8096', false],
+    ['https://emby.example.com', true]
+  ])('offers a usable web link in quick inspection only for a remote entry %s', async (url, canVisit) => {
+    const service = { ...sampleServices[0], entry: { frontend_url: url } }
+    mocks.fetchServicesPage.mockResolvedValue({ items: [service], total: 1, page: 1, page_size: 50 })
+    mocks.fetchService.mockResolvedValue(service)
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    const panel = document.querySelector('[data-testid="service-quick-inspect-drawer"]')
+    expect(panel.querySelector('[data-testid="quick-inspect-copy"]')).not.toBeNull()
+    expect(panel.querySelector('[data-testid="quick-inspect-open-url"]')?.getAttribute('href')).toBe(canVisit ? url : undefined)
+  })
+
   it('shows protocol micro-badges and opens ServiceQuickInspectDrawer without navigating or losing filters', async () => {
     route.query = { kind: 'web', q: 'emby' }
     const wrapper = mountPage()

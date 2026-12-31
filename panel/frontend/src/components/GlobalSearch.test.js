@@ -839,6 +839,19 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     expect(wrapper.findAll('.result-item')).toHaveLength(3)
   })
 
+  it('keeps loopback web entries copyable without sending the browser to its own machine', async () => {
+    const url = 'http://[::1]:8096'
+    mocks.services = [{ ...sampleServices[0], entry: { frontend_url: url } }]
+    const wrapper = mountSearch()
+    await wrapper.get('input[name="global-search"]').setValue('emby')
+    await vi.advanceTimersByTimeAsync(260)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="gs-action-open"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="gs-action-copy"]').trigger('click')
+    expect(mocks.copyText).toHaveBeenCalledWith(url)
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+
   it('supports inline copy and open quick actions on service rows without triggering row navigation', async () => {
     mocks.services = sampleServices
     const wrapper = mountSearch()
