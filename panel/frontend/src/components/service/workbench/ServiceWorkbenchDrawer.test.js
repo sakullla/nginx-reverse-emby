@@ -227,6 +227,52 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(document.body.querySelector('[data-testid="clone-port-incremented-hint"]')).toBeNull()
   })
 
+  it('displays and copies full host:port in publish toast for wildcard port services even when :agents prop is omitted', async () => {
+    mockCreateMutateAsync.mockResolvedValue({
+      service: {
+        id: 108,
+        kind: 'port',
+        name: 'TCP 27383',
+        status: 'pending',
+        entry_agent_id: 'edge-1',
+        entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 27383 },
+        nodes: [{ agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'pending' }]
+      }
+    })
+
+    mountDrawer({
+      modelValue: true,
+      mode: 'clone',
+      service: {
+        id: 107,
+        kind: 'port',
+        name: 'TCP 27382',
+        entry_agent_id: 'edge-1',
+        enabled: true,
+        entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 27382 },
+        backends: [{ host: '127.0.0.1', port: 27382 }],
+        routing: { path_mode: 'direct' }
+      }
+    })
+    await flushPromises()
+    await nextTick()
+
+    const portInput = document.body.querySelector('[data-testid="port-listen-port-input"] input')
+    expect(portInput.value).toBe('27383')
+
+    document.body.querySelector('[data-testid="wizard-submit-btn"]').click()
+    await flushPromises()
+
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
+    const toast = messageStore.state.messages.find((m) => m.type === 'success')
+    expect(toast).toBeTruthy()
+    expect(toast.text).toBe('hk.example.com:27383')
+    const copyAction = toast.actions.find((a) => a.testId === 'toast-copy-service-address')
+    expect(copyAction).toBeTruthy()
+    await copyAction.onClick()
+    expect(mockCopyText).toHaveBeenCalledWith('hk.example.com:27383')
+  })
+
   it.each([
     ['off', { redirect_http_to_https: false }],
     ['308', { redirect_http_to_https: true, redirect_http_status: 308 }]

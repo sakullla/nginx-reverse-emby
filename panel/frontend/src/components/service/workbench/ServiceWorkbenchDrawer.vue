@@ -182,7 +182,7 @@ function handleDraftChange(payload) {
   formDirty.value = Boolean(payload?.dirty)
 }
 
-async function handleCreateSubmit({ input }) {
+async function handleCreateSubmit({ input, agents = [] }) {
   if (saving.value) return
   saving.value = true
   clearErrors()
@@ -196,7 +196,7 @@ async function handleCreateSubmit({ input }) {
     rememberEntryAgent(input.entry_agent_id)
     emit('created', { service: created, result })
     forceClose()
-    const knownAgents = mergeAgentLists(props.agents || [], agentsFromServices(created))
+    const knownAgents = mergeAgentLists(props.agents || [], agents || [], agentsFromServices(created))
     notifyServicePublished({
       service: created,
       input,

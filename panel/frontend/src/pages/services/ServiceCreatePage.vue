@@ -61,7 +61,7 @@ import { ServiceWorkbenchForm } from '../../components/service/workbench'
 import { rememberEntryAgent } from '../../components/service/composer'
 import { newServiceIdempotencyKey } from '../../api/serviceModel'
 import { serviceDetailLocation } from '../../components/service/detail/serviceContext.js'
-import { agentsFromServices } from '../../components/service/serviceAgents.js'
+import { agentsFromServices, mergeAgentLists } from '../../components/service/serviceAgents.js'
 import { protectionError } from '../../components/service/editor/serviceChanges'
 import { useEgressProfiles } from '../../hooks/useEgressProfiles'
 import { useCreateService } from '../../hooks/useServices'
@@ -111,7 +111,7 @@ function handleDraftChange(payload) {
   formDirty.value = Boolean(payload?.dirty)
 }
 
-async function handleSubmit({ input }) {
+async function handleSubmit({ input, agents = [] }) {
   if (createLoading.value) return
   createLoading.value = true
   createError.value = ''
@@ -127,10 +127,11 @@ async function handleSubmit({ input }) {
     formDirty.value = false
     createLoading.value = false
     rememberEntryAgent(input.entry_agent_id)
+    const knownAgents = mergeAgentLists(agents || [], agentsFromServices(created))
     notifyServicePublished({
       service: created,
       input,
-      agents: agentsFromServices(created),
+      agents: knownAgents,
       t,
       onViewService: (id) => handleViewService(id)
     })

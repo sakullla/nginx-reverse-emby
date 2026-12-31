@@ -324,6 +324,39 @@ describe('ServiceCreatePage — streamlined one-step publisher', () => {
     expect(router.currentRoute.value.name).toBe('services')
   })
 
+  it('shows and copies full host:port in publish toast when creating a wildcard port service on /services/new', async () => {
+    agentRows = [
+      { id: 'local', name: 'Local Node', status: 'online', config_blocked: '', host: 'local.example.com' },
+      { id: 'edge-1', name: 'Edge HK', status: 'online', config_blocked: '', host: 'hk.example.com' }
+    ]
+    mockCreateMutateAsync.mockResolvedValue({
+      service: {
+        id: 112,
+        kind: 'port',
+        status: 'pending',
+        entry_agent_id: 'edge-1',
+        entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 27383 },
+        nodes: [{ agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'pending' }]
+      }
+    })
+
+    const { wrapper, router } = await mountPage('/services/new?kind=port&agent_id=edge-1')
+    await wrapper.get('[data-testid="port-listen-port-input"] input').setValue('27383')
+    await wrapper.get('[data-testid="port-backend-host-0"] input').setValue('192.168.1.20')
+    await wrapper.get('[data-testid="port-backend-port-0"] input').setValue('27383')
+
+    await publish(wrapper)
+
+    expect(router.currentRoute.value).toMatchObject({ name: 'services', query: { agent_id: 'edge-1' } })
+    const toast = messageStore.state.messages.find((m) => m.type === 'success')
+    expect(toast).toBeTruthy()
+    expect(toast.text).toBe('hk.example.com:27383')
+    const copyAction = toast.actions.find((a) => a.testId === 'toast-copy-service-address')
+    expect(copyAction).toBeTruthy()
+    await copyAction.onClick()
+    expect(mockCopyText).toHaveBeenCalledWith('hk.example.com:27383')
+  })
+
   it('hides entry node selector in single-node mode and shows it in multi-node mode', async () => {
     agentRows = [{ id: 'local', name: 'Local Node', status: 'online', config_blocked: '' }]
     const single = await mountPage()

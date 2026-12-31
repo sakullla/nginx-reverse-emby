@@ -1673,7 +1673,8 @@ function emitCreate() {
   if (hasLocalValidationErrors.value || missing.value.length > 0) return
   emit('submit', {
     input: draftToServiceInput(draft, { includeCutover: false }),
-    draft
+    draft,
+    agents: knownAgents.value
   })
 }
 

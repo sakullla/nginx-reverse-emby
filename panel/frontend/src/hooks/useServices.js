@@ -126,10 +126,12 @@ function invalidateServices(qc, id) {
 
 /**
  * Paged service list (GET /services).
- * @param {{ kind?, agentId?, viaAgentId?, egressProfileId?, relayListenerId?, status?, tag?, q?, page?, pageSize?, sort?, facets?, enabled? }} options refs or values
+ * @param {{ kind?, agentId?, viaAgentId?, egressProfileId?, relayListenerId?, status?, tag?, q?, page?, pageSize?, sort?, facets?, enabled?, refetchInterval?, settlingInterval? }} options refs or values
  * agentId matches the entry node only; viaAgentId any node on the path.
  * Returns the vue-query result whose data is { items, total, page, page_size, counts, facets };
  * items carry the cycle traffic {used_bytes, cycle_start, cycle_end} when stats are on.
+ * Polls automatically while any listed item is settling (pending, deleting, cutover) unless
+ * `refetchInterval` is explicitly supplied.
  */
 export function useServices(options = {}) {
   const params = computed(() => buildServiceListParams({
@@ -146,6 +148,13 @@ export function useServices(options = {}) {
     pageSize: unref(options.pageSize),
     sort: unref(options.sort)
   }))
+  const refetchInterval = options.refetchInterval === undefined
+    ? (query) => (
+        Array.isArray(query.state.data?.items) && query.state.data.items.some(serviceIsSettling)
+          ? (options.settlingInterval || SERVICE_SETTLING_REFETCH_MS)
+          : false
+      )
+    : options.refetchInterval
   return useQuery({
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'page', params.value]),
     queryFn: () => {
@@ -154,7 +163,7 @@ export function useServices(options = {}) {
     },
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     placeholderData: (previous) => previous,
-    refetchInterval: options.refetchInterval,
+    refetchInterval,
     shallow: true
   })
 }

@@ -25,6 +25,7 @@ vi.mock('../api', () => api)
 vi.mock('../stores/messages', () => ({ messageStore: messages }))
 
 import {
+  SERVICE_SETTLING_REFETCH_MS,
   formatServiceMutationError,
   serviceIsSettling,
   useBatchServices,
@@ -93,6 +94,85 @@ describe('useServices list', () => {
     await flushPromises()
     expect(api.fetchServicesPage).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'port' }))
     wrapper.unmount()
+  })
+
+  it('automatically polls while any listed service is settling and stops once settled', async () => {
+    vi.useFakeTimers()
+    api.fetchServicesPage
+      .mockResolvedValueOnce({
+        items: [{ id: 11, kind: 'web', status: 'pending', name: 'new.example.com' }],
+        total: 1,
+        page: 1,
+        page_size: 20
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: 11, kind: 'web', status: 'active', name: 'new.example.com' }],
+        total: 1,
+        page: 1,
+        page_size: 20
+      })
+
+    const { result, wrapper } = mountHook(() => useServices({ page: 1, pageSize: 20 }))
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenCalledTimes(1)
+    expect(result.data.value.items[0].status).toBe('pending')
+
+    await vi.advanceTimersByTimeAsync(SERVICE_SETTLING_REFETCH_MS)
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenCalledTimes(2)
+    expect(result.data.value.items[0].status).toBe('active')
+
+    // Once all listed services are settled, polling stops completely.
+    await vi.advanceTimersByTimeAsync(SERVICE_SETTLING_REFETCH_MS * 3)
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('polls for deleting/cutover services, skips polling for settled lists, and respects refetchInterval: false', async () => {
+    vi.useFakeTimers()
+    api.fetchServicesPage
+      .mockResolvedValueOnce({
+        items: [{ id: 12, kind: 'port', status: 'active', cutover: { mode: 'parallel' } }],
+        total: 1,
+        page: 1,
+        page_size: 20
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: 12, kind: 'port', status: 'active' }],
+        total: 1,
+        page: 1,
+        page_size: 20
+      })
+
+    const cutoverRun = mountHook(() => useServices({ page: 1, pageSize: 20 }))
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(SERVICE_SETTLING_REFETCH_MS)
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(SERVICE_SETTLING_REFETCH_MS * 2)
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenCalledTimes(2)
+    cutoverRun.wrapper.unmount()
+
+    api.fetchServicesPage.mockReset()
+    api.fetchServicesPage.mockResolvedValue({
+      items: [{ id: 13, kind: 'web', status: 'pending' }],
+      total: 1,
+      page: 1,
+      page_size: 20
+    })
+
+    const disabledRun = mountHook(() => useServices({ page: 1, pageSize: 20, refetchInterval: false }))
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(SERVICE_SETTLING_REFETCH_MS * 3)
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenCalledTimes(1)
+    disabledRun.wrapper.unmount()
   })
 })
 

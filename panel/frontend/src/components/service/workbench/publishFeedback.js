@@ -8,7 +8,7 @@ export function resolvePublishedAddress(service, input, agents = []) {
     ...(service || {}),
     kind: service?.kind || input?.kind || 'web',
     entry_agent_id: service?.entry_agent_id || input?.entry_agent_id || '',
-    entry: service?.entry || input?.entry || {}
+    entry: { ...(input?.entry || {}), ...(service?.entry || {}) }
   }
   if (candidate.kind !== 'port') {
     const url = safeHttpHref(candidate.entry?.frontend_url) || String(candidate.entry?.frontend_url || '').trim()
