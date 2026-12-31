@@ -112,11 +112,15 @@ const t5UpgradeScenario = {
       name: 'services-t5-upgrades',
       order: 315,
       async run({ page, L, capture, open }) {
-        // 1. Web preflight (backend probe + DNS check) + footer non-occlusion check.
+        // 1. Web preflight (on-demand collapsed by default, then backend probe + DNS check) + footer non-occlusion check.
         await open('/services/new', L('发布服务', 'Publish Service'))
         await page.locator('[data-testid="frontend-host-input"] input').fill('cinema.example.com')
         await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:8096')
-        // The first screen offers the combined check only.
+        // Preflight panel stays unmounted until the user expands it on demand.
+        if (await page.getByTestId('service-preflight-panel').count()) throw new Error('preflight panel should start collapsed and unmounted')
+        await page.locator('[data-testid="workbench-preflight-toggle"]').click()
+        await page.locator('[data-testid="service-preflight-panel"]').waitFor({ timeout: 5000 })
+        // Inside the expanded panel, the first screen offers the combined check only.
         if (await page.getByTestId('preflight-test-backend-btn').count()) throw new Error('separate checks should start inside the check options')
         await page.locator('[data-testid="preflight-options-toggle"]').click()
         await page.locator('[data-testid="preflight-test-backend-btn"]').click()
@@ -145,6 +149,7 @@ const t5UpgradeScenario = {
         await page.locator('[data-testid="port-listen-port-input"] input').fill('25565')
         await page.locator('[data-testid="port-backend-host-0"] input').fill('127.0.0.1')
         await page.locator('[data-testid="port-backend-port-0"] input').fill('25565')
+        await page.locator('[data-testid="workbench-preflight-toggle"]').click()
         await page.locator('[data-testid="preflight-firewall-hint"]').waitFor({ timeout: 5000 })
         const overlap = await page.evaluate(() => {
           const more = document.querySelector('[data-testid="workbench-advanced-toggle"]')?.getBoundingClientRect()

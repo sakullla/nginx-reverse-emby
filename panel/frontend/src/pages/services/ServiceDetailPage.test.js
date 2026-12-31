@@ -1932,6 +1932,48 @@ describe('ServiceDetailPage', () => {
     expect(backendNode.find('[data-testid="topology-action-logs"]').exists()).toBe(true)
   })
 
+  it('opens the conflict review modal when settings save encounters a 409 version conflict', async () => {
+    const initialService = {
+      ...healthyWebService,
+      id: 16,
+      version: 'v-initial',
+      backends: [{ url: 'http://127.0.0.1:8096' }]
+    }
+    const latestService = {
+      ...initialService,
+      version: 'v-latest',
+      backends: [{ url: 'http://current.example.com:8096' }]
+    }
+    mocks.fetchService
+      .mockResolvedValueOnce(initialService)
+      .mockResolvedValue(latestService)
+    mocks.updateService.mockRejectedValueOnce(Object.assign(new Error('Version changed'), {
+      status: 409,
+      conflict: true,
+      code: 'service_version_conflict'
+    }))
+
+    route.params = { id: '16' }
+    route.query = { tab: 'settings' }
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    const backendInput = wrapper.get('[data-testid="web-backend-url-0"] input')
+    await backendInput.setValue('http://draft.example.com:8096')
+    await nextTick()
+
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    await nextTick()
+
+    expect(mocks.updateService).toHaveBeenCalledTimes(1)
+    expect(document.body.querySelector('[data-testid="service-confirm-save-content"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="choose-backends-latest"]')).not.toBeNull()
+  })
+
   it('removes pastel diagonal gradient washes from ServiceHealthStrip in v8 precision mode', () => {
     const stripCss = readFileSync(
       resolve(import.meta.dirname, '../../components/service/detail/ServiceHealthStrip.vue'),

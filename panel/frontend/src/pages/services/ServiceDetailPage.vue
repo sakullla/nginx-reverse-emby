@@ -353,7 +353,7 @@ import { useI18n } from '../../i18n'
 import ServiceActionPreview from '../../components/service/editor/ServiceActionPreview.vue'
 import ServiceMonitoring from '../../components/service/detail/ServiceMonitoring.vue'
 import ServiceHistory from '../../components/service/detail/ServiceHistory.vue'
-import { writeOptions, serviceActionInput, protectionError } from '../../components/service/editor/serviceChanges'
+import { writeOptions, serviceActionInput } from '../../components/service/editor/serviceChanges'
 const actionPreview = ref(null)
 const deletingService = ref(null)
 
@@ -790,12 +790,18 @@ async function handleSaveSettings(payload) {
     }
     settingsEditorRef.value?.acceptSaved?.(saved?.service)
   } catch (err) {
-    settingsErrors.value = err?.fieldErrors && typeof err.fieldErrors === 'object' ? { ...err.fieldErrors } : {}
-    const firstField = err?.fields?.[0]?.field || Object.keys(settingsErrors.value)[0]
-    if (firstField) settingsEditorRef.value?.jumpToField?.(firstField)
-    settingsSubmitError.value = err?.conflict
-      ? protectionError(err, locale.value === 'en-US') + (locale.value === 'en-US' ? ' Reopen Save to compare.' : ' 再次点击保存可比较草稿。')
-      : err?.message || ''
+    if (err?.fieldErrors && typeof err.fieldErrors === 'object' && Object.keys(err.fieldErrors).length > 0) {
+      settingsErrors.value = { ...err.fieldErrors }
+      const firstField = err?.fields?.[0]?.field || Object.keys(settingsErrors.value)[0]
+      if (firstField) settingsEditorRef.value?.jumpToField?.(firstField)
+      settingsSubmitError.value = err?.message || ''
+    } else if (err?.status === 409 || err?.conflict) {
+      settingsErrors.value = {}
+      settingsEditorRef.value?.openConflictReview?.()
+    } else {
+      settingsErrors.value = {}
+      settingsSubmitError.value = err?.message || ''
+    }
   } finally {
     savingSettings.value = false
   }

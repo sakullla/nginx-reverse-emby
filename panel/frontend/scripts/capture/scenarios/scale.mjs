@@ -175,12 +175,10 @@ export const steps = [
       if (!large) return
       await open('/services/new', L('发布服务', 'Publish Service'))
       await page.locator('[data-testid="workbench-core-section"]').waitFor({ timeout: 8000 })
-      await page.locator('[data-testid="workbench-advanced-toggle"]').click()
-      await page.locator('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').click()
       await page.locator('[data-testid="routing-path-mode"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="routing-path-mode"] [data-value="custom"]').click()
       for (let hop = 0; hop < 3; hop += 1) {
-        await page.locator('[data-testid="add-relay-layer"]').click()
+        if (hop > 0) await page.locator('[data-testid="add-relay-layer"]').click()
         const picker = page.locator(`[data-testid="relay-layer-picker-${hop}"] .resource-picker__trigger`).first()
         await picker.waitFor({ timeout: 5000 })
         await picker.click()

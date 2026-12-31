@@ -1,12 +1,12 @@
 // Capture scenario: unified service workbench (/services/new). Web: empty form
-// (type, domain, app address, entry node), a preset brought in by a link,
-// scene preset + domain with the background check result in the footer,
-// multi-node cross-node routing with RelayListenerPicker hops, grouped
-// advanced options (policy capability card, 后端连接 timeouts in seconds,
-// switch scroll-jump regression), local field error & check conflict at the
-// field, publish summary modal, submit result, and single-node hiding
-// (singleNode dev mock flag). Port: access modes + quick ports in the advanced
-// settings with hidden 0.0.0.0 listen host, range (+ cap error), TLS SNI, proxy.
+// (type, domain, app address, entry node, simplified Direct/Relay forwarding),
+// a preset brought in by a link, scene preset + domain with instant non-blocking
+// submit, RelayListenerPicker hops on the first screen, grouped advanced options
+// (policy capability card, 后端连接 timeouts in seconds, switch scroll-jump
+// regression), local field error & submit-time conflict at the field, one-step
+// direct publish returning to /services with an actionable toast, and single-node
+// hiding (singleNode dev mock flag). Port: access modes + quick ports in the
+// advanced settings with hidden 0.0.0.0 listen host, range (+ cap error), TLS SNI, proxy.
 import { isLargeScale } from '../fixtures.mjs'
 
 export function createFixtureState() {
@@ -95,11 +95,20 @@ export function handleApi({ route, request, pathname, method, json, state, L }) 
     } catch {
       body = {}
     }
+    const entryAgent = body.entry_agent_id || 'local'
+    const frontendUrl = body.entry?.frontend_url || ''
+    const domain = frontendUrl.replace(/^https?:\/\//i, '').replace(/\/.*$/, '')
+    if (body.kind === 'web' && domain.toLowerCase() === 'media.example.com') {
+      return json(route, {
+        error: `media.example.com is already published on ${entryAgent}`,
+        fields: [{ field: 'entry.frontend_url', message: `media.example.com is already published on ${entryAgent}` }]
+      }, 409)
+    }
     const created = {
       id: 108,
       kind: body.kind || 'web',
-      name: body.name || 'media.example.com',
-      entry_agent_id: body.entry_agent_id || 'local',
+      name: body.name || domain || 'media.example.com',
+      entry_agent_id: entryAgent,
       service_agent_id: body.service_agent_id || '',
       enabled: true,
       status: 'pending',
@@ -108,10 +117,10 @@ export function handleApi({ route, request, pathname, method, json, state, L }) 
       entry: body.entry || { frontend_url: 'https://media.example.com' },
       backends: body.backends || [{ url: 'http://127.0.0.1:8096' }],
       load_balancing: body.load_balancing || { strategy: 'adaptive' },
-      routing: body.routing || { path_mode: 'auto' },
+      routing: body.routing || { path_mode: 'direct' },
       options: body.options || {},
       nodes: [
-        { agent_id: body.entry_agent_id || 'local', name: L('本机 Agent', 'Local Agent'), roles: ['entry'], state: 'pending', online: true }
+        { agent_id: entryAgent, name: L('本机 Agent', 'Local Agent'), roles: ['entry'], state: 'pending', online: true }
       ],
       checks: []
     }
@@ -163,8 +172,19 @@ export const steps = [
       await open('/services/new', L('发布服务', 'Publish Service'))
       await page.locator('[data-testid="workbench-core-section"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="web-backend-url-0"] input').waitFor({ timeout: 5000 })
-      for (const id of ['wizard-service-name-input', 'workbench-cross-node-switch']) {
-        if (await page.getByTestId(id).isVisible().catch(() => false)) throw new Error(`${id} should start inside the advanced settings`)
+      if (await page.getByTestId('wizard-service-name-input').isVisible().catch(() => false)) {
+        throw new Error('wizard-service-name-input should start inside the advanced settings')
+      }
+      if (await page.getByTestId('workbench-cross-node-switch').count()) {
+        throw new Error('workbench-cross-node-switch should be removed in simplified routing')
+      }
+      if (await page.getByTestId('service-preflight-panel').count()) {
+        throw new Error('service-preflight-panel should start collapsed and unmounted')
+      }
+      // Simplified two-option forwarding mode on the first screen: direct vs custom (via Relay).
+      const pathRadios = await page.locator('[data-testid="routing-path-mode"] [role="radio"]').evaluateAll((els) => els.map((el) => el.dataset.value))
+      if (pathRadios.join(',') !== 'direct,custom') {
+        throw new Error(`expected simplified routing-path-mode options direct,custom, got ${pathRadios.join(',')}`)
       }
       await page.getByTestId('workbench-web-presets').waitFor({ timeout: 5000 })
       if (await page.locator('main [data-testid="info-tip-trigger"]').count()) throw new Error('publish form: explanation icons are back')
@@ -175,7 +195,7 @@ export const steps = [
       await page.locator('[data-testid="workbench-core-section"] [data-testid="workbench-preset-banner"]').click()
       await capture('services-composer-template')
 
-      // Scene preset + domain: submit unlocks immediately and the background check adds the certificate plan.
+      // Scene preset + domain: submit unlocks immediately without background /services/preview polling.
       await open('/services/new', L('发布服务', 'Publish Service'))
       const advanced = page.locator('[data-testid="workbench-advanced-toggle"]')
       await page.locator('[data-testid="wizard-template-webEmby"]').click()
@@ -183,33 +203,19 @@ export const steps = [
       await page.locator('[data-testid="web-backend-url-0"] input').fill('http://192.168.1.20:8096')
       await page.locator('[data-testid="frontend-host-input"] input').fill('cinema.example.com')
       await waitSubmitReady()
-      await page.locator('[data-testid="preview-bar-cert"]').waitFor({ timeout: 8000 })
       await capture('services-composer-ready')
 
-      // Multi-node routing: enable cross-node switch + expand Routing & Relay section.
-      await advanced.click()
-      const crossNodeBtn = page.locator('[data-testid="workbench-cross-node-switch"] button[role="switch"]')
-      await crossNodeBtn.click()
-      await page.locator('[data-testid="wizard-service-agent-select"]').waitFor({ timeout: 4000 })
-      const routingTrigger = page.locator('[data-test="workbench-section-routing-relay"] .workbench-section__trigger')
-      await routingTrigger.click()
-      await page.locator('[data-testid="routing-path-mode"]').waitFor({ timeout: 5000 })
-      await capture('services-composer-nodes')
-
-      // Custom relay path: one RelayListenerPicker per hop
+      // Simplified Relay forwarding: switching to "Via Relay" automatically opens hop 1 picker.
       await page.locator('[data-testid="routing-path-mode"] [data-value="custom"]').click()
-      await page.locator('[data-testid="add-relay-layer"]').click()
+      await page.locator('[data-testid="relay-layer-picker-0"] .resource-picker__trigger').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="relay-layer-picker-0"] .resource-picker__trigger').click()
       await page.locator('.resource-picker__panel [role="option"]').first().waitFor({ timeout: 5000 })
       await capture('services-composer-relay-hops')
       await page.keyboard.press('Escape')
-      await page.locator('[data-testid="relay-layer-remove-0"]').click()
-      await page.locator('[data-testid="routing-path-mode"] [data-value="auto"]').click()
-      await routingTrigger.click()
-      await crossNodeBtn.click()
-      await page.locator('[data-testid="wizard-service-agent-select"]').waitFor({ state: 'hidden', timeout: 4000 })
+      await page.locator('[data-testid="routing-path-mode"] [data-value="direct"]').click()
 
       // Intent groups: 访问与安全 (visual policy card), 后端连接 and 媒体优化.
+      await advanced.click()
       await page.locator('[data-test="workbench-section-access-security"] .workbench-section__trigger').click()
       await page.locator('[data-test="workbench-section-access-security"] [data-testid="service-policy-logging-field"]').waitFor({ timeout: 5000 })
       // Wait for InlinePluginCapabilityCard async fetch to settle before measuring scroll stability below it.
@@ -265,8 +271,8 @@ export const steps = [
       await waitSubmitReady()
       await capture('services-composer-more')
 
-      // Field errors: a local invalid value, then a non-blocking conflict hint
-      // from /services/preview (media.example.com is already published on local).
+      // Field errors: a local invalid value, then a submit-time conflict at the
+      // field (media.example.com is already published on local).
       const hostInput = page.locator('[data-testid="frontend-host-input"] input')
       const backendInput = page.locator('[data-testid="web-backend-url-0"] input')
       await backendInput.fill('not-a-url')
@@ -276,25 +282,30 @@ export const steps = [
 
       await backendInput.fill('http://127.0.0.1:8096')
       await hostInput.fill('media.example.com')
-      await page.locator('[data-testid="preview-bar-conflict"]').waitFor({ timeout: 8000 })
+      await waitSubmitReady()
+      await page.locator('[data-testid="wizard-submit-btn"]').click()
+      await page.locator('[data-testid="frontend-host-input"] input[aria-invalid="true"]').waitFor({ timeout: 8000 })
       await center(hostInput)
       await capture('services-composer-conflict')
       await hostInput.fill('cinema.example.com')
 
+      // One-step direct publish: returns straight to /services with an actionable toast (no confirm modal or result wizard).
       await waitSubmitReady()
       await page.locator('[data-testid="wizard-submit-btn"]').click()
-      await page.locator('[data-testid="confirm-create-summary"]').waitFor({ timeout: 5000 })
-      await capture('services-composer-confirm')
-      await page.locator('[data-testid="confirm-save-btn"]').click()
-      await page.locator('[data-testid="wizard-submit-result"]').waitFor({ timeout: 8000 })
-      await capture('services-composer-result')
-      await page.getByTestId('result-details-toggle').click()
-      await page.getByTestId('result-details-panel').waitFor()
-      await capture('services-composer-result-details')
-      await page.getByTestId('composer-troubleshoot-toggle').click()
-      await page.getByTestId('composer-troubleshoot-panel').waitFor()
-      await page.getByTestId('result-details-panel').waitFor({ state: 'hidden' })
-      await capture('services-composer-result-help')
+      await page.waitForURL(/\/services(?:\?|$)/, { timeout: 10000 })
+      if (await page.locator('[data-testid="confirm-create-summary"]').count()) {
+        throw new Error('one-step publish must not open confirm-create-summary modal')
+      }
+      if (await page.locator('[data-testid="wizard-submit-result"]').count()) {
+        throw new Error('one-step publish must not render full-screen wizard-submit-result')
+      }
+      await page.locator('[data-testid="toast-copy-service-address"]').waitFor({ timeout: 8000 })
+      await page.locator('[data-testid="toast-view-service-detail"]').waitFor({ timeout: 8000 })
+      await capture('services-composer-published')
+      const closeToast = page.locator('.status-message__close').first()
+      if (await closeToast.isVisible().catch(() => false)) {
+        await closeToast.click()
+      }
 
       // Port forwarding: protocol, port, target and entry node; access modes stay in advanced settings
       await open('/services/new?kind=port', L('发布服务', 'Publish Service'))

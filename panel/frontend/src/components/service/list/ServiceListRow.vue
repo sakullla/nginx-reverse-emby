@@ -199,7 +199,7 @@ const factsLabel = computed(() => {
   box-sizing: border-box;
   min-height: 3rem;
   min-width: 0;
-  padding: var(--space-1) var(--resource-row-px, var(--space-4));
+  padding-inline: var(--resource-row-px, var(--space-4));
   border-bottom: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
   line-height: 1.125rem;
@@ -618,6 +618,13 @@ const factsLabel = computed(() => {
 }
 
 @container svc-list (38rem < width < 60rem) {
+  .svc-row__main {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: var(--space-1-5);
+    align-items: center;
+  }
+  .svc-row__title-line { grid-column: 2; }
   /* Tags shown on hover never squeeze the name. */
   .svc-row__name { flex-shrink: 0; max-width: 100%; font-size: var(--text-sm); }
 }

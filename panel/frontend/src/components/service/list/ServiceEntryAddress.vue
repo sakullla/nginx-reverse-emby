@@ -220,8 +220,11 @@ const webLabel = computed(() => address.value.display.replace(/^https?:\/\//i, '
   margin-inline-start: auto;
 }
 
-/* Keep common host names, ports and SNI targets readable without orphan breaks. */
+/* Compact mid-width lists pair the micro-badge with the name and give the address a full line. */
 @container svc-list (38rem < width < 60rem) {
+  .entry-address:not(.entry-address--card) { display: contents; }
+  .entry-address:not(.entry-address--card) .entry-address__mode { grid-area: 1 / 1; }
+  .entry-address:not(.entry-address--card) .entry-address__value { grid-column: 1 / -1; grid-row: 2; }
   .entry-address:not(.entry-address--card) .entry-address__text {
     display: -webkit-box;
     white-space: normal;

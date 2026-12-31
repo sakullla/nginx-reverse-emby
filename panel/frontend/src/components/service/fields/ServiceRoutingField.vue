@@ -253,20 +253,20 @@ function removeLayer(index) {
 .svc-path-grid {
   display: inline-grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--color-border-default);
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+  background: var(--color-segment-bg, var(--color-bg-sunken));
   width: 100%;
   min-width: 0;
 }
 
 .svc-path-btn {
-  min-height: calc(var(--control-height-sm) - 4px);
+  min-height: calc(var(--control-height-sm) - 6px);
   padding: var(--space-1) var(--space-3);
   border: 0;
-  border-radius: calc(var(--radius-control) - 2px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
@@ -274,7 +274,7 @@ function removeLayer(index) {
   font-weight: var(--font-medium);
   text-align: center;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .svc-path-btn:hover {
@@ -282,10 +282,10 @@ function removeLayer(index) {
 }
 
 .svc-path-btn--active {
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
+  background: var(--color-segment-active-bg, var(--color-bg-surface));
+  color: var(--color-primary);
   font-weight: var(--font-semibold);
-  box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.08);
+  box-shadow: 0 0 0 1px var(--color-segment-active-border);
 }
 
 .svc-path-btn:focus-visible {
