@@ -165,7 +165,6 @@ func main() {
 		}
 		log.Printf("backend listening on %s", cfg.backendAddr)
 		select {}
-		return
 	}
 
 	certPEM, keyPEM, pin, err := issueRelayCert(cfg.relayPublicHost)

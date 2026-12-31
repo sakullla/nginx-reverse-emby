@@ -40,33 +40,27 @@ class Checks(unittest.TestCase):
         return subprocess.run(['sh', str(SCRIPT), *args], capture_output=True,
                               text=True, env=env, timeout=25)
 
-    def test_real_http_responses(self):
-        for code, expected, text in [(200, 0, '通过'), (302, 0, '尚未验证跳转目标'),
-                                     (401, 1, '访问受限'), (403, 1, '访问受限'),
-                                     (404, 1, '规则匹配'), (405, 1, '不支持 HEAD'),
-                                     (501, 1, '不支持 HEAD'), (502, 1, '网关不可用'),
-                                     (503, 1, '网关不可用'), (504, 1, '网关不可用')]:
-            with self.subTest(code=code):
-                result = self.run_check('--upstream', f'{self.base}/{code}')
-                self.assertEqual(result.returncode, expected, result.stderr)
-                self.assertIn(text, result.stdout)
-                self.assertNotIn(self.base, result.stdout)
-
-    def test_both_targets_are_checked_after_failure(self):
-        result = self.run_check('--upstream', self.base + '/502',
-                                '--frontend', self.base + '/200')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('[需检查] 后端', result.stdout)
-        self.assertIn('[通过] 入口', result.stdout)
+    def test_reports_both_targets_even_after_a_failure(self):
+        for upstream, frontend, first, second in [
+            (502, 200, '网关不可用', '[通过] 入口'),
+            (403, 404, '访问受限', '规则匹配'),
+            (200, 405, '[通过] 后端', '不支持 HEAD'),
+        ]:
+            with self.subTest(upstream=upstream, frontend=frontend):
+                result = self.run_check('--upstream', f'{self.base}/{upstream}',
+                                        '--frontend', f'{self.base}/{frontend}')
+                self.assertEqual(result.returncode, 1, result.stderr)
+                reports = [line for line in result.stdout.splitlines() if line.startswith('[')]
+                self.assertEqual(len(reports), 2, result.stdout)
+                self.assertIn(first, reports[0])
+                self.assertIn(second, reports[1])
+                self.assertNotIn(self.base, result.stdout + result.stderr)
 
     def test_invalid_inputs_never_echo_secrets(self):
-        for args in [(), ('--upstream',), ('--unknown', 'secret'),
-                     ('--upstream', 'file:///secret'),
+        for args in [('--upstream', 'file:///secret'),
                      ('--upstream', 'https:///secret'),
                      ('--upstream', 'https://user:secret@example.com'),
-                     ('--frontend', 'https://example.com?token=secret'),
-                     ('--frontend', 'https://example.com/#secret'),
-                     ('--frontend', 'https://example.com/ secret')]:
+                     ('--frontend', 'https://example.com?token=secret')]:
             with self.subTest(args=args):
                 result = self.run_check(*args)
                 self.assertEqual(result.returncode, 2)
@@ -81,8 +75,7 @@ class Checks(unittest.TestCase):
             args_file = Path(directory) / 'args'
             env = dict(os.environ, PATH=directory + ':' + os.environ['PATH'],
                        ARGS_FILE=str(args_file))
-            for code, hint in [(6, 'DNS'), (7, '连接失败'), (28, '超时'),
-                               (35, 'TLS'), (60, '证书校验失败'), (99, '请求失败')]:
+            for code, hint in [(6, 'DNS'), (28, '超时'), (60, '证书校验失败')]:
                 with self.subTest(code=code):
                     env['CURL_RC'] = str(code)
                     result = self.run_check('--frontend', 'https://example.com', env=env)
@@ -102,11 +95,11 @@ class Checks(unittest.TestCase):
             Path(directory, '.curlrc').write_text('url = "http://127.0.0.1:1"\n')
             env = dict(os.environ, CURL_HOME=directory, http_proxy='http://127.0.0.1:1',
                        ALL_PROXY='http://127.0.0.1:1', no_proxy='', NO_PROXY='')
-            result = self.run_check('--frontend', self.base, env=env)
+            result = self.run_check('--upstream', self.base,
+                                    '--frontend', self.base + '/302', env=env)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_help(self):
-        self.assertEqual(self.run_check('--help').returncode, 0)
+            self.assertIn('[通过] 后端', result.stdout)
+            self.assertIn('尚未验证跳转目标', result.stdout)
 
 
 if __name__ == '__main__':

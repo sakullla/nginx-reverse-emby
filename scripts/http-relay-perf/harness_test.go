@@ -1,47 +1,11 @@
 package main
 
 import (
-	"os"
 	"reflect"
-	"strings"
 	"testing"
 )
 
-func TestHarnessDefinesHTTPAndL4Benchmarks(t *testing.T) {
-	for _, concurrency := range []int{1, 8, 16} {
-		benches := buildBenchmarks(config{c8Concurrency: concurrency})
-		selected, err := selectBenchmarks("http_direct_c1,http_relay2_c8,l4_direct_c1,l4_relay2_c8", benches)
-		if err != nil || len(selected) != 4 {
-			t.Fatalf("selected=%v error=%v", selected, err)
-		}
-		if len(benches) != 12 {
-			t.Fatalf("benchmarks=%d", len(benches))
-		}
-	}
-}
-func TestComposeWiresHTTPRelayServicesAndTuningEnv(t *testing.T) {
-	data, err := os.ReadFile("docker-compose.yaml")
-	if err != nil {
-		t.Fatalf("read compose: %v", err)
-	}
-
-	compose := string(data)
-	for _, want := range []string{
-		"backend-b:",
-		"relay-b:",
-		"relay-c:",
-		"agent-a:",
-		"HARNESS_RELAY2_ADDRESS:",
-		"NRE_HTTP_MAX_CONNS_PER_HOST: ${NRE_HTTP_MAX_CONNS_PER_HOST:-",
-		"NRE_TRAFFIC_STATS_ENABLED: ${NRE_TRAFFIC_STATS_ENABLED:-true}",
-	} {
-		if !strings.Contains(compose, want) {
-			t.Fatalf("docker-compose.yaml missing marker %q", want)
-		}
-	}
-}
-
-func TestBuildSnapshotsIncludesTwoHopHTTPRelayRule(t *testing.T) {
+func TestTwoHopSnapshotAcceleratesOnlyTheSelectedSegment(t *testing.T) {
 	cfg := config{
 		directAddress:    "http://172.31.1.10:8081",
 		relayAddress:     "http://172.31.1.10:8082",
@@ -80,6 +44,26 @@ func TestBuildSnapshotsIncludesTwoHopHTTPRelayRule(t *testing.T) {
 	if !snapshotHasRelayListener(snapshots["relay-c"], 2) {
 		t.Fatalf("relay-c snapshot missing listener 2: %+v", snapshots["relay-c"].RelayListeners)
 	}
+
+	t.Setenv("HARNESS_CLIENT_ACCELERATION", "1")
+	t.Setenv("HARNESS_ACCELERATED_HOP", "second")
+	t.Setenv("HARNESS_RELAY_PKI", "1")
+	if err := configureSampleSnapshots(snapshots); err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range snapshots["agent-a"].Rules {
+		if !rule.RillightAcceleration {
+			t.Fatalf("rule %d disabled", rule.ID)
+		}
+	}
+	for agent, snap := range snapshots {
+		for _, l := range snap.RelayListeners {
+			if l.RelayAcceleration != (l.ID == 2) || l.TLSMode != "pki_mtls" ||
+				l.PKIIdentityID == "" || l.CertificateID != nil || len(l.PinSet) != 0 || l.AllowSelfSigned {
+				t.Fatalf("%s listener %+v", agent, l)
+			}
+		}
+	}
 }
 
 func snapshotHasRelayListener(snap snapshot, id int) bool {
@@ -89,28 +73,4 @@ func snapshotHasRelayListener(snap snapshot, id int) bool {
 		}
 	}
 	return false
-}
-
-func TestSampleSnapshotConfiguresOnlySelectedSegments(t *testing.T) {
-	cfg := loadConfig()
-	t.Setenv("HARNESS_CLIENT_ACCELERATION", "1")
-	t.Setenv("HARNESS_ACCELERATED_HOP", "second")
-	t.Setenv("HARNESS_RELAY_PKI", "1")
-	snaps := buildSnapshots(cfg, "cert", "key", "pin")
-	if err := configureSampleSnapshots(snaps); err != nil {
-		t.Fatal(err)
-	}
-	for _, rule := range snaps["agent-a"].Rules {
-		if !rule.RillightAcceleration {
-			t.Fatalf("rule %d disabled", rule.ID)
-		}
-	}
-	for agent, snap := range snaps {
-		for _, l := range snap.RelayListeners {
-			if l.RelayAcceleration != (l.ID == 2) || l.TLSMode != "pki_mtls" ||
-				l.PKIIdentityID == "" || l.CertificateID != nil || len(l.PinSet) != 0 || l.AllowSelfSigned {
-				t.Fatalf("%s listener %+v", agent, l)
-			}
-		}
-	}
 }

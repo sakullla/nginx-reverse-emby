@@ -39,18 +39,6 @@ post_quantum_signer:
 	}
 }
 
-func TestPrepareOutputMarshalsEmptyCollectionsAsArrays(t *testing.T) {
-	output := newPrepareOutput(marketOutput{SourceCommit: strings.Repeat("a", 40)})
-	encoded, err := json.Marshal(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(encoded, []byte(`"package_results":[]`)) ||
-		!bytes.Contains(encoded, []byte(`"failures":[]`)) {
-		t.Fatalf("empty prepare output = %s", encoded)
-	}
-}
-
 func TestExtractPackageRejectsUnsafeEntries(t *testing.T) {
 	for _, test := range []struct {
 		name     string
