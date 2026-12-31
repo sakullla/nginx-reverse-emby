@@ -474,6 +474,14 @@ describe('Shell colours follow the theme', () => {
     }
   })
 
+  it('keeps sidebar neutral count badges at full opacity so --color-sidebar-muted retains WCAG AA contrast', () => {
+    const css = styles('./Sidebar.vue')
+    for (const selector of ['.nav-section__badge', '.sidebar__nav-badge', '.sidebar__nav-item--active .sidebar__nav-badge--neutral']) {
+      expect(rule(css, selector), selector).not.toMatch(/\bopacity\s*:/)
+    }
+    expect(css).not.toMatch(/\.sidebar__nav-badge--neutral\s*\{[^}]*\bopacity\s*:/)
+  })
+
   it('keeps rail alert marks and the sign-in panel legible in all themes', () => {
     const themes = parseThemeTokens(read('../../styles/themes.css'))
     for (const scheme of ['light', 'dark']) {

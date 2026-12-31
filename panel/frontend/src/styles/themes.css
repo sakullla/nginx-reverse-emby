@@ -409,8 +409,8 @@
   --color-primary-hover: #a5b4fc;
   --color-primary-active: #788ef2;
   --color-primary-50: rgba(141, 162, 251, 0.06);
-  --color-primary-subtle: rgba(141, 162, 251, 0.14);
-  --color-primary-100: rgba(141, 162, 251, 0.12);
+  --color-primary-subtle: rgba(141, 162, 251, 0.11);
+  --color-primary-100: rgba(141, 162, 251, 0.17);
   --color-primary-200: rgba(141, 162, 251, 0.24);
   --color-primary-300: rgba(141, 162, 251, 0.42);
   --color-button-bg: #4f5ce6;
@@ -598,8 +598,8 @@
   --color-primary-hover: #a5b4fc;
   --color-primary-active: #788ef2;
   --color-primary-50: rgba(141, 162, 251, 0.06);
-  --color-primary-subtle: rgba(141, 162, 251, 0.14);
-  --color-primary-100: rgba(141, 162, 251, 0.12);
+  --color-primary-subtle: rgba(141, 162, 251, 0.11);
+  --color-primary-100: rgba(141, 162, 251, 0.17);
   --color-primary-200: rgba(141, 162, 251, 0.24);
   --color-primary-300: rgba(141, 162, 251, 0.42);
   --color-button-bg: #4f5ce6;
@@ -779,8 +779,8 @@
   --color-primary-hover: #7ef0df;
   --color-primary-active: #47d4be;
   --color-primary-50: rgba(94, 234, 212, 0.06);
-  --color-primary-subtle: rgba(94, 234, 212, 0.13);
-  --color-primary-100: rgba(94, 234, 212, 0.12);
+  --color-primary-subtle: rgba(94, 234, 212, 0.11);
+  --color-primary-100: rgba(94, 234, 212, 0.17);
   --color-primary-200: rgba(94, 234, 212, 0.24);
   --color-primary-300: rgba(94, 234, 212, 0.42);
   --color-button-bg: #0f766e;
@@ -960,8 +960,8 @@
   --color-primary-hover: #d4c9fe;
   --color-primary-active: #ae9bf9;
   --color-primary-50: rgba(196, 181, 253, 0.06);
-  --color-primary-subtle: rgba(196, 181, 253, 0.14);
-  --color-primary-100: rgba(196, 181, 253, 0.12);
+  --color-primary-subtle: rgba(196, 181, 253, 0.11);
+  --color-primary-100: rgba(196, 181, 253, 0.17);
   --color-primary-200: rgba(196, 181, 253, 0.24);
   --color-primary-300: rgba(196, 181, 253, 0.42);
   --color-button-bg: #7c3aed;
@@ -1141,8 +1141,8 @@
   --color-primary-hover: #fed09b;
   --color-primary-active: #f4a45a;
   --color-primary-50: rgba(253, 186, 116, 0.06);
-  --color-primary-subtle: rgba(253, 186, 116, 0.14);
-  --color-primary-100: rgba(253, 186, 116, 0.12);
+  --color-primary-subtle: rgba(253, 186, 116, 0.11);
+  --color-primary-100: rgba(253, 186, 116, 0.17);
   --color-primary-200: rgba(253, 186, 116, 0.24);
   --color-primary-300: rgba(253, 186, 116, 0.42);
   --color-button-bg: #b44c14;
@@ -1322,8 +1322,8 @@
   --color-primary-hover: #ffffff;
   --color-primary-active: #d4d4d8;
   --color-primary-50: rgba(244, 244, 245, 0.05);
-  --color-primary-subtle: rgba(244, 244, 245, 0.12);
-  --color-primary-100: rgba(244, 244, 245, 0.1);
+  --color-primary-subtle: rgba(244, 244, 245, 0.1);
+  --color-primary-100: rgba(244, 244, 245, 0.15);
   --color-primary-200: rgba(244, 244, 245, 0.2);
   --color-primary-300: rgba(244, 244, 245, 0.36);
   --color-button-bg: #f4f4f5;

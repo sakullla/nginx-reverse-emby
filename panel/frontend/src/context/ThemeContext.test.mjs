@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { DEFAULT_ACCENT, LEGACY_ACCENT_MAP, LEGACY_THEME_MAP, ThemeProvider, accents, normalizeAccent, normalizeThemePreference, resolveThemePreference, themes, useOptionalTheme, useTheme } from './ThemeContext.js'
-import { AA, contrast as tokenContrast, parseThemeTokens, resolve, rgbOf } from '../styles/themeTokens.mjs'
+import { AA, contrast as tokenContrast, parseColor, parseThemeTokens, resolve, rgbOf } from '../styles/themeTokens.mjs'
 
 const Harness = defineComponent({
   setup() {
@@ -477,6 +477,12 @@ describe('design tokens (themes.css)', () => {
     }
     for (const under of OPAQUE_BACKGROUNDS) {
       expect(contrast(map, '--color-primary', '--color-primary-subtle', under), `${scheme}/${preset} primary on soft over ${under}`).toBeGreaterThanOrEqual(AA)
+      expect(contrast(map, '--color-primary', '--color-primary-100', under), `${scheme}/${preset} primary on 100 over ${under}`).toBeGreaterThanOrEqual(AA)
+    }
+    const tintSteps = ['--color-primary-50', '--color-primary-subtle', '--color-primary-100', '--color-primary-200', '--color-primary-300']
+    const tintAlphas = tintSteps.map((token) => parseColor(resolve(map, `var(${token})`)).a)
+    for (let i = 1; i < tintAlphas.length; i++) {
+      expect(tintAlphas[i], `${scheme}/${preset} ${tintSteps[i]} > ${tintSteps[i - 1]}`).toBeGreaterThan(tintAlphas[i - 1])
     }
     // Existing consumers (BaseStepper, ResourcePicker, OnboardingChecklist) pair --color-on-primary over --color-primary
     expect(contrast(map, '--color-on-primary', '--color-primary'), `${scheme}/${preset} on-primary on primary`).toBeGreaterThanOrEqual(AA)

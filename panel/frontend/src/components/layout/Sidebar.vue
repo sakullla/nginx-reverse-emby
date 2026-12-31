@@ -889,7 +889,6 @@ watch([() => route.path, collapsed], async () => {
   font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
-  opacity: 0.75;
 }
 
 .nav-section__active-dot {
@@ -998,13 +997,8 @@ watch([() => route.path, collapsed], async () => {
   line-height: 1.4;
 }
 
-.sidebar__nav-badge--neutral {
-  opacity: 0.72;
-}
-
 .sidebar__nav-item--active .sidebar__nav-badge--neutral {
   color: var(--color-sidebar-active-text);
-  opacity: 0.8;
 }
 
 .sidebar__nav-badge--danger,
