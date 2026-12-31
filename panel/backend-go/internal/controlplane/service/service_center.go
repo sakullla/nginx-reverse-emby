@@ -528,6 +528,11 @@ func ServiceNeedsAttention(view ServiceView) bool {
 	if view.Certificate != nil && strings.EqualFold(strings.TrimSpace(view.Certificate.State), "error") {
 		return true
 	}
+	for _, check := range view.Checks {
+		if check.Kind == ServiceCheckCertificateIssuance && !check.Stale && check.Status == ServiceCheckFailed {
+			return true
+		}
+	}
 	if view.Cutover != nil && strings.TrimSpace(view.Cutover.LastError) != "" {
 		return true
 	}
@@ -1001,8 +1006,8 @@ func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResu
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
-	if failedCert != nil && failedCert.State == "error" && failedCert.CertificateID > 0 {
-		result = s.reissueCertificate(ctx, result, failedCert.CertificateID)
+	if failedCert != nil && failedCert.CertificateID > 0 && (failedCert.State == "error" || failedCert.issuanceError != "") {
+		result = s.reissueCertificate(ctx, result, failedCert)
 	}
 	return result, nil
 }
@@ -1011,13 +1016,18 @@ func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResu
 // service through the certificate service, the failed step a retry has to
 // repeat. A refusal is reported as a warning: the configuration itself was
 // re-published.
-func (s *ServiceService) reissueCertificate(ctx context.Context, result ServiceMutationResult, certificateID int) ServiceMutationResult {
+func (s *ServiceService) reissueCertificate(ctx context.Context, result ServiceMutationResult, cert *serviceCertificateObservation) ServiceMutationResult {
+	certificateID := cert.CertificateID
 	issuer, ok := s.certs.(serviceCertificateIssuer)
 	if !ok {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("certificate %d failed and cannot be reissued from here; issue it from the certificate page", certificateID))
 		return result
 	}
-	if _, err := issuer.Issue(withoutMutationIdempotency(ctx), "", certificateID); err != nil {
+	agentID := ""
+	if cert.issuerMode == "local_http01" {
+		agentID = result.Service.EntryAgentID
+	}
+	if _, err := issuer.Issue(withoutMutationIdempotency(ctx), agentID, certificateID); err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("certificate %d could not be reissued: %v", certificateID, err))
 		return result
 	}

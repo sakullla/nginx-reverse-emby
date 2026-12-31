@@ -537,6 +537,7 @@ func (f *serviceFacts) listenerIndex() map[int]int {
 func (f *serviceFacts) certificateHosts() *certificateHostIndex {
 	if f.certHosts == nil {
 		f.certHosts = newCertificateHostIndex(f.certificates)
+		f.certHosts.addRelayTargets(f.services, f.listenerRows)
 	}
 	return f.certHosts
 }
@@ -545,13 +546,22 @@ func (f *serviceFacts) certificateHosts() *certificateHostIndex {
 // exact-host and wildcard-parent maps instead of scanning every certificate.
 // The result is the one findBestManagedCertificateForHost returns.
 type certificateHostIndex struct {
-	certs    []ManagedCertificate
-	exact    map[string][]int
-	wildcard map[string][]int
+	certs             []ManagedCertificate
+	exact             map[string][]int
+	wildcard          map[string][]int
+	material          map[string]bool
+	needsRelayTargets bool
+	relayTargets      map[string]map[int]bool
 }
 
 func newCertificateHostIndex(rows []storage.ManagedCertificateRow) *certificateHostIndex {
-	return indexManagedCertificates(managedCertificatesFromRows(rows))
+	index := indexManagedCertificates(managedCertificatesFromRows(rows))
+	for _, row := range rows {
+		if row.ActiveGenerationID != "" {
+			index.material[normalizeCertificateHost(row.Domain)] = true
+		}
+	}
+	return index
 }
 
 func indexManagedCertificates(certs []ManagedCertificate) *certificateHostIndex {
@@ -559,6 +569,7 @@ func indexManagedCertificates(certs []ManagedCertificate) *certificateHostIndex 
 		certs:    certs,
 		exact:    map[string][]int{},
 		wildcard: map[string][]int{},
+		material: map[string]bool{},
 	}
 	for position, cert := range certs {
 		usage := defaultString(cert.Usage, "https")
@@ -567,6 +578,9 @@ func indexManagedCertificates(certs []ManagedCertificate) *certificateHostIndex 
 		}
 		domain := strings.ToLower(normalizeCertificateHost(cert.Domain))
 		scope := defaultString(cert.Scope, "domain")
+		if scope == "ip" || strings.EqualFold(usage, "mixed") {
+			index.needsRelayTargets = true
+		}
 		exactKey := scope + "|" + domain
 		index.exact[exactKey] = append(index.exact[exactKey], position)
 		if scope != "ip" && isWildcardCertificateDomain(domain) {
@@ -581,14 +595,14 @@ func indexManagedCertificates(certs []ManagedCertificate) *certificateHostIndex 
 // host, with the tie-breaking of findBestManagedCertificateForHost (the
 // earlier row wins among equals).
 func (index *certificateHostIndex) best(agentID, host, scope string) (ManagedCertificate, bool) {
-	position := index.bestPosition(agentID, host, scope)
+	position := index.bestPosition(agentID, index.matchingPositions(host, scope))
 	if position < 0 {
 		return ManagedCertificate{}, false
 	}
 	return index.certs[position], true
 }
 
-func (index *certificateHostIndex) bestPosition(agentID, host, scope string) int {
+func (index *certificateHostIndex) matchingPositions(host, scope string) []int {
 	target := strings.ToLower(normalizeCertificateHost(host))
 	candidates := append([]int(nil), index.exact[scope+"|"+target]...)
 	if scope != "ip" {
@@ -596,24 +610,25 @@ func (index *certificateHostIndex) bestPosition(agentID, host, scope string) int
 			candidates = append(candidates, index.wildcard[scope+"|"+target[dot+1:]]...)
 		}
 	}
-	if len(candidates) == 0 {
-		return -1
-	}
 	sort.Ints(candidates)
-	bestIndex := -1
-	var best ManagedCertificate
+	matches := candidates[:0]
 	previous := -1
 	for _, position := range candidates {
 		if position == previous {
 			continue
 		}
 		previous = position
-		cert := index.certs[position]
-		if !doesManagedCertificateMatchHost(cert, host) {
-			continue
+		if doesManagedCertificateMatchHost(index.certs[position], host) {
+			matches = append(matches, position)
 		}
-		if bestIndex < 0 || compareManagedCertificateMatchPriority(cert, best, agentID) < 0 {
-			best = cert
+	}
+	return matches
+}
+
+func (index *certificateHostIndex) bestPosition(agentID string, positions []int) int {
+	bestIndex := -1
+	for _, position := range positions {
+		if bestIndex < 0 || compareManagedCertificateMatchPriority(index.certs[position], index.certs[bestIndex], agentID) < 0 {
 			bestIndex = position
 		}
 	}

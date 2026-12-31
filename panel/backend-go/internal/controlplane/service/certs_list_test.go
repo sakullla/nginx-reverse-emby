@@ -80,6 +80,37 @@ func certIDs(certs []ManagedCertificate) []int {
 	return ids
 }
 
+func TestServiceCenterRetriesLocalCertificateOnlyOnEntryAgent(t *testing.T) {
+	issuer, store := newCertsListFixture(t)
+	ctx := WithSystemMutationPrincipal(t.Context(), "system:test")
+	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge-a", Name: "Alpha node", AgentToken: "edge-a-token",
+		CapabilitiesJSON: `["cert_install","local_acme","service_snapshot_v2"]`}); err != nil {
+		t.Fatal(err)
+	}
+	cert := ManagedCertificate{ID: 1, Domain: "a.example", Scope: "domain", Usage: "https", CertificateType: "acme",
+		Enabled: true, Status: "active", IssuerMode: "local_http01", TargetAgentIDs: []string{"edge-a", "edge-b"},
+		AgentReports: map[string]ManagedCertificateAgentReport{"edge-a": {Status: "error", LastError: "failed"}, "edge-b": {Status: "active", MaterialHash: "untouched"}}}
+	if err := store.SaveManagedCertificates(ctx, []storage.ManagedCertificateRow{managedCertificateToRow(cert)}); err != nil {
+		t.Fatal(err)
+	}
+	h := newServiceCenterHarness(t)
+	h.svc.certs = issuer
+	created := h.create(webInput("edge-a", "", "https://a.example", "http://127.0.0.1:8096"))
+	h.applyAll()
+	retried, err := h.svc.Retry(ctx, created.Service.ID)
+	if err != nil || retried.Service.Certificate == nil || retried.Service.Certificate.State != "pending" {
+		t.Fatalf("retry did not schedule local issuance: %v %+v %+v", err, retried.Warnings, retried.Service.Certificate)
+	}
+	rows, err := store.ListManagedCertificates(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("stored certificates: %d %v", len(rows), err)
+	}
+	reports := managedCertificateFromRow(rows[0]).AgentReports
+	if reports["edge-a"].Status != "pending" || reports["edge-b"] != cert.AgentReports["edge-b"] {
+		t.Fatalf("wrong agent retried: %+v", reports)
+	}
+}
+
 func TestCertificateUsageMatchesTargetAgentDuringCutover(t *testing.T) {
 	web := func(id int, agent string) storage.Service {
 		return storage.Service{ID: id, Kind: storage.ServiceKindWeb, EntryAgentID: agent, Entry: storage.ServiceEntryPoint{FrontendURL: "https://same.example"}}
@@ -118,9 +149,20 @@ func TestCertificateUsageIsIndependentOfListFiltersAndPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// #3 is the only wildcard, assigned to edge-b. An exact match assigned
-	// to another node still wins for service #12 on edge-b.
+	// #3 still works until the new exact certificate is installed.
 	exact := storage.ManagedCertificateRow{ID: 6, Domain: "media.wild.example", Enabled: true, Usage: "https", Scope: "domain", TargetAgentIDs: `["edge-a"]`}
+	if err := store.SaveManagedCertificates(ctx, append(rows, exact)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{3, 6} {
+		page, _, err := svc.ListPage(ctx, ListQuery{Q: fmt.Sprintf("#id=%d", id)})
+		if err != nil || len(page) != 1 || len(page[0].UsedByServices) != 1 || page[0].UsedByServices[0].ID != 12 {
+			t.Fatalf("pending exact and active wildcard must both retain impact, certificate %d: %+v, %v", id, page, err)
+		}
+	}
+	// With the exact certificate installed, it takes precedence on edge-b
+	// even though it is explicitly assigned to edge-a.
+	exact.AgentReports = `{"edge-b":{"status":"active","material_hash":"installed"}}`
 	if err := store.SaveManagedCertificates(ctx, append(rows, exact)); err != nil {
 		t.Fatal(err)
 	}

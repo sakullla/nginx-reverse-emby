@@ -138,6 +138,7 @@ func TestScopedReplayProjectsUsageBeforeAndAfterReceipt(t *testing.T) {
 	for _, tc := range []struct{ field, path, resource string }{
 		{"agent", "agents/edge", `{"id":"edge","services_count":{"web":99}}`},
 		{"listener", "agents/gateway/relay-listeners/10", `{"id":10,"name":"service-2","managed_by_service_id":2}`},
+		{"certificate", "certificates/8", `{"id":8,"target_agent_ids":["edge"],"agent_reports":{"edge":{"status":"active"},"remote":{"material_hash":"hidden-digest"}}}`},
 	} {
 		req := httptest.NewRequest(http.MethodPut, "/panel-api/"+tc.path, strings.NewReader("{}")).WithContext(ctx)
 		req.Header.Set("Idempotency-Key", "test-key")
@@ -168,9 +169,99 @@ func TestScopedReplayProjectsUsageBeforeAndAfterReceipt(t *testing.T) {
 			raw := rec.Body.String()
 			if !strings.Contains(raw, `"operation_id":"op1"`) || !strings.Contains(raw, `"`+tc.field+`":{`) ||
 				strings.Contains(raw, "services_count") || strings.Contains(raw, "managed_by_service_id") || strings.Contains(raw, "service-2") ||
+				tc.field == "certificate" && (strings.Contains(raw, "remote") || strings.Contains(raw, "hidden-digest") || !strings.Contains(raw, `"status":"active"`)) ||
 				tc.field == "listener" && (!strings.Contains(raw, `"managed_by_service":true`) || !strings.Contains(raw, "relay-10")) {
 				t.Errorf("%s %s leaked hidden usage or lost the resource: %s", tc.field, stage, raw)
 			}
 		}
+	}
+}
+
+func TestScopedReplayRechecksPlanOwnerAfterScopeChange(t *testing.T) {
+	d, _ := usageDependencies()
+	req := httptest.NewRequest(http.MethodPut, "/panel-api/services/1", strings.NewReader("{}"))
+	req.Header.Set("Idempotency-Key", "same-session")
+	fingerprint, err := panelMutationRequestFingerprint(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &usageReplayStore{}
+	d.RevisionService = store
+	store.body, err = json.Marshal(map[string]any{
+		"http_request_fingerprint": fingerprint, "status_url": "/panel-api/operations/op1", "operation_id": "op1",
+		"service": map[string]any{"id": 1},
+		"plan":    service.ServicePlan{Listener: &service.ServiceListenerPlan{Action: service.ServiceListenerExplicit, ListenerID: 10, Name: "service-2", AgentID: "gateway"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []struct {
+		groups []string
+		name   string
+	}{
+		{[]string{"visible", "hidden"}, "service-2"},
+		{[]string{"visible"}, "relay-10"},
+		{[]string{"visible", "hidden"}, "service-2"},
+	} {
+		ctx := context.WithValue(t.Context(), actorContextKey{}, authz.Actor{ID: "caller", VisibleResourceGroups: stage.groups})
+		req = req.WithContext(ctx)
+		rec := httptest.NewRecorder()
+		if !d.replayPanelMutation(rec, req) || rec.Code != http.StatusAccepted || rec.Header().Get("Idempotency-Replayed") != "true" {
+			t.Fatalf("service replay failed: %d %s", rec.Code, rec.Body)
+		}
+		raw := rec.Body.String()
+		if !strings.Contains(raw, `"operation_id":"op1"`) || !strings.Contains(raw, `"name":"`+stage.name+`"`) || stage.name == "relay-10" && strings.Contains(raw, "service-2") {
+			t.Errorf("scope %v: %s", stage.groups, raw)
+		}
+	}
+}
+
+func TestScopedCertificateReportsAcrossLists(t *testing.T) {
+	f := newServiceReferenceFixture(t)
+	rows, err := f.store.ListManagedCertificates(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows[0].IssuerMode = "master_cf_dns"
+	rows[0].AgentReports = `{"visible-edge":{"status":"active","material_hash":"visible-digest"},"hidden-edge":{"status":"active","material_hash":"hidden-digest","last_error":"hidden-details"}}`
+	if err := f.store.SaveManagedCertificates(f.ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/panel-api/certificates", "/panel-api/certificates?page=1", "/api/agents/visible-edge/certificates"} {
+		rec := f.do(t, http.MethodGet, path, "")
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, "visible-digest") || strings.Contains(body, "hidden-") {
+			t.Errorf("%s reports: %d %s", path, rec.Code, body)
+		}
+	}
+	if admin := f.do(t, http.MethodGet, "/panel-api/certificates", serviceReferenceAdminToken); !strings.Contains(admin.Body.String(), "hidden-digest") {
+		t.Fatalf("admin lost reports: %s", admin.Body)
+	}
+}
+
+type reportingCertificateService struct {
+	CertificateService
+	cert service.ManagedCertificate
+}
+
+func (s reportingCertificateService) Update(context.Context, string, int, service.ManagedCertificateInput) (service.ManagedCertificate, error) {
+	return s.cert, nil
+}
+
+func TestScopedCertificateMutationPreservesVisibleReportsOnly(t *testing.T) {
+	d, _ := usageDependencies()
+	cert := service.ManagedCertificate{ID: 8, TargetAgentIDs: []string{"edge"}, AgentReports: map[string]service.ManagedCertificateAgentReport{
+		"edge": {Status: "active"}, "remote": {MaterialHash: "hidden-digest"}, "gateway": {Status: "pending"},
+	}}
+	d.CertificateService = reportingCertificateService{cert: cert}
+	ctx := context.WithValue(t.Context(), actorContextKey{}, authz.Actor{ID: "caller", VisibleResourceGroups: []string{"visible"}})
+	req := httptest.NewRequest(http.MethodPut, "/panel-api/certificates/8", strings.NewReader("{}")).WithContext(ctx)
+	req.SetPathValue("id", "8")
+	rec := httptest.NewRecorder()
+	d.handleGlobalCertificate(rec, req)
+	raw := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Contains(raw, "remote") || strings.Contains(raw, "hidden-digest") ||
+		!strings.Contains(raw, `"status":"active"`) || !strings.Contains(raw, `"status":"pending"`) || len(cert.AgentReports) != 3 {
+		t.Errorf("certificate reports changed or leaked: %d %s", rec.Code, raw)
 	}
 }

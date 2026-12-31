@@ -83,14 +83,9 @@ func (c *ruleScopeContext) ensureCertificates(ctx context.Context) {
 		}
 	}
 	if lister, ok := c.svc.store.(alertCertificateRowLister); ok {
-		if rows, err := lister.ListManagedCertificates(ctx); err == nil {
-			c.ensureServices(ctx)
-			certs := managedCertificatesFromRows(rows)
-			for i, usage := range servicesUsingCertificates(c.services, certs) {
-				cert := certs[i]
-				cert.UsedByServices = usage
-				c.certsByID[strconv.Itoa(cert.ID)] = cert
-			}
+		c.ensureServices(ctx)
+		for _, cert := range alertServiceCertificates(ctx, lister, c.services) {
+			c.certsByID[strconv.Itoa(cert.ID)] = cert
 		}
 	}
 }

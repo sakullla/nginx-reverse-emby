@@ -207,17 +207,26 @@ func servicesUsingCertificate(services []storage.Service, cert ManagedCertificat
 	return servicesUsingCertificates(services, []ManagedCertificate{cert})[0]
 }
 
-// Resolve each HTTPS entry against the complete inventory, just like the
-// service detail. An explicit target breaks ties among matching certificates,
-// but an entry can use another node's certificate via the HTTPS host match.
 func servicesUsingCertificates(services []storage.Service, certs []ManagedCertificate) [][]ServiceReference {
-	index := indexManagedCertificates(certs)
-	result := make([][]ServiceReference, len(certs))
+	return indexManagedCertificates(certs).serviceReferences(services, nil)
+}
+
+func (index *certificateHostIndex) serviceReferences(services []storage.Service, revisions map[string]int) [][]ServiceReference {
+	result := make([][]ServiceReference, len(index.certs))
 	for i := range result {
 		result[i] = []ServiceReference{}
 	}
 	for _, svc := range services {
-		previous := -1
+		add := func(i int) {
+			if i < 0 {
+				return
+			}
+			// Planning, runtime and cutover can each point to the same ID.
+			refs := result[i]
+			if len(refs) == 0 || refs[len(refs)-1].ID != svc.ID {
+				result[i] = append(refs, serviceReferenceOf(svc))
+			}
+		}
 		for _, entry := range serviceRuntimeConfigs(svc) {
 			if entry.Kind != storage.ServiceKindWeb {
 				continue
@@ -226,14 +235,10 @@ func servicesUsingCertificates(services []storage.Service, certs []ManagedCertif
 			if !ok {
 				continue
 			}
-			scope := "domain"
-			if serviceHostIsIP(host) {
-				scope = "ip"
-			}
-			i := index.bestPosition(entry.EntryAgentID, host, scope)
-			if i >= 0 && i != previous {
-				result[i] = append(result[i], serviceReferenceOf(svc))
-				previous = i // Current and cutover-previous may select the same certificate.
+			choice := index.selectEntry(entry, host, revisions[entry.EntryAgentID])
+			add(choice.planned)
+			for _, pos := range choice.possible {
+				add(pos)
 			}
 		}
 	}

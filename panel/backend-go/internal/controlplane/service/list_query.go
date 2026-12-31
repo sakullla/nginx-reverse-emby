@@ -431,7 +431,7 @@ type certificateReferences struct {
 // Use one service inventory for filtering and displayed usage, including
 // wildcard hosts and the previous entry of a cutover. Explicit listener
 // references also count for the filter, but are not web services.
-func certificateReferenceSets(ctx context.Context, cfg config.Config, store certificateReferenceStore, query ListQuery, certs []ManagedCertificate) (certificateReferences, error) {
+func certificateReferenceSets(ctx context.Context, cfg config.Config, store certificateReferenceStore, query ListQuery, index *certificateHostIndex, agents []storage.AgentRow) (certificateReferences, error) {
 	refs := certificateReferences{listenerCertIDs: map[int]bool{}}
 	visible := query.CertificateReferenceVisible
 	if visible == nil {
@@ -441,20 +441,25 @@ func certificateReferenceSets(ctx context.Context, cfg config.Config, store cert
 	if err != nil {
 		return refs, err
 	}
-	if ok {
-		allowed := make([]storage.Service, 0, len(services))
-		for _, svc := range services {
-			if svc.Kind != storage.ServiceKindWeb {
-				continue
-			}
-			if ok, err := visible("http_rule", strings.TrimSpace(svc.EntryAgentID), svc.ID); err != nil {
-				return refs, err
-			} else if ok {
-				allowed = append(allowed, svc)
-			}
+	var listeners []storage.RelayListenerRow
+	if query.Referenced != nil || ok && index.needsRelayTargets {
+		listeners, err = store.ListRelayListeners(ctx, "")
+		if err != nil {
+			return refs, err
 		}
-		for i, usage := range servicesUsingCertificates(allowed, certs) {
-			certs[i].UsedByServices = usage
+	}
+	if ok {
+		index.addRelayTargets(services, listeners)
+		for i, usage := range index.serviceReferences(services, certificateAgentRevisions(agents)) {
+			allowed := usage[:0]
+			for _, ref := range usage {
+				if ok, err := visible("http_rule", strings.TrimSpace(ref.EntryAgentID), ref.ID); err != nil {
+					return refs, err
+				} else if ok {
+					allowed = append(allowed, ref)
+				}
+			}
+			index.certs[i].UsedByServices = allowed
 		}
 	}
 	if query.Referenced == nil {
@@ -484,10 +489,6 @@ func certificateReferenceSets(ctx context.Context, cfg config.Config, store cert
 			}
 		}
 	}
-	listeners, err := store.ListRelayListeners(ctx, "")
-	if err != nil {
-		return refs, err
-	}
 	for _, row := range listeners {
 		if ok, err := visible("relay_listener", row.AgentID, row.ID); err != nil {
 			return refs, err
@@ -509,6 +510,14 @@ func (refs certificateReferences) referenced(cert ManagedCertificate) bool {
 }
 
 func agentDisplayNameMap(ctx context.Context, cfg config.Config, store agentLister) (map[string]string, error) {
+	rows, err := store.ListAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return agentDisplayNames(cfg, rows), nil
+}
+
+func agentDisplayNames(cfg config.Config, rows []storage.AgentRow) map[string]string {
 	names := map[string]string{}
 	if cfg.EnableLocalAgent && strings.TrimSpace(cfg.LocalAgentID) != "" {
 		name := strings.TrimSpace(cfg.LocalAgentName)
@@ -516,10 +525,6 @@ func agentDisplayNameMap(ctx context.Context, cfg config.Config, store agentList
 			name = cfg.LocalAgentID
 		}
 		names[cfg.LocalAgentID] = name
-	}
-	rows, err := store.ListAgents(ctx)
-	if err != nil {
-		return nil, err
 	}
 	for _, row := range rows {
 		id := strings.TrimSpace(row.ID)
@@ -532,7 +537,7 @@ func agentDisplayNameMap(ctx context.Context, cfg config.Config, store agentList
 		}
 		names[id] = name
 	}
-	return names, nil
+	return names
 }
 
 func resolveAgentDisplayName(names map[string]string, agentID string) string {

@@ -40,7 +40,7 @@ func (d Dependencies) handleCertificates(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, status, body)
 			return
 		}
-		d.writeMutationResource(w, r, http.StatusCreated, "certificate", cert, nil)
+		d.writeCertificateMutation(w, r, http.StatusCreated, cert)
 	default:
 		http.NotFound(w, r)
 	}
@@ -137,7 +137,7 @@ func (d Dependencies) handleCertificate(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, status, body)
 			return
 		}
-		d.writeMutationResource(w, r, http.StatusOK, "certificate", cert, nil)
+		d.writeCertificateMutation(w, r, http.StatusOK, cert)
 	case http.MethodDelete:
 		cert, err := d.CertificateService.Delete(r.Context(), agentID, certID)
 		if err != nil {
@@ -145,7 +145,7 @@ func (d Dependencies) handleCertificate(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, status, body)
 			return
 		}
-		d.writeMutationResource(w, r, http.StatusOK, "certificate", cert, nil)
+		d.writeCertificateMutation(w, r, http.StatusOK, cert)
 	default:
 		http.NotFound(w, r)
 	}
@@ -195,5 +195,10 @@ func (d Dependencies) handleIssueCertificate(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, status, body)
 		return
 	}
-	d.writeMutationResource(w, r, http.StatusOK, "certificate", cert, nil)
+	d.writeCertificateMutation(w, r, http.StatusOK, cert)
+}
+
+func (d Dependencies) writeCertificateMutation(w http.ResponseWriter, r *http.Request, status int, cert service.ManagedCertificate) {
+	cert.AgentReports = mutationCertificateReports(r.Context(), d, cert.AgentReports)
+	d.writeMutationResource(w, r, status, "certificate", cert, nil)
 }

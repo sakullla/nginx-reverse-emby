@@ -160,11 +160,11 @@ func (d Dependencies) relayListenerAccess(ctx context.Context) (func(service.Rel
 
 // filterCertificates keeps the certificates the caller may see: the
 // certificate itself and every target agent must be visible. Their
-// UsedByServices keep only the visible services.
+// Reports may also belong to implicit HTTPS targets and previous targets.
 func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []service.ManagedCertificate) ([]service.ManagedCertificate, error) {
 	checks := 0
 	for _, item := range items {
-		checks += 1 + len(item.TargetAgentIDs) + len(item.UsedByServices)
+		checks += 1 + len(item.TargetAgentIDs) + len(item.UsedByServices) + len(item.AgentReports)
 	}
 	access, err := d.listAccess(ctx, checks, "certificate", "agent", "http_rule", "l4_rule")
 	if err != nil {
@@ -177,6 +177,10 @@ func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []
 			return nil, err
 		}
 		if visible {
+			item.AgentReports, err = visibleCertificateReports(access, item.AgentReports)
+			if err != nil {
+				return nil, err
+			}
 			if item.UsedByServices != nil {
 				refs, err := access.serviceReferences(item.UsedByServices)
 				if err != nil {
@@ -188,6 +192,40 @@ func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []
 		}
 	}
 	return result, nil
+}
+
+// Preserve the shared inventory. Reports are typed on a fresh response
+// and decoded JSON objects on an idempotency replay.
+func visibleCertificateReports[T any](access *listAccess, reports map[string]T) (map[string]T, error) {
+	if len(reports) == 0 || !access.restricted || access.actor.Has(authz.PermissionAll) {
+		return reports, nil
+	}
+	visible := make(map[string]T)
+	for id, report := range reports {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		if ok, err := access.visible("agent", id); err != nil {
+			return nil, err
+		} else if ok {
+			visible[id] = report
+		}
+	}
+	return visible, nil
+}
+
+// A write has already succeeded. Omit the reports if their scope can no
+// longer be established instead of turning the receipt into another write.
+func mutationCertificateReports[T any](ctx context.Context, d Dependencies, reports map[string]T) map[string]T {
+	if len(reports) == 0 {
+		return reports
+	}
+	access, err := d.listAccess(ctx, len(reports), "agent")
+	if err != nil {
+		return nil
+	}
+	visible, _ := visibleCertificateReports(access, reports)
+	return visible
 }
 
 func (a *listAccess) certificateVisible(cert service.ManagedCertificate) (bool, error) {

@@ -1588,11 +1588,8 @@ func (s *AlertService) attachAffectedServices(ctx context.Context, deliveries []
 			if certificateUsage == nil {
 				certificateUsage = map[string][]ServiceReference{}
 				if lister, ok := s.store.(alertCertificateRowLister); ok {
-					if rows, err := lister.ListManagedCertificates(ctx); err == nil {
-						certs := managedCertificatesFromRows(rows)
-						for i, refs := range servicesUsingCertificates(services, certs) {
-							certificateUsage[strconv.Itoa(certs[i].ID)] = refs
-						}
+					for _, cert := range alertServiceCertificates(ctx, lister, services) {
+						certificateUsage[strconv.Itoa(cert.ID)] = cert.UsedByServices
 					}
 				}
 			}

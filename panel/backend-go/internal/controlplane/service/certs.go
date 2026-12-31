@@ -85,8 +85,8 @@ type ManagedCertificate struct {
 	ACMEInfo       ManagedCertificateACMEInfo               `json:"acme_info"`
 	Tags           []string                                 `json:"tags"`
 	Usage          string                                   `json:"usage"`
-	// UsedByServices lists the web services whose HTTPS host the
-	// certificate covers (domain match). Only list views fill it.
+	// UsedByServices includes planned and potentially active HTTPS
+	// dependencies. Only list views fill it.
 	UsedByServices  []ServiceReference `json:"used_by_services,omitempty"`
 	CertificateType string             `json:"certificate_type"`
 	SelfSigned      bool               `json:"self_signed"`
@@ -699,18 +699,20 @@ func (s *certificateService) listCertificates(ctx context.Context, query ListQue
 		}
 		agentID = resolvedID
 	}
-	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
+	agents, err := s.store.ListAgents(ctx)
 	if err != nil {
 		return nil, err
 	}
+	names := agentDisplayNames(s.cfg, agents)
 	rows, err := s.store.ListManagedCertificates(ctx)
 	if err != nil {
 		return nil, err
 	}
-	certs := managedCertificatesFromRows(rows)
+	index := newCertificateHostIndex(rows)
+	certs := index.certs
 	// Resolve usage before filtering by agent, status or search. Filtering
 	// first could make a lower-priority certificate appear to be in use.
-	refs, err := certificateReferenceSets(ctx, s.cfg, s.store, query, certs)
+	refs, err := certificateReferenceSets(ctx, s.cfg, s.store, query, index, agents)
 	if err != nil {
 		return nil, err
 	}

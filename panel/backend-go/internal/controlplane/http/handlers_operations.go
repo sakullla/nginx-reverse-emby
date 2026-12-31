@@ -149,6 +149,18 @@ func (d Dependencies) restrictReplayedUsage(ctx context.Context, payload map[str
 		delete(agent, "services_count")
 		delete(agent, "related_services_count")
 	}
+	if certificate, ok := payload["certificate"].(map[string]any); ok {
+		if reports, found := certificate["agent_reports"].(map[string]any); found {
+			certificate["agent_reports"] = mutationCertificateReports(ctx, d, reports)
+		} else {
+			delete(certificate, "agent_reports")
+		}
+	}
+	if plan, ok := payload["plan"].(map[string]any); ok {
+		if listener, found := plan["listener"].(map[string]any); found {
+			d.restrictReplayedPlanListener(ctx, listener)
+		}
+	}
 	listener, ok := payload["listener"].(map[string]any)
 	if !ok {
 		return
@@ -171,6 +183,32 @@ func (d Dependencies) restrictReplayedUsage(ctx context.Context, payload map[str
 		delete(listener, "managed_by_service_id")
 		listener["name"] = row.Name
 	}
+}
+
+// Service plans contain the listener ID and its name but no owner field.
+// A generated name in a stored response may predate a permission change.
+func (d Dependencies) restrictReplayedPlanListener(ctx context.Context, listener map[string]any) {
+	name, _ := listener["name"].(string)
+	id, generated := strings.CutPrefix(strings.ToLower(strings.TrimSpace(name)), "service-")
+	if !generated {
+		return
+	}
+	owner, err := strconv.Atoi(id)
+	if err != nil || owner <= 0 {
+		return
+	}
+	if usage := d.serviceUsage(ctx); usage != nil {
+		if visible, err := usage.Visible(owner); err == nil && visible {
+			return
+		}
+	}
+	listenerID, err := strconv.Atoi(fmt.Sprint(listener["listener_id"]))
+	if err != nil || listenerID <= 0 {
+		delete(listener, "name")
+		return
+	}
+	row := service.RelayListener{ID: listenerID, Name: name, ManagedByServiceID: &owner}
+	listener["name"] = row.NameWithoutOwner()
 }
 
 func cachedMutationPayload(payload map[string]any, result revision.MutationResult) map[string]any {

@@ -157,6 +157,44 @@ func TestServiceSnapshotCertificateIssuesUseEntryReportAndExpiry(t *testing.T) {
 	}
 }
 
+func TestServiceSnapshotRenewalFailedWhileInstalledMaterialStillWorks(t *testing.T) {
+	h := newSnapshotHarness(t, false)
+	created := h.create(webInput("edge-b", "", "https://same.example", "http://10.0.0.8:8096"))
+	h.applyAll()
+	now := h.scHarness.clock
+	notAfter := now.Add(24 * time.Hour).Format(time.RFC3339)
+	cert := ManagedCertificate{ID: 4, Domain: "same.example", Enabled: true, Status: "error", Revision: 3, LastError: "DNS credential rejected",
+		Usage: "https", CertificateType: "acme", IssuerMode: "master_cf_dns", TargetAgentIDs: []string{"edge-a"}}
+	rows, _, _, changed := applyManagedCertificateHeartbeatReportsWithAlerts([]storage.ManagedCertificateRow{managedCertificateToRow(cert)}, "edge-b",
+		[]ManagedCertificateHeartbeatReport{{ID: 4, Domain: cert.Domain, Status: "active", MaterialHash: "previous", NotAfter: notAfter}}, now)
+	if !changed {
+		t.Fatal("the implicit target's heartbeat should be recorded")
+	}
+	h.certs.items = managedCertificatesFromRows(rows)
+	h.bus.Invalidate()
+	view := h.get(created.Service.ID)
+	if view.Status != ServiceStatusActive || view.Certificate == nil || view.Certificate.State != "ready" || view.Certificate.NotAfter != notAfter {
+		t.Fatalf("valid installed material treated as an outage: %+v %s", view.Certificate, view.Status)
+	}
+	check := findCheck(view, "certificate_issuance", "edge-b")
+	if check == nil || check.Status != ServiceCheckFailed || check.Message != cert.LastError || len(view.Issues) != 1 ||
+		view.Issues[0].Kind != "certificate_issuance" || view.Issues[0].CheckIndex == nil || view.Checks[*view.Issues[0].CheckIndex].Message != cert.LastError ||
+		h.page(ServiceListQuery{Status: "attention"}).Total != 1 || h.page(ServiceListQuery{Status: "impaired"}).Total != 0 {
+		t.Fatalf("renewal failure lost: %+v %+v", view.Checks, view.Issues)
+	}
+	if _, err := h.svc.Retry(t.Context(), created.Service.ID); err != nil || len(h.certs.issued) != 1 || h.certs.issued[0] != cert.ID {
+		t.Fatalf("renewal not rescheduled: %v, %v", h.certs.issued, err)
+	}
+	h.applyAll()
+	h.certs.items[0].Status = "active"
+	h.bus.Invalidate()
+	view = h.get(created.Service.ID)
+	if view.Status != ServiceStatusActive || findCheck(view, "certificate_issuance", "edge-b") != nil ||
+		len(view.Issues) != 0 || h.page(ServiceListQuery{Status: "attention"}).Total != 0 {
+		t.Fatalf("renewed certificate still flagged: %+v %+v", view.Checks, view.Issues)
+	}
+}
+
 func TestServiceSnapshotImpairedIsExactlyFailedAndDegraded(t *testing.T) {
 	h := newSnapshotHarness(t, false)
 	h.agents.agents["edge-a"] = AgentSummary{ID: "edge-a", Status: "online", LastApplyRevision: 9, LastApplyStatus: "failed", CurrentRevision: 7}
@@ -634,14 +672,14 @@ func TestServicesUsingCertificatesMatchesPerCertificateScan(t *testing.T) {
 	}
 	certs := []ManagedCertificate{
 		{ID: 1, Domain: "*.example.com", Enabled: true, Scope: "domain"},
-		{ID: 2, Domain: "media.example.com", Enabled: true},
+		{ID: 2, Domain: "media.example.com", Enabled: true, Status: "active"},
 		{ID: 3, Domain: "MEDIA.EXAMPLE.COM", Enabled: true, Usage: "mixed"},
 		{ID: 4, Domain: "media.example.com", Enabled: true, Usage: "relay_tunnel"},
-		{ID: 5, Domain: "203.0.113.7", Enabled: true, Scope: "ip"},
+		{ID: 5, Domain: "203.0.113.7", Enabled: true, Scope: "ip", TargetAgentIDs: []string{"edge-a"}},
 		{ID: 6, Domain: "203.0.113.7", Enabled: true, Scope: "domain"},
-		{ID: 7, Domain: "old.example.com", Enabled: true},
+		{ID: 7, Domain: "old.example.com", Enabled: true, Status: "active"},
 		{ID: 8, Domain: "*.example.com", Enabled: false},
-		{ID: 9, Domain: "2001:db8::1", Enabled: true, Scope: "ip"},
+		{ID: 9, Domain: "2001:db8::1", Enabled: true, Scope: "ip", TargetAgentIDs: []string{"edge-a"}},
 		{ID: 10, Domain: "*.b.example.com", Enabled: true},
 	}
 	batch := servicesUsingCertificates(services, certs)
