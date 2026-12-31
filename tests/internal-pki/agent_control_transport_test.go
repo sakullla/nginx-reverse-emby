@@ -87,6 +87,9 @@ func TestAgentControlTransportCompatibilityAndStrictCutover(t *testing.T) {
 	upgraded := waitForCompleteActiveCredential(t, ctx, agentData, &first)
 	assertAgentCertificateAlgorithm(t, agentData, x509.MLDSA65)
 	waitForPersistedPKISnapshot(t, ctx, agentData, func(snapshot modernSecuritySnapshotWire) bool { return snapshot.SignerGeneration == 2 })
+	// check-control opens the same store and recovers temporary files. Stop the
+	// heartbeat writer before handing it the persisted identity for a fresh handshake.
+	agent.stop()
 	check := exec.CommandContext(ctx, h.agentBin, "check-control")
 	checkEnv := map[string]string{
 		"NRE_AGENT_ID": joined.AgentID, "NRE_AGENT_TOKEN": joined.AgentToken, "NRE_DATA_DIR": agentData,
@@ -103,7 +106,6 @@ func TestAgentControlTransportCompatibilityAndStrictCutover(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dedicated Agent did not confirm transport readiness: %v\n%s", err, agent.failureLog())
 	}
-	agent.stop()
 	master.process.stop()
 
 	agentEnv["NRE_AGENT_CONTROL_CA_SHA256"] = statusForActiveControlRoot(t, agentData, 2)

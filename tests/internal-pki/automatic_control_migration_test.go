@@ -262,55 +262,46 @@ func newBufferedMigrationProxy(t *testing.T, secure bool, target *atomic.Pointer
 
 func TestAgentControlTransportAutomaticOrigins(t *testing.T) {
 	t.Parallel()
-	// Direct HTTP automatic migration is already covered end-to-end by
-	// TestAgentControlTransportAutomaticHTTPMigration; focus here on the
-	// TLS-terminating reverse proxy origin with custom CA trust.
-	for _, name := range []string{"https-terminating-proxy"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
-			defer cancel()
-			h := newTestHarness(t, ctx)
-			control := h.startControlWithOverrides(filepath.Join(h.tempRoot, "origin-control"), map[string]string{
-				"NRE_ENABLE_LOCAL_AGENT": "false",
-			})
-			h.waitForPKI(control)
-			agentData := filepath.Join(h.tempRoot, "origin-agent")
-			id, token := h.joinAndReplayRemoteAgent(control, agentData)
-			env := make(map[string]string)
-			if name == "https-terminating-proxy" {
-				address, err := url.Parse(control.baseURL)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var target atomic.Pointer[url.URL]
-				target.Store(address)
-				var exchanges, exposed atomic.Int64
-				proxy := newBufferedMigrationProxy(t, true, &target, token, &exchanges, &exposed)
-				caFile := filepath.Join(h.tempRoot, "public-proxy-fixture.pem")
-				if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: proxy.Certificate().Raw}), 0600); err != nil {
-					t.Fatal(err)
-				}
-				env["SSL_CERT_FILE"] = caFile
-				env["NRE_MASTER_URL"] = proxy.URL + "/panel"
-				t.Cleanup(func() {
-					if exchanges.Load() < 2 || exposed.Load() != 0 {
-						t.Errorf("HTTPS proxy observed %d tunnel POSTs and %d exposed credentials", exchanges.Load(), exposed.Load())
-					}
-				})
-			}
-			agent := h.startRemoteAgentWithOverrides(control, id, token, agentData, env)
-			h.waitForRemoteHeartbeat(control, id, agent)
-			status := automaticControlMigration(t, h, control, true)
-			if err := eventually(ctx, 175*time.Second, func(context.Context) (bool, error) {
-				status = automaticControlMigration(t, h, control, false)
-				return status.Phase == "complete" && status.Mode == "strict", nil
-			}); err != nil {
-				t.Fatalf("automatic migration on %s: %v, status=%+v\nAgent:\n%s\nControl:\n%s",
-					name, err, status, agent.failureLog(), control.process.failureLog())
-			}
-			assertAutomaticMigrationLegacyDenied(t, h, control, id, token)
-			assertAgentCertificateAlgorithm(t, agentData, x509.MLDSA65)
-		})
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	h := newTestHarness(t, ctx)
+	control := h.startControlWithOverrides(filepath.Join(h.tempRoot, "origin-control"), map[string]string{
+		"NRE_ENABLE_LOCAL_AGENT": "false",
+	})
+	h.waitForPKI(control)
+	agentData := filepath.Join(h.tempRoot, "origin-agent")
+	id, token := h.joinAndReplayRemoteAgent(control, agentData)
+	address, err := url.Parse(control.baseURL)
+	if err != nil {
+		t.Fatal(err)
 	}
+	var target atomic.Pointer[url.URL]
+	target.Store(address)
+	var exchanges, exposed atomic.Int64
+	proxy := newBufferedMigrationProxy(t, true, &target, token, &exchanges, &exposed)
+	caFile := filepath.Join(h.tempRoot, "public-proxy-fixture.pem")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: proxy.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"SSL_CERT_FILE":  caFile,
+		"NRE_MASTER_URL": proxy.URL + "/panel",
+	}
+	t.Cleanup(func() {
+		if exchanges.Load() < 2 || exposed.Load() != 0 {
+			t.Errorf("HTTPS proxy observed %d tunnel POSTs and %d exposed credentials", exchanges.Load(), exposed.Load())
+		}
+	})
+	agent := h.startRemoteAgentWithOverrides(control, id, token, agentData, env)
+	h.waitForRemoteHeartbeat(control, id, agent)
+	status := automaticControlMigration(t, h, control, true)
+	if err := eventually(ctx, 175*time.Second, func(context.Context) (bool, error) {
+		status = automaticControlMigration(t, h, control, false)
+		return status.Phase == "complete" && status.Mode == "strict", nil
+	}); err != nil {
+		t.Fatalf("automatic migration through TLS proxy: %v, status=%+v\nAgent:\n%s\nControl:\n%s",
+			err, status, agent.failureLog(), control.process.failureLog())
+	}
+	assertAutomaticMigrationLegacyDenied(t, h, control, id, token)
+	assertAgentCertificateAlgorithm(t, agentData, x509.MLDSA65)
 }

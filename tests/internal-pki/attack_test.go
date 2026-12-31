@@ -10,11 +10,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -561,12 +559,4 @@ func cloneIPs(values []net.IP) []net.IP {
 		result[index] = append(net.IP(nil), values[index]...)
 	}
 	return result
-}
-
-func certificateSHA256(certificate *x509.Certificate) string {
-	if certificate == nil {
-		return ""
-	}
-	digest := sha256.Sum256(certificate.Raw)
-	return hex.EncodeToString(digest[:])
 }

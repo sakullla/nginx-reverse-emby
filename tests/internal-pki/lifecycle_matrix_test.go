@@ -396,9 +396,9 @@ func TestInternalPKIRestoreCrashSelectsOnlyCompleteGeneration(t *testing.T) {
 		{point: "after_swap", exitCode: 86, wantSourceData: false},
 		{point: "after_commit", exitCode: 86, wantSourceData: true},
 	} {
-		test := test
 		t.Run(test.point, func(t *testing.T) {
-			t.Parallel()
+			// The source backup and both crash points share the parent's deadline.
+			// Stay in its worker so other parallel scenarios cannot consume that time.
 			sh := newTestHarness(t, ctx)
 			dataDir := filepath.Join(sh.tempRoot, "restore-"+test.point)
 			target := sh.startControlWithOverrides(dataDir, map[string]string{
