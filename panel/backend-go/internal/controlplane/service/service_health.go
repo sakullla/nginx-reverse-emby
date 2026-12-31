@@ -22,6 +22,29 @@ type ServiceHealth struct {
 	Targets   []storage.ServiceHealthTarget `json:"targets"`
 }
 
+// A monitor can still report healthy while accumulating failures towards
+// its configured threshold. Keep the policy state, but surface an unexpected
+// server error from the latest check. An expected 5xx has no such reason.
+func unexpectedServerError(target storage.ServiceHealthTarget) bool {
+	return !target.Stale && !target.CheckedAt.IsZero() && target.Protocol == "http" &&
+		target.Reason == "unexpected_status" && target.StatusCode >= 500 && target.StatusCode <= 599
+}
+
+func (h *ServiceHealth) needsAttention() bool {
+	if h == nil {
+		return false
+	}
+	if h.Unhealthy > 0 {
+		return true
+	}
+	for _, target := range h.Targets {
+		if unexpectedServerError(target) {
+			return true
+		}
+	}
+	return false
+}
+
 func serviceHealthSupported(svc storage.Service, facts *serviceFacts) bool {
 	if svc.Options.HealthCheck == nil {
 		return true
@@ -60,15 +83,15 @@ func (s *ServiceService) serviceHealth(svc storage.Service, facts *serviceFacts)
 	now := s.now().UTC()
 	for i := range h.Targets {
 		t := storage.ServiceHealthTarget{HealthObservation: storage.HealthObservation{ServiceID: svc.ID, Revision: int64(svc.Revision), Backend: i, State: "unknown", Protocol: protocol}, Timeline: []storage.HealthObservation{}}
-		if i < len(saved) && saved[i].ServiceID == svc.ID && saved[i].Revision == int64(svc.Revision) && saved[i].Backend == i {
+		if i < len(saved) && saved[i].ServiceID == svc.ID && saved[i].Revision == int64(svc.Revision) && saved[i].Backend == i && saved[i].Protocol == protocol {
 			t = saved[i]
 		}
 		switch {
 		case reason != "":
 			t.State, t.Reason, t.Isolated, t.Stale = "unknown", reason, false, !t.CheckedAt.IsZero()
 		case t.CheckedAt.IsZero():
-			t.Reason = "pending"
-		case now.Sub(t.CheckedAt) > ttl:
+			t.State, t.Reason, t.Isolated = "unknown", "pending", false
+		case t.Stale || t.CheckedAt.After(now.Add(time.Second)) || now.Sub(t.CheckedAt) > ttl:
 			t.State, t.Reason, t.Isolated, t.Stale = "unknown", "stale", false, true
 		}
 		h.Targets[i] = t

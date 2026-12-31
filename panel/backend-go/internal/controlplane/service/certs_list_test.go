@@ -80,6 +80,31 @@ func certIDs(certs []ManagedCertificate) []int {
 	return ids
 }
 
+func TestCertificateUsageMatchesTargetAgentDuringCutover(t *testing.T) {
+	web := func(id int, agent string) storage.Service {
+		return storage.Service{ID: id, Kind: storage.ServiceKindWeb, EntryAgentID: agent, Entry: storage.ServiceEntryPoint{FrontendURL: "https://same.example"}}
+	}
+	moving := web(1, "edge-a")
+	moving.State.Cutover = &storage.ServiceCutover{Previous: &storage.ServiceCutoverEntry{Config: web(1, "edge-b")}}
+	services := []storage.Service{moving, web(2, "edge-b"), web(3, "edge-c")}
+	certs := []ManagedCertificate{
+		{Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-a"}},
+		{Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-b"}},
+		{Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-a", "edge-b"}},
+		{Enabled: true, Domain: "same.example", TargetAgentIDs: []string{"edge-d"}},
+	}
+	for i, refs := range servicesUsingCertificates(services, certs) {
+		ids := []int{}
+		for _, ref := range refs {
+			ids = append(ids, ref.ID)
+		}
+		want := [][]int{{1}, {1, 2}, {1, 2}, {}}[i]
+		if refs == nil || !reflect.DeepEqual(ids, want) || !reflect.DeepEqual(refs, servicesUsingCertificate(services, certs[i])) {
+			t.Errorf("certificate %d usage %+v, want IDs %v", i, refs, want)
+		}
+	}
+}
+
 // Paged /certificates: sort, expiring_within_days, exclude_ids and the
 // "#id=N" search apply before total and paging.
 func TestCertificateListPageSortAndExpiringFilter(t *testing.T) {
@@ -137,9 +162,6 @@ func TestCertificateServiceUsageUsesOneIndex(t *testing.T) {
 	usage := map[int][]int{}
 	for _, cert := range certs {
 		want := servicesUsingCertificate(services, cert)
-		if len(want) == 0 {
-			want = nil
-		}
 		if !reflect.DeepEqual(cert.UsedByServices, want) {
 			t.Fatalf("certificate %d usage = %+v, per-certificate match %+v", cert.ID, cert.UsedByServices, want)
 		}

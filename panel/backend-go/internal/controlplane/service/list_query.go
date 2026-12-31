@@ -41,6 +41,9 @@ type ListQuery struct {
 	RelayListenerID *int
 	Sync            string
 	Referenced      *bool
+	// CertificateReferenceVisible scopes the "referenced" list filter.
+	// Mutations always check dependencies against the full store.
+	CertificateReferenceVisible func(kind, agentID string, id int) (bool, error) `json:"-"`
 
 	// Sort orders the filtered items before paging: a field name, or
 	// -field for descending order. Each list documents its fields; an
@@ -359,15 +362,6 @@ func matchesSyncFilter(sync string, revision int, lastApplyRevision int, agentKn
 	}
 }
 
-// matchesReferencedFilter returns true when the referenced filter is nil, or when the
-// computed referenced state equals *filter.
-func matchesReferencedFilter(filter *bool, referenced bool) bool {
-	if filter == nil {
-		return true
-	}
-	return referenced == *filter
-}
-
 // agentRevisionStore is the store surface needed to resolve per-agent apply revisions.
 type agentRevisionStore interface {
 	ListAgents(context.Context) ([]storage.AgentRow, error)
@@ -426,75 +420,87 @@ type certificateReferenceStore interface {
 	ListRelayListeners(context.Context, string) ([]storage.RelayListenerRow, error)
 }
 
-// certificateReferenceSets gathers the hostnames used by http rules across all known
-// agents (domain approximation) and the certificate ids explicitly referenced by
-// relay listeners (certificate_id and trusted_ca_certificate_ids).
-func certificateReferenceSets(ctx context.Context, cfg config.Config, store certificateReferenceStore) (map[string]struct{}, map[int]struct{}, error) {
-	hostnames := map[string]struct{}{}
-	certIDs := map[int]struct{}{}
-	agentIDs, err := allKnownAgentIDs(ctx, cfg, store)
+type certificateReferences struct {
+	services        *serviceCertificateHostIndex
+	legacyHosts     map[string]bool
+	listenerCertIDs map[int]bool
+}
+
+// Use one service inventory for filtering and displayed usage, including
+// wildcard hosts and the previous entry of a cutover. Explicit listener
+// references also count for the filter, but are not web services.
+func certificateReferenceSets(ctx context.Context, cfg config.Config, store certificateReferenceStore, visible func(string, string, int) (bool, error)) (certificateReferences, error) {
+	refs := certificateReferences{listenerCertIDs: map[int]bool{}}
+	if visible == nil {
+		visible = func(string, string, int) (bool, error) { return true, nil }
+	}
+	services, ok, err := listServicesIfSupported(ctx, store)
 	if err != nil {
-		return nil, nil, err
+		return refs, err
 	}
-	addHostnames := func(rows []storage.HTTPRuleRow) {
-		for _, row := range rows {
-			if _, host, ok := parseRuleFrontendTarget(row.FrontendURL); ok {
-				hostnames[host] = struct{}{}
+	if ok {
+		allowed := make([]storage.Service, 0, len(services))
+		for _, svc := range services {
+			if svc.Kind != storage.ServiceKindWeb {
+				continue
+			}
+			if ok, err := visible("http_rule", strings.TrimSpace(svc.EntryAgentID), svc.ID); err != nil {
+				return refs, err
+			} else if ok {
+				allowed = append(allowed, svc)
 			}
 		}
-	}
-	if services, ok, listErr := listServicesIfSupported(ctx, store); listErr != nil {
-		return nil, nil, listErr
-	} else if ok {
-		// The HTTP runtime entries are compiled from the services: compile
-		// them once for every known agent instead of once per agent.
-		compiled, compileErr := storage.CompileServicesRows(services)
-		if compileErr != nil {
-			return nil, nil, compileErr
-		}
-		known := make(map[string]struct{}, len(agentIDs))
-		for _, agentID := range agentIDs {
-			known[agentID] = struct{}{}
-		}
-		rows := make([]storage.HTTPRuleRow, 0, len(compiled.HTTPRules))
-		for _, row := range compiled.HTTPRules {
-			if _, ok := known[strings.TrimSpace(row.AgentID)]; ok {
-				rows = append(rows, row)
-			}
-		}
-		addHostnames(rows)
+		refs.services = newServiceCertificateHostIndex(allowed)
 	} else {
+		// Older stores expose only HTTP rules. Retain their domain lookup.
+		refs.legacyHosts = map[string]bool{}
+		agentIDs, err := allKnownAgentIDs(ctx, cfg, store)
+		if err != nil {
+			return refs, err
+		}
 		for _, agentID := range agentIDs {
 			rows, err := store.ListHTTPRules(ctx, agentID)
 			if err != nil {
-				return nil, nil, err
+				return refs, err
 			}
-			addHostnames(rows)
+			for _, row := range rows {
+				if ok, err := visible("http_rule", agentID, row.ID); err != nil {
+					return refs, err
+				} else if !ok {
+					continue
+				}
+				if _, host, ok := parseRuleFrontendTarget(row.FrontendURL); ok {
+					refs.legacyHosts[host] = true
+				}
+			}
 		}
 	}
 	listeners, err := store.ListRelayListeners(ctx, "")
 	if err != nil {
-		return nil, nil, err
+		return refs, err
 	}
 	for _, row := range listeners {
+		if ok, err := visible("relay_listener", row.AgentID, row.ID); err != nil {
+			return refs, err
+		} else if !ok {
+			continue
+		}
 		if row.CertificateID != nil {
-			certIDs[*row.CertificateID] = struct{}{}
+			refs.listenerCertIDs[*row.CertificateID] = true
 		}
 		for _, id := range parseIntArray(row.TrustedCACertificateIDs) {
-			certIDs[id] = struct{}{}
+			refs.listenerCertIDs[id] = true
 		}
 	}
-	return hostnames, certIDs, nil
+	return refs, nil
 }
 
-// certificateReferenced reports whether a certificate is referenced under the domain
-// approximation (rule frontend hostnames) or explicit relay listener references.
-func certificateReferenced(domain string, id int, hostnames map[string]struct{}, certIDs map[int]struct{}) bool {
-	if _, ok := hostnames[strings.ToLower(normalizeCertificateHost(domain))]; ok {
-		return true
+func (refs certificateReferences) populateUsageAndCheck(cert *ManagedCertificate) bool {
+	if refs.services != nil {
+		cert.UsedByServices = refs.services.usage(*cert)
+		return len(cert.UsedByServices) > 0 || refs.listenerCertIDs[cert.ID]
 	}
-	_, ok := certIDs[id]
-	return ok
+	return refs.legacyHosts[strings.ToLower(normalizeCertificateHost(cert.Domain))] || refs.listenerCertIDs[cert.ID]
 }
 
 func agentDisplayNameMap(ctx context.Context, cfg config.Config, store agentLister) (map[string]string, error) {

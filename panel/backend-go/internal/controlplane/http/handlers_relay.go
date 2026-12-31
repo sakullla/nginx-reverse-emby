@@ -30,7 +30,7 @@ func (d Dependencies) handleRelayListeners(w http.ResponseWriter, r *http.Reques
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":        true,
-			"listeners": listeners,
+			"listeners": d.panelRelayListeners(r.Context(), listeners),
 		})
 	case http.MethodPost:
 		var body map[string]json.RawMessage
@@ -151,7 +151,7 @@ func (d Dependencies) handleRelayListenersList(w http.ResponseWriter, r *http.Re
 		writeJSON(w, status, payload)
 		return
 	}
-	writeListPageWithFacetsJSON(w, "listeners", listeners, meta, facets)
+	writeListPageWithFacetsJSON(w, "listeners", d.panelRelayListeners(r.Context(), listeners), meta, facets)
 }
 
 // relayListenerOptionsLister serves the picker rows (relayService.Options).

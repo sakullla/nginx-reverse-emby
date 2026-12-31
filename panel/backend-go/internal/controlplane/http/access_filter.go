@@ -182,9 +182,6 @@ func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []
 				if err != nil {
 					return nil, err
 				}
-				if len(refs) == 0 {
-					refs = nil
-				}
 				item.UsedByServices = refs
 			}
 			result = append(result, item)
@@ -499,6 +496,19 @@ func alertRuleTriggerRequiresSystemAdmin(triggerType string) bool {
 }
 
 func (d Dependencies) alertRuleScopeAllowed(ctx context.Context, scope service.AlertRuleScope, triggerType string) (bool, error) {
+	var access alertRuleScopeAccess
+	return access.allowed(ctx, d, scope, triggerType)
+}
+
+// Node bindings and visible service IDs are shared by every rule in one
+// response. Rules may overlap, so loading each inventory per rule is costly.
+type alertRuleScopeAccess struct {
+	batch    bool
+	agents   *listAccess
+	services map[int]bool
+}
+
+func (a *alertRuleScopeAccess) allowed(ctx context.Context, d Dependencies, scope service.AlertRuleScope, triggerType string) (bool, error) {
 	if !d.accessFilteringActive(ctx) {
 		return true, nil
 	}
@@ -520,12 +530,19 @@ func (d Dependencies) alertRuleScopeAllowed(ctx context.Context, scope service.A
 		if len(scope.NodeIDs) == 0 {
 			return false, nil
 		}
-		access, err := d.listAccess(ctx, len(scope.NodeIDs), "agent")
-		if err != nil {
-			return false, err
+		if a.agents == nil {
+			checks := len(scope.NodeIDs)
+			if a.batch {
+				checks = max(checks, 2)
+			}
+			access, err := d.listAccess(ctx, checks, "agent")
+			if err != nil {
+				return false, err
+			}
+			a.agents = access
 		}
 		for _, nodeID := range scope.NodeIDs {
-			ok, err := access.visible("agent", strings.TrimSpace(nodeID))
+			ok, err := a.agents.visible("agent", strings.TrimSpace(nodeID))
 			if err != nil || !ok {
 				return false, err
 			}
@@ -538,16 +555,18 @@ func (d Dependencies) alertRuleScopeAllowed(ctx context.Context, scope service.A
 		if d.ServiceService == nil {
 			return actor.Has(authz.PermissionSystemAdmin), nil
 		}
-		services, err := d.dashboardServices(ctx)
-		if err != nil {
-			return false, err
-		}
-		visible := make(map[int]struct{}, len(services))
-		for _, view := range services {
-			visible[view.ID] = struct{}{}
+		if a.services == nil {
+			services, err := d.dashboardServices(ctx)
+			if err != nil {
+				return false, err
+			}
+			a.services = make(map[int]bool, len(services))
+			for _, view := range services {
+				a.services[view.ID] = true
+			}
 		}
 		for _, svcID := range scope.ServiceIDs {
-			if _, ok := visible[svcID]; !ok {
+			if !a.services[svcID] {
 				return false, nil
 			}
 		}
@@ -562,8 +581,9 @@ func (d Dependencies) filterAlertRules(ctx context.Context, rules []service.Aler
 		return rules, nil
 	}
 	visible := make([]service.AlertRule, 0, len(rules))
+	access := alertRuleScopeAccess{batch: len(rules) > 1}
 	for _, rule := range rules {
-		ok, err := d.alertRuleScopeAllowed(ctx, rule.Scope, rule.TriggerType)
+		ok, err := access.allowed(ctx, d, rule.Scope, rule.TriggerType)
 		if err != nil {
 			return nil, err
 		}

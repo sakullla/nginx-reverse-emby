@@ -212,7 +212,7 @@ func servicesUsingCertificate(services []storage.Service, cert ManagedCertificat
 	scope := defaultString(cert.Scope, "domain")
 	for _, service := range services {
 		for _, config := range serviceRuntimeConfigs(service) {
-			if config.Kind != storage.ServiceKindWeb {
+			if config.Kind != storage.ServiceKindWeb || !certificateTargetsEntry(cert, config.EntryAgentID) {
 				continue
 			}
 			host, ok := serviceHTTPSHost(config.Entry.FrontendURL)
@@ -229,6 +229,12 @@ func servicesUsingCertificate(services []storage.Service, cert ManagedCertificat
 		}
 	}
 	return sortServiceReferences(refs)
+}
+
+// An unassigned certificate keeps the legacy domain match. When explicit
+// targets are available, identical domains on other nodes are distinct.
+func certificateTargetsEntry(cert ManagedCertificate, agentID string) bool {
+	return len(cert.TargetAgentIDs) == 0 || containsString(cert.TargetAgentIDs, strings.TrimSpace(agentID))
 }
 
 func serviceHTTPSHost(frontendURL string) (string, bool) {
@@ -293,6 +299,7 @@ type serviceCertificateHostIndex struct {
 	byParent map[string][]int
 	refs     []ServiceReference
 	hosts    []string
+	agents   []string
 }
 
 func newServiceCertificateHostIndex(services []storage.Service) *serviceCertificateHostIndex {
@@ -309,6 +316,7 @@ func newServiceCertificateHostIndex(services []storage.Service) *serviceCertific
 			position := len(index.refs)
 			index.refs = append(index.refs, serviceReferenceOf(service))
 			index.hosts = append(index.hosts, host)
+			index.agents = append(index.agents, config.EntryAgentID)
 			index.byHost[host] = append(index.byHost[host], position)
 			if dot := strings.IndexByte(host, '.'); dot >= 0 {
 				parent := host[dot+1:]
@@ -336,7 +344,7 @@ func (index *serviceCertificateHostIndex) usage(cert ManagedCertificate) []Servi
 	probe := ManagedCertificate{Domain: cert.Domain, Scope: scope}
 	for _, position := range candidates {
 		ref := index.refs[position]
-		if _, dup := seen[ref.ID]; dup {
+		if _, dup := seen[ref.ID]; dup || !certificateTargetsEntry(cert, index.agents[position]) {
 			continue
 		}
 		host := index.hosts[position]

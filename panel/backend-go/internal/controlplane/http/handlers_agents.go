@@ -3,10 +3,12 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
@@ -92,11 +94,10 @@ func (d Dependencies) registerAgent(w http.ResponseWriter, r *http.Request, boot
 
 // agentListParams are the query parameters that switch GET /agents to the
 // paged list contract.
-var agentListParams = []string{"page", "page_size", "q", "status", "mode", "tag", "sort", "facets"}
+var agentListParams = []string{"page", "page_size", "q", "status", "connection", "sync", "offline_for", "upgrade", "mode", "tag", "sort", "facets"}
 
 // handleAgents serves GET /agents. Without list parameters it returns the
-// full list exactly as before ({agents}); with any of page, page_size, q,
-// status, mode, tag, sort or facets it returns one filtered, sorted page with
+// full list as before ({agents}); with any list parameter it returns one filtered, sorted page with
 // {agents, total, page, page_size, counts}; facets=tags adds
 // facets.tags, the tag counts over every filter except tag (as GET
 // /services). Restricted actors only see the agents they may access, before
@@ -125,7 +126,7 @@ func (d Dependencies) handleAgents(w http.ResponseWriter, r *http.Request) {
 	if !paged {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":     true,
-			"agents": redactAgentSummaries(agents),
+			"agents": d.panelAgents(r.Context(), agents, d.serviceUsage(r.Context())),
 		})
 		return
 	}
@@ -134,10 +135,14 @@ func (d Dependencies) handleAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query.TagFacet = wantsTagFacet(values.Get("facets"))
+	usage, queried := d.prepareAgentServiceSort(r.Context(), agents, query.Sort)
 	page := service.FilterAgentList(agents, query)
+	if !queried && len(page.Agents) > 0 {
+		usage = d.serviceUsage(r.Context())
+	}
 	payload := map[string]any{
 		"ok":        true,
-		"agents":    redactAgentSummaries(page.Agents),
+		"agents":    d.panelAgents(r.Context(), page.Agents, usage),
 		"total":     page.Total,
 		"page":      page.Page,
 		"page_size": page.PageSize,
@@ -180,6 +185,7 @@ func (d Dependencies) handleAgentOptions(w http.ResponseWriter, r *http.Request)
 	if query.Sort == "" {
 		query.Sort = "name"
 	}
+	d.prepareAgentServiceSort(r.Context(), agents, query.Sort)
 	if idsOnly := parseOptionalBoolQuery(values.Get("ids_only")); idsOnly != nil && *idsOnly {
 		query.Page, query.PageSize = 1, 0
 		page := service.FilterAgentList(agents, query)
@@ -213,17 +219,43 @@ func (d Dependencies) handleAgentOptions(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// parseAgentListQuery reads q, status, mode, tag, sort (with an optional
-// order=asc|desc), page and page_size; page_size defaults to defaultSize and
-// is capped at maxSize. Malformed numbers are rejected with 400.
+// parseAgentListQuery is shared by /agents and /agents/options so selecting
+// all matches cannot widen the current filters. offline_for is in seconds.
 func parseAgentListQuery(w http.ResponseWriter, values url.Values, defaultSize, maxSize int) (service.AgentListQuery, bool) {
 	query := service.AgentListQuery{
-		Q:      strings.TrimSpace(values.Get("q")),
-		Status: strings.TrimSpace(values.Get("status")),
-		Mode:   strings.TrimSpace(values.Get("mode")),
-		Tag:    strings.TrimSpace(values.Get("tag")),
-		Sort:   strings.TrimSpace(values.Get("sort")),
-		Page:   1, PageSize: defaultSize,
+		Q:          strings.TrimSpace(values.Get("q")),
+		Status:     strings.TrimSpace(values.Get("status")),
+		Connection: strings.ToLower(strings.TrimSpace(values.Get("connection"))),
+		Sync:       strings.ToLower(strings.TrimSpace(values.Get("sync"))),
+		Upgrade:    parseOptionalBoolQuery(values.Get("upgrade")),
+		Mode:       strings.TrimSpace(values.Get("mode")),
+		Tag:        strings.TrimSpace(values.Get("tag")),
+		Sort:       strings.TrimSpace(values.Get("sort")),
+		Page:       1, PageSize: defaultSize,
+	}
+	invalid := func(name string) (service.AgentListQuery, bool) {
+		writeJSON(w, http.StatusBadRequest, errorPayload("invalid "+name))
+		return service.AgentListQuery{}, false
+	}
+	switch query.Connection {
+	case "", service.AgentListStatusOnline, service.AgentListStatusOffline:
+	default:
+		return invalid("connection")
+	}
+	switch query.Sync {
+	case "", service.AgentListStatusFailed, service.AgentListStatusPending, "synced":
+	default:
+		return invalid("sync")
+	}
+	if query.Upgrade == nil && strings.TrimSpace(values.Get("upgrade")) != "" {
+		return invalid("upgrade")
+	}
+	if raw := strings.TrimSpace(values.Get("offline_for")); raw != "" {
+		seconds, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || seconds > math.MaxInt64/uint64(time.Second) {
+			return invalid("offline_for")
+		}
+		query.OfflineFor = time.Duration(seconds) * time.Second
 	}
 	if query.Sort != "" && !strings.HasPrefix(query.Sort, "-") && strings.EqualFold(strings.TrimSpace(values.Get("order")), "desc") {
 		query.Sort = "-" + query.Sort
@@ -238,8 +270,7 @@ func parseAgentListQuery(w http.ResponseWriter, values url.Values, defaultSize, 
 		}
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 0 {
-			writeJSON(w, http.StatusBadRequest, errorPayload("invalid "+field.name))
-			return service.AgentListQuery{}, false
+			return invalid(field.name)
 		}
 		*field.target = parsed
 	}
@@ -268,7 +299,7 @@ func (d Dependencies) handleAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":    true,
-			"agent": redactAgentSummary(agent),
+			"agent": d.panelAgent(r.Context(), agent, d.serviceUsage(r.Context())),
 		})
 	case http.MethodPut, http.MethodPatch:
 		var payload service.UpdateAgentRequest
@@ -282,7 +313,7 @@ func (d Dependencies) handleAgent(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, status, body)
 			return
 		}
-		d.writeMutationResource(w, r, http.StatusOK, "agent", redactAgentSummary(agent), nil)
+		d.writeMutationResource(w, r, http.StatusOK, "agent", d.panelAgent(r.Context(), agent, nil), nil)
 	case http.MethodDelete:
 		agent, err := d.AgentService.Delete(r.Context(), agentID)
 		if err != nil {
@@ -291,21 +322,10 @@ func (d Dependencies) handleAgent(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, status, body)
 			return
 		}
-		d.writeMutationResource(w, r, http.StatusOK, "agent", redactAgentSummary(agent), nil)
+		d.writeMutationResource(w, r, http.StatusOK, "agent", d.panelAgent(r.Context(), agent, nil), nil)
 	default:
 		http.NotFound(w, r)
 	}
-}
-
-func redactAgentSummaries(agents []service.AgentSummary) []service.AgentSummary {
-	if agents == nil {
-		return nil
-	}
-	out := make([]service.AgentSummary, len(agents))
-	for i, agent := range agents {
-		out[i] = redactAgentSummary(agent)
-	}
-	return out
 }
 
 // redactAgentSummary strips secrets from an agent summary before it leaves the

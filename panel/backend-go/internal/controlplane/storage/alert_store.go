@@ -742,13 +742,17 @@ func (s *SQLiteStore) SummarizeAlertRuleStates(ctx context.Context) (map[string]
 	result := map[string]AlertRuleStateSummary{}
 	if s.hasCachedTable(&AlertRuleStateRow{}, (AlertRuleStateRow{}).TableName()) {
 		var rows []AlertRuleStateRow
-		if err := s.db.WithContext(ctx).Find(&rows).Error; err != nil {
+		if err := s.db.WithContext(ctx).Select("rule_id", "target_key", "state", "fired_at", "last_evaluated_at").
+			Order("rule_id, target_key").Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
 			summary := result[row.RuleID]
 			if row.State == "firing" {
 				summary.FiringCount++
+				summary.FiringTargets = append(summary.FiringTargets, AlertRuleFiringTarget{
+					TargetKey: row.TargetKey, FiredAt: row.FiredAt, LastEvaluatedAt: row.LastEvaluatedAt,
+				})
 			}
 			if row.FiredAt != nil && !row.FiredAt.IsZero() {
 				fired := row.FiredAt.UTC()

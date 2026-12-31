@@ -23,14 +23,16 @@ import (
 // every node that has to run its configuration applied it and the
 // certificate (https) is ready.
 const (
-	ServiceStatusActive    = "active"
-	ServiceStatusPending   = "pending"
-	ServiceStatusDegraded  = "degraded"
-	ServiceStatusFailed    = "failed"
-	ServiceStatusDisabled  = "disabled"
-	ServiceStatusBlocked   = "blocked"
-	ServiceStatusDeleting  = "deleting"
-	ServiceStatusDeleted   = "deleted"
+	ServiceStatusActive   = "active"
+	ServiceStatusPending  = "pending"
+	ServiceStatusDegraded = "degraded"
+	ServiceStatusFailed   = "failed"
+	ServiceStatusDisabled = "disabled"
+	ServiceStatusBlocked  = "blocked"
+	ServiceStatusDeleting = "deleting"
+	ServiceStatusDeleted  = "deleted"
+	// Query-only groups. Each service keeps its individual observed status.
+	ServiceStatusImpaired  = "impaired"
 	ServiceStatusAttention = "attention"
 )
 
@@ -176,7 +178,7 @@ type ServiceListQuery struct {
 }
 
 // ServiceListPage is one page of services. Counts (all, web, port,
-// attention) follow every filter except kind; Facets["tags"] maps each tag
+// impaired, attention) follow every filter except kind; Facets["tags"] maps each tag
 // to its count over every filter except tag.
 type ServiceListPage struct {
 	Items    []ServiceView             `json:"items"`
@@ -505,11 +507,22 @@ func (s *ServiceService) List(ctx context.Context) ([]ServiceView, error) {
 	return append([]ServiceView(nil), snap.views...), nil
 }
 
-// ServiceNeedsAttention reports whether a service needs operator attention:
-// failed/degraded/blocked status, certificate error, or a cutover failure.
+// ServiceStatusIsImpaired is the running-fault group shared by the dashboard
+// and service list. Blocked changes have their own destination.
+func ServiceStatusIsImpaired(status string) bool {
+	return status == ServiceStatusFailed || status == ServiceStatusDegraded
+}
+
+// ServiceNeedsAttention also covers problems masked by a pending change.
+// Health has already been checked against the published revision and age.
 func ServiceNeedsAttention(view ServiceView) bool {
 	switch view.Status {
-	case ServiceStatusFailed, ServiceStatusDegraded, ServiceStatusBlocked:
+	case ServiceStatusDisabled, ServiceStatusDeleting, ServiceStatusDeleted:
+		return false
+	case ServiceStatusBlocked:
+		return true
+	}
+	if ServiceStatusIsImpaired(view.Status) || view.Health.needsAttention() || failedServiceProbe(view) != nil {
 		return true
 	}
 	if view.Certificate != nil && strings.EqualFold(strings.TrimSpace(view.Certificate.State), "error") {
@@ -532,15 +545,7 @@ func (s *ServiceService) ListPage(ctx context.Context, query ServiceListQuery) (
 }
 
 func serviceUsesAgent(view ServiceView, agentID string) bool {
-	if view.EntryAgentID == agentID || view.ServiceAgentID == agentID {
-		return true
-	}
-	for _, node := range view.Nodes {
-		if node.AgentID == agentID {
-			return true
-		}
-	}
-	return false
+	return containsString(ServiceAgentIDs(view), agentID)
 }
 
 func serviceMatchesQuery(view ServiceView, q string) bool {
@@ -1352,7 +1357,6 @@ type serviceFacts struct {
 	// service_center_snapshot.go).
 	listenerByID    map[int]int
 	listenerIndexed int
-	offline         map[string]bool
 	certHosts       *certificateHostIndex
 }
 

@@ -150,10 +150,30 @@ func TestServiceHealthProjectionAndFreshness(t *testing.T) {
 		return storage.ServiceHealthTarget{HealthObservation: storage.HealthObservation{ServiceID: svc.ID, Backend: index, Revision: int64(svc.Revision), Protocol: "http", State: state, CheckedAt: h.clock, Isolated: state == "unhealthy"}}
 	}
 	targets := []storage.ServiceHealthTarget{sample(0, "unhealthy"), sample(1, "healthy")}
+	targets[0].StatusCode, targets[1].StatusCode = 503, 200
 	facts.health = map[int][]storage.ServiceHealthTarget{svc.ID: targets}
 	view := h.svc.present(svc, facts)
-	if view.Health.State != "degraded" || view.Status != ServiceStatusDegraded || len(view.Issues) != 1 || view.Issues[0].Kind != "backend_health" || *view.Issues[0].Backend != 0 {
+	if view.Health.State != "degraded" || view.Status != ServiceStatusDegraded || !ServiceNeedsAttention(view) || len(view.Issues) != 1 || view.Issues[0].Kind != "backend_health" || *view.Issues[0].Backend != 0 {
 		t.Fatalf("partial %+v %+v %s", view.Health, view.Issues, view.Status)
+	}
+	view.Status = ServiceStatusPending
+	if !ServiceNeedsAttention(view) {
+		t.Fatal("pending change hid a current 503")
+	}
+	for _, change := range []func(*storage.ServiceHealthTarget){
+		func(t *storage.ServiceHealthTarget) { t.CheckedAt = time.Time{} },
+		func(t *storage.ServiceHealthTarget) { t.CheckedAt = h.clock.Add(time.Minute) },
+		func(t *storage.ServiceHealthTarget) { t.Stale = true },
+		func(t *storage.ServiceHealthTarget) { t.Revision++ },
+		func(t *storage.ServiceHealthTarget) { t.Protocol = "tcp" },
+		func(t *storage.ServiceHealthTarget) { t.Backend++ },
+	} {
+		old := targets[0]
+		change(&targets[0])
+		if v := h.svc.present(svc, facts); v.Health.Unknown != 1 || v.Health.Unhealthy != 0 || ServiceNeedsAttention(v) {
+			t.Fatalf("invalid evidence affected the list: %+v %+v", targets[0], v.Health)
+		}
+		targets[0] = old
 	}
 	targets[1] = sample(1, "unhealthy")
 	if v := h.svc.present(svc, facts); v.Health.State != "unavailable" || v.Status != ServiceStatusFailed {
@@ -163,6 +183,17 @@ func TestServiceHealthProjectionAndFreshness(t *testing.T) {
 	if v := h.svc.present(svc, facts); v.Health.State != "healthy" || v.Status != ServiceStatusActive {
 		t.Fatal(v.Status, v.Health.State)
 	}
+	svc.State.Probes = []storage.ServiceProbe{{AgentID: svc.EntryAgentID, Purpose: "backend", Mode: "http", PublishedRevision: svc.Revision, CheckedAt: h.clock.Add(-time.Second).Format(time.RFC3339Nano), Status: "network_error", Target: svc.Backends[0].URL}}
+	targets[0].StatusCode, targets[0].Reason = 503, "unexpected_status"
+	if v := h.svc.present(svc, facts); v.Status != ServiceStatusActive || !ServiceNeedsAttention(v) || v.Health.Unhealthy != 0 || len(v.Issues) != 1 || v.Issues[0].State != ServiceCheckPending || v.Issues[0].Kind != "backend_health" {
+		t.Fatalf("first unexpected response must not bypass failure threshold: %s %+v %+v", v.Status, v.Health, v.Issues)
+	}
+	svc.Options.HealthCheck.ExpectedStatus = 503
+	targets[0].Reason = ""
+	if v := h.svc.present(svc, facts); ServiceNeedsAttention(v) || len(v.Issues) != 0 {
+		t.Fatalf("expected response or old route probe incorrectly raised a fault: %+v", v.Issues)
+	}
+	svc.Options.HealthCheck.ExpectedStatus = 0
 	targets[0] = sample(0, "unhealthy")
 	h.clock = h.clock.Add(time.Minute)
 	for _, reason := range []string{"stale", "offline", "unsupported", "pending", "disabled"} {
@@ -183,10 +214,118 @@ func TestServiceHealthProjectionAndFreshness(t *testing.T) {
 		if v.Health.State != "unknown" || v.Health.Unknown != 2 || v.Health.Targets[0].Reason != reason || v.Health.Targets[0].Isolated {
 			t.Fatal(reason, v.Health)
 		}
+		if reason == "stale" && (ServiceNeedsAttention(v) || v.Status != ServiceStatusActive) {
+			t.Fatalf("route probe replaced stale monitored health: %s %+v", v.Status, v.Issues)
+		}
+		for _, issue := range v.Issues {
+			if issue.Kind == ServiceCheckProbe {
+				t.Fatalf("%s replaced by a route probe", reason)
+			}
+		}
 	}
 	svc.Options.HealthCheck = nil
 	if h.svc.present(svc, facts).Health != nil {
 		t.Fatal("disabled policy still visible")
+	}
+}
+
+func TestServiceProbeEvidenceFromCurrentTargetOnly(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	in := webInput("edge-a", "", "http://test.example", "http://127.0.0.1:8088")
+	in.Routing.PathMode = "direct"
+	in.Backends = append(in.Backends, storage.ServiceBackend{URL: "http://127.0.0.1:8089"})
+	svc := h.create(in).Service.Service
+	h.applyAll()
+	facts, err := h.svc.loadFacts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := storage.ServiceProbe{AgentID: svc.EntryAgentID, Purpose: "backend", Mode: "http", PublishedRevision: svc.Revision, CheckedAt: h.clock.Format(time.RFC3339Nano), Status: "http_status", HTTPStatusCode: 503, Target: svc.Backends[0].URL, LatencyMs: 158}
+	second := first
+	second.Target, second.HTTPStatusCode = svc.Backends[1].URL, 200
+	render := func(probes ...storage.ServiceProbe) ServiceView {
+		svc.State.Probes = probes
+		return h.svc.present(svc, facts)
+	}
+	view := render(first, second)
+	check := findCheck(view, ServiceCheckProbe, first.AgentID)
+	if view.Status != ServiceStatusDegraded || !ServiceNeedsAttention(view) || len(view.Issues) != 1 || check == nil || check.Stale || check.Status != ServiceCheckFailed || check.Message != "HTTP 503" {
+		t.Fatalf("one error masked by successful second probe: %s %+v %+v", view.Status, view.Issues, check)
+	}
+	if !serviceProbeReachable(first.Status) {
+		t.Fatal("an HTTP response must still prove connection for route selection")
+	}
+	if check.HTTPStatusCode != 503 || check.Mode != "http" || check.PublishedRevision != svc.Revision {
+		t.Fatalf("missing structured evidence %+v", check)
+	}
+	for name, change := range map[string]func(*storage.ServiceProbe){
+		"old revision":     func(p *storage.ServiceProbe) { p.PublishedRevision++ },
+		"missing revision": func(p *storage.ServiceProbe) { p.PublishedRevision = 0 },
+		"wrong target":     func(p *storage.ServiceProbe) { p.Target = "http://other.example" },
+		"other path":       func(p *storage.ServiceProbe) { p.AgentID = "home" },
+		"listener":         func(p *storage.ServiceProbe) { p.Purpose = "listener" },
+		"protocol":         func(p *storage.ServiceProbe) { p.Mode = "tcp" },
+		"future":           func(p *storage.ServiceProbe) { p.CheckedAt = h.clock.Add(time.Minute).Format(time.RFC3339) },
+		"invalid":          func(p *storage.ServiceProbe) { p.CheckedAt = "invalid" },
+	} {
+		probe := first
+		change(&probe)
+		view = render(probe)
+		check = findCheck(view, ServiceCheckProbe, probe.AgentID)
+		if check == nil || !check.Stale || view.ObservedRTTMs != nil || ServiceNeedsAttention(view) || len(view.Issues) > 0 {
+			t.Errorf("%s affected status %s checks %+v RTT %v issues %+v", name, view.Status, check, view.ObservedRTTMs, view.Issues)
+		}
+	}
+	network := first
+	network.Status, network.HTTPStatusCode, network.Error = "network_error", 0, "connection refused"
+	recovered := first
+	recovered.HTTPStatusCode, recovered.CheckedAt = 200, h.clock.Format(time.RFC3339Nano)
+	network.CheckedAt = h.clock.Add(-time.Minute).Format(time.RFC3339Nano)
+	view = render(recovered, network)
+	if ServiceNeedsAttention(view) || len(view.Issues) > 0 || !view.Checks[len(view.Checks)-1].Stale {
+		t.Fatalf("older observation won after recovery %+v", view.Checks)
+	}
+	network.Error = "i/o timeout"
+	view = render(network)
+	if check := findCheck(view, ServiceCheckProbe, network.AgentID); ServiceNeedsAttention(view) || check.Status != ServiceCheckUntested || check.ReasonCode != "timeout" {
+		t.Errorf("timeout presented as confirmed outage %+v", view.Checks)
+	}
+	network.Error = "connection refused"
+	view = render(network)
+	if !ServiceNeedsAttention(view) || view.Status != ServiceStatusDegraded || len(view.Issues) != 1 {
+		t.Errorf("current connection refusal was hidden %+v", view.Checks)
+	}
+	network.CheckedAt = ""
+	view = render(network)
+	if ServiceNeedsAttention(view) || !findCheck(view, ServiceCheckProbe, network.AgentID).Stale {
+		t.Errorf("untimed failure was considered current %+v", view.Checks)
+	}
+	network.CheckedAt = h.clock.Format(time.RFC3339Nano)
+	agent := facts.agents[svc.EntryAgentID]
+	agent.Status = "offline"
+	facts.agents[svc.EntryAgentID] = agent
+	view = render(network)
+	if ServiceNeedsAttention(view) || !findCheck(view, ServiceCheckProbe, network.AgentID).Stale {
+		t.Errorf("offline node reused old failure %s %+v", view.Status, view.Checks)
+	}
+}
+
+func TestServiceProbeRejectedDirectPathIsHistorical(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.probes.script["edge-a|http"] = map[string]any{"status": "network_error", "error": "connection refused"}
+	h.probes.script["home|http"] = map[string]any{"status": "http_status", "http_status_code": 200}
+	created := h.create(webInput("edge-a", "home", "http://public.example", "http://198.51.100.8:8096"))
+	h.applyAll()
+	view := h.get(created.Service.ID)
+	direct := findCheck(view, ServiceCheckProbe, "edge-a")
+	relay := findCheck(view, ServiceCheckProbe, "home")
+	if view.Path.Mode != storage.ServicePathRelay || !view.Path.Determined || len(view.State.Probes) != 2 || direct == nil || !direct.Stale || relay == nil || relay.Stale || len(view.Issues) > 0 || ServiceNeedsAttention(view) {
+		t.Fatalf("relay path %+v with checks %+v issues %+v", view.Path, view.Checks, view.Issues)
+	}
+	for _, action := range view.Remediations {
+		if action.ID == "edit_backends" || action.ID == "retry_apply" {
+			t.Fatalf("rejected route created remediation %+v", action)
+		}
 	}
 }
 

@@ -24,7 +24,7 @@ func (d Dependencies) handleEgressProfiles(w http.ResponseWriter, r *http.Reques
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":       true,
-			"profiles": profiles,
+			"profiles": d.panelEgressProfiles(r.Context(), profiles),
 		})
 	case http.MethodPost:
 		var payload service.EgressProfileInput
@@ -58,7 +58,8 @@ func (d Dependencies) handleEgressProfile(w http.ResponseWriter, r *http.Request
 			writeJSON(w, status, body)
 			return
 		}
-		d.writeMutationResource(w, r, http.StatusOK, "profile", profile, nil)
+		row := d.panelEgressProfiles(r.Context(), []service.EgressProfile{profile})[0]
+		d.writeMutationResource(w, r, http.StatusOK, "profile", row, nil)
 	case http.MethodPut:
 		var payload service.EgressProfileInput
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {

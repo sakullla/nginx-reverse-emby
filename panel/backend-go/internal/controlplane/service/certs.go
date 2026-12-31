@@ -677,7 +677,9 @@ func (s *certificateService) ListPage(ctx context.Context, query ListQuery) ([]M
 		return nil, PageMeta{}, err
 	}
 	certs, meta := ApplyPage(filtered, query)
-	certs, err = s.withServiceUsage(ctx, certs)
+	if query.Referenced == nil {
+		certs, err = s.withServiceUsage(ctx, certs)
+	}
 	return certs, meta, err
 }
 
@@ -686,8 +688,8 @@ func (s *certificateService) ListPage(ctx context.Context, query ListQuery) ([]M
 // visibility page once after that filter.
 func (s *certificateService) ListFiltered(ctx context.Context, query ListQuery) ([]ManagedCertificate, error) {
 	certs, err := s.listCertificatesFiltered(ctx, NormalizeListQuery(query))
-	if err != nil {
-		return nil, err
+	if err != nil || query.Referenced != nil {
+		return certs, err
 	}
 	return s.withServiceUsage(ctx, certs)
 }
@@ -702,9 +704,8 @@ func (s *certificateService) withServiceUsage(ctx context.Context, certs []Manag
 	// One host index over the services serves every certificate (O(S + C)
 	// instead of matching every certificate against every service).
 	for index, refs := range servicesUsingCertificates(services, certs) {
-		if len(refs) > 0 {
-			certs[index].UsedByServices = refs
-		}
+		// nil is reserved for stores without the usage inventory.
+		certs[index].UsedByServices = refs
 	}
 	return certs, nil
 }
@@ -773,17 +774,15 @@ func (s *certificateService) listCertificatesFiltered(ctx context.Context, query
 		return nil, err
 	}
 
-	var refHostnames map[string]struct{}
-	var refCertIDs map[int]struct{}
+	var refs certificateReferences
 	if query.Referenced != nil {
-		hostnames, certIDs, refErr := certificateReferenceSets(ctx, s.cfg, s.store)
-		if refErr != nil {
-			return nil, refErr
+		refs, err = certificateReferenceSets(ctx, s.cfg, s.store, query.CertificateReferenceVisible)
+		if err != nil {
+			return nil, err
 		}
-		refHostnames, refCertIDs = hostnames, certIDs
 	}
 	now := time.Now()
-	matchesExtended := func(cert ManagedCertificate) bool {
+	matchesExtended := func(cert *ManagedCertificate) bool {
 		if !matchesTagsFilter(query.Tags, cert.Tags) {
 			return false
 		}
@@ -793,7 +792,7 @@ func (s *certificateService) listCertificatesFiltered(ctx context.Context, query
 		if !matchesExcludedIDs(query.ExcludeIDs, cert.ID) {
 			return false
 		}
-		return matchesReferencedFilter(query.Referenced, certificateReferenced(cert.Domain, cert.ID, refHostnames, refCertIDs))
+		return query.Referenced == nil || refs.populateUsageAndCheck(cert) == *query.Referenced
 	}
 
 	filtered := make([]ManagedCertificate, 0, len(rows))
@@ -819,7 +818,7 @@ func (s *certificateService) listCertificatesFiltered(ctx context.Context, query
 			if !matchesStatusFilter(query.Status, cert.Status) {
 				continue
 			}
-			if !matchesExtended(cert) {
+			if !matchesExtended(&cert) {
 				continue
 			}
 			filtered = append(filtered, cert)
@@ -840,7 +839,7 @@ func (s *certificateService) listCertificatesFiltered(ctx context.Context, query
 			if !matchesStatusFilter(query.Status, cert.Status) {
 				continue
 			}
-			if !matchesExtended(cert) {
+			if !matchesExtended(&cert) {
 				continue
 			}
 			filtered = append(filtered, cert)

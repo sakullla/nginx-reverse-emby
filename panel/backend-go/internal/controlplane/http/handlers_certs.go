@@ -26,7 +26,7 @@ func (d Dependencies) handleCertificates(w http.ResponseWriter, r *http.Request)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":           true,
-			"certificates": certs,
+			"certificates": panelCertificates(certs),
 		})
 	case http.MethodPost:
 		var payload service.ManagedCertificateInput
@@ -76,6 +76,16 @@ func (d Dependencies) handleCertificatesList(w http.ResponseWriter, r *http.Requ
 	var facets map[string]map[string]int
 	var err error
 	restricted := d.accessFilteringActive(r.Context())
+	if restricted && query.Referenced != nil {
+		access, err := d.listAccess(r.Context(), 2, "http_rule", "relay_listener")
+		if err != nil {
+			writeAccessError(w, err)
+			return
+		}
+		query.CertificateReferenceVisible = func(kind, agentID string, id int) (bool, error) {
+			return access.visible(kind, resourceKey(agentID, id))
+		}
+	}
 	if restricted || tagFacet {
 		request := listPageRequest[service.ManagedCertificate]{
 			query:    query,
@@ -103,7 +113,7 @@ func (d Dependencies) handleCertificatesList(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, status, payload)
 		return
 	}
-	writeListPageWithFacetsJSON(w, "certificates", certs, meta, facets)
+	writeListPageWithFacetsJSON(w, "certificates", panelCertificates(certs), meta, facets)
 }
 
 func (d Dependencies) handleCertificate(w http.ResponseWriter, r *http.Request) {

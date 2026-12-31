@@ -101,6 +101,70 @@ func pageNames(page ServiceListPage) string {
 	return strings.Join(names, ",")
 }
 
+func TestServiceSnapshotImpairedIsExactlyFailedAndDegraded(t *testing.T) {
+	h := newSnapshotHarness(t, false)
+	h.agents.agents["edge-a"] = AgentSummary{ID: "edge-a", Status: "online", LastApplyRevision: 9, LastApplyStatus: "failed", CurrentRevision: 7}
+	h.agents.agents["legacy"] = AgentSummary{ID: "legacy", Status: "online"}
+	for id := 1; id <= 87; id++ {
+		row := storage.Service{ID: id, Name: fmt.Sprintf("service-%02d", id), Kind: storage.ServiceKindWeb, EntryAgentID: "edge-a",
+			Enabled: true, Revision: 9, Tags: []string{"red", "red"}, Routing: storage.ServiceRouting{PathMode: storage.ServicePathDirect}}
+		switch {
+		case id == 87: // hidden failure
+			row.Tags = []string{"hidden"}
+		case id > 50:
+			row.EntryAgentID = "legacy"
+			row.Tags = []string{"blocked"}
+		case id == 50:
+			row.EntryAgentID, row.Revision, row.Kind = "home", 0, storage.ServiceKindPort
+			row.State.LastError = "cutover failed"
+			row.Tags = []string{"blue"}
+		}
+		h.store.services[id] = row
+	}
+	query := ServiceListQuery{
+		Status: "impaired", PageSize: 20, Sort: "-name", Facets: []string{"tags"},
+		Visible: func(v ServiceView) (bool, error) { return v.ID != 87, nil },
+	}
+	got := []int{}
+	for page := 1; page <= 4; page++ {
+		query.Page = page
+		result := h.page(query)
+		if result.Total != 50 || result.Counts["all"] != 50 || result.Counts["web"] != 49 || result.Counts["port"] != 1 ||
+			result.Counts["impaired"] != 50 || result.Counts["attention"] != 50 ||
+			!reflect.DeepEqual(result.Facets["tags"], map[string]int{"red": 49, "blue": 1}) {
+			t.Fatalf("page %d totals %d, counts %v, tags %v", page, result.Total, result.Counts, result.Facets)
+		}
+		for _, item := range result.Items {
+			if item.ID != 50-len(got) {
+				t.Fatalf("page %d unexpected ID %d following %v", page, item.ID, got)
+			}
+			got = append(got, item.ID)
+		}
+	}
+	if len(got) != 50 {
+		t.Fatalf("returned %v", got)
+	}
+	query.Page, query.PageSize = 1, 0
+	query.Tag = "red"
+	if result := h.page(query); result.Total != 49 || result.Facets["tags"]["blue"] != 1 {
+		t.Fatalf("tag filter total %d facets %v", result.Total, result.Facets)
+	}
+	query.Tag, query.Kind = "", storage.ServiceKindPort
+	if result := h.page(query); result.Total != 1 || result.Counts["web"] != 49 || result.Facets["tags"]["red"] != 0 {
+		t.Fatalf("kind filter total %d counts %v facets %v", result.Total, result.Counts, result.Facets)
+	}
+	query.Kind = ""
+	for status, want := range map[string]int{"failed": 49, "degraded": 1, "blocked": 36, "attention": 86, "": 86, "active": 0, "failed,degraded": 0} {
+		query.Status = status
+		if got := h.page(query).Total; got != want {
+			t.Errorf("status=%q got %d want %d", status, got, want)
+		}
+	}
+	if h.svc.snapshotBuilds.Load() != 1 {
+		t.Fatal("paging or changing an aggregate filter rebuilt the snapshot")
+	}
+}
+
 func TestServiceSnapshotReusedUntilInvalidatedFingerprintOrTTL(t *testing.T) {
 	h := newSnapshotHarness(t, false)
 	input := webInput("edge-a", "", "http://one.example.com", "http://10.0.0.8:8096")
@@ -342,8 +406,8 @@ func TestServiceViaAgentMatchesServiceSideOnly(t *testing.T) {
 	if !serviceUsesAgent(view, "home") {
 		t.Fatal("serviceUsesAgent ignores the service side")
 	}
-	if got := strings.Join(serviceViewAgents(view), ","); got != "edge-a,home" {
-		t.Fatalf("serviceViewAgents = %s, want edge-a,home", got)
+	if got := strings.Join(ServiceAgentIDs(view), ","); got != "edge-a,home" {
+		t.Fatalf("ServiceAgentIDs = %s, want edge-a,home", got)
 	}
 	hop := ServiceView{EntryAgentID: "edge-a", Nodes: []ServiceNodeState{{AgentID: "edge-a"}, {AgentID: "relay-1"}}}
 	if !serviceUsesAgent(hop, "relay-1") || serviceUsesAgent(hop, "home") {

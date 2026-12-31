@@ -29,13 +29,14 @@ type attentionCertItem struct {
 }
 
 // attentionServiceSummary is the service view of the home page: totals by
-// kind and status, and the services that need attention (failed, degraded,
-// blocked).
+// kind and status and exact, independently actionable groups.
 type attentionServiceSummary struct {
 	Total     int                        `json:"total"`
 	Web       int                        `json:"web"`
 	Port      int                        `json:"port"`
 	ByStatus  map[string]int             `json:"by_status"`
+	Impaired  []service.ServiceReference `json:"impaired"`
+	Blocked   []service.ServiceReference `json:"blocked"`
 	Attention []service.ServiceReference `json:"attention"`
 }
 
@@ -148,7 +149,10 @@ func (d Dependencies) handleDashboardAttention(w http.ResponseWriter, r *http.Re
 		writeServiceError(w, err)
 		return
 	}
-	summary := attentionServiceSummary{ByStatus: map[string]int{}, Attention: []service.ServiceReference{}}
+	summary := attentionServiceSummary{
+		ByStatus: map[string]int{}, Attention: []service.ServiceReference{},
+		Impaired: []service.ServiceReference{}, Blocked: []service.ServiceReference{},
+	}
 	for _, view := range services {
 		summary.Total++
 		switch view.Kind {
@@ -158,9 +162,14 @@ func (d Dependencies) handleDashboardAttention(w http.ResponseWriter, r *http.Re
 			summary.Port++
 		}
 		summary.ByStatus[view.Status]++
-		switch view.Status {
-		case service.ServiceStatusFailed, service.ServiceStatusDegraded, service.ServiceStatusBlocked:
-			summary.Attention = append(summary.Attention, dashboardServiceReference(view))
+		if service.ServiceNeedsAttention(view) {
+			ref := dashboardServiceReference(view)
+			summary.Attention = append(summary.Attention, ref)
+			if service.ServiceStatusIsImpaired(view.Status) {
+				summary.Impaired = append(summary.Impaired, ref)
+			} else if view.Status == service.ServiceStatusBlocked {
+				summary.Blocked = append(summary.Blocked, ref)
+			}
 		}
 	}
 	offline.AffectedServices = dashboardServicesOnAgents(services, offline.AgentIDs)
@@ -227,8 +236,8 @@ func dashboardServiceReference(view service.ServiceView) service.ServiceReferenc
 	return service.ServiceReference{ID: view.ID, Name: strings.TrimSpace(view.Name), Kind: view.Kind, EntryAgentID: strings.TrimSpace(view.EntryAgentID)}
 }
 
-// dashboardServicesOnAgents lists the services with an entry on, or served
-// by, one of the agents.
+// dashboardServicesOnAgents matches the full via_agent_id scope. Several
+// agents or roles in this group may reference the same service.
 func dashboardServicesOnAgents(services []service.ServiceView, agentIDs []string) []service.ServiceReference {
 	refs := []service.ServiceReference{}
 	if len(agentIDs) == 0 {
@@ -239,17 +248,11 @@ func dashboardServicesOnAgents(services []service.ServiceView, agentIDs []string
 		agents[agentID] = struct{}{}
 	}
 	for _, view := range services {
-		matched := false
-		for _, agentID := range storage.ServiceEntryAgentIDs(view.Service) {
+		for _, agentID := range service.ServiceAgentIDs(view) {
 			if _, ok := agents[agentID]; ok {
-				matched = true
+				refs = append(refs, dashboardServiceReference(view))
+				break
 			}
-		}
-		if _, ok := agents[strings.TrimSpace(view.ServiceAgentID)]; ok && view.ServiceAgentID != "" {
-			matched = true
-		}
-		if matched {
-			refs = append(refs, dashboardServiceReference(view))
 		}
 	}
 	return refs

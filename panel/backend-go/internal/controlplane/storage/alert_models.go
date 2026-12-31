@@ -81,8 +81,17 @@ func (AlertRuleStateRow) TableName() string { return "alert_rule_states" }
 
 // AlertRuleStateSummary holds aggregated runtime firing stats for an alert rule.
 type AlertRuleStateSummary struct {
-	FiringCount int
-	LastFiredAt *time.Time
+	FiringCount   int
+	LastFiredAt   *time.Time
+	FiringTargets []AlertRuleFiringTarget
+}
+
+// AlertRuleFiringTarget is a projection of a persisted firing row. Delivery
+// timestamps do not describe when this particular target started firing.
+type AlertRuleFiringTarget struct {
+	TargetKey       string
+	FiredAt         *time.Time
+	LastEvaluatedAt time.Time
 }
 
 // AlertTrafficThresholdRow stores per-agent traffic quota warning thresholds

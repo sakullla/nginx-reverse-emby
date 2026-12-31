@@ -59,23 +59,26 @@ const (
 // deletion and client check progress.
 type ServiceView struct {
 	storage.Service
-	Health             *ServiceHealth                   `json:"health,omitempty"`
-	Version            string                           `json:"version,omitempty"`
-	Issues             []ServiceIssue                   `json:"issues"`
-	Status             string                           `json:"status"`
-	StatusReason       string                           `json:"status_reason,omitempty"`
-	EntryAgentPlatform string                           `json:"entry_agent_platform,omitempty"`
-	ObservedRTTMs      *int64                           `json:"observed_rtt_ms,omitempty"`
-	PerformanceHint    *ServicePerformanceHint          `json:"performance_hint,omitempty"`
-	ListenError        *ServiceListenError              `json:"listen_error,omitempty"`
-	Remediations       []ServiceRemediation             `json:"remediations,omitempty"`
-	Path               ServicePathView                  `json:"path"`
-	Nodes              []ServiceNodeState               `json:"nodes"`
-	Checks             []ServiceCheck                   `json:"checks"`
-	Certificate        *storage.ServiceCertificateState `json:"certificate,omitempty"`
-	Cutover            *ServiceCutoverView              `json:"cutover,omitempty"`
-	Deletion           *storage.ServiceDeletion         `json:"deletion,omitempty"`
-	ClientCheck        *ServiceClientCheckView          `json:"client_check,omitempty"`
+	// Previous relay agents still serve the old entry during a cutover,
+	// but their revisions do not gate readiness of the new path.
+	previousRelayAgents []string
+	Health              *ServiceHealth                   `json:"health,omitempty"`
+	Version             string                           `json:"version,omitempty"`
+	Issues              []ServiceIssue                   `json:"issues"`
+	Status              string                           `json:"status"`
+	StatusReason        string                           `json:"status_reason,omitempty"`
+	EntryAgentPlatform  string                           `json:"entry_agent_platform,omitempty"`
+	ObservedRTTMs       *int64                           `json:"observed_rtt_ms,omitempty"`
+	PerformanceHint     *ServicePerformanceHint          `json:"performance_hint,omitempty"`
+	ListenError         *ServiceListenError              `json:"listen_error,omitempty"`
+	Remediations        []ServiceRemediation             `json:"remediations,omitempty"`
+	Path                ServicePathView                  `json:"path"`
+	Nodes               []ServiceNodeState               `json:"nodes"`
+	Checks              []ServiceCheck                   `json:"checks"`
+	Certificate         *storage.ServiceCertificateState `json:"certificate,omitempty"`
+	Cutover             *ServiceCutoverView              `json:"cutover,omitempty"`
+	Deletion            *storage.ServiceDeletion         `json:"deletion,omitempty"`
+	ClientCheck         *ServiceClientCheckView          `json:"client_check,omitempty"`
 }
 
 type ServicePathView struct {
@@ -123,29 +126,36 @@ type ServiceRemediation struct {
 
 // ServiceNodeState is the application state of the service on one node.
 type ServiceNodeState struct {
-	AgentID          string              `json:"agent_id"`
-	Name             string              `json:"name,omitempty"`
-	Platform         string              `json:"platform,omitempty"`
-	Roles            []string            `json:"roles"`
-	RequiredRevision int                 `json:"required_revision"`
-	AppliedRevision  int                 `json:"applied_revision"`
-	State            string              `json:"state"`
-	Online           bool                `json:"online"`
-	Blocked          string              `json:"blocked,omitempty"`
-	Message          string              `json:"message,omitempty"`
-	ListenError      *ServiceListenError `json:"listen_error,omitempty"`
+	AgentID          string   `json:"agent_id"`
+	Name             string   `json:"name,omitempty"`
+	Platform         string   `json:"platform,omitempty"`
+	Roles            []string `json:"roles"`
+	RequiredRevision int      `json:"required_revision"`
+	// CurrentRevision is the last reported running configuration. The legacy
+	// AppliedRevision also records failed attempts and may be newer.
+	CurrentRevision int                 `json:"current_revision,omitempty"`
+	AppliedRevision int                 `json:"applied_revision"`
+	State           string              `json:"state"`
+	Online          bool                `json:"online"`
+	Blocked         string              `json:"blocked,omitempty"`
+	Message         string              `json:"message,omitempty"`
+	ListenError     *ServiceListenError `json:"listen_error,omitempty"`
 }
 
 // ServiceCheck is one observed fact. Stale marks results that no longer
 // prove anything: the node is offline or the configuration changed since.
 type ServiceCheck struct {
-	Kind      string `json:"kind"`
-	AgentID   string `json:"agent_id,omitempty"`
-	Target    string `json:"target,omitempty"`
-	Status    string `json:"status"`
-	Message   string `json:"message,omitempty"`
-	CheckedAt string `json:"checked_at,omitempty"`
-	Stale     bool   `json:"stale,omitempty"`
+	Kind              string `json:"kind"`
+	AgentID           string `json:"agent_id,omitempty"`
+	Target            string `json:"target,omitempty"`
+	Status            string `json:"status"`
+	Message           string `json:"message,omitempty"`
+	CheckedAt         string `json:"checked_at,omitempty"`
+	Stale             bool   `json:"stale,omitempty"`
+	Mode              string `json:"mode,omitempty"`
+	HTTPStatusCode    int    `json:"http_status_code,omitempty"`
+	PublishedRevision int    `json:"published_revision,omitempty"`
+	ReasonCode        string `json:"reason_code,omitempty"`
 }
 
 type ServiceCutoverView struct {
@@ -341,6 +351,7 @@ func serviceNode(facts *serviceFacts, agentID string, required int) ServiceNodeS
 	}
 	node.Name = agent.Name
 	node.Platform = strings.TrimSpace(agent.Platform)
+	node.CurrentRevision = max(0, agent.CurrentRevision)
 	node.AppliedRevision = agent.LastApplyRevision
 	node.Online = !serviceAgentOffline(agent)
 	node.Blocked = serviceAgentBlockReason(agent)
@@ -587,23 +598,14 @@ func servicePathTransportMeta(service storage.Service, facts *serviceFacts, mode
 }
 
 func serviceObservedRTTMs(service storage.Service) *int64 {
-	var bestFresh *int64
-	var bestAny *int64
-	for index := range service.State.Probes {
+	for index := len(service.State.Probes) - 1; index >= 0; index-- {
 		probe := service.State.Probes[index]
-		if probe.LatencyMs <= 0 || !serviceProbeReachable(probe.Status) {
+		if probe.LatencyMs <= 0 || !serviceProbeReachable(probe.Status) || probe.PublishedRevision != service.Revision {
 			continue
 		}
-		latency := probe.LatencyMs
-		bestAny = &latency
-		if probe.PublishedRevision == 0 || probe.PublishedRevision == service.Revision {
-			bestFresh = &latency
-		}
+		return &probe.LatencyMs
 	}
-	if bestFresh != nil {
-		return bestFresh
-	}
-	return bestAny
+	return nil
 }
 
 func servicePerformanceHintFor(mode, transportMode string, relayAcceleration bool, observedRTT *int64, primaryListener *storage.RelayListenerRow) *ServicePerformanceHint {
@@ -645,7 +647,7 @@ func servicePerformanceHintFor(mode, transportMode string, relayAcceleration boo
 func latestServiceProbe(probes []storage.ServiceProbe, agentID string) *storage.ServiceProbe {
 	var found *storage.ServiceProbe
 	for index := range probes {
-		if probes[index].AgentID == agentID && probes[index].Purpose == serviceProbePurposeBackend {
+		if probes[index].AgentID == agentID && probes[index].Purpose == serviceProbePurposeBackend && probes[index].CheckedAt != "" {
 			found = &probes[index]
 		}
 	}
@@ -659,6 +661,12 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 		if entryAgent, ok := facts.agent(service.EntryAgentID); ok {
 			view.EntryAgentPlatform = strings.TrimSpace(entryAgent.Platform)
 		}
+	}
+	var probeChecks []ServiceCheck
+	if len(service.State.Probes) > 0 {
+		// Filter the local copy only. The underlying observations remain
+		// available in view.State and the stored routing decision is unchanged.
+		probeChecks, service.State.Probes = serviceProbeObservations(service, facts, s.now())
 	}
 	view.Path = serviceObservedPath(service, facts)
 	view.ObservedRTTMs = view.Path.ObservedRTTMs
@@ -685,8 +693,6 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 		deletion := *service.State.Deletion
 		view.Deletion = &deletion
 	}
-	offline := facts.offlineAgents()
-
 	for _, node := range view.Nodes {
 		check := ServiceCheck{Kind: ServiceCheckApply, AgentID: node.AgentID, Target: fmt.Sprintf("revision %d", node.RequiredRevision), Message: node.Message}
 		switch node.State {
@@ -720,26 +726,18 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 	if !view.Path.Determined {
 		view.Checks = append(view.Checks, ServiceCheck{Kind: ServiceCheckPath, AgentID: service.EntryAgentID, Status: ServiceCheckUntested, Message: view.Path.Reason})
 	}
-	for _, probe := range service.State.Probes {
-		check := ServiceCheck{Kind: ServiceCheckProbe, AgentID: probe.AgentID, Target: probe.Target, CheckedAt: probe.CheckedAt, Message: probe.Error}
-		switch {
-		case serviceProbeReachable(probe.Status):
-			check.Status = ServiceCheckOK
-			if probe.HTTPStatusCode > 0 {
-				check.Message = fmt.Sprintf("HTTP %d", probe.HTTPStatusCode)
-			}
-		case probe.Status == "network_error":
-			check.Status = ServiceCheckFailed
-		default:
-			check.Status = ServiceCheckUntested
-		}
-		check.Stale = offline[probe.AgentID] || (probe.PublishedRevision > 0 && probe.PublishedRevision != service.Revision)
-		view.Checks = append(view.Checks, check)
-	}
+	view.Checks = append(view.Checks, probeChecks...)
 	if cutover := service.State.Cutover; cutover != nil {
 		cv := &ServiceCutoverView{Mode: cutover.Mode, Phase: cutover.Phase, ToAgentID: service.EntryAgentID, LastError: cutover.LastError, StartedAt: cutover.StartedAt}
 		if cutover.Previous != nil {
 			cv.FromAgentID = cutover.Previous.Config.EntryAgentID
+			for _, layer := range storage.ServiceRelayLayers(cutover.Previous.Config) {
+				for _, id := range layer {
+					if row, ok := facts.listener(id); ok {
+						view.previousRelayAgents = append(view.previousRelayAgents, row.AgentID)
+					}
+				}
+			}
 			cv.OldEntryServing = true
 			cv.NewEntryReady, _ = s.newEntryReady(service, facts)
 			cv.AwaitingCompletion = cutover.Mode == storage.ServiceCutoverParallel && cv.NewEntryReady
@@ -842,13 +840,11 @@ func (s *ServiceService) serviceStatus(service storage.Service, view ServiceView
 			return ServiceStatusActive, ""
 		}
 	}
-	dialAgent := service.EntryAgentID
-	if view.Path.Mode == storage.ServicePathRelay {
-		dialAgent = strings.TrimSpace(service.ServiceAgentID)
-	}
-	if probe := latestServiceProbe(service.State.Probes, dialAgent); probe != nil && probe.Status == "network_error" &&
-		(probe.PublishedRevision == 0 || probe.PublishedRevision == service.Revision) {
-		return ServiceStatusDegraded, fmt.Sprintf("node %s cannot reach the backend %s", dialAgent, probe.Target)
+	if probe := failedServiceProbe(view); probe != nil {
+		if probe.HTTPStatusCode >= 500 {
+			return ServiceStatusDegraded, fmt.Sprintf("backend probe from node %s returned HTTP %d", probe.AgentID, probe.HTTPStatusCode)
+		}
+		return ServiceStatusDegraded, fmt.Sprintf("node %s cannot reach the backend %s", probe.AgentID, probe.Target)
 	}
 	return ServiceStatusActive, ""
 }
@@ -1179,27 +1175,24 @@ func BuildServiceRemediations(view ServiceView) []ServiceRemediation {
 		})
 	}
 
-	for _, check := range view.Checks {
-		if check.Kind == ServiceCheckProbe && check.Status == ServiceCheckFailed && !check.Stale {
-			add(ServiceRemediation{
-				ID:          "edit_backends",
-				Action:      "edit_service",
-				Priority:    "primary",
-				Title:       "Check backend address",
-				Description: "Verify that the backend service is running and reachable from the target node.",
-				TargetField: "backends",
-				Params:      map[string]any{"service_id": view.ID},
-			})
-			add(ServiceRemediation{
-				ID:          "retry_apply",
-				Action:      "retry_apply",
-				Priority:    "secondary",
-				Title:       "Re-probe and retry",
-				Description: "Re-run reachability probe and re-publish the service.",
-				Params:      map[string]any{"service_id": view.ID},
-			})
-			break
-		}
+	if failedServiceProbe(view) != nil {
+		add(ServiceRemediation{
+			ID:          "edit_backends",
+			Action:      "edit_service",
+			Priority:    "primary",
+			Title:       "Check backend address",
+			Description: "Verify that the backend service is running and reachable from the target node.",
+			TargetField: "backends",
+			Params:      map[string]any{"service_id": view.ID},
+		})
+		add(ServiceRemediation{
+			ID:          "retry_apply",
+			Action:      "retry_apply",
+			Priority:    "secondary",
+			Title:       "Re-probe and retry",
+			Description: "Re-run reachability probe and re-publish the service.",
+			Params:      map[string]any{"service_id": view.ID},
+		})
 	}
 
 	if hint := view.PerformanceHint; hint != nil && hint.RecommendedMode != "" {

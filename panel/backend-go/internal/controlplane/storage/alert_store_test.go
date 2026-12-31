@@ -543,7 +543,9 @@ func TestAlertRuleCRUDCascadeStatesAndDeliveryRuleFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SummarizeAlertRuleStates failed: %v", err)
 	}
-	if s := summaries["alrl_cpu_1"]; s.FiringCount != 1 || s.LastFiredAt == nil || !s.LastFiredAt.Equal(firedAt) {
+	if s := summaries["alrl_cpu_1"]; s.FiringCount != 1 || s.LastFiredAt == nil || !s.LastFiredAt.Equal(firedAt) ||
+		len(s.FiringTargets) != 1 || s.FiringTargets[0].TargetKey != "edge-1" || s.FiringTargets[0].FiredAt == nil ||
+		!s.FiringTargets[0].FiredAt.Equal(firedAt) || !s.FiringTargets[0].LastEvaluatedAt.Equal(firedAt) {
 		t.Fatalf("unexpected rule summary: %+v", s)
 	}
 
@@ -586,6 +588,11 @@ func TestAlertRuleCRUDCascadeStatesAndDeliveryRuleFilter(t *testing.T) {
 	filtered, err := store.QueryAlertDeliveries(ctx, AlertDeliveryQuery{RuleID: "alrl_cpu_1"})
 	if err != nil || filtered.Total != 1 || len(filtered.Rows) != 1 || filtered.Rows[0].RuleID != "alrl_cpu_1" || filtered.Rows[0].RuleName != "High CPU Critical" {
 		t.Fatalf("unexpected rule_id filtered deliveries: %+v err=%v", filtered, err)
+	}
+	summaries, err = store.SummarizeAlertRuleStates(ctx)
+	if s := summaries["alrl_cpu_1"]; err != nil || len(s.FiringTargets) != 1 || s.FiringTargets[0].FiredAt == nil ||
+		!s.FiringTargets[0].FiredAt.Equal(firedAt) || s.LastFiredAt == nil || !s.LastFiredAt.Equal(firedAt.Add(time.Second)) {
+		t.Fatalf("delivery changed the incident time: %+v err=%v", s, err)
 	}
 	byRuleName, err := store.QueryAlertDeliveries(ctx, AlertDeliveryQuery{Query: "high cpu critical"})
 	if err != nil || byRuleName.Total != 1 || byRuleName.Rows[0].RuleID != "alrl_cpu_1" {

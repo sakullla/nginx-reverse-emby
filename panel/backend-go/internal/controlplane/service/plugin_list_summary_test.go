@@ -503,12 +503,15 @@ func TestPluginListForActorSummaryProjectionAndRBAC(t *testing.T) {
 	if appHTTP.Summary.InstanceCount != 2 || appHTTP.Summary.TargetAgentCount != 3 || appHTTP.Summary.AbnormalAgentCount != 2 {
 		t.Fatalf("app-http counts = %+v, want instances=2 targets=3 abnormal=2", appHTTP.Summary)
 	}
+	if appHTTP.Summary.ReadyAgentCount == nil || *appHTTP.Summary.ReadyAgentCount != 0 {
+		t.Fatalf("runtime active with revision 1 still awaiting node sync: %+v", appHTTP.Summary)
+	}
 
 	cpOnly := byID["cp-only"]
 	if cpOnly.Summary == nil {
 		t.Fatalf("cp-only summary is nil")
 	}
-	if cpOnly.Summary.HasHTTPBackend || cpOnly.Summary.UIRouteID != "cp-only" || cpOnly.Summary.InstanceCount != 1 || cpOnly.Summary.TargetAgentCount != 0 || cpOnly.Summary.AbnormalAgentCount != 0 {
+	if cpOnly.Summary.HasHTTPBackend || cpOnly.Summary.UIRouteID != "cp-only" || cpOnly.Summary.InstanceCount != 1 || cpOnly.Summary.TargetAgentCount != 0 || cpOnly.Summary.AbnormalAgentCount != 0 || cpOnly.Summary.ReadyAgentCount != nil {
 		t.Fatalf("cp-only summary = %+v", cpOnly.Summary)
 	}
 
@@ -535,6 +538,9 @@ func TestPluginListForActorSummaryProjectionAndRBAC(t *testing.T) {
 	}
 	if viewerList[0].Summary.InstanceCount != 1 || viewerList[0].Summary.TargetAgentCount != 2 || viewerList[0].Summary.AbnormalAgentCount != 1 {
 		t.Fatalf("viewer app-http summary = %+v, want instances=1 targets=2 abnormal=1", viewerList[0].Summary)
+	}
+	if viewerList[0].Summary.ReadyAgentCount == nil || *viewerList[0].Summary.ReadyAgentCount != 0 {
+		t.Fatalf("scoped node waiting for revision 1 must not count as ready: %+v", viewerList[0].Summary)
 	}
 }
 
@@ -991,16 +997,16 @@ func TestPluginListCountsVisibleTargetFailuresOnce(t *testing.T) {
 	}
 	// A shared operation failure does not override edge-d's individual runtime.
 	// Only a, b, c, g and h have failures in the current node view.
-	targets, abnormal := summarizePluginAgentCounts(statuses)
-	if targets != 8 || abnormal != 5 {
-		t.Fatalf("visible target counts = (%d, %d), want (8, 5)", targets, abnormal)
+	targets, abnormal, ready := summarizePluginAgentCounts(statuses)
+	if targets != 8 || abnormal != 5 || ready != 3 {
+		t.Fatalf("visible target counts = (%d, %d, %d), want (8, 5, 3)", targets, abnormal, ready)
 	}
 }
 
 func TestPluginAgentStatusAbnormalPrefersRuntimeStateOverSharedInstanceState(t *testing.T) {
 	t.Parallel()
 	// Degraded shared instance with one healthy agent (runtime_state=active) and one failed agent (runtime_state=failed).
-	targets, abnormal := summarizePluginAgentCounts([]PluginAgentStatus{
+	targets, abnormal, _ := summarizePluginAgentCounts([]PluginAgentStatus{
 		{InstanceID: "inst-1", AgentID: "edge-a", Available: true, CurrentState: "degraded", RuntimeState: "active"},
 		{InstanceID: "inst-1", AgentID: "edge-b", Available: true, CurrentState: "degraded", RuntimeState: "failed"},
 	})
@@ -1009,7 +1015,7 @@ func TestPluginAgentStatusAbnormalPrefersRuntimeStateOverSharedInstanceState(t *
 	}
 
 	// Fallback to CurrentState when RuntimeState is empty.
-	targets, abnormal = summarizePluginAgentCounts([]PluginAgentStatus{
+	targets, abnormal, _ = summarizePluginAgentCounts([]PluginAgentStatus{
 		{InstanceID: "inst-2", AgentID: "edge-a", Available: true, CurrentState: "degraded", RuntimeState: ""},
 		{InstanceID: "inst-2", AgentID: "edge-b", Available: true, CurrentState: "active", RuntimeState: ""},
 	})
@@ -1018,11 +1024,43 @@ func TestPluginAgentStatusAbnormalPrefersRuntimeStateOverSharedInstanceState(t *
 	}
 
 	// Unavailable agent is always abnormal regardless of RuntimeState/CurrentState.
-	targets, abnormal = summarizePluginAgentCounts([]PluginAgentStatus{
+	targets, abnormal, _ = summarizePluginAgentCounts([]PluginAgentStatus{
 		{InstanceID: "inst-3", AgentID: "edge-offline", Available: false, CurrentState: "active", RuntimeState: "active"},
 	})
 	if targets != 1 || abnormal != 1 {
 		t.Fatalf("unavailable agent counts = (targets=%d, abnormal=%d), want (1, 1)", targets, abnormal)
+	}
+}
+
+func TestPluginListReadyRequiresEveryVisibleInstance(t *testing.T) {
+	t.Parallel()
+	statuses := []PluginAgentStatus{
+		{InstanceID: "a", AgentID: "ready", Available: true, RuntimeState: " Ready ", CurrentState: "failed", CurrentRevision: 3, TargetRevision: 3},
+		{InstanceID: "b", AgentID: "ready", Available: true, CurrentState: "APPLIED", CurrentRevision: 3, DesiredRevision: 3},
+		{InstanceID: "a", AgentID: "active", Available: true, CurrentState: "active"},
+		{InstanceID: "a", AgentID: "outdated", Available: true, RuntimeState: "active", CurrentRevision: 1, TargetRevision: 2},
+		{InstanceID: "a", AgentID: "behind", Available: true, RuntimeState: "applied", DesiredRevision: 2, CurrentRevision: 1, TargetRevision: 1},
+		{InstanceID: "a", AgentID: "pending", Available: true, RuntimeState: "ready"},
+		{InstanceID: "a", AgentID: "pending", Available: true, TargetScope: "pending", RuntimeState: "applying"},
+		{InstanceID: "a", AgentID: "partial", Available: true, RuntimeState: "active"},
+		{InstanceID: "b", AgentID: "partial", Available: true, RuntimeState: "starting"},
+		{InstanceID: "a", AgentID: "unreported", Available: true},
+		{InstanceID: "a", AgentID: "offline", Available: false, RuntimeState: "ready"},
+		{InstanceID: "a", AgentID: "failed", Available: true, CurrentState: "active", LastApplyStatus: "error"},
+		{InstanceID: "a", AgentID: " ", Available: true, RuntimeState: "ready"},
+	}
+	targets, abnormal, ready := summarizePluginAgentCounts(statuses)
+	if targets != 9 || abnormal != 2 || ready != 2 {
+		t.Fatalf("targets=%d abnormal=%d ready=%d, want 9,2,2", targets, abnormal, ready)
+	}
+	_, _, ready = summarizePluginAgentCounts(statuses[3:7])
+	wire, err := json.Marshal(PluginListSummary{ReadyAgentCount: &ready})
+	if err != nil || !strings.Contains(string(wire), `"ready_agent_count":0`) {
+		t.Fatalf("confirmed zero ready agents must be explicit: %s %v", wire, err)
+	}
+	wire, err = json.Marshal(PluginListSummary{})
+	if err != nil || strings.Contains(string(wire), "ready_agent_count") {
+		t.Fatalf("unknown ready count must be omitted: %s %v", wire, err)
 	}
 }
 

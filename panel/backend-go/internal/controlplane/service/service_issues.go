@@ -43,7 +43,10 @@ func BuildServiceIssues(view ServiceView) []ServiceIssue {
 			state := ServiceCheckFailed
 			switch t.State {
 			case "healthy":
-				continue
+				if !unexpectedServerError(t) {
+					continue
+				}
+				state = ServiceCheckPending
 			case "unknown":
 				if t.Reason == "offline" || t.Reason == "disabled" {
 					continue
@@ -75,7 +78,7 @@ func BuildServiceIssues(view ServiceView) []ServiceIssue {
 		if check.Stale || check.Kind == ServiceCheckClient {
 			continue
 		}
-		if check.Kind == ServiceCheckProbe && view.Health != nil && view.Health.Healthy+view.Health.Unhealthy > 0 {
+		if check.Kind == ServiceCheckProbe && (view.Health != nil || view.Options.HealthCheck != nil) {
 			continue
 		}
 		if check.Kind == ServiceCheckProbe && dialAgent != "" && check.AgentID != "" && check.AgentID != dialAgent {

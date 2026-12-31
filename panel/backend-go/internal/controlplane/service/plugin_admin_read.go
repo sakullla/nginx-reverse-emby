@@ -125,7 +125,8 @@ func (s *PluginService) ListProjectionsForActor(ctx context.Context, actor authz
 				AvailableUpdate: resolvePluginAvailableUpdateFromCatalogs(summary, marketState),
 			}
 			var agentStatuses []PluginAgentStatus
-			if pluginHasAgentExecutionFace(manifest.Runtime) && len(visibleInstances) > 0 {
+			hasAgents := pluginHasAgentExecutionFace(manifest.Runtime)
+			if hasAgents && len(visibleInstances) > 0 {
 				operations, err := scoped.store.ListPluginOperations(ctx, row.PluginID)
 				if err != nil {
 					return err
@@ -134,7 +135,11 @@ func (s *PluginService) ListProjectionsForActor(ctx context.Context, actor authz
 				if err != nil {
 					return err
 				}
-				listSummary.TargetAgentCount, listSummary.AbnormalAgentCount = summarizePluginAgentCounts(agentStatuses)
+			}
+			if hasAgents {
+				var ready int
+				listSummary.TargetAgentCount, listSummary.AbnormalAgentCount, ready = summarizePluginAgentCounts(agentStatuses)
+				listSummary.ReadyAgentCount = &ready
 			}
 			var instanceRefs []PluginInstanceDetail
 			if len(visibleInstances) > 0 {
@@ -202,7 +207,7 @@ func pluginManifestUIRouteID(pluginID string, manifest plugins.Manifest) string 
 	return strings.TrimSpace(manifest.UIRouteID)
 }
 
-func summarizePluginAgentCounts(statuses []PluginAgentStatus) (int, int) {
+func summarizePluginAgentCounts(statuses []PluginAgentStatus) (targets, abnormal, ready int) {
 	// Match the node view: pending replaces active for the same instance and
 	// agent, but a failure in any other instance still affects this agent.
 	type target struct{ instanceID, agentID string }
@@ -218,17 +223,42 @@ func summarizePluginAgentCounts(statuses []PluginAgentStatus) (int, int) {
 		}
 		visible[key] = i
 	}
-	abnormal := make(map[string]bool, len(visible))
+	type nodeState struct{ failed, waiting bool }
+	nodes := make(map[string]nodeState, len(visible))
 	for key, i := range visible {
-		abnormal[key.agentID] = abnormal[key.agentID] || pluginListTargetFailed(&statuses[i])
+		status := &statuses[i]
+		node := nodes[key.agentID]
+		node.failed = node.failed || pluginListTargetFailed(status)
+		node.waiting = node.waiting || !pluginListTargetReady(status)
+		nodes[key.agentID] = node
 	}
-	failures := 0
-	for _, failed := range abnormal {
-		if failed {
-			failures++
+	for _, node := range nodes {
+		if node.failed {
+			abnormal++
+		} else if !node.waiting {
+			ready++
 		}
 	}
-	return len(abnormal), failures
+	return len(nodes), abnormal, ready
+}
+
+// Once failures have been excluded, an instance still needs a current
+// revision and a positive execution state. A missing report or an
+// in-progress operation does not count as ready.
+func pluginListTargetReady(status *PluginAgentStatus) bool {
+	if max(int64(status.DesiredRevision), status.TargetRevision) > int64(status.CurrentRevision) {
+		return false
+	}
+	state := strings.TrimSpace(status.RuntimeState)
+	if state == "" {
+		state = strings.TrimSpace(status.CurrentState)
+	}
+	switch strings.ToLower(state) {
+	case "ready", "applied", "active":
+		return true
+	default:
+		return false
+	}
 }
 
 func pluginListTargetFailed(status *PluginAgentStatus) bool {

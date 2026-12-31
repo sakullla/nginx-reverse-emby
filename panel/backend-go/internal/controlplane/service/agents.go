@@ -3070,21 +3070,28 @@ const (
 // AgentListQuery filters, sorts and pages agent summaries in memory (over
 // the cached agent snapshot). Q searches id, name, agent URL, DDNS domain,
 // reported addresses and tags ("#id=<id>" matches one ID exactly). Status
-// is one of the AgentListStatus values; Mode and Tag match exactly; IDs
+// is one of the AgentListStatus values. Connection, Sync and Upgrade can
+// also be filtered independently, including the last sync result of an
+// offline agent. OfflineFor is the minimum time since its last valid
+// heartbeat, zero disables the filter. Mode and Tag match exactly; IDs
 // keeps only the listed agents. Sort is a field (name, last_seen_at,
 // services_count, web_services_count, port_services_count, status, id),
 // "-" prefixed for descending; empty keeps the list order. TagFacet asks
 // for the tag counts over every filter except Tag.
 type AgentListQuery struct {
-	Q        string
-	Status   string
-	Mode     string
-	Tag      string
-	IDs      []string
-	Sort     string
-	Page     int
-	PageSize int
-	TagFacet bool
+	Q          string
+	Status     string
+	Connection string
+	Sync       string
+	Upgrade    *bool
+	OfflineFor time.Duration
+	Mode       string
+	Tag        string
+	IDs        []string
+	Sort       string
+	Page       int
+	PageSize   int
+	TagFacet   bool
 }
 
 // AgentListPage is one filtered page. Total counts every match; Counts
@@ -3121,6 +3128,10 @@ func AgentListStatus(agent AgentSummary) string {
 	if strings.EqualFold(strings.TrimSpace(agent.Status), "offline") {
 		return AgentListStatusOffline
 	}
+	return agentApplyStatus(agent)
+}
+
+func agentApplyStatus(agent AgentSummary) string {
 	desired := agent.DesiredRevision
 	current := agent.CurrentRevision
 	if current < 0 {
@@ -3141,6 +3152,23 @@ func AgentListStatus(agent AgentSummary) string {
 		return AgentListStatusFailed
 	}
 	return AgentListStatusOnline
+}
+
+func agentMatchesSync(agent AgentSummary, sync string) bool {
+	status := agentApplyStatus(agent)
+	if sync == "synced" {
+		// Without an actual version, "online" only confirms connectivity.
+		return status == AgentListStatusOnline && agent.CurrentRevision > 0
+	}
+	return status == sync
+}
+
+func agentOfflineFor(agent AgentSummary, now time.Time, minimum time.Duration) bool {
+	if !serviceAgentOffline(agent) {
+		return false
+	}
+	last := agentLastSeenUnix(&agent)
+	return !last.IsZero() && now.Sub(last) >= minimum
 }
 
 func agentListApplyFailed(agent AgentSummary, current, lastApply int) bool {
@@ -3220,6 +3248,10 @@ func agentMatchesListQuery(agent AgentSummary, q string) bool {
 // FilterAgentList applies an AgentListQuery. Page <= 0 is page 1;
 // PageSize <= 0 returns every match on one page.
 func FilterAgentList(agents []AgentSummary, query AgentListQuery) AgentListPage {
+	return filterAgentListAt(agents, query, time.Now())
+}
+
+func filterAgentListAt(agents []AgentSummary, query AgentListQuery, now time.Time) AgentListPage {
 	q := strings.TrimSpace(query.Q)
 	status := strings.ToLower(strings.TrimSpace(query.Status))
 	mode := strings.TrimSpace(query.Mode)
@@ -3250,6 +3282,18 @@ func FilterAgentList(agents []AgentSummary, query AgentListQuery) AgentListPage 
 			}
 		}
 		if mode != "" && agent.Mode != mode {
+			continue
+		}
+		if query.Connection != "" && !strings.EqualFold(strings.TrimSpace(agent.Status), query.Connection) {
+			continue
+		}
+		if query.OfflineFor > 0 && !agentOfflineFor(agent, now, query.OfflineFor) {
+			continue
+		}
+		if query.Upgrade != nil && *query.Upgrade != agentMatchesListStatus(agent, AgentListStatusUpgrade) {
+			continue
+		}
+		if query.Sync != "" && !agentMatchesSync(agent, query.Sync) {
 			continue
 		}
 		if !agentMatchesListQuery(agent, q) {

@@ -34,6 +34,8 @@ type serviceSnapshot struct {
 	byID         map[int]int
 	byEntryAgent map[string][]int
 	byAnyAgent   map[string][]int
+	byListener   map[int][]int
+	byProfile    map[int][]int
 	byTag        map[string][]int
 	byKind       map[string][]int
 	// search is the lowercase search text of each view; values are joined
@@ -158,6 +160,8 @@ func (s *ServiceService) buildSnapshot(ctx context.Context, generation uint64, f
 		byID:         make(map[int]int, len(services)),
 		byEntryAgent: map[string][]int{},
 		byAnyAgent:   map[string][]int{},
+		byListener:   map[int][]int{},
+		byProfile:    map[int][]int{},
 		byTag:        map[string][]int{},
 		byKind:       map[string][]int{},
 		search:       make([]string, 0, len(services)),
@@ -172,8 +176,14 @@ func (s *ServiceService) buildSnapshot(ctx context.Context, generation uint64, f
 		snap.views = append(snap.views, view)
 		snap.byID[view.ID] = index
 		snap.byEntryAgent[view.EntryAgentID] = append(snap.byEntryAgent[view.EntryAgentID], index)
-		for _, agentID := range serviceViewAgents(view) {
+		for _, agentID := range ServiceAgentIDs(view) {
 			snap.byAnyAgent[agentID] = append(snap.byAnyAgent[agentID], index)
+		}
+		for _, id := range serviceListenerIDs(view.Service) {
+			snap.byListener[id] = append(snap.byListener[id], index)
+		}
+		for _, id := range serviceEgressProfileIDs(view.Service) {
+			snap.byProfile[id] = append(snap.byProfile[id], index)
 		}
 		seenTags := map[string]struct{}{}
 		for _, tag := range view.Tags {
@@ -190,9 +200,9 @@ func (s *ServiceService) buildSnapshot(ctx context.Context, generation uint64, f
 	return snap, nil
 }
 
-// serviceViewAgents lists every agent a service uses (entry, service node and
-// every path node) once, in the order serviceUsesAgent checks them.
-func serviceViewAgents(view ServiceView) []string {
+// ServiceAgentIDs gives the exact scope of via_agent_id, including agents
+// involved in a cutover, with overlapping roles counted once.
+func ServiceAgentIDs(view ServiceView) []string {
 	seen := map[string]struct{}{}
 	agents := []string{}
 	add := func(agentID string) {
@@ -210,7 +220,27 @@ func serviceViewAgents(view ServiceView) []string {
 	for _, node := range view.Nodes {
 		add(node.AgentID)
 	}
+	if cutover := view.State.Cutover; cutover != nil && cutover.Previous != nil {
+		add(cutover.Previous.Config.EntryAgentID)
+		add(cutover.Previous.Config.ServiceAgentID)
+	}
+	for _, id := range view.previousRelayAgents {
+		add(id)
+	}
 	return agents
+}
+
+func serviceEgressProfileIDs(row storage.Service) []int {
+	var ids []int
+	if id := row.EgressProfileID; id != nil && *id > 0 {
+		ids = append(ids, *id)
+	}
+	if cutover := row.State.Cutover; cutover != nil && cutover.Previous != nil {
+		if id := cutover.Previous.Config.EgressProfileID; id != nil && *id > 0 && !containsInt(ids, *id) {
+			ids = append(ids, *id)
+		}
+	}
+	return ids
 }
 
 // serviceSearchText is the lowercase text the q filter searches: name, ID,
@@ -289,7 +319,7 @@ func matchesSearchTokens(haystack string, tokens []string) bool {
 
 // listPage filters, counts, facets, sorts and pages a snapshot.
 //
-// Counts (all/web/port/attention) follow every filter except kind; the tag
+// Counts (all/web/port/impaired/attention) follow every filter except kind; the tag
 // facet follows every filter except tag. Restricted callers pass Visible:
 // invisible services are excluded before anything is counted.
 func (snap *serviceSnapshot) listPage(query ServiceListQuery) (ServiceListPage, error) {
@@ -320,6 +350,10 @@ func (snap *serviceSnapshot) listPage(query ServiceListQuery) (ServiceListPage, 
 		candidates = snap.byEntryAgent[entryAgent]
 	case viaAgent != "":
 		candidates = snap.byAnyAgent[viaAgent]
+	case query.EgressProfileID > 0:
+		candidates = snap.byProfile[query.EgressProfileID]
+	case len(listenerFilter) == 1:
+		candidates = snap.byListener[listenerFilter[0]]
 	default:
 		candidates = make([]int, len(snap.views))
 		for index := range candidates {
@@ -331,6 +365,7 @@ func (snap *serviceSnapshot) listPage(query ServiceListQuery) (ServiceListPage, 
 		"all":                   0,
 		storage.ServiceKindWeb:  0,
 		storage.ServiceKindPort: 0,
+		ServiceStatusImpaired:   0,
 		ServiceStatusAttention:  0,
 	}
 	var tagFacet map[string]int
@@ -343,19 +378,26 @@ func (snap *serviceSnapshot) listPage(query ServiceListQuery) (ServiceListPage, 
 		if entryAgent != "" && view.EntryAgentID != entryAgent {
 			continue
 		}
-		if viaAgent != "" && !serviceUsesAgent(*view, viaAgent) {
+		if viaAgent != "" && entryAgent != "" && !serviceUsesAgent(*view, viaAgent) {
 			continue
 		}
-		if status != "" {
-			if status == ServiceStatusAttention {
-				if !snap.attention[index] {
-					continue
-				}
-			} else if view.Status != status {
+		impaired := ServiceStatusIsImpaired(view.Status)
+		switch status {
+		case "":
+		case ServiceStatusAttention:
+			if !snap.attention[index] {
+				continue
+			}
+		case ServiceStatusImpaired:
+			if !impaired {
+				continue
+			}
+		default:
+			if view.Status != status {
 				continue
 			}
 		}
-		if query.EgressProfileID > 0 && (view.EgressProfileID == nil || *view.EgressProfileID != query.EgressProfileID) {
+		if query.EgressProfileID > 0 && !containsInt(serviceEgressProfileIDs(view.Service), query.EgressProfileID) {
 			continue
 		}
 		if len(listenerFilter) > 0 && !usesAnyListener(serviceListenerIDs(view.Service), listenerFilter) {
@@ -389,6 +431,9 @@ func (snap *serviceSnapshot) listPage(query ServiceListQuery) (ServiceListPage, 
 		}
 		counts["all"]++
 		counts[view.Kind]++
+		if impaired {
+			counts[ServiceStatusImpaired]++
+		}
 		if snap.attention[index] {
 			counts[ServiceStatusAttention]++
 		}
@@ -484,22 +529,6 @@ func (f *serviceFacts) listenerIndex() map[int]int {
 	f.listenerByID = index
 	f.listenerIndexed = len(f.listenerRows)
 	return index
-}
-
-// offlineAgents is the set of offline agents, built once per facts load
-// (it used to be rebuilt for every presented service).
-func (f *serviceFacts) offlineAgents() map[string]bool {
-	if f.offline != nil {
-		return f.offline
-	}
-	offline := map[string]bool{}
-	for _, agentID := range f.agentIDs {
-		if agent, ok := f.agent(agentID); ok && serviceAgentOffline(agent) {
-			offline[agentID] = true
-		}
-	}
-	f.offline = offline
-	return offline
 }
 
 // certificateHosts indexes the managed certificates by host, built once per

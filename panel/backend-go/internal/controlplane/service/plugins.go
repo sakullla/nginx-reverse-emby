@@ -246,6 +246,7 @@ type PluginListSummary struct {
 	InstanceCount        int                  `json:"instance_count"`
 	TargetAgentCount     int                  `json:"target_agent_count"`
 	AbnormalAgentCount   int                  `json:"abnormal_agent_count"`
+	ReadyAgentCount      *int                 `json:"ready_agent_count,omitempty"`
 	PublishedEntryCount  int                  `json:"published_entry_count"`
 	AccessibleEntryCount int                  `json:"accessible_entry_count"`
 	FirstPublishedURL    string               `json:"first_published_url,omitempty"`

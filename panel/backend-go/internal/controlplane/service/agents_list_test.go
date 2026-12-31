@@ -77,6 +77,41 @@ func TestAgentListStatusFollowsPanelSemantics(t *testing.T) {
 	}
 }
 
+func TestAgentListOfflineDurationBoundaries(t *testing.T) {
+	now := time.Date(2026, 12, 31, 8, 0, 0, 0, time.UTC)
+	offline := AgentSummary{ID: "exact", Status: "offline", LastSeenAt: "2026-12-30T16:00:00+08:00",
+		DesiredRevision: 2, CurrentRevision: 1, LastApplyRevision: 1, LastApplyStatus: "success"}
+	agents := []AgentSummary{offline}
+	for id, last := range map[string]string{
+		"future": now.Add(time.Second).Format(time.RFC3339), "invalid": "yesterday",
+		"unknown": "", "zero": "0001-01-01T00:00:00Z", "recent": now.Add(-24*time.Hour + time.Nanosecond).Format(time.RFC3339Nano),
+	} {
+		a := offline
+		a.ID, a.LastSeenAt = id, last
+		agents = append(agents, a)
+	}
+	connected := offline
+	connected.ID, connected.Status = "connected", "online"
+	agents = append(agents, connected)
+	for _, tc := range []struct {
+		query AgentListQuery
+		want  string
+	}{
+		{AgentListQuery{OfflineFor: 24 * time.Hour}, "exact"},
+		{AgentListQuery{OfflineFor: 24*time.Hour + time.Second}, ""},
+		{AgentListQuery{OfflineFor: time.Second, Connection: "online"}, ""},
+		{AgentListQuery{OfflineFor: 24 * time.Hour, Status: "offline", Sync: "pending"}, "exact"},
+		{AgentListQuery{Connection: "online", Sync: "pending"}, "connected"},
+		{AgentListQuery{Connection: "online", Status: "online"}, ""},
+		{AgentListQuery{Sync: "synced"}, ""},
+	} {
+		got := filterAgentListAt(agents, tc.query, now)
+		if ids := agentIDs(got.Agents); ids != tc.want {
+			t.Errorf("query %+v got %q, want %q", tc.query, ids, tc.want)
+		}
+	}
+}
+
 func TestFilterAgentListFiltersSortsPagesAndCounts(t *testing.T) {
 	agents := agentListFixture()
 	for _, tc := range []struct {

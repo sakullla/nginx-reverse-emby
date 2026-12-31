@@ -457,12 +457,9 @@ func (d Dependencies) handleAlertRules(w http.ResponseWriter, r *http.Request) {
 			writeAccessError(w, err)
 			return
 		}
-		if rules == nil {
-			rules = []service.AlertRule{}
-		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":    true,
-			"rules": rules,
+			"rules": d.panelAlertRules(r.Context(), rules),
 		})
 	case http.MethodPost:
 		var input service.AlertRuleInput
@@ -519,7 +516,7 @@ func (d Dependencies) handleAlertRule(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":   true,
-			"rule": rule,
+			"rule": d.panelAlertRules(r.Context(), []service.AlertRule{rule})[0],
 		})
 	case http.MethodPut:
 		var input service.AlertRuleInput
@@ -559,7 +556,7 @@ func (d Dependencies) handleAlertRule(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":   true,
-			"rule": rule,
+			"rule": d.panelAlertRules(r.Context(), []service.AlertRule{rule})[0],
 		})
 	case http.MethodDelete:
 		if d.accessFilteringActive(r.Context()) {

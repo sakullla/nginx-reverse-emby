@@ -21,15 +21,15 @@ const (
 	AlertRuleScopeServices = "services"
 	AlertRuleScopeTags     = "tags"
 
-	alertRuleDefaultResourceThreshold  = 85.0
-	alertRuleDefaultHysteresisPercent  = 5.0
-	alertRuleMaxHysteresisPercent      = 20.0
-	alertRuleDefaultCertDays           = 14
-	alertRuleMaxCertDays               = 365
-	alertRuleDefaultTrafficThreshold   = 80.0
-	alertRuleMaxDurationSeconds        = 86400
-	alertRuleMaxNameLen                = 120
-	alertRuleMaxDescriptionLen         = 512
+	alertRuleDefaultResourceThreshold = 85.0
+	alertRuleDefaultHysteresisPercent = 5.0
+	alertRuleMaxHysteresisPercent     = 20.0
+	alertRuleDefaultCertDays          = 14
+	alertRuleMaxCertDays              = 365
+	alertRuleDefaultTrafficThreshold  = 80.0
+	alertRuleMaxDurationSeconds       = 86400
+	alertRuleMaxNameLen               = 120
+	alertRuleMaxDescriptionLen        = 512
 )
 
 var validAlertRuleTriggerTypes = map[string]struct{}{
@@ -94,9 +94,13 @@ type AlertRule struct {
 	NotifyRecovery  bool                `json:"notify_recovery"`
 	QuietHours      AlertRuleQuietHours `json:"quiet_hours"`
 	FiringCount     int                 `json:"firing_count"`
-	LastTriggeredAt string              `json:"last_triggered_at,omitempty"`
-	CreatedAt       string              `json:"created_at"`
-	UpdatedAt       string              `json:"updated_at"`
+	// Never marshal raw target keys. HTTP checks target visibility separately
+	// from the rule's scope before projecting current objects and their links.
+	FiringTargets   []storage.AlertRuleFiringTarget `json:"-"`
+	FiringUnknown   bool                            `json:"-"`
+	LastTriggeredAt string                          `json:"last_triggered_at,omitempty"`
+	CreatedAt       string                          `json:"created_at"`
+	UpdatedAt       string                          `json:"updated_at"`
 }
 
 // AlertRuleInput is the request payload for creating or updating an alert rule.
@@ -216,12 +220,7 @@ func (s *AlertService) ListRules(ctx context.Context) ([]AlertRule, error) {
 	rules := make([]AlertRule, 0, len(rows))
 	for _, row := range rows {
 		rule := alertRuleFromRow(row)
-		if summary, ok := summaries[row.ID]; ok {
-			rule.FiringCount = summary.FiringCount
-			if summary.LastFiredAt != nil && !summary.LastFiredAt.IsZero() {
-				rule.LastTriggeredAt = summary.LastFiredAt.UTC().Format(time.RFC3339)
-			}
-		}
+		rule.applySummary(summaries[row.ID], row.UpdatedAt)
 		rules = append(rules, rule)
 	}
 	return rules, nil
@@ -238,14 +237,48 @@ func (s *AlertService) GetRule(ctx context.Context, id string) (AlertRule, error
 	}
 	rule := alertRuleFromRow(row)
 	if summaries, err := s.store.SummarizeAlertRuleStates(ctx); err == nil {
-		if summary, ok := summaries[row.ID]; ok {
-			rule.FiringCount = summary.FiringCount
-			if summary.LastFiredAt != nil && !summary.LastFiredAt.IsZero() {
-				rule.LastTriggeredAt = summary.LastFiredAt.UTC().Format(time.RFC3339)
-			}
-		}
+		rule.applySummary(summaries[row.ID], row.UpdatedAt)
+	} else {
+		// Keep rule management operational without claiming a clear state.
+		rule.FiringUnknown = true
 	}
 	return rule, nil
+}
+
+func (r *AlertRule) applySummary(summary storage.AlertRuleStateSummary, updatedAt time.Time) {
+	if summary.LastFiredAt != nil && !summary.LastFiredAt.IsZero() {
+		r.LastTriggeredAt = summary.LastFiredAt.UTC().Format(time.RFC3339)
+	}
+	if r.FiringTargetKind() == "" {
+		return
+	}
+	// Editing a rule can change its scope. Existing target rows are
+	// reconciled on the next evaluation, not as part of that edit.
+	for _, target := range summary.FiringTargets {
+		if target.LastEvaluatedAt.Before(updatedAt) {
+			r.FiringUnknown = true
+			return
+		}
+	}
+	r.FiringCount = summary.FiringCount
+	r.FiringTargets = summary.FiringTargets
+}
+
+// FiringTargetKind names the monitored resource. Disabled rules and
+// event-only routing have no ongoing per-target evaluation.
+func (r AlertRule) FiringTargetKind() string {
+	if !r.Enabled {
+		return ""
+	}
+	switch {
+	case r.TriggerType == AlertEventCertExpiring:
+		return "certificate"
+	case isResourceRuleTrigger(r.TriggerType), r.TriggerType == AlertEventTrafficQuotaWarning,
+		r.TriggerType == AlertEventNodeOffline && r.effectiveDurationSeconds() > 0:
+		return "agent"
+	default:
+		return ""
+	}
 }
 
 // CreateRule validates and persists a new alert rule.
