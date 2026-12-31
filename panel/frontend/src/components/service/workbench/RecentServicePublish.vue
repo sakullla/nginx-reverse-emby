@@ -1,0 +1,187 @@
+<template>
+  <section
+    v-if="record"
+    class="recent-publish"
+    :aria-label="title('recent')"
+    data-testid="recent-service-publish"
+  >
+    <div class="recent-publish__summary" role="status">
+      <div class="recent-publish__line">
+        <span>{{ title('recent') }}</span>
+        <strong v-if="!restricted">{{ name }}</strong>
+        <span v-if="!restricted" :class="{ 'recent-publish__issue': progress.issue }">{{ progress.title }}</span>
+      </div>
+      <p v-if="restricted">{{ title(errorCode === 403 ? 'denied' : 'gone') }}</p>
+      <p v-else-if="query.isError.value && !onPage">{{ title('refreshFailed', { time: lastUpdate }) }}</p>
+      <p v-else-if="progress.detail">{{ progress.detail }}</p>
+      <p v-else-if="!address.copy">{{ t('serviceWizard.workbench.publishedWithoutAddress') }}</p>
+    </div>
+    <div class="recent-publish__actions">
+      <BaseButton
+        v-if="query.isError.value && !restricted && !onPage"
+        variant="secondary"
+        size="sm"
+        :loading="query.isFetching.value"
+        @click="query.refetch()"
+      >{{ title('refresh') }}</BaseButton>
+      <BaseButton
+        v-if="!restricted && address.copy"
+        variant="ghost"
+        size="sm"
+        :title="address.copy"
+        data-testid="recent-publish-copy"
+        @click="copyPublishedAddress(address.copy, t)"
+      >{{ t(address.range ? 'serviceWizard.publication.copyFirst' : 'serviceWizard.actions.copyAddress') }}</BaseButton>
+      <BaseButton
+        v-if="!restricted"
+        variant="secondary"
+        size="sm"
+        data-testid="recent-publish-open"
+        @click="$emit('open', service || { id: record.id, name })"
+      >{{ t('serviceWizard.actions.viewService') }}</BaseButton>
+      <BaseIconButton
+        size="md"
+        :title="title('close')"
+        :aria-label="title('close')"
+        data-testid="recent-publish-close"
+        @click="dismissRecentPublish"
+      ><span class="i-ph-x" aria-hidden="true" /></BaseIconButton>
+    </div>
+    <label v-if="manualCopyAddress && !restricted" class="recent-publish__manual">
+      {{ title('selectManually') }}
+      <input
+        ref="copyField"
+        readonly
+        :value="manualCopyAddress"
+        data-testid="recent-publish-manual"
+        @focus="$event.target.select()"
+        @click="$event.target.select()"
+      />
+    </label>
+  </section>
+</template>
+
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
+import { fetchService } from '../../../api'
+import { useI18n } from '../../../i18n'
+import { BaseButton, BaseIconButton } from '../../base'
+import { formatServiceTimestamp } from '../list/servicePresenter'
+import {
+  clearPublishCopy, copyPublishedAddress, dismissPublishToast, dismissRecentPublish, manualCopyAddress, publishProgress,
+  recentPublish as record, resolvePublishedAddress, schedulePublishExpiry
+} from './publishFeedback'
+
+const props = defineProps({ items: { type: Array, default: () => [] } })
+defineEmits(['open'])
+const { t, locale } = useI18n()
+const title = (key, args) => t(`serviceWizard.publication.${key}`, args)
+const id = computed(() => String(record.value?.id || ''))
+const onPage = computed(() => id.value && props.items.find(item => String(item.id) === id.value))
+
+// Pending rows already refresh through the list. Outside the current filter
+// observe just this ID, using the same query cache as the detail page.
+const query = useQuery({
+  queryKey: computed(() => ['service', id.value]),
+  queryFn: async ({ queryKey }) => {
+    const service = await fetchService(queryKey[1])
+    if (String(service?.id) !== queryKey[1]) throw new Error('Missing publication result')
+    return service
+  },
+  enabled: computed(() => Boolean(id.value && !onPage.value)),
+  retry: false,
+  refetchInterval: ({ state }) => {
+    if (!id.value || onPage.value || state.error || !state.data) return false
+    return publishProgress(state.data, t, locale.value).pending ? 3000 : false
+  }
+})
+const service = computed(() => onPage.value || (String(query.data.value?.id) === id.value ? query.data.value : null))
+const progress = computed(() => service.value
+  ? publishProgress(service.value, t, locale.value)
+  : record.value?.progress)
+const errorCode = computed(() => Number(query.error.value?.status || query.error.value?.response?.status))
+const restricted = computed(() => !onPage.value && [401, 403, 404].includes(errorCode.value))
+const lastUpdate = computed(() => formatServiceTimestamp(new Date(query.dataUpdatedAt.value || record.value.createdAt).toISOString(), locale.value))
+const address = computed(() => service.value?.entry
+  ? resolvePublishedAddress(service.value, null, record.value.agents)
+  : record.value?.address)
+const name = computed(() => service.value?.name || record.value.name || address.value.display || `#${id.value}`)
+const copyField = ref(null)
+watch(copyField, field => field?.focus(), { flush: 'post' })
+watch([id, restricted, () => address.value?.copy, () => progress.value?.title], ([current, hidden, copy, text], previous) => {
+  const initial = record.value
+  if (!current || !initial) return
+  if (hidden || copy !== initial.address.copy || text !== initial.progress.title) dismissPublishToast()
+  if (hidden || (previous[0] === current && previous[2] !== copy)) clearPublishCopy()
+}, { immediate: true })
+watch([id, () => progress.value?.finished, restricted], ([current, finished, hidden]) => {
+  if (current) schedulePublishExpiry(finished || hidden)
+}, { immediate: true })
+</script>
+
+<style scoped>
+.recent-publish {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.recent-publish__summary {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.recent-publish__line,
+.recent-publish__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.recent-publish__line strong {
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.recent-publish__issue {
+  color: var(--color-danger-text);
+}
+
+.recent-publish p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+}
+
+.recent-publish__manual {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.recent-publish__manual input {
+  min-width: 0;
+  min-height: 2.75rem;
+  padding-inline: var(--space-3);
+  font-family: var(--font-mono);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  color: var(--color-text-primary);
+}
+
+@media (max-width: 640px) {
+  .recent-publish__actions { width: 100%; gap: var(--space-2); }
+  .recent-publish__actions :deep(button) { min-height: 2.75rem; min-width: 2.75rem; }
+  .recent-publish__actions :deep(button:last-child) { margin-inline-start: auto; }
+}
+</style>

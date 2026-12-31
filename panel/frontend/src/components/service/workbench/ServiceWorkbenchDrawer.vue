@@ -26,9 +26,10 @@
       :errors="serverErrors"
       :loading="saving"
       :submit-error="submitError"
+      :uncertain="uncertain"
       in-drawer
       @draft-change="handleDraftChange"
-      @submit="handleCreateSubmit"
+      @submit="publish"
       @save="handleEditSave"
       @reset="clearErrors"
       @cancel="requestCloseDrawer"
@@ -38,7 +39,7 @@
   <ConfirmDialog
     v-model="discardOpen"
     :title="t('serviceWizard.workbench.discardTitle')"
-    :message="t('serviceWizard.workbench.discardBody')"
+    :message="t(uncertain ? 'serviceWizard.publication.leaveUnknown' : 'serviceWizard.workbench.discardBody')"
     :confirm-text="t('serviceWizard.exitLeave')"
     :cancel-text="t('serviceWizard.exitStay')"
     tone="danger"
@@ -54,17 +55,12 @@ import { usePageDraftGuard } from '../../../composables/usePageDraftGuard'
 import { useOptionalRouter } from '../../../composables/useOptionalRouter'
 import { BaseDrawer, ConfirmDialog } from '../../base'
 import ServiceWorkbenchForm from './ServiceWorkbenchForm.vue'
-import { isUncertainPublish } from './publishError'
-import { notifyServicePublished } from './publishFeedback'
-import { rememberEntryAgent } from '../composer/serviceTemplates'
+import { useServicePublication } from './useServicePublication'
 import { newServiceIdempotencyKey } from '../../../api/serviceModel'
 import { serviceDisplayName, serviceEntrySummary } from '../list/servicePresenter'
 import { serviceDetailLocation } from '../detail/serviceContext.js'
-import { agentsFromServices, mergeAgentLists } from '../serviceAgents.js'
-import { protectionError } from '../editor/serviceChanges'
 import { useEgressProfiles } from '../../../hooks/useEgressProfiles'
 import {
-  useCreateService,
   usePatchService,
   useUpdateService
 } from '../../../hooks/useServices'
@@ -89,11 +85,10 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'created', 'saved', 'view-service'])
 
-const { t, isEnglish: en } = useI18n()
+const { t } = useI18n()
 const router = useOptionalRouter()
 
 const egressProfilesQuery = useEgressProfiles()
-const createMutation = useCreateService({ notify: false })
 const updateMutation = useUpdateService({ notify: false })
 const patchMutation = usePatchService({ notify: false })
 
@@ -112,10 +107,16 @@ const sessionKey = computed(() => (
   `${sessionCounter.value}:${props.mode}:${props.service?.id || ''}:${props.initialKind}:${props.initialTemplate}:${resolvedInitialEntryAgentId.value}`
 ))
 
-const serverErrors = ref({})
-const submitError = ref('')
-const saving = ref(false)
-const idempotencyKey = ref(newServiceIdempotencyKey())
+const {
+  serverErrors, submitError, saving, idempotencyKey, uncertain, publish, clearErrors, resetPublication
+} = useServicePublication({
+  onViewService: handleViewService,
+  onCreated: (payload) => {
+    formDirty.value = false
+    emit('created', payload)
+    forceClose()
+  }
+})
 const formDirty = ref(false)
 const bypassDiscardGuard = ref(false)
 
@@ -134,17 +135,10 @@ const drawerSubtitle = computed(() => {
   return ''
 })
 
-function clearErrors() {
-  serverErrors.value = {}
-  submitError.value = ''
-}
-
 function resetSession() {
-  clearErrors()
-  saving.value = false
+  resetPublication()
   formDirty.value = false
   bypassDiscardGuard.value = false
-  idempotencyKey.value = newServiceIdempotencyKey()
   sessionCounter.value += 1
 }
 
@@ -180,49 +174,6 @@ watch(
 
 function handleDraftChange(payload) {
   formDirty.value = Boolean(payload?.dirty)
-}
-
-async function handleCreateSubmit({ input, agents = [] }) {
-  if (saving.value) return
-  saving.value = true
-  clearErrors()
-  try {
-    const result = await createMutation.mutateAsync({
-      input,
-      idempotencyKey: idempotencyKey.value
-    })
-    const created = result?.service || null
-    formDirty.value = false
-    rememberEntryAgent(input.entry_agent_id)
-    emit('created', { service: created, result })
-    forceClose()
-    const knownAgents = mergeAgentLists(props.agents || [], agents || [], agentsFromServices(created))
-    notifyServicePublished({
-      service: created,
-      input,
-      agents: knownAgents,
-      t,
-      onViewService: (id) => handleViewService(id)
-    })
-  } catch (error) {
-    if (error?.fieldErrors && Object.keys(error.fieldErrors).length > 0) {
-      serverErrors.value = { ...error.fieldErrors }
-      idempotencyKey.value = newServiceIdempotencyKey()
-      const firstField = error.fields?.[0]?.field || Object.keys(error.fieldErrors)[0]
-      if (firstField) formRef.value?.jumpToField?.(firstField)
-    } else {
-      if (error?.conflict) {
-        idempotencyKey.value = newServiceIdempotencyKey()
-        submitError.value = protectionError(error, en.value)
-        return
-      }
-      submitError.value = isUncertainPublish(error)
-        ? t('serviceWizard.guide.timeout')
-        : error?.message || String(error)
-    }
-  } finally {
-    saving.value = false
-  }
 }
 
 async function handleEditSave(payload) {
@@ -280,7 +231,7 @@ const {
 } = usePageDraftGuard({
   router,
   isDirty: () => props.modelValue && !bypassDiscardGuard.value &&
-    Boolean(formRef.value?.isDirty ?? formDirty.value),
+    (uncertain.value || Boolean(formRef.value?.isDirty ?? formDirty.value)),
   saving,
   keepsDraft: (to, from) => to.path === from.path
 })
@@ -303,7 +254,6 @@ function handleModelUpdate(next) {
 }
 
 function handleViewService(id, tab, check) {
-  if (props.modelValue) forceClose()
   emit('view-service', id)
   if (id && router?.push) {
     router.push(serviceDetailLocation(id, tab, check)).catch(() => {})

@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest'
+import { applyWizardTemplate, validateComposerDraft } from '../composer/serviceTemplates'
+import { createEmptyDraft, draftToServiceInput } from './serviceFormModel'
+
+const translate = key => key
+const web = () => ({
+  ...createEmptyDraft('web', { entryAgentId: 'local' }),
+  frontend_protocol: 'http://',
+  frontend_host: '[2001:db8::8]:8080/media/',
+  web_backends: [{ url: '[fd00::2]:8096/emby' }]
+})
+const port = () => ({
+  ...createEmptyDraft('port', { entryAgentId: 'local' }),
+  listen_port: '27382',
+  port_backends: [{ host: 'fd00::2', port: '8096' }]
+})
+
+describe('publisher address handling', () => {
+  it('keeps an explicit public protocol, IPv6, ports and supported path prefixes through every web preset', () => {
+    for (const template of ['webEmby', 'webNas', 'webSite']) {
+      const draft = web()
+      applyWizardTemplate(draft, template)
+      expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })
+      expect(draftToServiceInput(draft)).toMatchObject({
+        entry: { frontend_url: 'http://[2001:db8::8]:8080/media/' },
+        backends: [{ url: 'http://[fd00::2]:8096/emby' }]
+      })
+    }
+  })
+
+  it.each([
+    'http://user:secret@example.com', 'http://example.com/?q=lost',
+    'http://example.com/#lost', 'http://example.com:', 'http://example.com:0',
+    'http://example.com:65536', 'http://https://example.com', 'http://2001:db8::2:8080',
+    'http:example.com', 'ftp://example.com', 'http://example.com/../different',
+    'http://.example.com', 'http://bad..example.com', 'http://127.1'
+  ])('does not silently reinterpret %s', (url) => {
+    const draft = web()
+    draft.web_backends = [{ url }]
+    expect(validateComposerDraft(draft, translate).errors['backends[0].url']).toBeTruthy()
+  })
+
+  it('rejects unsupported frontend suffixes and mismatched protocols without mutating input', () => {
+    const draft = web()
+    for (const host of ['example.com/path?q=1', 'example.com#fragment', 'https://example.com', 'ftp://example.com']) {
+      draft.frontend_host = host
+      expect(validateComposerDraft(draft, translate).errors['entry.frontend_url']).toBeTruthy()
+      expect(draft.frontend_host).toBe(host)
+    }
+  })
+
+  it('validates every port target, even with a usable first target, and never needs a fixed target for a proxy', () => {
+    const draft = port()
+    expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })
+    for (const host of ['https://nas.example.com', 'nas:70000', 'nas/app', 'nas#frag', 'nas?query', 'user@nas']) {
+      draft.port_backends[1] = { host, port: '8080' }
+      expect(validateComposerDraft(draft, translate).errors['backends[1].host']).toBeTruthy()
+    }
+    draft.port_backends[1] = { host: 'nas', port: '1e3' }
+    expect(validateComposerDraft(draft, translate).errors['backends[1].port']).toBeTruthy()
+    draft.listen_mode = 'proxy'
+    expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })
+    expect(draftToServiceInput(draft).backends).toEqual([])
+  })
+
+  it('normalizes bracketed IPv6 and combined targets before blur and rejects two different ports', () => {
+    const draft = port()
+    draft.listen_host = '[::]'
+    draft.port_backends = [{ host: '[fd00::2]:8096', port: '' }, { host: '[fd00::3]', port: '8097' }]
+    expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })
+    expect(draftToServiceInput(draft)).toMatchObject({
+      entry: { listen_host: '::' },
+      backends: [{ host: 'fd00::2', port: 8096 }, { host: 'fd00::3', port: 8097 }]
+    })
+    draft.port_backends[0].port = '8098'
+    draft.listen_host = 'http://localhost'
+    expect(validateComposerDraft(draft, translate).errors).toEqual({
+      'entry.listen_host': 'serviceWizard.validation.listenHost',
+      'backends[0].host': 'serviceWizard.validation.portConflict'
+    })
+    expect(draft.port_backends[0]).toEqual({ host: '[fd00::2]:8096', port: '8098' })
+  })
+
+  it('rejects offset overflow at the exact backend while allowing the same fixed port', () => {
+    const draft = port()
+    draft.port_range_enabled = true
+    draft.listen_port_end = '27384'
+    draft.port_backends.push({ host: 'nas', port: '65534' })
+    expect(validateComposerDraft(draft, translate).errors).toEqual({ 'backends[1].port': 'serviceWizard.validation.portOffset' })
+    draft.backend_port_mode = 'fixed'
+    expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })
+  })
+})

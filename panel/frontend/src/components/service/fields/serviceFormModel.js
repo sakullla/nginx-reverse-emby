@@ -2,6 +2,7 @@
 // Converts between ServiceView (API) <-> editable draft <-> ServiceInput (POST/PUT).
 import { formatServiceProtocol, serviceInputFromView } from '../../../api/serviceModel'
 import { isLoopbackHost } from '../serviceHosts.js'
+import { normalizeWebBackendUrl, parseWebAddress, portHost, portTarget } from './serviceAddress.js'
 
 export { isLoopbackHost }
 
@@ -111,12 +112,7 @@ export function isHttpsUrl(url) {
 }
 
 export function isValidHttpUrl(url) {
-  try {
-    const parsed = new URL(text(url))
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.host)
-  } catch {
-    return false
-  }
+  return Boolean(parseWebAddress(url))
 }
 
 export function incrementClonePort(rawPort) {
@@ -644,7 +640,7 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
       }
     } else {
       input.backends = (draft.web_backends || [])
-        .map((item) => text(item?.url))
+        .map((item) => normalizeWebBackendUrl(item?.url))
         .filter(Boolean)
         .map((url) => ({ url }))
     }
@@ -741,7 +737,7 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
     const listenPort = parseOptionalInt(draft.listen_port)
     const entry = {
       protocol,
-      listen_host: text(draft.listen_host) || '0.0.0.0',
+      listen_host: portHost(draft.listen_host) || '0.0.0.0',
       listen_port: listenPort,
       listen_mode: listenMode
     }
@@ -773,7 +769,8 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
       input.backends = []
     } else {
       input.backends = (draft.port_backends || [])
-        .map((item) => ({ host: text(item?.host), port: parseOptionalInt(item?.port) }))
+        .map(portTarget)
+        .map(({ host, port }) => ({ host, port: parseOptionalInt(port) }))
         .filter((item) => item.host || item.port > 0)
     }
 

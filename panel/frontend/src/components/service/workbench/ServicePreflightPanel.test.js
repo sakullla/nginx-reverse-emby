@@ -14,19 +14,20 @@ vi.mock('../../../api', () => ({
 
 const mounted = []
 
-function mountPanel({ draft, entryAgent = { id: 'local', name: 'Local', platform: 'linux/amd64' } }) {
+function mountPanel({ draft, routeInfo = null, entryAgent = { id: 'local', name: 'Local', platform: 'linux/amd64' } }) {
   const wrapper = mount({
     components: { ServicePreflightPanel },
     setup() {
       return {
         draft,
         entryAgent,
+        routeInfo,
         get input() {
           return draftToServiceInput(draft)
         }
       }
     },
-    template: '<ServicePreflightPanel :draft="draft" :input="input" :entry-agent="entryAgent" />'
+    template: '<ServicePreflightPanel :draft="draft" :input="input" :entry-agent="entryAgent" :route-info="routeInfo" />'
   })
   mounted.push(wrapper)
   return wrapper
@@ -122,11 +123,77 @@ describe('ServicePreflightPanel', () => {
     expect(wrapper.get('[data-testid="preflight-dns-result"]').text()).toContain('203.0.113.99')
     expect(wrapper.get('[data-testid="preflight-dns-suggestion"]').text()).toContain('198.51.100.10')
     expect(wrapper.find('[data-testid="preflight-nonblocking-note"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="preflight-locate-domain"]').trigger('click')
+    expect(wrapper.getComponent(ServicePreflightPanel).emitted('locate')).toEqual([['entry.frontend_url']])
 
     // Editing domain immediately clears stale DNS result
     draft.frontend_host = 'next.example.com'
     await nextTick()
     expect(wrapper.find('[data-testid="preflight-dns-result"]').exists()).toBe(false)
+  })
+
+  it('only probes a chosen last-hop owner and leaves the custom route intact', async () => {
+    const draft = reactive(createEmptyDraft('web', { entryAgentId: 'local' }))
+    draft.path_mode = 'custom'
+    draft.relay_layers = [[1], [2, 3]]
+    draft.web_backends = [{ url: 'http://[fd00::2]:8080/app' }]
+    const routeInfo = reactive({ viaRelay: true, entry: 'Local', nodes: [] })
+    const wrapper = mountPanel({ draft, routeInfo })
+    const check = '[data-testid="preflight-run-all-btn"]'
+    expect(wrapper.get(check).attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="preflight-locate-route"]').trigger('click')
+    expect(wrapper.getComponent(ServicePreflightPanel).emitted('locate')).toEqual([['routing.relay_layers']])
+    routeInfo.nodes = [{ id: 'east', name: 'East' }, { id: 'west', name: 'West' }]
+    await nextTick()
+    expect(wrapper.get(check).attributes('disabled')).toBeDefined()
+    expect(preflightService).not.toHaveBeenCalled()
+    const original = draftToServiceInput(draft)
+    await wrapper.get('[data-testid="preflight-node"]').setValue('west')
+    let complete
+    preflightService.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    await wrapper.get(check).trigger('click')
+    expect(preflightService.mock.calls[0][0]).toMatchObject({
+      entry_agent_id: 'local',
+      service_agent_id: 'west',
+      routing: original.routing,
+      backends: [{ url: 'http://[fd00::2]:8080/app' }],
+      check_backend: true,
+      check_dns: false
+    })
+    expect(wrapper.get('[data-testid="preflight-scope"]').text()).toContain('http://[fd00::2]:8080/app')
+    expect(wrapper.get('[data-testid="preflight-scope"]').text()).toContain('不经过 Relay')
+    await wrapper.get('[data-testid="preflight-node"]').setValue('east')
+    complete({ backend: { checked: true, status: 'reachable', agent_id: 'west', latency_ms: 98 } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="preflight-backend-result"]').exists()).toBe(false)
+    expect(draftToServiceInput(draft)).toEqual(original)
+  })
+
+  it('keeps DNS checks independent when a custom route has no confirmed dial node', async () => {
+    const draft = reactive(createEmptyDraft('web', { entryAgentId: 'local' }))
+    draft.frontend_host = 'files.example.com'
+    draft.web_backends = [{ url: 'http://localhost:8080' }]
+    preflightService.mockResolvedValueOnce({ dns: null })
+    const wrapper = mountPanel({ draft, routeInfo: { viaRelay: true, entry: 'Local', nodes: [] } })
+    await wrapper.get('[data-testid="preflight-run-all-btn"]').trigger('click')
+    await flushPromises()
+    expect(preflightService.mock.calls[0][0]).toMatchObject({ check_backend: false, check_dns: true, backends: [] })
+    expect(wrapper.get('[data-testid="preflight-error"]').text()).toContain('DNS')
+    expect(wrapper.find('[data-testid="preflight-dns-result"]').exists()).toBe(false)
+  })
+
+  it('explains a loopback proxy without exposing credentials or suggesting a public firewall command', async () => {
+    const draft = reactive(createEmptyDraft('port', { entryAgentId: 'local' }))
+    draft.listen_mode = 'proxy'
+    draft.listen_port = '1080'
+    draft.listen_host = '127.0.0.1'
+    draft.proxy_entry_auth = { enabled: true, username: 'test', password: 'fixture-only' }
+    const wrapper = mountPanel({ draft })
+    expect(wrapper.get('[data-testid="preflight-proxy-scope"]').text()).toContain('无需开放外部端口')
+    expect(wrapper.find('[data-testid="preflight-firewall-command"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="preflight-test-backend-btn"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('fixture-only')
+    expect(preflightService).not.toHaveBeenCalled()
   })
 
   it('keeps the current public port if a previous backend check completes late and hides incomplete port ranges', async () => {
@@ -367,6 +434,10 @@ describe('ServicePreflightPanel', () => {
     expect(wrapper.get('[data-testid="preflight-coverage"]').text()).toContain('有响应 2 · 超时 1')
     expect(wrapper.get('[data-testid="preflight-coverage"]').text()).toContain('符合预期 1')
     expect(wrapper.text()).toContain('HTTP 503')
+    const rows = wrapper.findAll('[data-testid="preflight-backend-result"]')
+    expect(rows[1].text()).not.toContain('后端可达')
+    expect(rows[2].text()).toContain('超时')
+    expect(rows[2].text()).not.toContain('不可达')
     await wrapper.get('[data-testid="preflight-locate-1"]').trigger('click')
     expect(wrapper.getComponent(ServicePreflightPanel).emitted('locate')).toEqual([['backends[1].url']])
     await wrapper.get('[data-testid="preflight-test-1"]').trigger('click')

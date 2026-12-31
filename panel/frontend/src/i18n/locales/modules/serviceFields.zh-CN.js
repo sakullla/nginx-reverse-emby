@@ -22,6 +22,8 @@ export default {
     },
     webEntry: {
       frontendUrl: '访问地址',
+      port: '端口 {port}',
+      customPort: '确认域名已解析到入口节点，并允许客户端访问端口 {port}。',
       frontendUrlDesc: '先把域名解析到入口节点，并确认 80 和 443 端口可以访问。HTTPS 证书会自动申请和续期。',
       frontendUrlHttpDesc: '先把域名解析到入口节点，并确认 80 端口可以访问。',
       dnsTarget: '入口节点地址',

@@ -3,7 +3,7 @@
     <ServiceField
       v-if="showFrontendUrl"
       :label="simple ? t('serviceWizard.guide.domain') : t('serviceFields.webEntry.frontendUrl')"
-      :description="t(isHttps ? 'serviceFields.webEntry.frontendUrlDesc' : 'serviceFields.webEntry.frontendUrlHttpDesc')"
+      :description="entryHint"
       :error="errors['entry.frontend_url']"
       :learn-more-href="SERVICE_DOC_LINKS.web"
       required
@@ -11,27 +11,30 @@
       <template #default="{ id, describedBy, invalid }">
         <div class="svc-url-group">
           <BaseSelect
-            v-model="draft.frontend_protocol"
+            :model-value="draft.frontend_protocol"
             class="svc-url-group__proto"
             :options="protocolOptions"
             :aria-label="t('serviceFields.webEntry.protocolAria')"
             name="frontend-protocol"
             data-testid="frontend-protocol-select"
+            @update:model-value="chooseProtocol"
           />
           <BaseInput
             :id="id"
             ref="hostInputRef"
-            v-model="draft.frontend_host"
+            :model-value="draft.frontend_host"
+            inputmode="url"
+            autocomplete="off"
             class="svc-url-group__host"
             mono
             :placeholder="resolvedPlaceholder"
             :invalid="invalid"
-            :aria-describedby="[describedBy, dnsTarget && `${id}-dns`].filter(Boolean).join(' ')"
+            :aria-describedby="[describedBy, dnsTarget && `${id}-dns`, parsed && `${id}-address`].filter(Boolean).join(' ')"
             data-testid="frontend-host-input"
             @update:model-value="handleHostInput"
-            @blur="handleHostBlur"
           />
         </div>
+        <ServiceAddressPreview v-if="parsed" :id="`${id}-address`" :address="parsed" data-testid="frontend-parsed-address" />
         <p v-if="cloneHint" class="svc-clone-hint" data-testid="clone-port-incremented-hint">
           {{ cloneHint }}
         </p>
@@ -118,9 +121,11 @@
 import { computed, nextTick, ref } from 'vue'
 import { BaseInput, BaseSegmented, BaseSelect, CopyField, FieldHint } from '../../base'
 import ServiceField from './ServiceField.vue'
+import ServiceAddressPreview from './ServiceAddressPreview.vue'
 import ServiceSwitch from './ServiceSwitch.vue'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
+import { parseWebAddress } from './serviceAddress'
 
 const props = defineProps({
   draft: { type: Object, required: true },
@@ -143,6 +148,14 @@ const { t } = useI18n()
 const hostInputRef = ref(null)
 
 const isHttps = computed(() => props.draft.frontend_protocol === 'https://')
+const parsed = computed(() => parseWebAddress(props.draft.frontend_protocol + props.draft.frontend_host))
+const entryHint = computed(() => {
+  const port = parsed.value?.port
+  if (port && port !== (isHttps.value ? 443 : 80)) {
+    return t('serviceFields.webEntry.customPort', { port })
+  }
+  return t(isHttps.value ? 'serviceFields.webEntry.frontendUrlDesc' : 'serviceFields.webEntry.frontendUrlHttpDesc')
+})
 
 const resolvedPlaceholder = computed(() => {
   if (props.placeholder) return props.placeholder
@@ -165,41 +178,22 @@ const http3Options = computed(() => [
   { value: 'off', label: t('serviceFields.common.disabled') }
 ])
 
-function stripTrailingRootSlash(hostPath) {
-  return String(hostPath ?? '').replace(/[?#].*$/, '').replace(/\/+$/, '')
-}
-
 function handleHostInput(raw) {
-  const str = String(raw ?? '')
-  const trimmed = str.trim()
-  if (/^https:\/\//i.test(trimmed)) {
-    props.draft.frontend_protocol = 'https://'
-    props.draft.frontend_host = stripTrailingRootSlash(trimmed.slice(8))
-  } else if (/^http:\/\//i.test(trimmed)) {
-    props.draft.frontend_protocol = 'http://'
-    props.draft.frontend_host = stripTrailingRootSlash(trimmed.slice(7))
-  } else if (/[?#]/.test(trimmed)) {
-    props.draft.frontend_host = stripTrailingRootSlash(trimmed)
-  } else if (trimmed !== str) {
-    props.draft.frontend_host = trimmed
-  }
+  const value = String(raw ?? '').trim()
+  const protocol = /^https?:\/\//i.exec(value)?.[0].toLowerCase()
+  const draft = props.draft
+  // A full URL can set the default protocol. An explicit, different choice
+  // must be reconciled by the user. Keep the entire value visible meanwhile.
+  if (protocol && (!draft._protocol_selected || protocol === draft.frontend_protocol)) {
+    draft.frontend_protocol = protocol
+    draft.frontend_host = value.slice(protocol.length)
+  } else draft.frontend_host = value
 }
 
-function handleHostBlur() {
-  const str = String(props.draft.frontend_host ?? '')
-  const trimmed = str.trim()
-  let next = trimmed
-  if (/^https:\/\//i.test(next)) {
-    props.draft.frontend_protocol = 'https://'
-    next = next.slice(8)
-  } else if (/^http:\/\//i.test(next)) {
-    props.draft.frontend_protocol = 'http://'
-    next = next.slice(7)
-  }
-  next = stripTrailingRootSlash(next)
-  if (next !== str) {
-    props.draft.frontend_host = next
-  }
+function chooseProtocol(protocol) {
+  props.draft.frontend_protocol = protocol
+  props.draft._protocol_selected = true
+  handleHostInput(props.draft.frontend_host)
 }
 
 function applyDomainSuggestion(item) {
@@ -242,11 +236,25 @@ function applyDomainSuggestion(item) {
 
 .svc-url-group {
   display: grid;
-  grid-template-columns: 7.25rem minmax(0, 1fr);
-  gap: var(--space-2);
+  grid-template-columns: 6.25rem minmax(0, 1fr);
   min-width: 0;
 }
 
+.svc-url-group__proto :deep(.base-select__trigger) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  background: var(--color-bg-subtle);
+}
+
+.svc-url-group__host :deep(input) {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.svc-url-group__host { margin-inline-start: -1px; }
+.svc-url-group > :focus-within { position: relative; z-index: 1; }
+
+.svc-address,
 .svc-domain-extra {
   margin-top: var(--space-1-5);
 }
@@ -315,7 +323,6 @@ function applyDomainSuggestion(item) {
 @media (max-width: 640px) {
   .svc-url-group {
     grid-template-columns: 5.5rem minmax(0, 1fr);
-    gap: var(--space-1-5);
     align-items: stretch;
   }
 

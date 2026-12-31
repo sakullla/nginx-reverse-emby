@@ -21,6 +21,7 @@ const mockFetchAgentOptions = vi.fn()
 const mockFetchRelayListenerOptions = vi.fn()
 const mockFetchAgents = vi.fn()
 const mockPreviewService = vi.fn()
+const mockPreflightService = vi.fn()
 const mockCreateMutateAsync = vi.fn()
 const mockFetchPluginCapabilitiesStatus = vi.fn()
 const mockCopyText = vi.fn()
@@ -57,6 +58,7 @@ vi.mock('../../api', async (importOriginal) => {
     fetchAgentOptions: (...args) => mockFetchAgentOptions(...args),
     fetchRelayListenerOptions: (...args) => mockFetchRelayListenerOptions(...args),
     fetchAgents: (...args) => mockFetchAgents(...args),
+    preflightService: (...args) => mockPreflightService(...args),
     previewService: (...args) => mockPreviewService(...args)
   }
 })
@@ -143,6 +145,7 @@ beforeEach(() => {
     page_size: 50
   })
   mockPreviewService.mockReset()
+  mockPreflightService.mockReset().mockResolvedValue({ dns: { status: 'matched', domain: 'check.example.com' } })
   mockCreateMutateAsync.mockReset()
   mockCopyText.mockReset()
   mockCopyText.mockResolvedValue({ ok: true })
@@ -191,8 +194,11 @@ describe('ServiceCreatePage — streamlined one-step publisher', () => {
 
     // On-demand preflight panel mounts only when expanded after entering an address
     await domain.setValue('check.example.com')
+    expect(mockPreflightService).not.toHaveBeenCalled()
     await wrapper.get('[data-testid="workbench-preflight-toggle"]').trigger('click')
     expect(wrapper.find('[data-testid="service-preflight-panel"]').exists()).toBe(true)
+    expect(mockPreflightService).toHaveBeenCalledTimes(1)
+    expect(mockPreflightService.mock.calls[0][0]).toMatchObject({ check_dns: true, check_backend: false })
 
     await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
     expect(wrapper.get('[data-testid="wizard-service-name-input"]').isVisible()).toBe(true)
@@ -276,9 +282,17 @@ describe('ServiceCreatePage — streamlined one-step publisher', () => {
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     await flushPromises()
     await wrapper.get('[data-testid="relay-obfs-switch"] button').trigger('click')
+    expect(wrapper.get('[data-testid="workbench-local-address"]').text()).toContain('Edge HK')
+    await wrapper.get('[data-testid="workbench-preflight-toggle"]').trigger('click')
+    await flushPromises()
+    expect(mockPreflightService.mock.calls[0][0]).toMatchObject({
+      entry_agent_id: 'local', service_agent_id: 'edge-1', check_dns: true, check_backend: true
+    })
+    expect(wrapper.get('[data-testid="preflight-scope"]').text()).toContain('不经过 Relay')
 
     await publish(wrapper)
     expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.service_agent_id).toBeUndefined()
     expect(mockCreateMutateAsync.mock.calls[0][0].input.routing).toEqual({
       path_mode: 'custom',
       relay_layers: [[1]],
@@ -362,6 +376,7 @@ describe('ServiceCreatePage — streamlined one-step publisher', () => {
     const single = await mountPage()
     expect(single.wrapper.find('[data-testid="workbench-nodes-block"]').exists()).toBe(false)
     expect(single.wrapper.find('[data-testid="wizard-entry-agent-select"]').exists()).toBe(false)
+    expect(single.wrapper.get('[data-testid="workbench-single-entry"]').text()).toContain('Local Node')
     single.wrapper.unmount()
     mounted.pop()
 
@@ -492,7 +507,9 @@ describe('ServiceCreatePage — streamlined one-step publisher', () => {
 
     await hostInput.setValue('  https://media.example.com/?tab=1#top  ')
     await hostInput.trigger('blur')
-    expect(hostInput.element.value).toBe('media.example.com')
+    expect(hostInput.element.value).toBe('media.example.com/?tab=1#top')
+    expect(hostInput.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.text()).toContain('查询参数')
 
     const webBackendInput = wrapper.get('[data-testid="web-backend-url-0"] input')
     await webBackendInput.setValue('192.168.1.20:8096')
@@ -540,6 +557,82 @@ describe('ServiceCreatePage — streamlined one-step publisher', () => {
     expect(validEvt.defaultPrevented).toBe(true)
     expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
   })
+
+  it('shows both parsed addresses and preserves an HTTP URL through a keyboard preset and submit', async () => {
+    const { wrapper } = await mountPage()
+    const frontend = wrapper.get('[data-testid="frontend-host-input"] input')
+    const backend = wrapper.get('[data-testid="web-backend-url-0"] input')
+    await frontend.setValue('http://[2001:db8::1]:8443/files')
+    await backend.setValue('[fd00::1]:5000/media')
+    const preset = wrapper.get('[data-testid="wizard-template-webNas"]')
+    preset.element.focus()
+    await preset.trigger('click')
+    await nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="workbench-preset-banner"]').element)
+    expect(frontend.element.value).toBe('[2001:db8::1]:8443/files')
+    expect(wrapper.get('[data-testid="frontend-parsed-address"]').text()).toMatch(/HTTP.*2001:db8::1.*8443.*files/)
+    expect(wrapper.get('[data-testid="web-backend-parsed-0"]').text()).toMatch(/HTTP.*fd00::1.*5000.*media/)
+    mockCreateMutateAsync.mockResolvedValueOnce({ service: { id: 88, status: 'pending' } })
+    backend.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+    await flushPromises()
+    expect(mockCreateMutateAsync.mock.calls[0][0].input).toMatchObject({
+      entry: { frontend_url: 'http://[2001:db8::1]:8443/files' },
+      backends: [{ url: 'http://[fd00::1]:5000/media' }]
+    })
+  })
+
+  it('requires an explicit protocol conflict to be reconciled and reveals the HTTPS redirect error', async () => {
+    const { wrapper } = await mountPage()
+    const select = wrapper.getComponent('[data-testid="frontend-protocol-select"]')
+    const host = wrapper.get('[data-testid="frontend-host-input"] input')
+    const app = wrapper.get('[data-testid="web-backend-url-0"] input')
+    select.vm.$emit('update:modelValue', 'http://')
+    await nextTick()
+    await host.setValue('https://media.example.com:80')
+    await app.setValue('http://localhost:8096')
+    await publish(wrapper)
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+    expect(host.element.value).toBe('https://media.example.com:80')
+    expect(host.attributes('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(host.element)
+    select.vm.$emit('update:modelValue', 'https://')
+    await nextTick()
+    await publish(wrapper)
+    expect(host.element.value).toBe('media.example.com:80')
+    expect(app.element.value).toBe('http://localhost:8096')
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+    const toggle = wrapper.get('[data-testid="redirect-http-switch"] button')
+    expect(document.activeElement).toBe(toggle.element)
+    await toggle.trigger('click')
+    mockCreateMutateAsync.mockResolvedValueOnce({ service: { id: 90, status: 'pending' } })
+    await publish(wrapper)
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.entry).toEqual({ frontend_url: 'https://media.example.com:80' })
+  })
+
+  it('freezes a write with no confirmed ID and replays exactly one request on explicit retry', async () => {
+    let complete
+    mockCreateMutateAsync
+      .mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+      .mockResolvedValueOnce({ service: { id: 57, status: 'pending' } })
+    const { wrapper, router } = await mountPage()
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://nas:8096')
+    const button = submitButton(wrapper)
+    button.element.click()
+    button.element.click()
+    await flushPromises()
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
+    complete({ service: {} })
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('service-create')
+    expect(wrapper.get('[data-testid="workbench-submit-error"] a').attributes('target')).toBe('_blank')
+    expect(wrapper.get('[data-testid="frontend-host-input"] input').element.closest('[inert]')).toBeTruthy()
+    expect(messageStore.state.messages).toHaveLength(0)
+    await publish(wrapper)
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(2)
+    expect(mockCreateMutateAsync.mock.calls[1][0]).toEqual(mockCreateMutateAsync.mock.calls[0][0])
+    expect(router.currentRoute.value.name).toBe('services')
+  })
 })
 
 describe('ServiceCreatePage en-US zero-leak', () => {
@@ -557,6 +650,11 @@ describe('ServiceCreatePage en-US zero-leak', () => {
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://192.168.1.20:8096')
     await wrapper.get('[data-testid="routing-path-mode"] [data-value="custom"]').trigger('click')
+    await publish(wrapper)
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Choose a listener for each hop')
+    await pickNode(wrapper, 'relay-layer-picker-0', '1')
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     await wrapper.get('[data-testid="workbench-preflight-toggle"]').trigger('click')
     await wrapper.get('[data-testid="workbench-advanced-toggle"]').trigger('click')
     for (const trigger of wrapper.findAll('.workbench-section__trigger')) {

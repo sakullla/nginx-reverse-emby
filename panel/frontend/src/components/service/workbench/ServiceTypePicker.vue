@@ -21,6 +21,7 @@
       </span>
       <div
         class="svc-wb__preset-pills"
+        :class="{ 'svc-wb__preset-pills--port': !web }"
         role="group"
         :aria-label="t(web ? 'serviceWizard.workbench.presetLabel' : 'serviceWizard.workbench.quickPortsLabel')"
       >
@@ -95,10 +96,8 @@ function choose(id) {
 <style scoped>
 .service-type-picker {
   display: grid;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
   min-width: 0;
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .service-type-picker__type {
@@ -107,7 +106,7 @@ function choose(id) {
 
 .service-type-picker__switch :deep(.base-segmented__item) {
   gap: var(--space-1-5);
-  min-height: 2.125rem;
+  min-height: 2.5rem;
   font-weight: var(--font-medium);
 }
 
@@ -121,7 +120,7 @@ function choose(id) {
 
 .service-type-picker__preset-label {
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   white-space: nowrap;
 }
 
@@ -137,12 +136,12 @@ function choose(id) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: 1.75rem;
+  min-height: 2.25rem;
   padding: 0 var(--space-2-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-primary);
   font: inherit;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -178,5 +177,18 @@ function choose(id) {
 
 .svc-wb__preset-pill[aria-pressed="true"] .svc-wb__preset-pill-port {
   color: var(--color-primary);
+}
+
+@container publisher (width <= 27rem) {
+  .service-type-picker__switch :deep(.base-segmented__item),
+  .svc-wb__preset-pill {
+    min-height: 2.75rem;
+  }
+
+  .service-type-picker__preset-label { display: none; }
+  .svc-wb__preset-pills { flex: 1; gap: var(--space-1); justify-content: space-between; }
+  .svc-wb__preset-pills--port { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .svc-wb__preset-pills--port .svc-wb__preset-pill { justify-content: center; }
+  .svc-wb__preset-pill { padding-inline: var(--space-1); }
 }
 </style>

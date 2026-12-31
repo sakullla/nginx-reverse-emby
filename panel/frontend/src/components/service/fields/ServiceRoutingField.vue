@@ -14,6 +14,7 @@
           role="radiogroup"
           :aria-label="t('serviceFields.routing.pathModeLabel')"
           data-testid="routing-path-mode"
+          @keydown="onDirectionKey"
         >
           <button
             v-for="option in forwardingOptions"
@@ -23,6 +24,7 @@
             class="svc-path-btn"
             :class="{ 'svc-path-btn--active': selectedMode === option.value }"
             :aria-checked="selectedMode === option.value ? 'true' : 'false'"
+            :tabindex="(selectedMode || 'direct') === option.value ? 0 : -1"
             :data-value="option.value"
             @click="selectForwardingMode(option.value)"
           >
@@ -184,6 +186,17 @@ const egressOptions = computed(() => {
   return list
 })
 
+function onDirectionKey(event) {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const current = event.target.dataset.value
+  const target = event.key === 'Home' ? 'direct' : event.key === 'End' ? 'custom' : current === 'direct' ? 'custom' : 'direct'
+  if (current !== target) {
+    selectForwardingMode(target)
+    event.currentTarget.querySelector(`[data-value="${target}"]`)?.focus()
+  }
+}
+
 function selectForwardingMode(mode) {
   props.draft.legacy_routing_preserved = false
   props.draft.legacy_routing_snapshot = null
@@ -263,14 +276,14 @@ function removeLayer(index) {
 }
 
 .svc-path-btn {
-  min-height: calc(var(--control-height-sm) - 6px);
+  min-height: 2.5rem;
   padding: var(--space-1) var(--space-3);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
   text-align: center;
   cursor: pointer;
@@ -332,6 +345,10 @@ function removeLayer(index) {
 }
 
 @media (max-width: 640px) {
+  .svc-path-btn {
+    min-height: 2.75rem;
+    padding-inline: var(--space-1);
+  }
   .svc-hop {
     grid-template-columns: minmax(0, 1fr) auto;
   }

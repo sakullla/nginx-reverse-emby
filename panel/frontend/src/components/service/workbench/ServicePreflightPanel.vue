@@ -1,6 +1,5 @@
 <template>
   <section
-    v-if="showPanel"
     ref="panelRef"
     class="preflight"
     :class="{ 'preflight--port': draft.kind === 'port' }"
@@ -11,6 +10,44 @@
       <span class="i-ph-pulse" aria-hidden="true"></span>
       {{ t('serviceWizard.workbench.preflight.title') }}
     </h3>
+    <p v-if="!canTestBackend && draft.kind === 'port'" class="preflight__sub" data-testid="preflight-proxy-scope">
+      {{ label('proxyScope') }}
+      <span v-if="isLoopbackHost(draft.listen_host)">{{ label('localOnly') }}</span>
+    </p>
+    <p v-else-if="!hasDomainInput && !hasBackendInput && (!routeInfo || routeInfo.nodes.length === 1)" class="preflight__sub">
+      {{ label('missingTarget') }}
+    </p>
+    <div v-if="hasDomainInput || (canTestBackend && targets.length)" class="preflight__scope" data-testid="preflight-scope">
+      <p v-if="hasDomainInput" class="preflight__sub">
+        {{ label('dnsScope', { domain: domain.host, node: routeInfo?.entry || entryAgent?.name || input.entry_agent_id }) }}
+      </p>
+      <template v-if="canTestBackend && targets.length">
+        <label v-if="routeInfo?.nodes.length > 1" class="preflight__choose">
+          {{ label('probeNode') }}
+          <select v-model="chosenNode" data-testid="preflight-node">
+            <option value="">{{ label('chooseNode') }}</option>
+            <option v-for="node in routeInfo.nodes" :key="node.id" :value="node.id">{{ node.name }}</option>
+          </select>
+        </label>
+        <p v-if="probeNode && hasBackendInput" class="preflight__sub">
+          {{ label('backendScope', { node: probeNode.name }) }}
+          <span v-if="routeInfo?.viaRelay">{{ label('relayScope') }}</span>
+          <span v-if="input.egress_profile_id">{{ label('egressScope') }}</span>
+        </p>
+        <div v-else-if="routeInfo && !routeInfo.nodes.length" class="preflight__actions">
+          <span class="preflight__sub">{{ t('serviceWizard.guide.unknownDial') }}</span>
+          <BaseButton
+            variant="ghost"
+            size="sm"
+            data-testid="preflight-locate-route"
+            @click="$emit('locate', 'routing.relay_layers')"
+          >{{ label('editRoute') }}</BaseButton>
+        </div>
+        <ol v-if="backendLoading" role="status" class="preflight__testing">
+          <li v-for="(target, index) in targets" :key="index">{{ targetLabel(target) }}</li>
+        </ol>
+      </template>
+    </div>
     <div v-if="hasQuickCheck" class="preflight__bar">
       <BaseButton
         type="button"
@@ -39,7 +76,7 @@
     </div>
 
     <!-- The separate checks; shown directly when there is only one. -->
-    <div v-if="!hasQuickCheck || optionsOpen" class="preflight__options" data-testid="preflight-options-panel">
+    <div v-if="hasQuickCheck ? optionsOpen : canTestBackend || draft.kind === 'web'" class="preflight__options" data-testid="preflight-options-panel">
       <label v-if="hasQuickCheck" class="preflight__expected">
         {{ label('expected') }}
         <input
@@ -151,6 +188,15 @@
       <span :class="dnsIcon" class="preflight__icon" aria-hidden="true"></span>
       <div class="preflight__body">
         <span class="preflight__text">{{ dnsHeadline }}</span>
+        <BaseButton
+          v-if="dnsTone !== 'success'"
+          variant="ghost"
+          size="sm"
+          data-testid="preflight-locate-domain"
+          @click="$emit('locate', 'entry.frontend_url')"
+        >
+          {{ label('editDomain') }}
+        </BaseButton>
         <div v-if="dnsResult.suggested_value" class="preflight__copy-row" data-testid="preflight-dns-suggestion">
           <span class="preflight__sub">
             {{ t('serviceWizard.workbench.preflight.dnsSuggestedRecord', { type: dnsResult.suggested_type || 'A' }) }}:
@@ -207,6 +253,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { BaseButton, CopyField } from '../../base'
 import * as panelApi from '../../../api'
 import { isLoopbackHost } from '../serviceHosts.js'
+import { isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebAddress, portTarget } from '../fields/serviceAddress'
 import { formatPreflightBackendReason } from '../serviceBackendMessages.js'
 import { formatServiceTimestamp } from '../list/servicePresenter.js'
 import { useI18n } from '../../../i18n'
@@ -214,7 +261,8 @@ import { useI18n } from '../../../i18n'
 const props = defineProps({
   draft: { type: Object, required: true },
   input: { type: Object, required: true },
-  entryAgent: { type: Object, default: null }
+  entryAgent: { type: Object, default: null },
+  routeInfo: { type: Object, default: null }
 })
 
 const emit = defineEmits(['locate', 'checked'])
@@ -237,12 +285,21 @@ const quickCheckLoading = computed(() => quickCheckActive.value && (backendLoadi
 const validExpected = computed(() => props.draft.kind !== 'web' || !expected.value || /^[1-5][0-9]{2}$/.test(expected.value))
 const rows = ref([])
 const results = computed(() => rows.value.filter(Boolean))
+const chosenNode = ref('')
+const probeNode = computed(() => {
+  const nodes = props.routeInfo?.nodes
+  if (!nodes) {
+    const id = props.input.service_agent_id || props.input.entry_agent_id
+    return { id, name: props.entryAgent?.id === id ? props.entryAgent.name || id : id }
+  }
+  return nodes.length === 1 ? nodes[0] : nodes.find(node => node.id === chosenNode.value)
+})
 // Preserve empty draft rows so the result and locate action match their inputs.
 const targets = computed(() => {
   if (!canTestBackend.value) return []
   return props.draft.kind === 'web'
-    ? (props.draft.web_backends || []).map(item => ({ url: String(item.url || '').trim() }))
-    : (props.draft.port_backends || []).map(item => ({ host: String(item.host || '').trim(), port: Number(item.port) || 0 }))
+    ? (props.draft.web_backends || []).map(item => ({ url: normalizeWebBackendUrl(item.url) }))
+    : (props.draft.port_backends || []).map(portTarget).map(({ host, port }) => ({ host, port: isValidPort(port) ? Number(port) : 0 }))
 })
 const coverage = computed(() => {
   const total = targets.value.length
@@ -297,19 +354,16 @@ const canTestBackend = computed(() => {
 const hasQuickCheck = computed(() => props.draft.kind === 'web' && canTestBackend.value)
 
 const hasBackendInput = computed(() => {
-  if (!props.draft.entry_agent_id) return false
+  if (!props.draft.entry_agent_id || !probeNode.value || targets.value.length === 0) return false
   if (props.draft.kind === 'web') {
-    return (props.draft.web_backends || []).some((item) => /^https?:\/\/[^\s/]+/i.test(String(item?.url || '').trim()))
+    return targets.value.some(item => item.url) && targets.value.every(item => !item.url || parseWebAddress(item.url))
   }
-  return (props.draft.port_backends || []).some((item) => {
-    const h = String(item?.host || '').trim()
-    const p = Number(item?.port)
-    return Boolean(h) && Number.isInteger(p) && p >= 1 && p <= 65535
-  })
+  return targets.value.every(item => isValidPortHost(item.host) && isValidPort(item.port))
 })
 
+const domain = computed(() => props.draft.kind === 'web' && parseWebAddress(props.draft.frontend_protocol + props.draft.frontend_host))
 const hasDomainInput = computed(() => (
-  Boolean(props.draft.entry_agent_id) && Boolean(String(props.draft.frontend_host || '').trim())
+  Boolean(props.draft.entry_agent_id && domain.value)
 ))
 
 const entryPlatform = computed(() => (
@@ -350,16 +404,15 @@ const firewallCommand = computed(() => {
   return serverFirewallCommand.value || localPortFirewallCommand.value
 })
 
-const showPanel = computed(() => (
-  (canTestBackend.value && hasBackendInput.value) || results.value.length > 0 || hasDomainInput.value || Boolean(dnsResult.value) || Boolean(firewallCommand.value)
-))
-
 // Invalidate backend preflight immediately when backend target or target node changes.
 const backendKey = computed(() => JSON.stringify([
   props.input?.kind,
   props.input?.entry_agent_id,
   props.input?.service_agent_id,
+  probeNode.value?.id,
+  props.input?.egress_profile_id,
   props.input?.routing,
+  props.draft.relay_layers,
   expected.value,
   targets.value,
   props.input?.entry?.protocol,
@@ -381,6 +434,7 @@ watch(backendKey, () => {
 const dnsKey = computed(() => JSON.stringify([
   props.input?.kind,
   props.input?.entry_agent_id,
+  props.draft.frontend_host,
   props.input?.entry?.frontend_url
 ]))
 
@@ -414,6 +468,7 @@ watch(firewallKey, () => {
 })
 
 async function runQuickCheck() {
+  if (backendLoading.value || dnsLoading.value || !validExpected.value) return
   const checkBackend = canTestBackend.value && hasBackendInput.value
   const checkDns = props.draft.kind === 'web' && hasDomainInput.value
   if (!checkBackend && !checkDns) return
@@ -427,7 +482,9 @@ async function runQuickCheck() {
 }
 
 async function runPreflight({ checkBackend = false, checkDns = false, index = null } = {}) {
-  const origin = panelRef.value?.getBoundingClientRect().top
+  if ((checkBackend && (!hasBackendInput.value || !validExpected.value)) || (checkDns && !hasDomainInput.value)) return
+  const scroller = panelRef.value?.closest('.drawer__body, .content')
+  const origin = scroller?.scrollTop ?? 0
   requestError.value = ''
   const entryAtRequest = firewallKey.value
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
@@ -447,6 +504,7 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
     dnsController = controller
     myDnsSeq = ++dnsSeq
     dnsLoading.value = true
+    dnsResult.value = null
   }
 
   try {
@@ -456,8 +514,10 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
       {
         kind: props.input.kind,
         entry_agent_id: props.input.entry_agent_id,
-        service_agent_id: props.input.service_agent_id || '',
-        entry: props.input.entry || {},
+        // Only the probe uses the chosen last-hop node. Do not rewrite the
+        // service's custom route or imply that this test traverses the hops.
+        service_agent_id: checkBackend && props.routeInfo?.viaRelay ? probeNode.value.id : props.input.service_agent_id || '',
+        entry: checkEntry(),
         backends: checkBackend ? targets.value : [],
         ...(index === null ? {} : { backend_index: index }),
         ...(checkBackend && props.draft.kind === 'web' && expected.value ? { expected_http_status: Number(expected.value) } : {}),
@@ -482,7 +542,10 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
       }
       if (!received.length || (index !== null && !rows.value[index])) requestError.value = label('requestFailed')
     }
-    if (checkDns && res.dns) dnsResult.value = res.dns
+    if (checkDns) {
+      if (res.dns) dnsResult.value = res.dns
+      else requestError.value = label('dnsUnavailable')
+    }
   } catch (err) {
     if (err?.name === 'AbortError' || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return
     if (checkBackend && myBackendSeq !== backendSeq) return
@@ -504,10 +567,21 @@ async function runPreflight({ checkBackend = false, checkDns = false, index = nu
   await nextTick()
   const panel = panelRef.value
   const result = errorRef.value || (checkBackend && resultsRef.value) || (checkDns && dnsRef.value)
-  if (!panel || !result || Math.abs(panel.getBoundingClientRect().top - origin) > 4) return
-  if (document.activeElement !== document.body && !panel.contains(document.activeElement)) return
+  // Focus hints can collapse above the panel during a check. Distinguish
+  // that layout shift from a user scrolling away from the results.
+  if (!panel || !result || Math.abs((scroller?.scrollTop ?? 0) - origin) > 4) return
+  if (document.activeElement !== document.body && !panel.parentElement?.contains(document.activeElement)) return
   emit('checked', result)
 }
+
+function checkEntry() {
+  const entry = { ...props.input.entry }
+  delete entry.proxy_entry_auth
+  if (props.draft.kind === 'web' && !hasDomainInput.value) delete entry.frontend_url
+  return entry
+}
+
+defineExpose({ runQuickCheck })
 
 function targetLabel(target) {
   if (target.url) {
@@ -522,6 +596,7 @@ function targetLabel(target) {
 
 function backendTone(row) {
   if (!row || row.status === 'unsupported') return 'info'
+  if (row.reason_code === 'timeout') return 'warning'
   if (row.status === 'unreachable' || row.healthy === false) return 'danger'
   if (row.status !== 'reachable' || (row.http_status_code >= 400 && row.healthy !== true)) return 'warning'
   return 'success'
@@ -538,12 +613,13 @@ function backendIcon(row) {
 
 function backendHeadline(r) {
   if (!r) return label('unchecked')
-  const node = r.agent_name || r.agent_id || props.draft.entry_agent_id
+  const node = r.agent_name || r.agent_id || probeNode.value?.name || props.draft.entry_agent_id
   if (r.status === 'reachable') {
     const latency = r.latency_ms || r.elapsed_ms || 0
     if (r.mode === 'tcp') return label('tcpConnected', { node, latency })
     const http = r.http_status_code > 0 ? ` · HTTP ${r.http_status_code}` : ''
-    const facts = [label('backendReachable', { node, latency, http })]
+    const responseOnly = r.http_status_code >= 400 || r.healthy === false
+    const facts = [label(responseOnly ? 'backendResponse' : 'backendReachable', { node, latency, http })]
     if (r.http_status_code === 401) facts.push(label('authentication'))
     if (typeof r.healthy === 'boolean') facts.push(label(r.healthy ? 'expectedMatch' : 'expectedMismatch'))
     return facts.join(' · ')
@@ -551,7 +627,8 @@ function backendHeadline(r) {
   const reason = formatPreflightBackendReason(r, t)
   const elapsed = r.latency_ms || r.elapsed_ms
   const latency = elapsed ? ` · ${elapsed}ms` : ''
-  const key = r.status === 'unreachable' ? 'backendUnreachable' : r.status === 'unsupported' ? 'backendUnsupported' : 'backendUntested'
+  const key = r.status === 'unreachable' && r.reason_code !== 'timeout'
+    ? 'backendUnreachable' : r.status === 'unsupported' ? 'backendUnsupported' : 'backendUntested'
   return label(key, { node, reason }) + latency
 }
 
@@ -610,13 +687,44 @@ const hasNonBlockingFailure = computed(() => (
 }
 
 .preflight__title {
-  display: none;
+  display: flex;
   align-items: center;
   gap: var(--space-1-5);
   margin: 0;
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
   font-size: var(--text-sm);
+}
+
+.preflight__scope {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.preflight__choose {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
+}
+
+.preflight__choose select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding-inline: var(--space-2);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  color: inherit;
+}
+
+.preflight__testing {
+  padding-inline-start: var(--space-5);
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
 }
 
 .preflight__title span {
@@ -811,5 +919,19 @@ const hasNonBlockingFailure = computed(() => (
 .preflight__firewall :deep(.copy-field__value) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .preflight :deep(.btn),
+  .preflight__options-toggle,
+  .preflight__firewall-head,
+  .preflight__expected input {
+    min-height: 2.75rem;
+  }
+  .preflight__expected input {
+    box-sizing: border-box;
+    width: 7ch;
+    font-size: 1rem;
+  }
 }
 </style>

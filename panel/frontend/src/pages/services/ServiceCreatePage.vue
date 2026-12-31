@@ -30,8 +30,9 @@
         :errors="serverErrors"
         :loading="createLoading"
         :submit-error="createError"
+        :uncertain="uncertain"
         @draft-change="handleDraftChange"
-        @submit="handleSubmit"
+        @submit="publish"
         @cancel="handleBackToList"
       />
     </SectionCard>
@@ -39,7 +40,7 @@
     <ConfirmDialog
       v-model="leaveOpen"
       :title="t('serviceWizard.exitConfirmTitle')"
-      :message="t('serviceWizard.exitConfirmBody')"
+      :message="t(uncertain ? 'serviceWizard.publication.leaveUnknown' : 'serviceWizard.exitConfirmBody')"
       :confirm-text="t('serviceWizard.exitLeave')"
       :cancel-text="t('serviceWizard.exitStay')"
       tone="danger"
@@ -54,25 +55,18 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePageDraftGuard } from '../../composables/usePageDraftGuard'
-import { isUncertainPublish } from '../../components/service/workbench/publishError'
-import { notifyServicePublished } from '../../components/service/workbench/publishFeedback'
+import { useServicePublication } from '../../components/service/workbench/useServicePublication'
 import { ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
 import { ServiceWorkbenchForm } from '../../components/service/workbench'
-import { rememberEntryAgent } from '../../components/service/composer'
-import { newServiceIdempotencyKey } from '../../api/serviceModel'
 import { serviceDetailLocation } from '../../components/service/detail/serviceContext.js'
-import { agentsFromServices, mergeAgentLists } from '../../components/service/serviceAgents.js'
-import { protectionError } from '../../components/service/editor/serviceChanges'
 import { useEgressProfiles } from '../../hooks/useEgressProfiles'
-import { useCreateService } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
 
-const { t, isEnglish: en } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
 const egressProfilesQuery = useEgressProfiles()
-const createMutation = useCreateService({ notify: false })
 
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data?.value) ? egressProfilesQuery.data.value : []))
 
@@ -91,70 +85,27 @@ const initialEntryAgentId = ref(entryAgentId)
 const sessionKey = ref(0)
 
 const formRef = ref(null)
-const serverErrors = ref({})
 const formDirty = ref(false)
-
-const createLoading = ref(false)
-const createError = ref('')
-const submitted = ref(false)
-const idempotencyKey = ref(newServiceIdempotencyKey())
-
+const {
+  saving: createLoading, submitted, serverErrors, submitError: createError,
+  uncertain, publish, resetPublication
+} = useServicePublication({
+  onViewService: handleViewService,
+  onCreated: () => {
+    formDirty.value = false
+    return router.push(backToListLocation.value)
+  }
+})
 const backToListLocation = computed(() => (
   initialEntryAgentId.value
     ? { name: 'services', query: { agent_id: initialEntryAgentId.value } }
     : { name: 'services' }
 ))
 
-const dirty = computed(() => !submitted.value && Boolean(formRef.value?.isDirty ?? formDirty.value))
+const dirty = computed(() => !submitted.value && (uncertain.value || Boolean(formRef.value?.isDirty ?? formDirty.value)))
 
 function handleDraftChange(payload) {
   formDirty.value = Boolean(payload?.dirty)
-}
-
-async function handleSubmit({ input, agents = [] }) {
-  if (createLoading.value) return
-  createLoading.value = true
-  createError.value = ''
-  serverErrors.value = {}
-
-  try {
-    const result = await createMutation.mutateAsync({
-      input,
-      idempotencyKey: idempotencyKey.value
-    })
-    const created = result?.service || null
-    submitted.value = true
-    formDirty.value = false
-    createLoading.value = false
-    rememberEntryAgent(input.entry_agent_id)
-    const knownAgents = mergeAgentLists(agents || [], agentsFromServices(created))
-    notifyServicePublished({
-      service: created,
-      input,
-      agents: knownAgents,
-      t,
-      onViewService: (id) => handleViewService(id)
-    })
-    await router.push(backToListLocation.value)
-  } catch (error) {
-    if (error?.fieldErrors && Object.keys(error.fieldErrors).length > 0) {
-      serverErrors.value = { ...error.fieldErrors }
-      idempotencyKey.value = newServiceIdempotencyKey()
-      const firstField = error.fields?.[0]?.field || Object.keys(error.fieldErrors)[0]
-      if (firstField) formRef.value?.jumpToField?.(firstField)
-    } else {
-      if (error?.conflict) {
-        idempotencyKey.value = newServiceIdempotencyKey()
-        createError.value = protectionError(error, en.value)
-        return
-      }
-      createError.value = isUncertainPublish(error)
-        ? t('serviceWizard.guide.timeout')
-        : error?.message || String(error)
-    }
-  } finally {
-    createLoading.value = false
-  }
 }
 
 // ---- Leaving guard ----
@@ -187,11 +138,8 @@ function handleViewService(id, tab, check) {
 }
 
 function resetPageSession() {
-  serverErrors.value = {}
-  createError.value = ''
-  submitted.value = false
+  resetPublication()
   formDirty.value = false
-  idempotencyKey.value = newServiceIdempotencyKey()
   sessionKey.value += 1
   nextTick(() => formRef.value?.focusStart?.())
 }

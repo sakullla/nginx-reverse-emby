@@ -17,7 +17,7 @@
         v-if="showList && draft.web_backend_mode !== 'plugin_provider'"
         v-slot="{ id, describedBy }"
         :label="simple ? t('serviceWizard.guide.appAddress') : t('serviceFields.backends.titleWeb')"
-        :description="t('serviceFields.backends.descWeb')"
+        :description="simple && webAddresses[0] ? '' : t('serviceFields.backends.descWeb')"
         :error="backendsError"
         :learn-more-href="SERVICE_DOC_LINKS.web"
         required
@@ -32,7 +32,7 @@
             <BaseInput
               :id="index === 0 ? id : ''"
               v-model="backend.url"
-              :aria-describedby="describedBy"
+              :aria-describedby="[describedBy, fieldError(`backends[${index}].url`) && `${id}-url-${index}`, webAddresses[index] && `${id}-address-${index}`].filter(Boolean).join(' ')"
               class="svc-list-row__grow"
               input-type="url"
               mono
@@ -71,7 +71,14 @@
                 <span class="i-ph-trash" aria-hidden="true"></span>
               </BaseIconButton>
             </div>
-            <FieldError v-if="fieldError(`backends[${index}].url`)" class="svc-span-all">{{ fieldError(`backends[${index}].url`) }}</FieldError>
+            <FieldError v-if="fieldError(`backends[${index}].url`)" :id="`${id}-url-${index}`" class="svc-span-all">{{ fieldError(`backends[${index}].url`) }}</FieldError>
+            <ServiceAddressPreview
+              v-if="webAddresses[index]"
+              :id="`${id}-address-${index}`"
+              class="svc-span-all"
+              :data-testid="`web-backend-parsed-${index}`"
+              :address="webAddresses[index]"
+            />
           </div>
 
           <div v-if="allowMultiple" class="svc-list-footer">
@@ -200,7 +207,7 @@
             <BaseInput
               :id="index === 0 ? id : ''"
               v-model="backend.host"
-              :aria-describedby="describedBy"
+              :aria-describedby="[describedBy, portError(index) && `${id}-port-${index}`].filter(Boolean).join(' ')"
               :aria-label="t('serviceWizard.guide.host')"
               class="svc-port-backend-row__host"
               mono
@@ -213,8 +220,9 @@
             <BaseInput
               v-model="backend.port"
               :aria-label="t('serviceWizard.guide.port')"
+              :aria-describedby="[describedBy, portError(index) && `${id}-port-${index}`].filter(Boolean).join(' ')"
               class="svc-port-backend-row__port"
-              input-type="number"
+              input-type="text"
               inputmode="numeric"
               mono
               :placeholder="t('serviceFields.backends.portPlaceholder')"
@@ -250,8 +258,8 @@
                 <span class="i-ph-trash" aria-hidden="true"></span>
               </BaseIconButton>
             </div>
-            <FieldError v-if="fieldError(`backends[${index}].host`) || fieldError(`backends[${index}].port`)" class="svc-span-all">
-              {{ fieldError(`backends[${index}].host`) || fieldError(`backends[${index}].port`) }}
+            <FieldError v-if="portError(index)" :id="`${id}-port-${index}`" class="svc-span-all">
+              {{ portError(index) }}
             </FieldError>
           </div>
 
@@ -296,7 +304,9 @@
 import { computed, ref, watch } from 'vue'
 import { BaseButton, BaseCallout, BaseIconButton, BaseInput, BaseSegmented, BaseSelect, FieldError } from '../../base'
 import ServiceField from './ServiceField.vue'
+import ServiceAddressPreview from './ServiceAddressPreview.vue'
 import { isLocalAddress, isLoopbackHost } from './serviceFormModel'
+import { normalizeWebBackendUrl, parseHostPort, parseWebAddress, portTarget } from './serviceAddress'
 import { fetchHTTPBackendProviders } from '../../../api'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
@@ -331,24 +341,19 @@ function fieldError(key) {
 
 const backendsError = computed(() => fieldError('backends'))
 
-function extractUrlHost(raw) {
-  const trimmed = String(raw || '').trim()
-  if (!trimmed) return ''
-  try {
-    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`
-    return new URL(withScheme).hostname
-  } catch {
-    return ''
-  }
+function portError(index) {
+  return fieldError(`backends[${index}].host`) || fieldError(`backends[${index}].port`)
 }
+
+const webAddresses = computed(() => (props.draft.web_backends || []).map(item => parseWebAddress(normalizeWebBackendUrl(item?.url))))
 
 const backendHosts = computed(() => {
   if (!props.showList) return []
   if (props.draft.kind === 'web') {
     if (props.draft.web_backend_mode === 'plugin_provider') return []
-    return (props.draft.web_backends || []).map(item => extractUrlHost(item?.url))
+    return webAddresses.value.map(item => item?.host || '')
   }
-  return (props.draft.port_backends || []).map(item => String(item?.host || '').trim())
+  return (props.draft.port_backends || []).map(item => portTarget(item).host)
 })
 
 const hasLoopbackBackend = computed(() => backendHosts.value.some(isLoopbackHost))
@@ -360,9 +365,8 @@ const addressHint = computed(() => {
       ? t('serviceWizard.guide.loopbackTarget', { node })
       : t('serviceWizard.backendStep.dockerLoopbackHint')
   }
-  return node && backendHosts.value.some(isLocalAddress)
-    ? t('serviceWizard.guide.localTarget', { node })
-    : ''
+  if (!node || !backendHosts.value.length) return ''
+  return t(backendHosts.value.some(isLocalAddress) ? 'serviceWizard.guide.localTarget' : 'serviceWizard.guide.dialTarget', { node })
 })
 
 const resolvedAgentId = computed(() => (
@@ -479,32 +483,6 @@ const lbOptions = computed(() => [
   { value: 'random', label: t('serviceFields.backends.lbRandom') }
 ])
 
-const SCHEME_WORDS = /^(https?|ftp|ws|wss|mailto|tcp|udp)$/i
-
-function normalizeWebBackendUrl(raw) {
-  const trimmed = String(raw ?? '').trim()
-  if (!trimmed || /\s/.test(trimmed)) return trimmed
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed
-
-  const ipv6WithPort = /^\[([0-9a-fA-F:]+)\]:(\d{1,5})(\/.*)?$/.exec(trimmed)
-  if (ipv6WithPort) {
-    const port = Number(ipv6WithPort[2])
-    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
-      return `http://${trimmed}`
-    }
-  }
-
-  const hostWithPort = /^([a-zA-Z0-9.-]+):(\d{1,5})(\/.*)?$/.exec(trimmed)
-  if (hostWithPort && !SCHEME_WORDS.test(hostWithPort[1])) {
-    const port = Number(hostWithPort[2])
-    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
-      return `http://${trimmed}`
-    }
-  }
-
-  return trimmed
-}
-
 function handleWebBackendBlur(index) {
   const backend = props.draft.web_backends?.[index]
   if (!backend) return
@@ -512,27 +490,6 @@ function handleWebBackendBlur(index) {
   if (next !== backend.url) {
     backend.url = next
   }
-}
-
-function parseHostPort(raw) {
-  const trimmed = String(raw ?? '').trim()
-  if (!trimmed || /\s/.test(trimmed)) return null
-  const ipv6 = /^\[([0-9a-fA-F:]+)\]:(\d{1,5})$/.exec(trimmed)
-  if (ipv6) {
-    const port = Number(ipv6[2])
-    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
-      return { host: ipv6[1], port: String(port) }
-    }
-    return null
-  }
-  const standard = /^([^:\s/]+):(\d{1,5})$/.exec(trimmed)
-  if (standard && !SCHEME_WORDS.test(standard[1])) {
-    const port = Number(standard[2])
-    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
-      return { host: standard[1], port: String(port) }
-    }
-  }
-  return null
 }
 
 function handlePortHostPaste(index, event) {
@@ -551,23 +508,16 @@ function handlePortHostPaste(index, event) {
   )
   if (!replacesAll) return
   event.preventDefault()
-  backend.host = parsed.host
-  backend.port = parsed.port
+  backend.host = pasted.trim()
+  handlePortHostBlur(index)
 }
 
 function handlePortHostBlur(index) {
   const backend = props.draft.port_backends?.[index]
   if (!backend) return
-  const parsed = parseHostPort(backend.host)
-  if (parsed) {
-    backend.host = parsed.host
-    backend.port = parsed.port
-    return
-  }
-  const trimmed = String(backend.host ?? '').trim()
-  if (trimmed !== backend.host) {
-    backend.host = trimmed
-  }
+  const { host, port } = portTarget(backend)
+  backend.host = host
+  backend.port = port
 }
 
 function addWebBackend() {
@@ -699,6 +649,8 @@ function movePortBackend(index, delta) {
 
 .svc-span-all {
   grid-column: 1 / -1;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 
 .svc-grid-2 {
@@ -715,7 +667,7 @@ function movePortBackend(index, delta) {
 
 .svc-docker-hint {
   margin: calc(-1 * var(--space-2)) 0 0;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.45;
   overflow-wrap: anywhere;

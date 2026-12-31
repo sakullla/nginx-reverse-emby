@@ -1,6 +1,7 @@
 // Scenario templates, local validation and section routing for the
 // single-page service publisher (ServiceCreatePage + composer/*).
 import { createEmptyDraft, hasInvalidPolicyOverlay, isValidHttpUrl, splitListText } from '../fields/serviceFormModel'
+import { isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebAddress, portTarget } from '../fields/serviceAddress'
 
 /** Publisher sections, in page order. */
 export const COMPOSER_SECTIONS = Object.freeze(['type', 'target', 'nodes', 'more'])
@@ -257,6 +258,7 @@ export function revertWizardTemplate(draft, templateId, before = null) {
   if (!template || !draft) return false
   const defaults = before || createEmptyDraft(template.kind)
   for (const [key, value] of Object.entries(template.patch)) {
+    if (key === 'frontend_protocol' && (draft.frontend_host || draft._protocol_selected)) continue
     if (sameValue(draft[key], value)) draft[key] = cloneValue(defaults[key])
   }
   return true
@@ -276,6 +278,7 @@ export function applyWizardTemplate(draft, templateId, { previousTemplateId = ''
   draft.kind = template.kind
   let keptListenPort = false
   for (const [key, value] of Object.entries(template.patch)) {
+    if (key === 'frontend_protocol' && (draft.frontend_host || draft._protocol_selected)) continue
     if (TEMPLATE_CONTENT_KEYS.includes(key) && hasUserContent(key, draft[key])) {
       if (key === 'listen_port') keptListenPort = true
       continue
@@ -301,10 +304,9 @@ export function applyWizardTemplate(draft, templateId, { previousTemplateId = ''
 }
 
 export function hasValidPortBackend(draft) {
-  return (draft?.port_backends || []).some((item) => {
-    const host = String(item?.host || '').trim()
-    const port = Number(item?.port)
-    return Boolean(host) && Number.isInteger(port) && port >= 1 && port <= 65535
+  return (draft?.port_backends || []).some(item => {
+    const { host, port } = portTarget(item)
+    return isValidPortHost(host) && isValidPort(port)
   })
 }
 
@@ -312,9 +314,14 @@ function hasAnyPortBackendInput(draft) {
   return (draft?.port_backends || []).some((item) => String(item?.host || '').trim() || String(item?.port ?? '').trim())
 }
 
-function isValidPort(raw) {
-  const port = Number(raw)
-  return Number.isInteger(port) && port >= 1 && port <= 65535
+function webAddressError(value, t, fallback) {
+  if (/[?#]/.test(value)) return t('serviceWizard.validation.unsupportedQuery')
+  if (/^[^/]*\/\/[^/]*@/.test(value)) return t('serviceWizard.validation.credentials')
+  if (/^https?:\/\/(\[[^\]]+\]|[^/:]+):[^/]*(?:\/|$)/i.test(value)) {
+    const port = value.match(/^https?:\/\/(?:\[[^\]]+\]|[^/:]+):([^/]*)/i)?.[1]
+    if (!isValidPort(port)) return t('serviceWizard.validation.portRequired')
+  }
+  return t(`serviceWizard.validation.${fallback}`)
 }
 
 /**
@@ -352,21 +359,29 @@ export function sectionForFieldError(field) {
 /**
  * Local checks for the whole draft. `errors` are invalid values shown next to
  * their fields; `missing` lists required fields that are still empty (shown
- * in the summary). The automatic preview runs only when both are empty.
+ * in the summary). Do not block unrelated edits to a historical address
+ * that the control plane already accepted.
  */
-export function validateComposerDraft(draft, t) {
+export function validateComposerDraft(draft, t, original = null) {
   const errors = {}
   const missing = []
   if (!draft) return { errors, missing }
   const need = (field, key) => missing.push({ field, label: t(`serviceWizard.composer.missing.${key}`) })
 
   if (draft.kind === 'web') {
-    const host = String(draft.frontend_host || '').trim().replace(/^https?:\/\//i, '')
+    const host = String(draft.frontend_host || '').trim()
     if (!host) {
       need('entry.frontend_url', 'frontendUrl')
     } else {
-      const url = `${draft.frontend_protocol === 'http://' ? 'http://' : 'https://'}${host}`
-      if (!isValidHttpUrl(url) || /\s/.test(host)) errors['entry.frontend_url'] = t('serviceWizard.validation.frontendUrlRequired')
+      const url = `${draft.frontend_protocol}${host}`
+      const parsed = parseWebAddress(url)
+      if (/^[a-z][\w+.-]*:\/\//i.test(host)) {
+        errors['entry.frontend_url'] = t('serviceWizard.validation.protocolConflict')
+      } else if (!parsed && url !== original?.entry?.frontend_url) {
+        errors['entry.frontend_url'] = webAddressError(url, t, 'frontendUrlRequired')
+      } else if (parsed?.protocol === 'https' && parsed.port === 80 && draft.redirect_http_to_https) {
+        errors['entry.redirect_http_to_https'] = t('serviceWizard.validation.redirectConflict')
+      }
     }
 
     if (draft.web_backend_mode === 'plugin_provider') {
@@ -378,15 +393,24 @@ export function validateComposerDraft(draft, t) {
       const filled = backends.map((item) => String(item?.url || '').trim()).filter(Boolean)
       if (!filled.length) need('backends', 'backendUrl')
       backends.forEach((item, index) => {
-        const url = String(item?.url || '').trim()
-        if (url && !isValidHttpUrl(url)) errors[`backends[${index}].url`] = t('serviceWizard.validation.backendUrlRequired')
+        const url = normalizeWebBackendUrl(item?.url)
+        if (url && !isValidHttpUrl(url) && url !== original?.backends?.[index]?.url) {
+          errors[`backends[${index}].url`] = webAddressError(url, t, 'backendUrlRequired')
+        } else if (!url && backends.length > 1) {
+          errors[`backends[${index}].url`] = t('serviceWizard.validation.backendUrlRequired')
+        }
       })
     }
   } else {
     const rawPort = String(draft.listen_port ?? '').trim()
+    const rawHost = String(draft.listen_host || '').trim()
     if (!rawPort) need('entry.listen_port', 'listenPort')
     else if (!isValidPort(rawPort)) errors['entry.listen_port'] = t('serviceWizard.validation.portRequired')
+    if (rawHost && rawHost !== original?.entry?.listen_host && !isValidPortHost(rawHost)) {
+      errors['entry.listen_host'] = t('serviceWizard.validation.listenHost')
+    }
 
+    let offset = 0
     if (draft.listen_mode === 'tcp' && draft.port_range_enabled) {
       const rawEnd = String(draft.listen_port_end ?? '').trim()
       if (!rawEnd) {
@@ -394,8 +418,10 @@ export function validateComposerDraft(draft, t) {
       } else {
         const start = Number(rawPort)
         const end = Number(rawEnd)
-        if (!Number.isInteger(end) || end < start || end > 65535 || (end - start + 1) > PORT_RANGE_LIMIT) {
+        if (!isValidPort(rawEnd) || end < start || (end - start + 1) > PORT_RANGE_LIMIT) {
           errors['entry.listen_port_end'] = t('serviceWizard.validation.portRangeInvalid')
+        } else if (draft.backend_port_mode !== 'fixed' && isValidPort(rawPort)) {
+          offset = end - start
         }
       }
     }
@@ -413,23 +439,32 @@ export function validateComposerDraft(draft, t) {
     }
 
     if (draft.listen_mode !== 'proxy') {
-      if (!hasValidPortBackend(draft)) {
-        const target = draft.port_backends?.length === 1 ? draft.port_backends[0] : null
-        if (target && isValidPort(target.port) && !String(target.host || '').trim()) {
-          // Presets already fill the target port. Ask for a machine without marking untouched fields invalid.
-          need('backends[0].host', 'portHost')
-        } else if (target && String(target.host || '').trim() && !String(target.port ?? '').trim()) {
-          need('backends[0].port', 'portNumber')
-        } else if (hasAnyPortBackendInput(draft)) {
-          errors.backends = t('serviceWizard.validation.portBackendRequired')
-        } else {
-          need('backends', 'portBackend')
-        }
+      if (!hasAnyPortBackendInput(draft)) {
+        need('backends', 'portBackend')
+      } else {
+        draft.port_backends.forEach((target, index) => {
+          const { host, port, conflict } = portTarget(target)
+          const prefix = `backends[${index}]`
+          if (!host && draft.port_backends.length === 1) need(`${prefix}.host`, 'portHost')
+          else if (conflict) errors[`${prefix}.host`] = t('serviceWizard.validation.portConflict')
+          else if (!isValidPortHost(host) && host !== original?.backends?.[index]?.host) {
+            errors[`${prefix}.host`] = t('serviceWizard.validation.portHost')
+          }
+          if (!port && draft.port_backends.length === 1) need(`${prefix}.port`, 'portNumber')
+          else if (!isValidPort(port)) errors[`${prefix}.port`] = t('serviceWizard.validation.portRequired')
+          else if (Number(port) + offset > 65535) {
+            errors[`${prefix}.port`] = t('serviceWizard.validation.portOffset', { max: 65535 - offset })
+          }
+        })
       }
     }
   }
 
   if (!String(draft.entry_agent_id || '').trim()) need('entry_agent_id', 'entryNode')
+  if (draft.path_mode === 'custom' && !draft.legacy_routing_preserved &&
+    (!draft.relay_layers?.length || draft.relay_layers.some(layer => !layer?.length))) {
+    errors['routing.relay_layers'] = t('serviceWizard.validation.emptyRelay')
+  }
 
   if (hasInvalidPolicyOverlay(draft)) {
     errors.policy_ref = t('serviceFields.policyLogging.policyOverlayInvalid')

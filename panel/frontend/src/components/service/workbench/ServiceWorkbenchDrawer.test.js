@@ -227,6 +227,19 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(document.body.querySelector('[data-testid="clone-port-incremented-hint"]')).toBeNull()
   })
 
+  it('preserves clone edits while the source service refreshes', async () => {
+    const { wrapper } = mountDrawer({ modelValue: true, mode: 'clone', service: EXISTING_WEB_SERVICE })
+    await flushPromises()
+    const host = document.body.querySelector('[data-testid="frontend-host-input"] input')
+    host.value = 'second.example.com'
+    host.dispatchEvent(new Event('input'))
+    await flushPromises()
+    await wrapper.setProps({ service: { ...EXISTING_WEB_SERVICE, status: 'active', version: 12 } })
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="frontend-host-input"] input').value).toBe('second.example.com')
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+  })
+
   it('displays and copies full host:port in publish toast for wildcard port services even when :agents prop is omitted', async () => {
     mockCreateMutateAsync.mockResolvedValue({
       service: {

@@ -424,7 +424,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     expect(core.find('[data-testid="workbench-cross-node-switch"]').exists()).toBe(false)
     expect(core.find('[data-testid="routing-legacy-notice"]').exists()).toBe(true)
     expect(core.get('[data-testid="routing-legacy-notice"]').text()).toContain('Edge HK')
-    expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="backend-docker-loopback-hint"]').text()).toContain('Edge HK')
 
     // Saving another field preserves legacy routing verbatim
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:9000')
@@ -438,6 +438,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     // Explicitly switching to Direct clears legacy routing fields
     await wrapper.get('[data-testid="routing-path-mode"] [data-value="direct"]').trigger('click')
     expect(core.find('[data-testid="routing-legacy-notice"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="backend-docker-loopback-hint"]').text()).toContain('Local Node')
     expect(wrapper.vm.getInput().service_agent_id).toBeUndefined()
     expect(wrapper.vm.getInput().routing).toEqual({ path_mode: 'direct' })
     wrapper.unmount()

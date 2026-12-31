@@ -50,6 +50,7 @@
           :id="id"
           :aria-describedby="describedBy"
           v-model="draft.listen_host"
+          :invalid="Boolean(errors['entry.listen_host'])"
           mono
           :placeholder="t('serviceFields.portEntry.listenHostPlaceholder')"
           data-testid="port-listen-host-input"
@@ -92,7 +93,7 @@
           :id="id"
           :aria-describedby="describedBy"
           v-model="draft.listen_port_end"
-          input-type="number"
+          input-type="text"
           inputmode="numeric"
           mono
           placeholder="30100"
