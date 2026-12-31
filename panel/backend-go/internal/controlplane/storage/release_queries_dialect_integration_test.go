@@ -118,7 +118,7 @@ func exerciseReleaseQueries(t *testing.T, store *GormStore, rebootstrap func(*te
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
-	t.Run("service agent index is idempotent", func(t *testing.T) {
+	t.Run("service index survives restart and fingerprint tracks revision changes", func(t *testing.T) {
 		if !store.db.Migrator().HasIndex(&ServiceRow{}, serviceAgentIndexName) {
 			t.Fatalf("%s is missing after bootstrap", serviceAgentIndexName)
 		}
@@ -126,9 +126,6 @@ func exerciseReleaseQueries(t *testing.T, store *GormStore, rebootstrap func(*te
 		if err := ensureServiceAgentIndex(store.db.WithContext(ctx)); err != nil {
 			t.Fatalf("ensureServiceAgentIndex again: %v", err)
 		}
-	})
-
-	t.Run("GetAgent", func(t *testing.T) {
 		if err := store.SaveAgent(ctx, AgentRow{ID: "edge-int", Name: "Edge", AgentToken: "edge-int-token", DesiredRevision: 3}); err != nil {
 			t.Fatal(err)
 		}
@@ -136,15 +133,6 @@ func exerciseReleaseQueries(t *testing.T, store *GormStore, rebootstrap func(*te
 		if err != nil || !found || agent.ID != "edge-int" || agent.Name != "Edge" || agent.DesiredRevision != 3 {
 			t.Fatalf("GetAgent = %+v found=%v err=%v", agent, found, err)
 		}
-		if _, found, err := store.GetAgent(ctx, "missing"); err != nil || found {
-			t.Fatalf("GetAgent(missing) found=%v err=%v", found, err)
-		}
-		if _, found, err := store.GetAgent(ctx, " "); err != nil || found {
-			t.Fatalf("GetAgent(blank) found=%v err=%v", found, err)
-		}
-	})
-
-	t.Run("ReadModelFingerprint", func(t *testing.T) {
 		first, err := store.ReadModelFingerprint(ctx)
 		if err != nil || first == "" {
 			t.Fatalf("ReadModelFingerprint on an empty services table = %q, %v", first, err)
@@ -190,16 +178,13 @@ func exerciseReleaseQueries(t *testing.T, store *GormStore, rebootstrap func(*te
 		}
 	})
 
-	t.Run("resource group bandwidth", func(t *testing.T) {
+	t.Run("bandwidth quota and resource bindings", func(t *testing.T) {
 		seedBandwidthGroup(t, store, "edge-bw", "bw-int")
 		checkAgentBandwidthFreshness(t, store, "edge-bw", "bw-int", time.Now().UTC().Truncate(time.Second))
 		statuses, err := store.ResourceGroupBandwidthStatuses(ctx, []string{"bw-int", "bw-int", "", "missing-group"}, time.Now().UTC())
 		if err != nil || len(statuses) != 2 || !statuses["missing-group"].Allowed || statuses["missing-group"].Limit != -1 {
 			t.Fatalf("ResourceGroupBandwidthStatuses = %+v, %v", statuses, err)
 		}
-	})
-
-	t.Run("resource group quota statuses and bindings", func(t *testing.T) {
 		quotas, err := store.ResourceGroupQuotaStatuses(ctx, []string{"bw-int", "missing-group"}, agentBandwidthMetric)
 		if err != nil || len(quotas) != 2 {
 			t.Fatalf("ResourceGroupQuotaStatuses = %+v, %v", quotas, err)

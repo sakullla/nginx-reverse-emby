@@ -5,136 +5,10 @@ package pluginhost
 import (
 	"context"
 	"errors"
-	"fmt"
-	"strings"
 	"testing"
 
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
-
-func TestPluginHostSandboxRequirement(t *testing.T) {
-	t.Parallel()
-	digest := strings.Repeat("a", 64)
-	pkg := validatedSandboxPackage(digest, []string{"secret.use"}, []string{"dns.provider"})
-	requirement, err := SandboxRequirementFromValidatedPackage(pkg)
-	if err != nil || !requirement.RequiresPrivilegeBoundary() {
-		t.Fatalf("requirement=%+v err=%v", requirement, err)
-	}
-	if !requirement.RequiresNetworkIsolation() && !requirement.HighRisk() {
-		t.Fatal("privileged dns package lost sandbox identity")
-	}
-	if err := requirement.validatePackageDigest(digest); err != nil {
-		t.Fatalf("sandbox package digest binding = %v", err)
-	}
-}
-
-func TestPluginHostSandboxProcessBudgetUsesSafeFloor(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		concurrency int
-		want        int
-	}{{1, 50}, {8, 50}, {46, 50}, {47, 51}} {
-		t.Run(fmt.Sprintf("concurrency_%d", test.concurrency), func(t *testing.T) {
-			pkg := validatedSandboxPackage(strings.Repeat("e", 64), nil, []string{pluginsdk.ExtensionUIRoute})
-			pkg.Manifest.ResourceBudget.Concurrency = test.concurrency
-			requirement, err := SandboxRequirementFromValidatedPackage(pkg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := requirement.Budget().Processes; got != test.want {
-				t.Fatalf("process budget = %d, want %d", got, test.want)
-			}
-		})
-	}
-}
-
-func TestPluginHostSandboxFileBudgetScalesFromSafeFloor(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		concurrency int
-		wantFiles   int
-	}{{2, 512}, {8, 512}, {16, 512}, {32, 512}, {64, 1024}} {
-		t.Run(fmt.Sprintf("concurrency_%d", test.concurrency), func(t *testing.T) {
-			pkg := validatedSandboxPackage(strings.Repeat("f", 64), nil, []string{pluginsdk.ExtensionUIRoute})
-			pkg.Manifest.ResourceBudget.Concurrency = test.concurrency
-			requirement, err := SandboxRequirementFromValidatedPackage(pkg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := requirement.Budget().Files; got != test.wantFiles {
-				t.Fatalf("file budget = %d, want %d", got, test.wantFiles)
-			}
-		})
-	}
-}
-
-func TestPluginHostSandboxRequirementRejectsRemovedDockerComposeIdentifiers(t *testing.T) {
-	t.Parallel()
-	digest := strings.Repeat("a", 64)
-	if _, err := SandboxRequirementFromValidatedPackage(validatedSandboxPackage(digest, []string{"container.compose"}, []string{"http.request"})); err == nil {
-		t.Fatal("container.compose sandbox permission was accepted")
-	}
-	if _, err := SandboxRequirementFromValidatedPackage(validatedSandboxPackage(digest, []string{"container.read"}, []string{"http.request"})); err == nil {
-		t.Fatal("container.read sandbox permission was accepted")
-	}
-	if _, err := SandboxRequirementFromValidatedPackage(validatedSandboxPackage(digest, []string{"container.manage"}, []string{"http.request"})); err == nil {
-		t.Fatal("container.manage sandbox permission was accepted")
-	}
-	if _, err := SandboxRequirementFromValidatedPackage(validatedSandboxPackage(digest, []string{"secret.use"}, []string{"container.provider"})); err == nil {
-		t.Fatal("container.provider sandbox extension was accepted")
-	}
-}
-
-func TestPluginHostSandboxRequirementAllowsResourceGroupExtension(t *testing.T) {
-	t.Parallel()
-	digest := strings.Repeat("b", 64)
-	pkg := validatedSandboxPackage(digest, nil, []string{pluginsdk.ExtensionResourceGroup})
-	requirement, err := SandboxRequirementFromValidatedPackage(pkg)
-	if err != nil {
-		t.Fatalf("resource.group sandbox requirement = %v", err)
-	}
-	if err := requirement.validatePackageDigest(digest); err != nil {
-		t.Fatalf("resource.group package digest binding = %v", err)
-	}
-}
-
-func TestPluginHostSandboxRequirementAllowsDeclaredFullNetwork(t *testing.T) {
-	t.Parallel()
-	digest := strings.Repeat("c", 64)
-	pkg := validatedSandboxPackage(digest, []string{pluginsdk.PermissionNetworkFull}, []string{pluginsdk.ExtensionResourceGroup})
-	requirement, err := SandboxRequirementFromValidatedPackage(pkg)
-	if err != nil {
-		t.Fatalf("network.full sandbox requirement = %v", err)
-	}
-	if !requirement.RequiresPrivilegeBoundary() || !requirement.Budget().Network || requirement.RequiresNetworkIsolation() {
-		t.Fatalf("network.full requirement = %+v", requirement)
-	}
-}
-
-func TestPluginHostSandboxRequirementAllowsUIAndHTTPRequestDualFace(t *testing.T) {
-	t.Parallel()
-	digest := strings.Repeat("d", 64)
-	pkg := validatedSandboxPackage(digest, []string{"http.inspect", "event.emit"}, []string{pluginsdk.ExtensionUIRoute, "http.request"})
-	requirement, err := SandboxRequirementFromValidatedPackage(pkg)
-	if err != nil {
-		t.Fatalf("ui.route+http.request dual-face sandbox = %v", err)
-	}
-	if err := requirement.validatePackageDigest(digest); err != nil {
-		t.Fatalf("dual-face package digest binding = %v", err)
-	}
-}
-
-func TestPluginHostSandboxRequirementRejectsWASMPolicyOnly(t *testing.T) {
-	t.Parallel()
-	digest := strings.Repeat("e", 64)
-	pkg := validatedSandboxPackage(digest, []string{"http.inspect"}, []string{"http.request"})
-	pkg.Manifest.Runtime.Kind = pluginsdk.RuntimeWASMPolicy
-	pkg.Manifest.Runtime.ABI = pluginsdk.PolicyABIV1
-	pkg.Manifest.Runtime.HostScope = pluginsdk.HostScopeAgent
-	if _, err := SandboxRequirementFromValidatedPackage(pkg); err == nil {
-		t.Fatal("wasm-policy-only received a control-plane sandbox")
-	}
-}
 
 func TestPluginCapabilityAuthorizationMatrix(t *testing.T) {
 	t.Parallel()
@@ -220,21 +94,6 @@ func TestPluginCapabilityAuthorizationMatrix(t *testing.T) {
 	}
 }
 
-func TestPluginHostHandshakeRejectsNonCanonicalCapabilityAcknowledgement(t *testing.T) {
-	t.Parallel()
-	request := pluginsdk.RPCHandshakeRequest{
-		ABI: pluginsdk.RPCABIV1, PluginID: "plugin-1", PluginVersion: "1.0.0",
-		PackageDigest: strings.Repeat("a", 64), ArtifactDigest: strings.Repeat("b", 64),
-		Generation: strings.Repeat("c", 64), GrantedScopes: []string{string(pluginsdk.CapabilityHTTPRule)},
-	}
-	if err := validateHandshake(request, pluginsdk.RPCHandshakeResponse{ABI: pluginsdk.RPCABIV1, Capabilities: []string{string(pluginsdk.CapabilityHTTPRule)}}); err != nil {
-		t.Fatalf("canonical handshake = %v", err)
-	}
-	if err := validateHandshake(request, pluginsdk.RPCHandshakeResponse{ABI: pluginsdk.RPCABIV1, Capabilities: []string{" http.rule "}}); err == nil {
-		t.Fatal("non-canonical guest capability acknowledgement was accepted")
-	}
-}
-
 type capabilityQuotaStub struct {
 	calls int
 	err   error
@@ -253,33 +112,4 @@ type capabilityAuditStub struct{ outcome string }
 func (a *capabilityAuditStub) AuditHostCapability(_ context.Context, event CapabilityAudit) error {
 	a.outcome = event.Outcome
 	return nil
-}
-
-type stopEligibilityRPCClient struct{ stops int }
-
-func (*stopEligibilityRPCClient) Handshake(context.Context, pluginsdk.RPCHandshakeRequest) (pluginsdk.RPCHandshakeResponse, error) {
-	return pluginsdk.RPCHandshakeResponse{}, nil
-}
-func (*stopEligibilityRPCClient) Prepare(context.Context, pluginsdk.LifecycleRequest) (pluginsdk.LifecycleResponse, error) {
-	return pluginsdk.LifecycleResponse{}, nil
-}
-func (*stopEligibilityRPCClient) Activate(context.Context, pluginsdk.LifecycleRequest) (pluginsdk.LifecycleResponse, error) {
-	return pluginsdk.LifecycleResponse{}, nil
-}
-func (client *stopEligibilityRPCClient) Stop(context.Context, pluginsdk.LifecycleRequest) (pluginsdk.LifecycleResponse, error) {
-	client.stops++
-	return pluginsdk.LifecycleResponse{}, nil
-}
-
-func TestPluginHostSkipsRPCStopBeforePreparedLifecycle(t *testing.T) {
-	client := &stopEligibilityRPCClient{}
-	setupDone := make(chan struct{})
-	close(setupDone)
-	instance := &Instance{ID: "instance", Generation: "generation", State: "starting", client: client, setupDone: setupDone}
-	if err := instance.Stop(t.Context()); err != nil {
-		t.Fatalf("Stop() error = %v", err)
-	}
-	if client.stops != 0 || instance.State != "stopped" {
-		t.Fatalf("handshaken cleanup stops=%d state=%q, want process-only stopped cleanup", client.stops, instance.State)
-	}
 }

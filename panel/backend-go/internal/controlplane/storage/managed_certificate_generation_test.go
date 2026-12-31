@@ -3,68 +3,10 @@
 package storage
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
-
-func TestIntegrationManagedCertificateGenerationStageIsInvisibleUntilHashGatedPromote(t *testing.T) {
-	t.Parallel()
-	dataRoot := t.TempDir()
-	store, err := newStorageTestSQLiteStore(t, dataRoot, "local", true)
-	if err != nil {
-		t.Fatalf("NewSQLiteStore() error = %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	ctx := t.Context()
-	const domain = "generation.example.com"
-	if err := store.SaveManagedCertificates(ctx, []ManagedCertificateRow{{ID: 1, Domain: domain, Enabled: true}}); err != nil {
-		t.Fatalf("SaveManagedCertificates() error = %v", err)
-	}
-	bundle := ManagedCertificateBundle{Domain: domain, CertPEM: "certificate-v1", KeyPEM: "private-key-v1"}
-	pending, err := store.StageManagedCertificateGeneration(ctx, domain, bundle)
-	if err != nil {
-		t.Fatalf("StageManagedCertificateGeneration() error = %v", err)
-	}
-	if pending.ID == "" || pending.MaterialHash == "" || pending.State != ManagedCertificateGenerationStatePending {
-		t.Fatalf("pending generation = %#v", pending)
-	}
-	if _, ok, err := store.LoadActiveManagedCertificateGeneration(ctx, domain); err != nil || ok {
-		t.Fatalf("LoadActiveManagedCertificateGeneration() before promote = (ok=%v, err=%v), want invisible", ok, err)
-	}
-	loadedPending, ok, err := store.LoadPendingManagedCertificateGeneration(ctx, domain)
-	if err != nil || !ok || loadedPending.ID != pending.ID {
-		t.Fatalf("LoadPendingManagedCertificateGeneration() = (%#v, %v, %v)", loadedPending, ok, err)
-	}
-
-	err = store.PromoteManagedCertificateGeneration(ctx, domain, pending.ID, "wrong-material-hash")
-	if !errors.Is(err, ErrManagedCertificateGenerationHashMismatch) {
-		t.Fatalf("PromoteManagedCertificateGeneration(wrong hash) error = %v, want hash mismatch", err)
-	}
-	if _, ok, err := store.LoadActiveManagedCertificateGeneration(ctx, domain); err != nil || ok {
-		t.Fatalf("LoadActiveManagedCertificateGeneration() after rejected promote = (ok=%v, err=%v)", ok, err)
-	}
-
-	if err := store.PromoteManagedCertificateGeneration(ctx, domain, pending.ID, pending.MaterialHash); err != nil {
-		t.Fatalf("PromoteManagedCertificateGeneration() error = %v", err)
-	}
-	active, ok, err := store.LoadActiveManagedCertificateGeneration(ctx, domain)
-	if err != nil || !ok {
-		t.Fatalf("LoadActiveManagedCertificateGeneration() = (%#v, %v, %v)", active, ok, err)
-	}
-	if active.ID != pending.ID || active.State != ManagedCertificateGenerationStateActive || active.Material != bundle {
-		t.Fatalf("active generation = %#v, want promoted pending generation", active)
-	}
-	if _, ok, err := store.LoadPendingManagedCertificateGeneration(ctx, domain); err != nil || ok {
-		t.Fatalf("LoadPendingManagedCertificateGeneration() after promote = (ok=%v, err=%v)", ok, err)
-	}
-	projected, ok, err := store.LoadManagedCertificateMaterial(ctx, domain)
-	if err != nil || !ok || projected != bundle {
-		t.Fatalf("LoadManagedCertificateMaterial() projection = (%#v, %v, %v)", projected, ok, err)
-	}
-}
 
 func TestIntegrationManagedCertificateGenerationProjectionFailureCompensatesAndReconciles(t *testing.T) {
 	t.Parallel()

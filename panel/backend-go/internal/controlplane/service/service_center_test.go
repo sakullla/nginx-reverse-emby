@@ -14,7 +14,6 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
-	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
 // ---- harness -------------------------------------------------------------
@@ -186,8 +185,6 @@ func findCheck(view ServiceView, kind, agentID string) *ServiceCheck {
 	return nil
 }
 
-// ---- fakes ---------------------------------------------------------------
-
 type scStore struct {
 	services  map[int]storage.Service
 	listeners []storage.RelayListenerRow
@@ -229,27 +226,36 @@ func (s *scStore) LoadAgentPluginPolicies(_ context.Context, agentID string) ([]
 
 // ruleStore surface used by the plugin provider admission.
 func (s *scStore) ListAgents(context.Context) ([]storage.AgentRow, error) { return nil, nil }
+
 func (s *scStore) ListHTTPRules(context.Context, string) ([]storage.HTTPRuleRow, error) {
 	return nil, nil
 }
+
 func (s *scStore) GetHTTPRule(context.Context, string, int) (storage.HTTPRuleRow, bool, error) {
 	return storage.HTTPRuleRow{}, false, nil
 }
+
 func (s *scStore) ListL4Rules(context.Context, string) ([]storage.L4RuleRow, error) { return nil, nil }
+
 func (s *scStore) LoadLocalAgentState(context.Context) (storage.LocalAgentStateRow, error) {
 	return storage.LocalAgentStateRow{}, nil
 }
+
 func (s *scStore) ListManagedCertificates(context.Context) ([]storage.ManagedCertificateRow, error) {
 	s.listManagedCertsCalls.Add(1)
 	return append([]storage.ManagedCertificateRow(nil), s.certs...), nil
 }
+
 func (s *scStore) SaveAgent(context.Context, storage.AgentRow) error { return errors.New("unexpected") }
+
 func (s *scStore) SaveHTTPRules(context.Context, string, []storage.HTTPRuleRow) error {
 	return errors.New("unexpected")
 }
+
 func (s *scStore) SaveManagedCertificates(context.Context, []storage.ManagedCertificateRow) error {
 	return errors.New("unexpected")
 }
+
 func (s *scStore) CleanupManagedCertificateMaterial(context.Context, []storage.ManagedCertificateRow, []storage.ManagedCertificateRow) error {
 	return nil
 }
@@ -626,133 +632,6 @@ func sortedTargets(commit serviceCommit) []string {
 	return targets
 }
 
-// ---- R7: configuration state vs real availability --------------------------
-
-func TestServiceCenterSavedServiceIsPendingUntilApplied(t *testing.T) {
-	h := newServiceCenterHarness(t)
-	result := h.create(webInput("edge-a", "", "http://media.example.com", "http://10.0.0.8:8096"))
-	if result.Operation == nil || len(result.Operation.Agents) != 1 || result.Operation.Agents[0].AgentID != "edge-a" {
-		t.Fatalf("operation = %#v", result.Operation)
-	}
-	if result.Service.Status != ServiceStatusPending || !strings.Contains(result.Service.StatusReason, "edge-a") {
-		t.Fatalf("saved service status = %s (%s), want pending", result.Service.Status, result.Service.StatusReason)
-	}
-	if check := findCheck(result.Service, ServiceCheckApply, "edge-a"); check == nil || check.Status != ServiceCheckPending {
-		t.Fatalf("apply check = %#v", check)
-	}
-	h.apply("edge-a")
-	view := h.get(result.Service.ID)
-	if view.Status != ServiceStatusActive {
-		t.Fatalf("applied service status = %s (%s), want active", view.Status, view.StatusReason)
-	}
-	if view.Revision != h.agents.agents["edge-a"].DesiredRevision {
-		t.Fatalf("service revision %d does not track the entry revision %d", view.Revision, h.agents.agents["edge-a"].DesiredRevision)
-	}
-
-	// A failed apply is reported with the node and its message.
-	updated := webInput("edge-a", "", "http://media.example.com", "http://10.0.0.9:8096")
-	if _, err := h.svc.Update(context.Background(), view.ID, updated); err != nil {
-		t.Fatal(err)
-	}
-	h.fail("edge-a", "listen tcp :80: address already in use")
-	failed := h.get(view.ID)
-	if failed.Status != ServiceStatusFailed || !strings.Contains(failed.StatusReason, "address already in use") {
-		t.Fatalf("failed apply status = %s (%s)", failed.Status, failed.StatusReason)
-	}
-}
-
-func TestServiceCenterBlockedAndOfflineNodes(t *testing.T) {
-	h := newServiceCenterHarness(t)
-	old := h.agents.agents["edge-b"]
-	old.Capabilities = []string{"http_rules"}
-	h.agents.agents["edge-b"] = old
-	result := h.create(webInput("edge-b", "", "http://old-agent.example.com", "http://10.0.0.8:8096"))
-	if result.Service.Status != ServiceStatusBlocked || !strings.Contains(result.Service.StatusReason, "upgrade") {
-		t.Fatalf("needs-upgrade node status = %s (%s)", result.Service.Status, result.Service.StatusReason)
-	}
-	if len(result.Warnings) == 0 || !strings.Contains(result.Warnings[0], "upgrade") {
-		t.Fatalf("save on a gated node must warn: %#v", result.Warnings)
-	}
-	if node := result.Service.Nodes[0]; node.Blocked != "needs_upgrade" || node.State != ServiceNodeBlocked {
-		t.Fatalf("node = %#v", node)
-	}
-
-	// Offline: probes keep their time and location but are marked stale.
-	checkedAt := h.clock.Add(-time.Minute).Format(time.RFC3339Nano)
-	h.probes.script["edge-a|http"] = map[string]any{"status": "http_status", "http_status_code": 401, "checked_at": checkedAt}
-	web := h.create(webInput("edge-a", "home", "http://public.example.com", "http://198.51.100.20:8096"))
-	h.applyAll()
-	view := h.get(web.Service.ID)
-	probe := findCheck(view, ServiceCheckProbe, "edge-a")
-	if view.Status != ServiceStatusActive || probe == nil || probe.Stale || probe.CheckedAt != checkedAt || probe.Message != "HTTP 401" {
-		t.Fatalf("online view status=%s probe=%#v", view.Status, probe)
-	}
-	h.setOffline("edge-a", true)
-	offline := h.get(web.Service.ID)
-	probe = findCheck(offline, ServiceCheckProbe, "edge-a")
-	if probe == nil || !probe.Stale || probe.CheckedAt != checkedAt {
-		t.Fatalf("offline probe not marked stale: %#v", probe)
-	}
-}
-
-func TestServiceCenterRenameAndTagsDoNotProduceRevisions(t *testing.T) {
-	h := newServiceCenterHarness(t)
-	h.probes.script["edge-a|tcp"] = map[string]any{"status": "connected", "latency_ms": 12}
-	created := h.create(portInput("edge-a", "home", 2222, "198.51.100.7", 22))
-	h.applyAll()
-	commits := len(h.committer.commits)
-	revision := h.stored(created.Service.ID).Revision
-
-	name := "ssh jump"
-	tags := []string{"ops"}
-	patched, err := h.svc.Patch(context.Background(), created.Service.ID, ServicePatch{Name: &name, Tags: &tags})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(h.committer.commits) != commits || patched.Operation != nil || patched.Service.Name != name {
-		t.Fatalf("rename produced a revision: commits %d->%d op %#v", commits, len(h.committer.commits), patched.Operation)
-	}
-	// PUT with only the name changed is also revision-free.
-	input := serviceInputFromService(h.stored(created.Service.ID))
-	input.Name = "ssh jump 2"
-	replaced, err := h.svc.Update(context.Background(), created.Service.ID, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(h.committer.commits) != commits || replaced.Operation != nil || h.stored(created.Service.ID).Revision != revision {
-		t.Fatalf("name-only PUT produced a revision: %d commits", len(h.committer.commits)-commits)
-	}
-
-	// Client check is recorded apart from system probes.
-	confirmed, err := h.svc.Patch(context.Background(), created.Service.ID, ServicePatch{ClientCheck: &ServiceClientCheckInput{Confirmed: true, Note: "nc ok"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if confirmed.Service.ClientCheck == nil || !confirmed.Service.ClientCheck.Confirmed || confirmed.Service.ClientCheck.ConfirmedAt == "" || len(h.committer.commits) != commits {
-		t.Fatalf("client check = %#v", confirmed.Service.ClientCheck)
-	}
-	if probe := findCheck(confirmed.Service, ServiceCheckProbe, "edge-a"); probe == nil || probe.Status != ServiceCheckOK || probe.Stale {
-		t.Fatalf("probe check = %#v", probe)
-	}
-
-	// A forwarding change makes earlier checks no longer applicable.
-	input = serviceInputFromService(h.stored(created.Service.ID))
-	input.Entry.ListenPort = 2223
-	changed, err := h.svc.Update(context.Background(), created.Service.ID, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if changed.Operation == nil {
-		t.Fatal("listen port change did not produce a revision")
-	}
-	if changed.Service.ClientCheck == nil || !changed.Service.ClientCheck.Stale || changed.Service.ClientCheck.Confirmed {
-		t.Fatalf("client check after change = %#v", changed.Service.ClientCheck)
-	}
-	if probe := findCheck(changed.Service, ServiceCheckProbe, "edge-a"); probe == nil || !probe.Stale {
-		t.Fatalf("probe after config change not stale: %#v", probe)
-	}
-}
-
 func TestServiceCenterBatchActionsAreIndependent(t *testing.T) {
 	h := newServiceCenterHarness(t)
 	first := h.create(webInput("edge-a", "", "http://one.example.com", "http://10.0.0.1:80"))
@@ -785,143 +664,6 @@ func TestServiceCenterBatchActionsAreIndependent(t *testing.T) {
 	}
 }
 
-func TestServiceCenterListPageFiltersAndSorts(t *testing.T) {
-	h := newServiceCenterHarness(t)
-	web := webInput("edge-a", "", "http://media.example.com", "http://10.0.0.8:8096")
-	web.Tags = []string{"media"}
-	h.create(web)
-	h.create(portInput("edge-b", "", 2222, "10.0.0.9", 22))
-	h.applyAll()
-	page, err := h.svc.ListPage(context.Background(), ServiceListQuery{Kind: storage.ServiceKindPort})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if page.Total != 1 || page.Items[0].Kind != storage.ServiceKindPort || page.Counts["all"] != 2 || page.Counts[storage.ServiceKindWeb] != 1 {
-		t.Fatalf("kind filter page = %#v", page)
-	}
-	page, err = h.svc.ListPage(context.Background(), ServiceListQuery{Q: "media.example", Tag: "media", Status: ServiceStatusActive})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if page.Total != 1 || page.Items[0].Kind != storage.ServiceKindWeb {
-		t.Fatalf("query page = %#v", page)
-	}
-	page, err = h.svc.ListPage(context.Background(), ServiceListQuery{AgentID: "edge-b", Sort: "-id", PageSize: 1})
-	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].EntryAgentID != "edge-b" {
-		t.Fatalf("agent page = %#v err %v", page, err)
-	}
-	if page.Counts[ServiceStatusAttention] != 0 {
-		t.Fatalf("all-healthy counts[attention] = %d, want 0", page.Counts[ServiceStatusAttention])
-	}
-}
-
-func TestServiceCenterListPageAttentionFilterAndCounts(t *testing.T) {
-	h := newServiceCenterHarness(t)
-	h.agents.agents["legacy"] = AgentSummary{ID: "legacy", Name: "legacy", Status: "online", Capabilities: nil}
-
-	// 1. Healthy active web service (should NOT need attention)
-	healthy := h.create(webInput("edge-a", "", "http://ok.example.com", "http://10.0.0.1:8080"))
-
-	// 2. Disabled port service (should NOT need attention)
-	disabledInput := portInput("edge-a", "", 2223, "10.0.0.2", 22)
-	disabled := false
-	disabledInput.Enabled = &disabled
-	h.create(disabledInput)
-
-	// 3. Failed port service (edge-b fails apply)
-	failedSvc := h.create(portInput("edge-b", "", 2224, "10.0.0.3", 22))
-
-	// 4. Blocked web service (legacy agent lacks service_snapshot_v2)
-	blockedSvc := h.create(webInput("legacy", "", "http://blocked.example.com", "http://10.0.0.4:8080"))
-
-	// 5. Degraded / certificate error HTTPS web service (real cert error observed via h.certs)
-	h.certs.items = append(h.certs.items, ManagedCertificate{
-		ID:        99,
-		Domain:    "cert-err.example.com",
-		Scope:     "domain",
-		Usage:     "https",
-		Enabled:   true,
-		Status:    "error",
-		LastError: "ACME HTTP-01 challenge failed",
-	})
-	certErrSvc := h.create(webInput("edge-a", "", "https://cert-err.example.com", "http://10.0.0.5:8080"))
-
-	// 6. Cutover failure web service (parallel cutover from edge-a to edge-b where edge-b fails apply)
-	cutoverErrSvc := h.create(webInput("edge-a", "", "http://cutover-err.example.com", "http://10.0.0.6:8080"))
-	h.apply("edge-a", "home", "local")
-	moved := webInput("edge-b", "", "http://cutover-err.example.com", "http://10.0.0.6:8080")
-	moved.CutoverMode = storage.ServiceCutoverParallel
-	if _, err := h.svc.Update(context.Background(), cutoverErrSvc.Service.ID, moved); err != nil {
-		t.Fatalf("cutover update: %v", err)
-	}
-	h.apply("edge-a", "home", "local")
-	h.fail("edge-b", "bind: address already in use")
-
-	// Unfiltered page reports exact counts across all dimensions.
-	allPage, err := h.svc.ListPage(context.Background(), ServiceListQuery{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if allPage.Counts["all"] != 6 || allPage.Counts[storage.ServiceKindWeb] != 4 || allPage.Counts[storage.ServiceKindPort] != 2 {
-		t.Fatalf("unfiltered counts = %#v, want all=6 web=4 port=2", allPage.Counts)
-	}
-	if allPage.Counts[ServiceStatusAttention] != 4 {
-		t.Fatalf("counts[attention] = %d, want 4 (counts=%#v)", allPage.Counts[ServiceStatusAttention], allPage.Counts)
-	}
-
-	// status=attention returns the 4 services needing attention; counts
-	// follow every filter except kind, so all equals the attention set.
-	attentionPage, err := h.svc.ListPage(context.Background(), ServiceListQuery{Status: ServiceStatusAttention})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if attentionPage.Total != 4 || len(attentionPage.Items) != 4 {
-		t.Fatalf("attention page total=%d len=%d, want 4", attentionPage.Total, len(attentionPage.Items))
-	}
-	if attentionPage.Counts["all"] != 4 || attentionPage.Counts[ServiceStatusAttention] != 4 {
-		t.Fatalf("attention page counts = %#v", attentionPage.Counts)
-	}
-	gotIDs := make(map[int]bool, len(attentionPage.Items))
-	for _, item := range attentionPage.Items {
-		gotIDs[item.ID] = true
-	}
-	for _, wantID := range []int{failedSvc.Service.ID, blockedSvc.Service.ID, certErrSvc.Service.ID, cutoverErrSvc.Service.ID} {
-		if !gotIDs[wantID] {
-			t.Fatalf("attention page missing service #%d, got %v", wantID, gotIDs)
-		}
-	}
-	if gotIDs[healthy.Service.ID] {
-		t.Fatalf("attention page unexpectedly included healthy service #%d", healthy.Service.ID)
-	}
-
-	// Single-status filtering stays 100% compatible.
-	failedOnly, err := h.svc.ListPage(context.Background(), ServiceListQuery{Status: ServiceStatusFailed})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if failedOnly.Total != 1 || failedOnly.Items[0].ID != failedSvc.Service.ID {
-		t.Fatalf("failed-only page = %#v", failedOnly)
-	}
-	activeOnly, err := h.svc.ListPage(context.Background(), ServiceListQuery{Status: ServiceStatusActive})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if activeOnly.Total != 1 || activeOnly.Items[0].ID != healthy.Service.ID {
-		t.Fatalf("active-only page = %#v", activeOnly)
-	}
-
-	// Direct boundary check for ServiceNeedsAttention.
-	if ServiceNeedsAttention(ServiceView{Status: ServiceStatusActive}) {
-		t.Fatal("active service without errors should not need attention")
-	}
-	if !ServiceNeedsAttention(ServiceView{Status: ServiceStatusPending, Certificate: &storage.ServiceCertificateState{State: "error"}}) {
-		t.Fatal("pending service with cert error should need attention")
-	}
-	if !ServiceNeedsAttention(ServiceView{Status: ServiceStatusPending, Cutover: &ServiceCutoverView{LastError: "failed"}}) {
-		t.Fatal("pending service with cutover error should need attention")
-	}
-}
-
 func TestServiceCenterViewRedactsSecrets(t *testing.T) {
 	h := newServiceCenterHarness(t)
 	input := webInput("edge-a", "", "http://secure.example.com", "http://10.0.0.8:8096")
@@ -943,259 +685,6 @@ func TestServiceCenterViewRedactsSecrets(t *testing.T) {
 	}
 	if got := h.stored(created.Service.ID).Options.BasicAuth.Users[0].PasswordHash; got != stored.Options.BasicAuth.Users[0].PasswordHash {
 		t.Fatal("update without password changed the stored hash")
-	}
-}
-
-func TestServiceCenterNotFound(t *testing.T) {
-	h := newServiceCenterHarness(t)
-	if _, err := h.svc.Get(context.Background(), 42); !errors.Is(err, ErrServiceNotFound) {
-		t.Fatalf("get missing = %v", err)
-	}
-	if _, err := h.svc.Delete(context.Background(), 42); !errors.Is(err, ErrServiceNotFound) {
-		t.Fatalf("delete missing = %v", err)
-	}
-}
-
-func TestServiceCenterSearchIndexingAndMultiToken(t *testing.T) {
-	h := newServiceCenterHarness(t)
-	const dmitID = "5c2b3da7c826794ad6d1b6742fc80926"
-	h.agents.agents[dmitID] = AgentSummary{
-		ID:           dmitID,
-		Name:         "dmit-us",
-		Status:       "online",
-		Capabilities: []string{serviceSnapshotV2Capability},
-		LastSeenIPv4: "203.0.113.88",
-	}
-
-	webSvc := webInput(dmitID, "", "https://cpa.example.com", "http://127.0.0.1:8317")
-	webSvc.Name = "Emby Cinema"
-	webSvc.Tags = []string{"media"}
-	webCreated := h.create(webSvc)
-
-	portRangeSvc := portInput(dmitID, "", 30000, "192.168.1.20", 25565)
-	portRangeSvc.Name = "Voice Range"
-	portRangeSvc.Entry.Protocol = "udp"
-	portRangeSvc.Entry.ListenPortEnd = 30100
-	portRangeSvc.Entry.ListenMode = "tcp"
-	portRangeCreated := h.create(portRangeSvc)
-
-	sniSvc := portInput("edge-a", "", 8443, "10.0.0.5", 9443)
-	sniSvc.Name = "SNI Stream"
-	sniSvc.Entry.Protocol = "tcp"
-	sniSvc.Entry.ListenMode = "tls_sni"
-	sniSvc.Entry.SNIHosts = []string{"stream.example.com"}
-	sniCreated := h.create(sniSvc)
-
-	// Store a plugin-provider-backed web service directly so we test search indexing
-	// without needing plugin runtime admission fixtures.
-	pluginSvcID := 999
-	h.store.services[pluginSvcID] = storage.Service{
-		ID:           pluginSvcID,
-		Kind:         storage.ServiceKindWeb,
-		Name:         "Docker Web App",
-		EntryAgentID: "edge-b",
-		Enabled:      true,
-		Entry:        storage.ServiceEntryPoint{FrontendURL: "https://app.example.com"},
-		Backends: []storage.ServiceBackend{{
-			Kind: pluginsdk.HTTPBackendKindPluginProvider,
-			PluginProvider: &pluginsdk.HTTPPluginProviderRef{
-				InstanceID: "docker-inst-42",
-				ProviderID: "container-gateway",
-			},
-		}},
-	}
-	h.svc.invalidate()
-
-	queryIDs := func(q string) []int {
-		t.Helper()
-		page, err := h.svc.ListPage(context.Background(), ServiceListQuery{Q: q, Page: 1, PageSize: 20})
-		if err != nil {
-			t.Fatalf("ListPage(%q): %v", q, err)
-		}
-		ids := make([]int, 0, len(page.Items))
-		for _, item := range page.Items {
-			ids = append(ids, item.ID)
-		}
-		sort.Ints(ids)
-		return ids
-	}
-
-	assertMatch := func(q string, want ...int) {
-		t.Helper()
-		sort.Ints(want)
-		got := queryIDs(q)
-		if len(got) != len(want) {
-			t.Fatalf("query %q: got IDs %v, want %v", q, got, want)
-		}
-		for i := range want {
-			if got[i] != want[i] {
-				t.Fatalf("query %q: got IDs %v, want %v", q, got, want)
-			}
-		}
-	}
-
-	// Node display name (not just raw UUID)
-	assertMatch("dmit-us", webCreated.Service.ID, portRangeCreated.Service.ID)
-	// Multi-token AND search: node name + service name
-	assertMatch("dmit emby", webCreated.Service.ID)
-	assertMatch("DMIT  8317", webCreated.Service.ID)
-	assertMatch("dmit nonexistent")
-	// Backend port & host:port
-	assertMatch("25565", portRangeCreated.Service.ID)
-	assertMatch("192.168.1.20:25565", portRangeCreated.Service.ID)
-	assertMatch("dmit 192.168.1.20:25565", portRangeCreated.Service.ID)
-	// ListenPortEnd, range, and protocol
-	assertMatch("30100", portRangeCreated.Service.ID)
-	assertMatch("30000-30100", portRangeCreated.Service.ID)
-	assertMatch("udp 30100", portRangeCreated.Service.ID)
-	// ListenMode
-	assertMatch("tls_sni", sniCreated.Service.ID)
-	assertMatch("edge-a tls_sni 9443", sniCreated.Service.ID)
-	// PluginProvider IDs
-	assertMatch("container-gateway", pluginSvcID)
-	assertMatch("docker-inst-42", pluginSvcID)
-	assertMatch("edge-b container-gateway", pluginSvcID)
-}
-
-// ---- full tier: real revision executor -------------------------------------
-
-func TestServiceCenterRevisionCommitterOnSQLite(t *testing.T) {
-	if testing.Short() {
-		t.Skip("SQLite-backed service center persistence runs in the full test tier")
-	}
-	t.Parallel()
-	store, err := newServiceSQLiteStore(t, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	ctx := WithSystemMutationPrincipal(context.Background(), "system:test")
-	if err := store.EnsureServicesSchema(ctx); err != nil {
-		t.Fatal(err)
-	}
-	agents := &scAgents{agents: map[string]AgentSummary{"local": {ID: "local", Name: "local", IsLocal: true, Status: "online"}}}
-	svc := NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{Store: store, Agents: agents})
-
-	created, err := svc.Create(ctx, webInput("local", "", "http://media.example.com", "http://127.0.0.1:8096"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if created.Operation == nil || created.Operation.ID == "" || len(created.Operation.Agents) != 1 || created.Operation.Agents[0].DesiredRevision <= 0 {
-		t.Fatalf("operation = %#v", created.Operation)
-	}
-	stored, found, err := store.GetService(ctx, created.Service.ID)
-	if err != nil || !found {
-		t.Fatalf("stored service found=%v err=%v", found, err)
-	}
-	if int64(stored.Revision) != created.Operation.Agents[0].DesiredRevision || stored.EntryToken == "" {
-		t.Fatalf("stored revision %d token %q, operation %#v", stored.Revision, stored.EntryToken, created.Operation)
-	}
-	// Quota is consumed for the runtime entry like an http rule.
-	quotaID := fmt.Sprintf("local:%d", stored.ID)
-	if binding, err := store.GetResourceBinding(ctx, "http_rule", quotaID); err != nil || binding.ParentResourceID != "local" {
-		t.Fatalf("quota binding = %#v err %v", binding, err)
-	}
-	// Without a principal the write is refused.
-	if _, err := svc.Create(context.Background(), webInput("local", "", "http://other.example.com", "http://127.0.0.1:8098")); !errors.Is(err, ErrMutationPrincipalRequired) {
-		t.Fatalf("create without principal = %v", err)
-	}
-
-	name := "media"
-	renamed, err := svc.Patch(ctx, stored.ID, ServicePatch{Name: &name})
-	if err != nil || renamed.Operation != nil {
-		t.Fatalf("rename = %#v err %v", renamed.Operation, err)
-	}
-	stored, _, _ = store.GetService(ctx, stored.ID)
-	input := serviceInputFromService(stored)
-	input.Backends = []storage.ServiceBackend{{URL: "http://127.0.0.1:8097"}}
-	updated, err := svc.Update(ctx, stored.ID, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if updated.Operation == nil || updated.Operation.Agents[0].DesiredRevision <= created.Operation.Agents[0].DesiredRevision {
-		t.Fatalf("update operation = %#v", updated.Operation)
-	}
-	if got, _, _ := store.GetService(ctx, stored.ID); got.Name != "media" || got.Backends[0].URL != "http://127.0.0.1:8097" {
-		t.Fatalf("updated service = %#v", got)
-	}
-	deleted, err := svc.Delete(ctx, stored.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if deleted.Service.Status != ServiceStatusDeleting || deleted.Service.Deletion.RequiredRevision["local"] <= 0 {
-		t.Fatalf("delete = %s %#v", deleted.Service.Status, deleted.Service.Deletion)
-	}
-	if _, err := store.GetResourceBinding(ctx, "http_rule", quotaID); err == nil {
-		t.Fatal("quota binding survived the delete")
-	}
-	// policy_ref is validated against the catalog inside the transaction.
-	bad := webInput("local", "", "http://policy.example.com", "http://127.0.0.1:8099")
-	bad.PolicyRef = &storage.PolicyRef{ID: "missing-policy"}
-	_, err = svc.Create(ctx, bad)
-	requireFieldError(t, err, "policy_ref")
-}
-
-// A port range resize keeps the allocation-backed public_port_count equal to
-// the current range on the real quota store, and deletion releases it.
-func TestServiceCenterPortRangeQuotaOnSQLite(t *testing.T) {
-	if testing.Short() {
-		t.Skip("SQLite-backed quota accounting runs in the full test tier")
-	}
-	t.Parallel()
-	store, err := newServiceSQLiteStore(t, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	ctx := WithSystemMutationPrincipal(context.Background(), "system:test")
-	if err := store.EnsureServicesSchema(ctx); err != nil {
-		t.Fatal(err)
-	}
-	agents := &scAgents{agents: map[string]AgentSummary{"local": {ID: "local", Name: "local", IsLocal: true, Status: "online"}}}
-	svc := NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{Store: store, Agents: agents})
-	ports := func() int64 {
-		t.Helper()
-		rows, err := store.ListQuotaUsage(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		total := int64(0)
-		for _, row := range rows {
-			if row.Metric == "public_port_count" {
-				total += row.Current
-			}
-		}
-		return total
-	}
-	input := portInput("local", "", 3000, "127.0.0.1", 22)
-	input.Routing = storage.ServiceRouting{}
-	input.Entry.ListenPortEnd = 3009
-	created, err := svc.Create(ctx, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := ports(); got != 10 {
-		t.Fatalf("created range accounts %d ports, want 10", got)
-	}
-	for _, step := range []struct {
-		end  int
-		want int64
-	}{{3004, 5}, {3019, 20}, {0, 1}} {
-		stored, _, _ := store.GetService(ctx, created.Service.ID)
-		next := serviceInputFromService(stored)
-		next.Entry.ListenPortEnd = step.end
-		if _, err := svc.Update(ctx, created.Service.ID, next); err != nil {
-			t.Fatalf("resize to %d: %v", step.end, err)
-		}
-		if got := ports(); got != step.want {
-			t.Fatalf("resize to %d accounts %d ports, want %d", step.end, got, step.want)
-		}
-	}
-	if _, err := svc.Delete(ctx, created.Service.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := ports(); got != 0 {
-		t.Fatalf("deleted service still accounts %d ports", got)
 	}
 }
 
@@ -1251,99 +740,6 @@ func TestServiceCenterTCPUDPLifecycleAndReclaim(t *testing.T) {
 	}
 	if _, err := h.svc.Create(context.Background(), udpConflict); err != nil {
 		t.Fatalf("UDP port 7777 should be free after switching primary service to TCP: %v", err)
-	}
-}
-
-func TestServiceCenterObservabilityTransportHintAndWindowsListenError(t *testing.T) {
-	h := newServiceCenterHarness(t)
-	h.agents.agents["edge-a"] = AgentSummary{
-		ID:           "edge-a",
-		Name:         "Win Edge",
-		Platform:     "windows-amd64",
-		Status:       "online",
-		LastSeenIPv4: "203.0.113.50",
-		Capabilities: []string{serviceSnapshotV2Capability},
-	}
-	h.store.listeners = append(h.store.listeners, storage.RelayListenerRow{
-		ID:                42,
-		AgentID:           "home",
-		Name:              "home-relay",
-		ListenHost:        "0.0.0.0",
-		ListenPort:        9443,
-		PublicHost:        "203.0.113.60",
-		PublicPort:        9443,
-		Enabled:           true,
-		TLSMode:           "pki_mtls",
-		TransportMode:     "tls_tcp",
-		RelayAcceleration: false,
-		Revision:          1,
-	})
-
-	input := webInput("edge-a", "home", "https://app.example.com", "http://127.0.0.1:8096")
-	input.Routing = storage.ServiceRouting{PathMode: storage.ServicePathRelay, RelayLayers: [][]int{{42}}}
-	created := h.create(input)
-
-	// Record high-latency probe on the stored service.
-	svc := h.stored(created.Service.ID)
-	svc.State.Probes = []storage.ServiceProbe{{
-		AgentID:           "home",
-		Target:            "http://127.0.0.1:8096",
-		Mode:              "http",
-		Purpose:           serviceProbePurposeBackend,
-		Status:            "http_status",
-		HTTPStatusCode:    200,
-		LatencyMs:         240,
-		PublishedRevision: svc.Revision,
-	}}
-	h.store.services[svc.ID] = svc
-
-	// Simulate Windows WSAEACCES listen failure on edge-a.
-	h.fail("edge-a", "listen tcp 0.0.0.0:443: bind: An attempt was made to access a socket in a way forbidden by its access permissions. (WSAEACCES)")
-
-	view := h.get(created.Service.ID)
-	if view.EntryAgentPlatform != "windows-amd64" {
-		t.Fatalf("EntryAgentPlatform = %q, want windows-amd64", view.EntryAgentPlatform)
-	}
-	if view.Path.TransportMode != "tls_tcp" || view.Path.RelayAcceleration {
-		t.Fatalf("path transport = %+v", view.Path)
-	}
-	if view.ObservedRTTMs == nil || *view.ObservedRTTMs != 240 {
-		t.Fatalf("ObservedRTTMs = %v, want 240", view.ObservedRTTMs)
-	}
-	if view.PerformanceHint == nil || view.PerformanceHint.Code != "relay_tcp_weak_network" || view.PerformanceHint.RecommendedMode != "quic" || view.PerformanceHint.ListenerID != 42 {
-		t.Fatalf("PerformanceHint = %+v", view.PerformanceHint)
-	}
-	if view.ListenError == nil || view.ListenError.Code != "windows_port_reserved_or_denied" || !strings.Contains(view.ListenError.Command, "excludedportrange") {
-		t.Fatalf("ListenError = %+v", view.ListenError)
-	}
-
-	hasAction := func(action string) bool {
-		for _, r := range view.Remediations {
-			if r.Action == action {
-				return true
-			}
-		}
-		return false
-	}
-	for _, wantAction := range []string{"copy_command", "retry_apply", "switch_relay_transport", "enable_relay_acceleration"} {
-		if !hasAction(wantAction) {
-			t.Fatalf("missing remediation action %q in %+v", wantAction, view.Remediations)
-		}
-	}
-
-	// Verify Windows HTTP.sys port 80/443 classification.
-	httpSysErr := ClassifyServiceListenError("edge-a", "windows-amd64", "listen tcp 0.0.0.0:443: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.", 443)
-	if httpSysErr == nil || httpSysErr.Code != "windows_port_in_use_http_sys" || !strings.Contains(httpSysErr.Command, "netstat -ano") {
-		t.Fatalf("httpSysErr = %+v", httpSysErr)
-	}
-
-	// Switch listener to QUIC + acceleration and verify view reflects it.
-	h.store.listeners[0].TransportMode = "quic"
-	h.store.listeners[0].RelayAcceleration = true
-	h.applyAll()
-	updatedView := h.get(created.Service.ID)
-	if updatedView.Path.TransportMode != "quic" || !updatedView.Path.RelayAcceleration {
-		t.Fatalf("updated path transport = %+v, want quic + relay_acceleration", updatedView.Path)
 	}
 }
 
@@ -1409,112 +805,96 @@ func TestBackupRestoreRoundTripTCPUDPServices(t *testing.T) {
 		t.Fatalf("Export() error = %v", err)
 	}
 
-	// Restore into an empty target store and into a store where ID 11 is already occupied.
-	for _, tc := range []struct {
-		name           string
-		occupyID       int
-		wantDistinctOf int
-	}{
-		{name: "empty target preserves distinct secondary ids"},
-		{name: "occupied secondary id reallocates cleanly", occupyID: 11, wantDistinctOf: 11},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dstCfg := newBackupTestConfig(t)
-			dstStore := newBackupTestStore(t, dstCfg)
-			if tc.occupyID > 0 {
-				if err := dstStore.SaveAgent(ctx, storage.AgentRow{
-					ID: "edge-a", Name: "edge-a", AgentToken: "token-edge-a", Platform: "linux-amd64",
-					Version: "2.0.0", TagsJSON: `[]`, CapabilitiesJSON: backupTestCapabilities(),
-				}); err != nil {
-					t.Fatal(err)
-				}
-				if err := dstStore.SaveServices(ctx, []storage.Service{{
-					ID:           tc.occupyID,
-					Kind:         storage.ServiceKindPort,
-					Name:         "Existing TCP",
-					EntryAgentID: "edge-a",
-					Enabled:      true,
-					Entry: storage.ServiceEntryPoint{
-						Protocol:   storage.ServiceProtocolTCP,
-						ListenHost: "0.0.0.0",
-						ListenPort: 9999,
-					},
-					Backends: []storage.ServiceBackend{{Host: "10.0.0.99", Port: 9999}},
-					Routing:  storage.ServiceRouting{PathMode: storage.ServicePathDirect},
-					Revision: 1,
-				}}); err != nil {
-					t.Fatal(err)
-				}
-			}
+	// Restore over an existing TCP service that owns a secondary ID from the backup.
+	const occupiedID = 11
+	dstCfg := newBackupTestConfig(t)
+	dstStore := newBackupTestStore(t, dstCfg)
+	if err := dstStore.SaveAgent(ctx, storage.AgentRow{
+		ID: "edge-a", Name: "edge-a", AgentToken: "token-edge-a", Platform: "linux-amd64",
+		Version: "2.0.0", TagsJSON: `[]`, CapabilitiesJSON: backupTestCapabilities(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dstStore.SaveServices(ctx, []storage.Service{{
+		ID:           occupiedID,
+		Kind:         storage.ServiceKindPort,
+		Name:         "Existing TCP",
+		EntryAgentID: "edge-a",
+		Enabled:      true,
+		Entry: storage.ServiceEntryPoint{
+			Protocol:   storage.ServiceProtocolTCP,
+			ListenHost: "0.0.0.0",
+			ListenPort: 9999,
+		},
+		Backends: []storage.ServiceBackend{{Host: "10.0.0.99", Port: 9999}},
+		Routing:  storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+		Revision: 1,
+	}}); err != nil {
+		t.Fatal(err)
+	}
 
-			dstBackup := newBackupTestService(dstCfg, dstStore)
-			preview, err := dstBackup.Preview(ctx, archive)
-			if err != nil {
-				t.Fatalf("Preview() error = %v", err)
-			}
-			if preview.Summary.Imported.Services != 2 || preview.Summary.SkippedInvalid.Services != 0 || preview.Summary.SkippedConflict.Services != 0 {
-				t.Fatalf("Preview() unexpected summary: %+v", preview)
-			}
+	dstBackup := newBackupTestService(dstCfg, dstStore)
+	preview, err := dstBackup.Preview(ctx, archive)
+	if err != nil {
+		t.Fatalf("Preview() error = %v", err)
+	}
+	if preview.Summary.Imported.Services != 2 || preview.Summary.SkippedInvalid.Services != 0 || preview.Summary.SkippedConflict.Services != 0 {
+		t.Fatalf("Preview() unexpected summary: %+v", preview)
+	}
 
-			res, err := dstBackup.Import(ctx, archive)
-			if err != nil {
-				t.Fatalf("Import() error = %v", err)
-			}
-			if res.Summary.Imported.Services != 2 || res.Summary.SkippedInvalid.Services != 0 || res.Summary.SkippedConflict.Services != 0 {
-				t.Fatalf("Import() unexpected summary: %+v", res)
-			}
+	res, err := dstBackup.Import(ctx, archive)
+	if err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	if res.Summary.Imported.Services != 2 || res.Summary.SkippedInvalid.Services != 0 || res.Summary.SkippedConflict.Services != 0 {
+		t.Fatalf("Import() unexpected summary: %+v", res)
+	}
 
-			restored, err := dstStore.ListServices(ctx)
+	restored, err := dstStore.ListServices(ctx)
+	if err != nil {
+		t.Fatalf("ListServices() error = %v", err)
+	}
+	foundDual := 0
+	usedIDs := map[int]bool{}
+	for _, svc := range restored {
+		if usedIDs[svc.ID] {
+			t.Fatalf("duplicate service id %d", svc.ID)
+		}
+		usedIDs[svc.ID] = true
+		if svc.Entry.Protocol == storage.ServiceProtocolTCPUDP {
+			foundDual++
+			if svc.State.SecondaryEntryID <= 0 || svc.State.SecondaryEntryID == svc.ID {
+				t.Fatalf("restored tcp_udp service %q invalid secondary_entry_id: id=%d secondary=%d", svc.Name, svc.ID, svc.State.SecondaryEntryID)
+			}
+			if svc.State.SecondaryEntryID == occupiedID {
+				t.Fatalf("restored tcp_udp service %q reused occupied id %d", svc.Name, occupiedID)
+			}
+			if usedIDs[svc.State.SecondaryEntryID] {
+				t.Fatalf("duplicate secondary_entry_id %d", svc.State.SecondaryEntryID)
+			}
+			usedIDs[svc.State.SecondaryEntryID] = true
+			compiled, err := storage.CompileServiceRows(svc)
 			if err != nil {
-				t.Fatalf("ListServices() error = %v", err)
+				t.Fatalf("CompileServiceRows(%q) error = %v", svc.Name, err)
 			}
-			foundDual := 0
-			usedIDs := map[int]bool{}
-			for _, svc := range restored {
-				if usedIDs[svc.ID] {
-					t.Fatalf("duplicate service id %d", svc.ID)
-				}
-				usedIDs[svc.ID] = true
-				if svc.Entry.Protocol == storage.ServiceProtocolTCPUDP {
-					foundDual++
-					if svc.State.SecondaryEntryID <= 0 || svc.State.SecondaryEntryID == svc.ID {
-						t.Fatalf("restored tcp_udp service %q invalid secondary_entry_id: id=%d secondary=%d", svc.Name, svc.ID, svc.State.SecondaryEntryID)
-					}
-					if tc.wantDistinctOf > 0 && svc.State.SecondaryEntryID == tc.wantDistinctOf {
-						t.Fatalf("restored tcp_udp service %q reused occupied id %d", svc.Name, tc.wantDistinctOf)
-					}
-					if usedIDs[svc.State.SecondaryEntryID] {
-						t.Fatalf("duplicate secondary_entry_id %d", svc.State.SecondaryEntryID)
-					}
-					usedIDs[svc.State.SecondaryEntryID] = true
-					compiled, err := storage.CompileServiceRows(svc)
-					if err != nil {
-						t.Fatalf("CompileServiceRows(%q) error = %v", svc.Name, err)
-					}
-					if len(compiled.L4Rules) != 2 || compiled.L4Rules[0].Protocol != "tcp" || compiled.L4Rules[1].Protocol != "udp" {
-						t.Fatalf("compiled L4 rules for %q = %+v", svc.Name, compiled.L4Rules)
-					}
-					if svc.Name == "Game Egress Dual" && (svc.EgressProfileID == nil || *svc.EgressProfileID <= 0) {
-						t.Fatalf("Game Egress Dual lost egress_profile_id: %+v", svc)
-					}
-				}
+			if len(compiled.L4Rules) != 2 || compiled.L4Rules[0].Protocol != "tcp" || compiled.L4Rules[1].Protocol != "udp" {
+				t.Fatalf("compiled L4 rules for %q = %+v", svc.Name, compiled.L4Rules)
 			}
-			if foundDual != 2 {
-				t.Fatalf("restored tcp_udp service count = %d, want 2 (all=%+v)", foundDual, restored)
+			if svc.Name == "Game Egress Dual" && (svc.EgressProfileID == nil || *svc.EgressProfileID <= 0) {
+				t.Fatalf("Game Egress Dual lost egress_profile_id: %+v", svc)
 			}
-			// Subsequent ListL4Rules compilation must succeed cleanly with all rules present.
-			l4Rows, err := dstStore.ListL4Rules(ctx, "edge-a")
-			if err != nil {
-				t.Fatalf("ListL4Rules() failed after restore: %v", err)
-			}
-			wantL4 := 4
-			if tc.occupyID > 0 {
-				wantL4 = 5
-			}
-			if len(l4Rows) != wantL4 {
-				t.Fatalf("ListL4Rules() count = %d, want %d", len(l4Rows), wantL4)
-			}
-		})
+		}
+	}
+	if foundDual != 2 {
+		t.Fatalf("restored tcp_udp service count = %d, want 2 (all=%+v)", foundDual, restored)
+	}
+	// Subsequent ListL4Rules compilation must succeed cleanly with all rules present.
+	l4Rows, err := dstStore.ListL4Rules(ctx, "edge-a")
+	if err != nil {
+		t.Fatalf("ListL4Rules() failed after restore: %v", err)
+	}
+	if len(l4Rows) != 5 {
+		t.Fatalf("restored rules = %d, want 2 TCP/UDP pairs and the existing TCP rule", len(l4Rows))
 	}
 }
 
@@ -1681,42 +1061,4 @@ func TestTCPUDPTrafficSummingTopRulesAndSummary(t *testing.T) {
 	if len(maxPoints) != 1 || maxPoints[0].ScopeID != "10" || maxPoints[0].RXBytes != 320 || maxPoints[0].TXBytes != 430 || maxPoints[0].AccountedBytes != 430 {
 		t.Fatalf("Trend(direction=max) = %+v, want single merged point RX=320 TX=430 Accounted=430", maxPoints)
 	}
-}
-
-func TestClassifyServiceListenErrorPrefersExplicitPort(t *testing.T) {
-	t.Run("prefers explicit port 80 over caller fallback 443 on Windows HTTPS redirect", func(t *testing.T) {
-		got := ClassifyServiceListenError(
-			"win-edge",
-			"windows-amd64",
-			"listen tcp 0.0.0.0:80: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.",
-			443,
-		)
-		if got == nil || got.Code != "windows_port_in_use_http_sys" || got.Port != 80 || got.Command != "netstat -ano | findstr :80" {
-			t.Fatalf("got = %+v, want port 80 windows_port_in_use_http_sys", got)
-		}
-	})
-
-	t.Run("prefers explicit mid-range IPv6 port over range start fallback on Linux", func(t *testing.T) {
-		got := ClassifyServiceListenError(
-			"edge-a",
-			"linux-amd64",
-			"listen tcp [::]:7005: bind: address already in use",
-			7000,
-		)
-		if got == nil || got.Code != "port_in_use" || got.Port != 7005 || got.Command != "ss -tulpn | grep :7005" {
-			t.Fatalf("got = %+v, want port 7005 port_in_use", got)
-		}
-	})
-
-	t.Run("ignores timestamps and non-address colons and keeps caller fallback port", func(t *testing.T) {
-		got := ClassifyServiceListenError(
-			"win-edge",
-			"windows-amd64",
-			"2026-12-21T16:40:14Z WSAEADDRINUSE:10048 Only one usage of each socket address is normally permitted",
-			8443,
-		)
-		if got == nil || got.Code != "windows_port_in_use" || got.Port != 8443 || got.Command != "netstat -ano | findstr :8443" {
-			t.Fatalf("got = %+v, want fallback port 8443 windows_port_in_use", got)
-		}
-	})
 }

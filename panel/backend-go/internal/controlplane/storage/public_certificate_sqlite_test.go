@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -44,4 +45,13 @@ func TestListPublicCertificateProjectionsOmitsInternalPKIAndPrivateMaterial(t *t
 	if strings.Contains(encoded, privateKey) || strings.Contains(encoded, "CERTIFICATE-MATERIAL") || strings.Contains(encoded, "BEGIN ") {
 		t.Fatalf("projection leaked material: %s", encoded)
 	}
+}
+
+func mustJSON(t *testing.T, value any) string {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
 }

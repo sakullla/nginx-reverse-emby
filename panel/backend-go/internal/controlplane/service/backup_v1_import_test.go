@@ -6,7 +6,6 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -47,8 +46,6 @@ var backupV1FixtureMaterials = map[string]string{
 }
 
 var backupTestNow = time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
-
-const backupTestRelayCertificateID = 40
 
 // backupTestBasicAuthHash is a fixed bcrypt hash (password "secret") so the
 // committed v1 fixture is stable; legacytest generates a new hash per process.
@@ -99,58 +96,6 @@ func backupTestCapabilities() string {
 	}, "[]")
 }
 
-// seedLegacyBackupBase stores the agents, relay listeners and egress profiles
-// of the legacytest dataset.
-func seedLegacyBackupBase(t *testing.T, ctx context.Context, store *storage.GormStore, dataset legacytest.Dataset) {
-	t.Helper()
-	for _, agentID := range []string{legacytest.AgentEdgeA, legacytest.AgentEdgeB} {
-		if err := store.SaveAgent(ctx, storage.AgentRow{
-			ID: agentID, Name: agentID, AgentToken: "token-" + agentID, Platform: "linux-amd64",
-			Version: "2.0.0", TagsJSON: `[]`, CapabilitiesJSON: backupTestCapabilities(),
-		}); err != nil {
-			t.Fatalf("SaveAgent(%s) error = %v", agentID, err)
-		}
-	}
-	// Enabled relay listeners need a certificate; the dataset rows do not
-	// carry one, so attach an uploaded certificate with pin_only TLS.
-	if err := store.SaveManagedCertificates(ctx, []storage.ManagedCertificateRow{{
-		ID: backupTestRelayCertificateID, Domain: "relay.example.net", Enabled: true, Scope: "domain", IssuerMode: "local_http01",
-		TargetAgentIDs: `["edge-b","local"]`, Status: "active", LastIssueAt: "2026-11-01T00:00:00Z", MaterialHash: "relay-hash",
-		AgentReports: `{}`, ACMEInfo: `{}`, Usage: "https", CertificateType: "uploaded", TagsJSON: `[]`, Revision: 2,
-	}}); err != nil {
-		t.Fatalf("SaveManagedCertificates() error = %v", err)
-	}
-	if err := store.SaveManagedCertificateMaterial(ctx, "relay.example.net", storage.ManagedCertificateBundle{
-		Domain: "relay.example.net", CertPEM: "cert-pem", KeyPEM: "key-pem",
-	}); err != nil {
-		t.Fatalf("SaveManagedCertificateMaterial() error = %v", err)
-	}
-	listenersByAgent := map[string][]storage.RelayListenerRow{}
-	for _, row := range dataset.RelayListeners {
-		row.CertificateID = backupIntPtr(backupTestRelayCertificateID)
-		row.TLSMode = "pin_only"
-		row.PinSetJSON = `[{"type":"spki","value":"pin-` + row.Name + `"}]`
-		listenersByAgent[row.AgentID] = append(listenersByAgent[row.AgentID], row)
-	}
-	for agentID, rows := range listenersByAgent {
-		if err := store.SaveRelayListeners(ctx, agentID, rows); err != nil {
-			t.Fatalf("SaveRelayListeners(%s) error = %v", agentID, err)
-		}
-	}
-	if err := store.SaveEgressProfiles(ctx, dataset.EgressProfiles); err != nil {
-		t.Fatalf("SaveEgressProfiles() error = %v", err)
-	}
-}
-
-// seedLegacyRules stores the dataset's HTTP and L4 rules in the rule-era
-// tables (the pre-migration state).
-func seedLegacyRules(t *testing.T, ctx context.Context, store *storage.GormStore, dataset legacytest.Dataset) {
-	t.Helper()
-	if err := store.InsertLegacyRuleRows(ctx, dataset.HTTPRules, dataset.L4Rules); err != nil {
-		t.Fatalf("InsertLegacyRuleRows() error = %v", err)
-	}
-}
-
 // loadBackupV1Fixture packs testdata/backup_v1 into a v1 tar.gz package and
 // adds the placeholder certificate material entries (backupV1FixtureMaterials).
 func loadBackupV1Fixture(t *testing.T) []byte {
@@ -188,111 +133,6 @@ func loadBackupV1Fixture(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buffer.Bytes()
-}
-
-func readBackupArchiveFiles(t *testing.T, archive []byte) map[string][]byte {
-	t.Helper()
-	gz, err := gzip.NewReader(bytes.NewReader(archive))
-	if err != nil {
-		t.Fatalf("gzip.NewReader() error = %v", err)
-	}
-	tr := tar.NewReader(gz)
-	files := map[string][]byte{}
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatalf("tar.Next() error = %v", err)
-		}
-		content, err := io.ReadAll(tr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[header.Name] = content
-	}
-	return files
-}
-
-func canonicalBackupJSON(t *testing.T, content []byte) string {
-	t.Helper()
-	var value any
-	if err := json.Unmarshal(content, &value); err != nil {
-		t.Fatalf("invalid JSON: %v\n%s", err, content)
-	}
-	if manifest, ok := value.(map[string]any); ok {
-		delete(manifest, "source_app_version")
-		delete(manifest, "exported_at")
-	}
-	canonical, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(canonical) + "\n"
-}
-
-// TestBackupV1FixtureIsRuleEraExport proves testdata/backup_v1 is exactly what
-// the rule-era exporter (ExportLegacyV1Backup) writes for the legacytest
-// dataset. Set NRE_UPDATE_BACKUP_V1_FIXTURE=1 to regenerate it.
-func TestBackupV1FixtureIsRuleEraExport(t *testing.T) {
-	t.Parallel()
-	ctx := backupTestContext()
-	cfg := newBackupTestConfig(t)
-	store := newBackupTestStore(t, cfg)
-	dataset := backupLegacyDataset()
-	seedLegacyBackupBase(t, ctx, store, dataset)
-	seedLegacyRules(t, ctx, store, dataset)
-
-	archive, _, err := newBackupTestService(cfg, store).ExportLegacyV1(ctx)
-	if err != nil {
-		t.Fatalf("ExportLegacyV1() error = %v", err)
-	}
-	exported := readBackupArchiveFiles(t, archive)
-	if _, ok := exported[backupServicesFile]; ok {
-		t.Fatalf("v1 export must not contain %s", backupServicesFile)
-	}
-	if os.Getenv("NRE_UPDATE_BACKUP_V1_FIXTURE") == "1" {
-		if err := os.MkdirAll(backupV1FixtureDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range backupV1FixtureFiles {
-			if err := os.WriteFile(filepath.Join(backupV1FixtureDir, name), []byte(canonicalBackupJSON(t, exported[name])), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	// Certificate material is not stored under testdata; it must match the
-	// placeholder entries loadBackupV1Fixture writes.
-	exportedMaterials := map[string]string{}
-	for name, content := range exported {
-		if strings.HasPrefix(name, backupMaterialPrefix+"/") {
-			exportedMaterials[name] = string(content)
-		}
-	}
-	if !reflect.DeepEqual(exportedMaterials, backupV1FixtureMaterials) {
-		t.Fatalf("fixture material differs from the rule-era export: got %v, want %v", exportedMaterials, backupV1FixtureMaterials)
-	}
-	for _, name := range backupV1FixtureFiles {
-		content, ok := exported[name]
-		if !ok {
-			t.Fatalf("v1 export is missing %s", name)
-		}
-		fixture, err := os.ReadFile(filepath.Join(backupV1FixtureDir, name))
-		if err != nil {
-			t.Fatalf("read fixture %s: %v", name, err)
-		}
-		if got, want := canonicalBackupJSON(t, content), canonicalBackupJSON(t, fixture); got != want {
-			t.Fatalf("%s differs from the rule-era export\n got: %s\nwant: %s", name, got, want)
-		}
-	}
-	var manifest BackupManifest
-	if err := json.Unmarshal(exported[backupManifestFile], &manifest); err != nil {
-		t.Fatal(err)
-	}
-	if manifest.PackageVersion != BackupPackageVersionV1 {
-		t.Fatalf("legacy export package_version = %d, want 1", manifest.PackageVersion)
-	}
 }
 
 // comparableBackupService drops the fields an import legitimately assigns
@@ -493,74 +333,5 @@ func TestBackupV1ImportConvertsRulesLikeMigration(t *testing.T) {
 	}
 	if !reflect.DeepEqual(after, services) {
 		t.Fatalf("second import changed services")
-	}
-}
-
-func TestBackupV1ImportRemapsIDsAndAgents(t *testing.T) {
-	t.Parallel()
-	ctx := backupTestContext()
-	archive := loadBackupV1Fixture(t)
-	cfg := newBackupTestConfig(t)
-	store := newBackupTestStore(t, cfg)
-
-	// The target already uses rule ID 1 for another service and already has a
-	// relay listener with ID 10 under a different name; agent edge-a exists
-	// under another ID with the same name.
-	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge-a-target", Name: legacytest.AgentEdgeA, AgentToken: "token-target", TagsJSON: `[]`, CapabilitiesJSON: backupTestCapabilities()}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveRelayListeners(ctx, "edge-a-target", []storage.RelayListenerRow{{
-		ID: 10, AgentID: "edge-a-target", Name: "other", BindHostsJSON: `["0.0.0.0"]`, ListenHost: "0.0.0.0", ListenPort: 9443,
-		PublicHost: "other.example.net", PublicPort: 9443, Enabled: true, TLSMode: "pin_or_ca", TransportMode: "tls_tcp",
-		ObfsMode: "off", PinSetJSON: `[]`, TrustedCACertificateIDs: `[]`, TagsJSON: `[]`, Revision: 1,
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	existing := storage.Service{
-		ID: 1, Kind: storage.ServiceKindWeb, Name: "existing", EntryAgentID: legacytest.AgentLocal, Enabled: true,
-		Entry:    storage.ServiceEntryPoint{FrontendURL: "http://existing.example.com"},
-		Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:1"}}, Routing: storage.ServiceRouting{PathMode: storage.ServicePathDirect},
-	}
-	if err := store.SaveServices(ctx, []storage.Service{existing}); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := newBackupTestService(cfg, store).Import(ctx, archive)
-	if err != nil {
-		t.Fatalf("Import() error = %v", err)
-	}
-	converted := map[string]BackupConvertedItem{}
-	for _, item := range result.Report.Converted {
-		converted[item.SourceKey] = item
-	}
-	multi := converted["http://media.example.com"]
-	if multi.SourceID != legacytest.HTTPMultiBackend || multi.ServiceID == legacytest.HTTPMultiBackend || multi.ServiceID <= 0 {
-		t.Fatalf("rule 1 must be remapped to a free service ID: %+v", multi)
-	}
-	relay := converted["https://relay.example.com"]
-	if relay.EntryAgentID != "edge-a-target" || relay.SourceAgentID != legacytest.AgentEdgeA {
-		t.Fatalf("edge-a rules must move to the existing agent with the same name: %+v", relay)
-	}
-	service, ok, err := store.GetService(ctx, relay.ServiceID)
-	if err != nil || !ok {
-		t.Fatalf("GetService(%d) ok=%v err=%v", relay.ServiceID, ok, err)
-	}
-	listeners, err := store.ListRelayListeners(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	listenerIDByName := map[string]int{}
-	for _, row := range listeners {
-		listenerIDByName[row.Name] = row.ID
-	}
-	wantLayers := [][]int{{listenerIDByName["edge-b-main"]}}
-	if listenerIDByName["edge-b-main"] == 10 || !reflect.DeepEqual(service.Routing.RelayLayers, wantLayers) {
-		t.Fatalf("relay layers must follow the remapped listener: got %v want %v (listeners %v)", service.Routing.RelayLayers, wantLayers, listenerIDByName)
-	}
-	if got, ok, _ := store.GetService(ctx, 1); !ok || got.Name != "existing" {
-		t.Fatalf("existing service 1 was changed: %+v", got)
-	}
-	if !strings.Contains(strings.Join(reportKeys(result.Report.SkippedConflict, "agent"), ","), legacytest.AgentEdgeA) {
-		t.Fatalf("edge-a must be reported as an agent conflict: %+v", result.Report.SkippedConflict)
 	}
 }

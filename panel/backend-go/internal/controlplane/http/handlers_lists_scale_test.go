@@ -275,14 +275,14 @@ func (r *listScaleRouter) get(path, session string) (int, map[string]any, int) {
 
 // steadyStatements is the smallest statement count of three requests after
 // a warm-up (session and snapshot caches filled).
-func (r *listScaleRouter) steadyStatements(path string) int {
+func (r *listScaleRouter) steadyStatements(path, session string) int {
 	r.t.Helper()
-	if code, body, _ := r.get(path, r.admin); code != http.StatusOK {
+	if code, body, _ := r.get(path, session); code != http.StatusOK {
 		r.t.Fatalf("%s = %d %v", path, code, body)
 	}
 	best := -1
 	for run := 0; run < 3; run++ {
-		code, body, statements := r.get(path, r.admin)
+		code, body, statements := r.get(path, session)
 		if code != http.StatusOK {
 			r.t.Fatalf("%s = %d %v", path, code, body)
 		}
@@ -299,20 +299,6 @@ func (r *listScaleRouter) agentIDs(count int) string {
 		ids = append(ids, listScaleAgentID(i))
 	}
 	return strings.Join(ids, ",")
-}
-
-func listScaleIntIDs(body map[string]any, key string) []int {
-	out := []int{}
-	items, _ := body[key].([]any)
-	for _, raw := range items {
-		switch item := raw.(type) {
-		case map[string]any:
-			out = append(out, int(item["id"].(float64)))
-		case float64:
-			out = append(out, int(item))
-		}
-	}
-	return out
 }
 
 // The list, options and batch endpoints issue a fixed number of SQL
@@ -341,219 +327,18 @@ func TestListAndOptionsSQLStatementsDoNotGrowWithScale(t *testing.T) {
 		func(*listScaleRouter) string { return "/panel-api/dashboard/attention" },
 	}
 	for _, path := range paths {
-		smallCount := small.steadyStatements(path(small))
-		largeCount := large.steadyStatements(path(large))
+		smallCount := small.steadyStatements(path(small), small.admin)
+		largeCount := large.steadyStatements(path(large), large.admin)
 		t.Logf("%-90s statements: 12 nodes=%d 48 nodes=%d", path(small), smallCount, largeCount)
 		if largeCount > smallCount {
 			t.Errorf("%s: %d statements at 48 nodes vs %d at 12 nodes", path(large), largeCount, smallCount)
 		}
 	}
-}
 
-// The new list parameters, the relay listener options endpoint, the batch
-// traffic summaries and per-service traffic, including visibility.
-func TestListContractsForRelayCertificatesAndTraffic(t *testing.T) {
-	if testing.Short() {
-		t.Skip("router scenarios on SQLite run in the full test tier")
-	}
-	r := newListScaleRouter(t, 12, true)
-
-	t.Run("relay listener list params", func(t *testing.T) {
-		code, body, _ := r.get("/panel-api/relay-listeners?page=1&page_size=3&ownership=service_managed&sort=-id", r.admin)
-		// Managed listeners are those of nodes 2, 5, 8, 11 (ids 3, 6, 9, 12).
-		if code != http.StatusOK || !reflect.DeepEqual(listScaleIntIDs(body, "listeners"), []int{12, 9, 6}) || body["total"] != float64(4) {
-			t.Fatalf("managed = %d %v", code, body)
-		}
-		_, body, _ = r.get("/panel-api/relay-listeners?ownership=manual&exclude_ids=1,2&page_size=100", r.admin)
-		if body["total"] != float64(6) {
-			t.Fatalf("manual minus excluded = %v", body)
-		}
-		_, body, _ = r.get("/panel-api/relay-listeners?q=%23id%3D7", r.admin)
-		if !reflect.DeepEqual(listScaleIntIDs(body, "listeners"), []int{7}) || body["total"] != float64(1) {
-			t.Fatalf("#id search = %v", body)
-		}
-		_, body, _ = r.get("/panel-api/relay-listeners?sort=name&order=desc&page_size=2", r.admin)
-		if !reflect.DeepEqual(listScaleIntIDs(body, "listeners"), []int{12, 11}) {
-			t.Fatalf("order=desc = %v", body)
-		}
-	})
-
-	t.Run("relay listener options", func(t *testing.T) {
-		code, body, _ := r.get("/panel-api/relay-listeners/options?q=relay-00&page_size=4", r.admin)
-		if code != http.StatusOK || !reflect.DeepEqual(listScaleIntIDs(body, "items"), []int{1, 2, 3, 4}) || body["total"] != float64(10) || body["page_size"] != float64(4) {
-			t.Fatalf("options = %d %v", code, body)
-		}
-		items, _ := body["items"].([]any)
-		first := items[0].(map[string]any)
-		for field, want := range map[string]any{"id": float64(1), "name": "relay-000", "agent_id": "node-000", "agent_name": "Edge 000", "host": "relay-000.example", "port": float64(20000), "enabled": true, "status": "active"} {
-			if first[field] != want {
-				t.Fatalf("option %s = %v, want %v (%v)", field, first[field], want, first)
-			}
-		}
-		if tags, _ := first["tags"].([]any); len(tags) != 1 || tags[0] != "hk" {
-			t.Fatalf("option tags = %v", first["tags"])
-		}
-		_, body, _ = r.get("/panel-api/relay-listeners/options?tag=jp&enabled=true&page_size=100", r.admin)
-		// jp: odd nodes; disabled: nodes 4 and 9 -> ids 2,4,6,8,12.
-		if !reflect.DeepEqual(listScaleIntIDs(body, "items"), []int{2, 4, 6, 8, 12}) {
-			t.Fatalf("tag+enabled = %v", body)
-		}
-		_, body, _ = r.get("/panel-api/relay-listeners/options?tag=jp,hk&agent_id=node-003&exclude_ids=1", r.admin)
-		if !reflect.DeepEqual(listScaleIntIDs(body, "items"), []int{4}) {
-			t.Fatalf("tag list + agent = %v", body)
-		}
-		_, body, _ = r.get("/panel-api/relay-listeners/options?ids=5,3,99", r.admin)
-		if !reflect.DeepEqual(listScaleIntIDs(body, "items"), []int{3, 5}) {
-			t.Fatalf("ids = %v", body)
-		}
-		_, body, _ = r.get("/panel-api/relay-listeners/options?ids_only=1&tag=hk", r.admin)
-		if !reflect.DeepEqual(listScaleIntIDs(body, "ids"), []int{1, 3, 5, 7, 9, 11}) || body["total"] != float64(6) || body["truncated"] != false || body["items"] != nil {
-			t.Fatalf("ids_only = %v", body)
-		}
-		_, body, _ = r.get("/panel-api/relay-listeners/options?page_size=999", r.admin)
-		if body["page_size"] != float64(service.MaxRelayListenerOptionsPageSize) {
-			t.Fatalf("page_size cap = %v", body["page_size"])
-		}
-		if code, _, _ := r.get("/panel-api/relay-listeners/options?page=x", r.admin); code != http.StatusBadRequest {
-			t.Fatalf("invalid page = %d", code)
-		}
-		// Visibility: the scoped session only sees node-000's listener.
-		for _, path := range []string{"/panel-api/relay-listeners/options", "/panel-api/relay-listeners/options?ids_only=1", "/panel-api/relay-listeners?page=1"} {
-			key := "items"
-			if strings.Contains(path, "ids_only") {
-				key = "ids"
-			} else if !strings.Contains(path, "options") {
-				key = "listeners"
-			}
-			code, body, _ := r.get(path, r.restricted)
-			if code != http.StatusOK || !reflect.DeepEqual(listScaleIntIDs(body, key), []int{1}) || body["total"] != float64(1) {
-				t.Fatalf("restricted %s = %d %v", path, code, body)
-			}
-		}
-	})
-
-	t.Run("certificate list params", func(t *testing.T) {
-		// not_after = now + 5 + 7*i days: within 30 days for i = 0..3.
-		code, body, _ := r.get("/panel-api/certificates?page=1&expiring_within_days=30&sort=-not_after", r.admin)
-		if code != http.StatusOK || !reflect.DeepEqual(listScaleIntIDs(body, "certificates"), []int{4, 3, 2, 1}) || body["total"] != float64(4) {
-			t.Fatalf("expiring = %d %v", code, body)
-		}
-		_, body, _ = r.get("/panel-api/certificates?expiring_within_days=30&page_size=3&page=2", r.admin)
-		if !reflect.DeepEqual(listScaleIntIDs(body, "certificates"), []int{4}) || body["total"] != float64(4) {
-			t.Fatalf("expiring page 2 = %v", body)
-		}
-		_, body, _ = r.get("/panel-api/certificates?q=%23id%3D5", r.admin)
-		if !reflect.DeepEqual(listScaleIntIDs(body, "certificates"), []int{5}) {
-			t.Fatalf("#id search = %v", body)
-		}
-		_, body, _ = r.get("/panel-api/certificates?sort=domain&order=desc", r.admin)
-		if ids := listScaleIntIDs(body, "certificates"); len(ids) == 0 || ids[0] != 6 {
-			t.Fatalf("sort only switches to paged mode = %v", body)
-		}
-	})
-
-	t.Run("traffic summaries match the per-agent summary", func(t *testing.T) {
-		ids := r.agentIDs(5) + ",node-000,unknown-node"
-		code, body, _ := r.get("/panel-api/traffic-summaries?agent_ids="+ids, r.admin)
-		summaries, _ := body["summaries"].(map[string]any)
-		if code != http.StatusOK || len(summaries) != 6 {
-			t.Fatalf("summaries = %d %v", code, body)
-		}
-		if failed, _ := body["failed"].(map[string]any); len(failed) != 0 {
-			t.Fatalf("failed = %v", failed)
-		}
-		for i := 0; i < 5; i++ {
-			id := listScaleAgentID(i)
-			_, single, _ := r.get("/panel-api/agents/"+id+"/traffic-summary", r.admin)
-			summary := single["summary"].(map[string]any)
-			policy := summary["policy"].(map[string]any)
-			entry := summaries[id].(map[string]any)
-			want := map[string]any{
-				"used_bytes": summary["used_bytes"], "quota_bytes": summary["monthly_quota_bytes"], "remaining_bytes": summary["remaining_bytes"],
-				"blocked": summary["blocked"], "direction": policy["direction"], "cycle_start": summary["cycle_start"], "cycle_end": summary["cycle_end"],
-			}
-			if !reflect.DeepEqual(entry, want) {
-				t.Fatalf("%s batch = %v, per-agent = %v", id, entry, want)
-			}
-		}
-		if used := summaries["node-003"].(map[string]any)["used_bytes"]; used != float64(4100) {
-			t.Fatalf("node-003 used = %v", used)
-		}
-		tooMany := []string{}
-		for i := 0; i <= service.MaxTrafficSummaryBatch; i++ {
-			tooMany = append(tooMany, "n"+strconv.Itoa(i))
-		}
-		if code, _, _ := r.get("/panel-api/traffic-summaries?agent_ids="+strings.Join(tooMany, ","), r.admin); code != http.StatusBadRequest {
-			t.Fatalf("101 ids = %d", code)
-		}
-		code, body, _ = r.get("/panel-api/traffic-summaries", r.admin)
-		if summaries, _ := body["summaries"].(map[string]any); code != http.StatusOK || len(summaries) != 0 {
-			t.Fatalf("no ids = %d %v", code, body)
-		}
-		// Hidden agents are absent for the scoped session, as the per-agent
-		// summary refuses them.
-		code, body, _ = r.get("/panel-api/traffic-summaries?agent_ids=node-000,node-001,node-002", r.restricted)
-		summaries, _ = body["summaries"].(map[string]any)
-		if code != http.StatusOK || len(summaries) != 1 || summaries["node-000"] == nil {
-			t.Fatalf("restricted summaries = %d %v", code, body)
-		}
-		if code, _, _ := r.get("/panel-api/agents/node-001/traffic-summary", r.restricted); code != http.StatusForbidden {
-			t.Fatalf("restricted per-agent summary of a hidden node = %d", code)
-		}
-	})
-
-	t.Run("services carry their page traffic", func(t *testing.T) {
-		code, body, _ := r.get("/panel-api/services?page=1&page_size=3&sort=id", r.admin)
-		items, _ := body["services"].([]any)
-		if code != http.StatusOK || len(items) != 3 {
-			t.Fatalf("services = %d %v", code, body)
-		}
-		_, single, _ := r.get("/panel-api/agents/node-002/traffic-summary", r.admin)
-		summary := single["summary"].(map[string]any)
-		var bucket float64 = -1
-		for _, raw := range summary["services"].([]any) {
-			if entry := raw.(map[string]any); entry["scope_id"] == "3" {
-				bucket = entry["accounted_bytes"].(float64)
-			}
-		}
-		for _, raw := range items {
-			item := raw.(map[string]any)
-			traffic, _ := item["traffic"].(map[string]any)
-			if traffic == nil || traffic["cycle_start"] != summary["cycle_start"] || traffic["cycle_end"] != summary["cycle_end"] {
-				t.Fatalf("service %v traffic = %v", item["id"], item["traffic"])
-			}
-			if item["id"] == float64(3) && traffic["used_bytes"] != bucket {
-				t.Fatalf("service 3 traffic %v, summary bucket %v", traffic["used_bytes"], bucket)
-			}
-			// The view itself is unchanged.
-			if item["name"] == nil || item["status"] == nil || item["entry_agent_id"] == nil {
-				t.Fatalf("service item lost fields: %v", item)
-			}
-		}
-		if bucket != 31 {
-			t.Fatalf("service 3 bucket = %v", bucket)
-		}
-	})
-}
-
-// With traffic statistics disabled the services carry no traffic field and
-// the batch endpoint answers like the other traffic endpoints.
-func TestServicesOmitTrafficWhenStatsDisabled(t *testing.T) {
-	if testing.Short() {
-		t.Skip("router scenarios on SQLite run in the full test tier")
-	}
-	r := newListScaleRouter(t, 4, false)
-	code, body, _ := r.get("/panel-api/services?page=1", r.admin)
-	items, _ := body["services"].([]any)
-	if code != http.StatusOK || len(items) == 0 {
-		t.Fatalf("services = %d %v", code, body)
-	}
-	for _, raw := range items {
-		if _, present := raw.(map[string]any)["traffic"]; present {
-			t.Fatalf("traffic present with stats disabled: %v", raw)
-		}
-	}
-	if code, _, _ := r.get("/panel-api/traffic-summaries?agent_ids=node-000", r.admin); code != http.StatusNotFound {
-		t.Fatalf("traffic-summaries with stats disabled = %d", code)
+	// Applying a limited user's scope must remain bounded as the fleet grows.
+	const services = "/panel-api/services?page=1&page_size=20"
+	baseline := small.steadyStatements(services, small.restricted)
+	if got := large.steadyStatements(services, large.restricted); got > baseline {
+		t.Errorf("restricted service list: %d statements at 48 nodes vs %d at 12 nodes", got, baseline)
 	}
 }

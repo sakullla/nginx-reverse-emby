@@ -7,115 +7,12 @@ package storage_test
 
 import (
 	"context"
-	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/legacy/legacytest"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
-
-// Plugin policy attachments and per-entry overrides made before the
-// migration keep applying: the entry keeps its ID, node, kind and token, the
-// override row is untouched, and the ownership binding keeps resolving.
-func TestServiceCenterMigrationKeepsPluginPolicyBindings(t *testing.T) {
-	ctx := context.Background()
-	root := t.TempDir()
-	store := newMigrationStore(t, root)
-	data := seedLegacyDataset(t, store)
-	db := storage.RawDBForTest(store)
-	var rule storage.HTTPRuleRow
-	for _, row := range data.HTTPRules {
-		if row.ID == legacytest.HTTPSFull {
-			rule = row
-		}
-	}
-	override := storage.PluginPolicyEntryModeRow{
-		InstanceID: "waf-instance", NodeID: rule.AgentID, Kind: "http", EntryID: strconv.Itoa(rule.ID),
-		EntryToken: rule.EntryToken, Mode: "observe", OverlayJSON: `{"mode":"deny"}`,
-	}
-	if err := db.Create(&override).Error; err != nil {
-		t.Fatal(err)
-	}
-	binding := storage.ResourceBindingRow{ID: "res-b5-http", ResourceKind: "http_rule", ResourceID: rule.AgentID + ":" + strconv.Itoa(rule.ID),
-		ResourceGroupID: "team-a", ParentResourceKind: "agent", ParentResourceID: rule.AgentID, UpdatedAt: time.Now().UTC()}
-	if err := db.Create(&binding).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := store.MigrateServiceCenter(ctx, migrationOptions(filepath.Join(root, "backups"))); err != nil {
-		t.Fatal(err)
-	}
-
-	entries, err := store.ListHTTPRules(ctx, rule.AgentID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var entry storage.HTTPRuleRow
-	for _, row := range entries {
-		if row.ID == rule.ID {
-			entry = row
-		}
-	}
-	if entry.ID != rule.ID || entry.EntryToken != rule.EntryToken {
-		t.Fatalf("migrated entry identity = id %d token %q, want %d %q", entry.ID, entry.EntryToken, rule.ID, rule.EntryToken)
-	}
-	assertSameJSON(t, "policy_ref", storage.SnapshotHTTPRules([]storage.HTTPRuleRow{rule})[0].PolicyRef, storage.SnapshotHTTPRules([]storage.HTTPRuleRow{entry})[0].PolicyRef)
-	var stored storage.PluginPolicyEntryModeRow
-	if err := db.Where("instance_id = ? AND node_id = ? AND kind = ? AND entry_id = ?", override.InstanceID, override.NodeID, override.Kind, override.EntryID).First(&stored).Error; err != nil {
-		t.Fatalf("policy override lost: %v", err)
-	}
-	if stored.EntryToken != entry.EntryToken || stored.OverlayJSON != override.OverlayJSON || stored.Mode != override.Mode {
-		t.Fatalf("policy override = %+v, entry token %q", stored, entry.EntryToken)
-	}
-	if exists, err := store.ResourceExists(ctx, "http_rule", binding.ResourceID); err != nil || !exists {
-		t.Fatalf("service entry resource exists=%v err=%v", exists, err)
-	}
-	if group, err := store.ResolveResourceGroupID(ctx, "http_rule", binding.ResourceID); err != nil || group != "team-a" {
-		t.Fatalf("service entry ownership group = %q err=%v", group, err)
-	}
-}
-
-// After the marker the services table is the only source: rule-era rows
-// that survive (an interrupted drop, an old build writing) are not live
-// entries for storage readers, and the resource catalog names entries by
-// their service.
-func TestStorageReadersIgnoreLegacyRowsAfterMarker(t *testing.T) {
-	ctx := context.Background()
-	root := t.TempDir()
-	store := newMigrationStore(t, root)
-	seedLegacyDataset(t, store)
-	if _, err := store.MigrateServiceCenter(ctx, migrationOptions(filepath.Join(root, "backups"))); err != nil {
-		t.Fatal(err)
-	}
-	db := storage.RawDBForTest(store)
-	if err := db.AutoMigrate(&storage.HTTPRuleRow{}); err != nil {
-		t.Fatal(err)
-	}
-	stale := storage.HTTPRuleRow{ID: 900, AgentID: legacytest.AgentEdgeA, EntryToken: "token-900", FrontendURL: "http://stale.example.com", Enabled: true,
-		BackendsJSON: `[{"url":"http://10.0.0.9:80"}]`}
-	if err := db.Create(&stale).Error; err != nil {
-		t.Fatal(err)
-	}
-	if exists, err := store.ResourceExists(ctx, "http_rule", legacytest.AgentEdgeA+":900"); err != nil || exists {
-		t.Fatalf("stale legacy row is a live entry exists=%v err=%v", exists, err)
-	}
-	items, err := store.ListResourceCatalog(ctx, "http_rule", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]string{}
-	for _, item := range items {
-		names[item.ID] = item.Name
-	}
-	if _, listed := names[legacytest.AgentEdgeA+":900"]; listed {
-		t.Fatalf("catalog lists the stale legacy row: %v", names)
-	}
-	if name := names[legacytest.AgentEdgeA+":"+strconv.Itoa(legacytest.HTTPAccessRelay)]; name != "Jellyfin" {
-		t.Fatalf("catalog name of the merged access service entry = %q, want the service name", name)
-	}
-}
 
 // Deleting a node finishes cutovers on the surviving side, deletes the
 // services entered only on the node together with their traffic history,

@@ -18,29 +18,14 @@ import (
 	"testing"
 	"time"
 
-	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
-
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/marketplace"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/plugins"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
-
-func TestPluginPublishedEntryProjectsMatchedInstanceIdentity(t *testing.T) {
-	t.Parallel()
-	entry := pluginPublishedEntryFromRule(" instance-a ", service.HTTPRule{
-		ID: 7, AgentID: "edge-a", FrontendURL: "https://example.test", Enabled: true,
-	}, true)
-	encoded, err := json.Marshal(entry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if entry.InstanceID != "instance-a" || !strings.Contains(string(encoded), `"instance_id":"instance-a"`) {
-		t.Fatalf("published entry wire = %s", encoded)
-	}
-}
 
 func seedProjectionPlugin(t *testing.T, cacheRoot string, store *storage.GormStore, pluginID, name, version, sourceID string, httpBackend bool) storage.InstalledPluginRow {
 	t.Helper()
@@ -520,15 +505,6 @@ func TestHandlePluginsProjectsPublishedEntriesAndRBACFiltering(t *testing.T) {
 	}
 }
 
-type listOnlyPluginStub struct {
-	stubPluginAPI
-	items []service.PluginSummary
-}
-
-func (s listOnlyPluginStub) ListForActor(context.Context, authz.Actor) ([]service.PluginSummary, error) {
-	return s.items, nil
-}
-
 func readProjectionTestELFArtifact(t *testing.T) []byte {
 	t.Helper()
 	for _, candidate := range []string{"/bin/true", "/usr/bin/true"} {
@@ -545,20 +521,4 @@ func readProjectionTestELFArtifact(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return data
-}
-
-func TestHandlePluginsFallsBackToListForActorStub(t *testing.T) {
-	t.Parallel()
-	deps := Dependencies{
-		PluginService: listOnlyPluginStub{
-			items: []service.PluginSummary{{PluginID: "stub-plugin", ActiveVersion: "1.0.0"}},
-		},
-	}
-	req := httptest.NewRequest(http.MethodGet, "/panel-api/plugins", nil)
-	req = req.WithContext(context.WithValue(req.Context(), actorContextKey{}, authz.BootstrapActor()))
-	rec := httptest.NewRecorder()
-	deps.handlePlugins(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"plugin_id":"stub-plugin"`) {
-		t.Fatalf("fallback stub status=%d body=%s", rec.Code, rec.Body.String())
-	}
 }

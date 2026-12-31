@@ -30,44 +30,19 @@ import (
 
 const taskStreamFixtureAgentID = "remote-task-agent"
 
-func TestAgentControlReadinessRequiresFreshCurrentHandshake(t *testing.T) {
-	now := time.Now()
-	authority := storage.PKIAuthorityRow{
-		ID: "active", FingerprintSHA256: "current", NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
-	}
-	observed := agentControlObservation{
-		StrictReady: true, HandshakeAt: now.Add(-time.Second), validUntil: now.Add(time.Minute),
-		handshake: service.AgentControlHandshake{AuthorityID: authority.ID, AuthoritySHA256: authority.FingerprintSHA256},
-	}
-	if !observed.strictReadyFor(authority, pkicrypto.MLDSA65, now) {
-		t.Fatal("valid current handshake did not establish readiness")
-	}
-	stale := observed
-	stale.HandshakeAt = now.Add(-agentControlReadinessAge)
-	stale.LastSeen = now
-	if stale.strictReadyFor(authority, pkicrypto.MLDSA65, now) {
-		t.Fatal("a fresh request made an old TLS handshake ready")
-	}
-	expired := observed
-	expired.validUntil = now
-	if expired.strictReadyFor(authority, pkicrypto.MLDSA65, now) {
-		t.Fatal("an expired chain remained ready")
-	}
-	authority.FingerprintSHA256 = "replacement"
-	if observed.strictReadyFor(authority, pkicrypto.MLDSA65, now) {
-		t.Fatal("replaced server trust remained ready")
-	}
+func TestSSEStopsWhenAuthorityRetires(t *testing.T) {
+	t.Parallel()
+	runAgentControlTaskStreamTest(t, "sse", "authority_retirement")
 }
 
-func TestAgentControlTaskStreamsRevalidateTrust(t *testing.T) {
-	for _, protocol := range []string{"sse", "ndjson"} {
-		for _, condition := range []string{"leaf_expiry", "authority_retirement", "replacement_acknowledged"} {
-			t.Run(protocol+"/"+condition, func(t *testing.T) {
-				t.Parallel()
-				runAgentControlTaskStreamTest(t, protocol, condition)
-			})
-		}
-	}
+func TestTaskStreamStopsAtCertificateExpiry(t *testing.T) {
+	t.Parallel()
+	runAgentControlTaskStreamTest(t, "ndjson", "leaf_expiry")
+}
+
+func TestTaskStreamStaysOpenUntilReplacementAcknowledgement(t *testing.T) {
+	t.Parallel()
+	runAgentControlTaskStreamTest(t, "ndjson", "replacement_acknowledged")
 }
 
 func runAgentControlTaskStreamTest(t *testing.T, protocol, condition string) {

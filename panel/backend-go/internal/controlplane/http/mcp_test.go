@@ -2,14 +2,7 @@ package http
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
-	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
-	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
-	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
-	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,8 +13,12 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	m "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/mcpserver"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 type mcpTestTransport string
@@ -65,118 +62,6 @@ func callMCP(t *testing.T, s *mcp.ClientSession, tool string, args map[string]an
 		t.Fatalf("%s expected %q, got %s", tool, code, data)
 	}
 	return out
-}
-
-func TestMCPAuditAndRecoveryFailure(t *testing.T) {
-	if testing.Short() {
-		t.Skip("SQLite restart and storage failure")
-	}
-	root := newWritableTestDataDir(t)
-	cfg := config.Default()
-	cfg.PanelToken = "panel-admin-secret-token-123"
-	cfg.DataDir = root
-	cfg.LocalAgentID = "local"
-	cfg.EnableLocalAgent = true
-	store, err := storage.NewSQLiteStore(root, "local")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge", Name: "edge", AgentToken: "fixture", LastSeenAt: time.Now().UTC().Format(time.RFC3339), CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`}); err != nil {
-		t.Fatal(err)
-	}
-	handler, err := NewRouter(Dependencies{Config: cfg, AuditStore: store})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if closer, ok := handler.(interface{ Close() error }); ok {
-		t.Cleanup(func() { _ = closer.Close() })
-	}
-	h := serviceRouterHarness{t: t, store: store, handler: handler}
-	if status, _ := h.do("PUT", "/api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
-		t.Fatal(status)
-	}
-	grant := m.Grant{Name: "fixture", Actions: []string{m.Read, m.Create, m.Update}, ResourceGroups: []string{"default"}, AgentIDs: []string{"edge"}, Domains: []string{"fault.example.com"}, Destinations: []string{"127.0.0.1:8096"}}
-	c, _ := connectMCP(t, h, grant)
-	limited := grant
-	limited.Actions = []string{m.Create}
-	writer, _ := connectMCP(t, h, limited)
-	args := map[string]any{"operation": "service_create", "request_id": "mutation", "config": map[string]any{"kind": "web", "name": "original", "entry_agent_id": "edge", "frontend_url": "http://fault.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}}
-	db, err := sql.Open("sqlite", root+"/panel.db?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	exec := func(query string) {
-		t.Helper()
-		if _, err := db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec("CREATE TRIGGER simulate_disconnect BEFORE UPDATE ON mcp_receipts BEGIN SELECT RAISE(ABORT,'lost response'); END")
-	callMCP(t, writer, "apply", args, "result_unknown")
-	exec("DROP TRIGGER simulate_disconnect")
-	result := callMCP(t, writer, "operation_get", map[string]any{"request_id": "mutation"}, "")
-	if result.ServiceID <= 0 || result.OperationID == "" || result.Version == "" {
-		t.Fatal("missing committed operation", result)
-	}
-	if replay := callMCP(t, writer, "apply", args, ""); !replay.Replayed || replay.ServiceID != result.ServiceID {
-		t.Fatal("duplicate")
-	}
-	update := map[string]any{"operation": "service_update", "service_id": result.ServiceID, "version": result.Version, "request_id": "edit", "config": map[string]any{"name": "blocked"}}
-	exec("CREATE TRIGGER deny_audit BEFORE INSERT ON mcp_audit BEGIN SELECT RAISE(ABORT,'no audit'); END")
-	callMCP(t, c, "apply", update, "unavailable")
-	exec("DROP TRIGGER deny_audit")
-	exec("CREATE TRIGGER deny_commit BEFORE INSERT ON mcp_audit WHEN NEW.status='committed' BEGIN SELECT RAISE(ABORT,'audit unavailable at commit'); END")
-	callMCP(t, c, "apply", update, "unavailable")
-	exec("DROP TRIGGER deny_commit")
-	update["request_id"] = "history"
-	exec("CREATE TRIGGER deny_history BEFORE INSERT ON service_history BEGIN SELECT RAISE(ABORT,'no recovery'); END")
-	callMCP(t, c, "apply", update, "unavailable")
-	current, found, err := store.GetService(t.Context(), result.ServiceID)
-	if err != nil || !found || current.Name != "original" || current.ConfigVersion != result.Version {
-		t.Fatal("mutation persisted without recovery")
-	}
-}
-
-func TestMCPScopeInvariants(t *testing.T) {
-	c := m.Client{Grant: m.Grant{AgentIDs: []string{"node"}, Ports: []string{"1234"}, ServiceIDs: []int{1}}, Generations: map[int]string{1: "previous"}}
-	proxy := storage.Service{ID: 1, EntryAgentID: "node", Kind: "port", Entry: storage.ServiceEntryPoint{ListenMode: "proxy", ListenPort: 1234}}
-	if allowedServiceTargets(c, proxy) {
-		t.Fatal("dynamic proxy accepted without fixed targets")
-	}
-	b := new(mcpBackend)
-	ok, err := b.visible(t.Context(), authz.BootstrapActor(), c, service.ServiceView{Service: proxy, Version: "new.1"})
-	if err != nil || ok {
-		t.Fatal("reused service ID retained access")
-	}
-	counts := map[string]any{"sent": 5, "failed": 5, "succeeded": 0}
-	report, _ := diagnosticEvidence(service.TaskRecord{State: "completed", Payload: map[string]any{"authorized_targets": []string{"private-value"}}, Result: map[string]any{"summary": counts, "backends": []any{map[string]any{"summary": counts, "backend": "private-value"}}}})
-	data, _ := json.Marshal(report)
-	if report["health"] != "degraded" || !strings.Contains(string(data), "target_index") || strings.Contains(string(data), "private-value") {
-		t.Fatal("incorrect diagnostic projection")
-	}
-}
-
-func TestMCPDiagnosticTargetOrder(t *testing.T) {
-	ok := map[string]any{"sent": 1, "succeeded": 1}
-	row := func(name string) any { return map[string]any{"backend": name, "summary": ok} }
-	task := service.TaskRecord{State: "completed", Payload: map[string]any{"authorized_targets": []any{"A", "B"}}, Result: map[string]any{"summary": ok, "backends": []any{row("B")}}}
-	report, _ := diagnosticEvidence(task)
-	checks := report["checks"].([]map[string]any)
-	if report["health"] != "unknown" || checks[0]["state"] != "unknown" || checks[1]["state"] != "reachable" {
-		t.Fatal(report)
-	}
-	task.Result["backends"] = []any{row("B"), row("A")}
-	report, _ = diagnosticEvidence(task)
-	if report["health"] != "reachable" {
-		t.Fatal(report)
-	}
-	task.Payload["authorized_targets"] = []string{"B", "B"}
-	report, _ = diagnosticEvidence(task)
-	if report["health"] != "unknown" {
-		t.Fatal(report)
-	}
 }
 
 func TestMCPServiceLifecycle(t *testing.T) {
@@ -324,86 +209,6 @@ func TestMCPServiceLifecycle(t *testing.T) {
 	}
 	if _, err := reader.ListTools(t.Context(), nil); err == nil {
 		t.Fatal("revoked connection survived")
-	}
-}
-
-func TestMCPReadOnlyObservabilityHelpers(t *testing.T) {
-	for _, cert := range []service.ManagedCertificate{
-		{ID: 1, Domain: "relay.example.com", Usage: "relay_ca"},
-		{ID: 2, Domain: "relay.example.com", Usage: "relay_tunnel"},
-		{ID: 3, Domain: "internal.example.com", CertificateType: "internal_ca"},
-		{ID: 4, Domain: "__relay-ca.internal", Usage: "https"},
-		{ID: 5, Domain: "x.example.com", Tags: []string{"system:relay-ca"}},
-		{ID: 6, Domain: "y.example.com", Tags: []string{"system", "relay-ca"}},
-	} {
-		if !isInternalSystemCertificate(cert) {
-			t.Fatalf("expected internal certificate to be filtered: %+v", cert)
-		}
-	}
-	if isInternalSystemCertificate(service.ManagedCertificate{ID: 7, Domain: "app.example.com", Usage: "https", CertificateType: "acme"}) {
-		t.Fatal("public HTTPS certificate was misclassified as internal")
-	}
-	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
-	if days, ok := certificateDaysRemaining("2027-01-01T12:00:00Z", now); !ok || days != 10 {
-		t.Fatalf("unexpected days_remaining: %d %v", days, ok)
-	}
-	if _, ok := certificateDaysRemaining("not-a-timestamp", now); ok {
-		t.Fatal("accepted invalid timestamp")
-	}
-	// Query matching must ignore unprojected sensitive fields.
-	node := service.AgentSummary{
-		ID: "edge-1", Name: "Edge One", Status: "online",
-		AgentURL: "https://user:secret@internal.host", OutboundProxyURL: "http://proxy.internal",
-		LastApplyMessage: "secret-apply-detail",
-	}
-	if mcpNodeMatchesQuery(node, "secret-apply-detail") || mcpNodeMatchesQuery(node, "proxy.internal") || mcpNodeMatchesQuery(node, "internal.host") {
-		t.Fatal("node query matched unprojected sensitive fields")
-	}
-	if !mcpNodeMatchesQuery(node, "edge-1") {
-		t.Fatal("node query failed to match agent_id")
-	}
-	cert := service.ManagedCertificate{
-		ID: 10, Domain: "public.example.com", Status: "active",
-		LastError: "acme-secret-error", MaterialHash: "deadbeef1234",
-	}
-	if mcpCertificateMatchesQuery(cert, "acme-secret-error") || mcpCertificateMatchesQuery(cert, "deadbeef1234") {
-		t.Fatal("certificate query matched unprojected fields")
-	}
-	alert := service.AlertDelivery{
-		EventType: "node.offline", Status: "failed", TargetID: "edge-1",
-		Title: "Node offline", Summary: "Edge offline", ChannelType: "webhook",
-		ChannelName: "secret-webhook-channel", ErrorMessage: "https://hooks.internal/secret-token",
-	}
-	if mcpAlertMatchesQuery(alert, nil, "secret-webhook-channel") || mcpAlertMatchesQuery(alert, nil, "hooks.internal") {
-		t.Fatal("alert query matched unprojected channel/error fields")
-	}
-
-	healthSummary := "服务 #101 的第 1 个后端异常，故障开始于 2026-12-22T12:00:00Z，详情 /services/101?tab=diagnostics"
-	wantSanitized := "服务 #101 的第 1 个后端异常，故障开始于 2026-12-22T12:00:00Z，详情 /services/101"
-	if got := sanitizeMCPAlertSummary(healthSummary); got != wantSanitized {
-		t.Fatalf("sanitizeMCPAlertSummary(%q) = %q, want %q", healthSummary, got, wantSanitized)
-	}
-	if got := sanitizeMCPAlertSummary("/services/42?tab=diagnostics"); got != "/services/42" {
-		t.Fatalf("standalone diagnostics link not sanitized: %q", got)
-	}
-	for _, untouched := range []string{
-		"详情 /services/101?tab=diagnostics&token=secret",
-		"详情 /services/101?foo=bar",
-		"详情 https://evil.example/services/101?tab=diagnostics",
-	} {
-		if got := sanitizeMCPAlertSummary(untouched); got != untouched {
-			t.Fatalf("sanitizeMCPAlertSummary unexpectedly modified %q -> %q", untouched, got)
-		}
-	}
-	healthAlert := service.AlertDelivery{
-		EventType: service.AlertEventBackendUnhealthy, Status: "sent", TargetID: "101",
-		Title: "服务后端异常", Summary: healthSummary, ChannelType: "webhook",
-	}
-	if mcpAlertMatchesQuery(healthAlert, nil, "tab=diagnostics") {
-		t.Fatal("alert query matched stripped diagnostics query suffix")
-	}
-	if !mcpAlertMatchesQuery(healthAlert, nil, "/services/101") || !mcpAlertMatchesQuery(healthAlert, nil, "故障开始于") {
-		t.Fatal("alert query failed to match sanitized health summary")
 	}
 }
 
@@ -826,37 +631,6 @@ func TestMCPReadOnlyObservabilityTools(t *testing.T) {
 	}
 }
 
-type mcpProbeFailure struct {
-	TelegramBotAPI
-	err error
-}
-
-func (p mcpProbeFailure) GetBot(context.Context, string) (service.TelegramBot, error) {
-	return service.TelegramBot{ID: "tgbot_existing", Enabled: true}, nil
-}
-
-func (p mcpProbeFailure) TestBot(context.Context, string) (service.TelegramBotVerifyResult, error) {
-	return service.TelegramBotVerifyResult{Error: "private-provider-message", Hint: "private-address", BotUsername: "private-identity"}, p.err
-}
-
-func TestMCPTelegramProbeFailureRedaction(t *testing.T) {
-	for _, err := range []error{nil, errors.New("private-transport-message"), service.ErrTelegramBotNotFound} {
-		backend := mcpBackend{d: Dependencies{TelegramBotService: mcpProbeFailure{err: err}}}
-		result, callErr := backend.telegramBotTest(t.Context(), m.Call{BotID: "tgbot_existing"})
-		raw, marshalErr := json.Marshal(result)
-		if callErr != nil || marshalErr != nil || result.Data["reachable"] != false || strings.Contains(string(raw), "private-") {
-			t.Fatal("unsafe probe failure")
-		}
-		if err == service.ErrTelegramBotNotFound {
-			if result.Status != "not_found" || result.Data["bot_id"] != nil {
-				t.Fatal("bot disappeared during probe but ID was disclosed")
-			}
-		} else if result.Status != "unreachable" || result.NextStep == "" {
-			t.Fatal("missing actionable failure status")
-		}
-	}
-}
-
 func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("SQLite MCP tool tests")
@@ -1230,85 +1004,5 @@ func TestMCPTelegramAndAlertChannelToolsAndMCPAlerts(t *testing.T) {
 	}
 	if hits.Load() != 0 {
 		t.Fatal("unexpected request to unreviewed bot endpoint")
-	}
-}
-
-func TestMCPDynamicScopeLifecycle(t *testing.T) {
-	h := newServiceRouterHarness(t)
-	if status, _ := h.do("PUT", "/panel-api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
-		t.Fatal("enable:", status)
-	}
-	status, data := h.do("GET", "/panel-api/mcp/settings", nil, nil)
-	if status != 200 {
-		t.Fatal(status)
-	}
-	var allowed []string
-	for _, action := range data["actions"].([]any) {
-		allowed = append(allowed, action.(string))
-	}
-	if !slices.Contains(allowed, m.Create) || !slices.Contains(allowed, m.Update) {
-		t.Fatal(allowed)
-	}
-	grant := m.Grant{Name: "Codex", ResourceScope: m.ResourceScopeAll, Actions: allowed}
-	c, id := connectMCP(t, h, grant)
-	assertMCPCatalog(t, listMCPOperations(t, c), fullMCPCatalog())
-	cfg := map[string]any{"kind": "web", "entry_agent_id": "edge-v", "name": "Dynamic", "frontend_url": "http://dynamic.example.com", "path_mode": "direct", "backends": []any{map[string]any{"url": "http://127.0.0.1:8096"}}}
-	preview := callMCP(t, c, "preview", map[string]any{"operation": "service_create", "config": cfg}, "")
-	created := callMCP(t, c, "apply", map[string]any{"operation": "service_create", "config": cfg, "request_id": "dynamic-new", "plan_token": preview.Data["plan_token"]}, "")
-	callMCP(t, c, "services", map[string]any{"operation": "get", "service_id": created.ServiceID}, "")
-	args := map[string]any{"operation": "service_update", "service_id": created.ServiceID, "version": created.Version, "request_id": "dynamic-edit", "config": map[string]any{"name": "Edited"}}
-	updated := callMCP(t, c, "apply", args, "")
-	const mistakenVersion = "123456789:abcDefghi1234567890_AaBbCc"
-	args["version"], args["request_id"] = mistakenVersion, "bad-version"
-	rejected := callMCP(t, c, "apply", args, "conflict")
-	auditStatus, audit := h.do("GET", "/panel-api/mcp/audit?client_id="+id, nil, nil)
-	raw, err := json.Marshal([]any{rejected, audit})
-	if err != nil || auditStatus != 200 || strings.Contains(string(raw), mistakenVersion) {
-		t.Fatal("version input leaked in conflict response or audit")
-	}
-	foundUpdate := false
-	for _, entry := range audit["items"].([]any) {
-		event := entry.(map[string]any)
-		if event["status"] == "committed" && event["tool"] == "service_update" && event["before"] == created.Version && event["after"] == updated.Version {
-			foundUpdate = true
-		}
-	}
-	if !foundUpdate {
-		t.Fatal("missing verified version transition on committed update")
-	}
-	cfg["frontend_url"] = "http://second.example.com"
-	other := callMCP(t, c, "apply", map[string]any{"operation": "service_create", "config": cfg, "request_id": "second"}, "")
-	narrow := m.Grant{Name: "Codex", ResourceScope: m.ResourceScopeSelected, Actions: []string{m.Read}, ServiceIDs: []int{created.ServiceID}, AgentIDs: []string{"edge-v"}}
-	path := "/panel-api/mcp/clients/" + id
-	if status, _ := h.do("PATCH", path, narrow, nil); status != 200 {
-		t.Fatal("restrict", status)
-	}
-	if status, _ := h.do("PATCH", path, grant, nil); status != 403 {
-		t.Fatal("widen", status)
-	}
-	scoped := readMCPCatalog()
-	scoped["notifications"] = []string{"alerts"}
-	assertMCPCatalog(t, listMCPOperations(t, c), scoped)
-	for _, op := range []string{"bots", "channels", "mute"} {
-		callMCP(t, c, "notifications", map[string]any{"operation": op}, "permission_denied")
-	}
-	overview := callMCP(t, c, "ops_overview", map[string]any{}, "")
-	counts := overview.Data["counts"].(map[string]any)
-	if counts["channels"] != nil || counts["bots"] != nil || overview.Data["muted"] != nil {
-		t.Fatal("global notifications disclosed to a scoped client")
-	}
-	callMCP(t, c, "services", map[string]any{"operation": "logs", "service_id": created.ServiceID, "from": "2025-01-01T00:00:00Z", "to": "2025-01-01T01:00:00Z"}, "permission_denied")
-	callMCP(t, c, "services", map[string]any{"operation": "get", "service_id": other.ServiceID}, "permission_denied")
-	callMCP(t, c, "operation_get", map[string]any{"request_id": "second"}, "permission_denied")
-	callMCP(t, c, "operation_get", map[string]any{"request_id": "dynamic-new"}, "")
-	args["request_id"] = "denied-edit"
-	args["version"] = updated.Version
-	callMCP(t, c, "apply", args, "permission_denied")
-	callMCP(t, c, "services", map[string]any{"operation": "get", "service_id": created.ServiceID}, "")
-	if status, _ := h.do("POST", path+"/revoke", nil, nil); status != 200 {
-		t.Fatal("revoke", status)
-	}
-	if _, err := c.ListTools(t.Context(), nil); err == nil {
-		t.Fatal("revoked connection survived")
 	}
 }

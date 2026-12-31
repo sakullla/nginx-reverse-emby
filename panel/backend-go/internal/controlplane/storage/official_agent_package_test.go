@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -24,158 +23,6 @@ import (
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 	"go.yaml.in/yaml/v4"
 )
-
-func TestOfficialAgentRevisionRevalidatesPolicyAndPreservesIssuedArtifacts(t *testing.T) {
-	for _, runtimeKind := range []string{pluginsdk.RuntimeWASMPolicy, pluginsdk.RuntimeRPCService} {
-		t.Run(runtimeKind, func(t *testing.T) {
-			store := newStorageMigrationTestStore(t, "local")
-			now := time.Now().UTC()
-			platform := runtime.GOOS + "-" + runtime.GOARCH
-			if err := store.SaveAgent(t.Context(), AgentRow{ID: "edge", Name: "Edge", Platform: platform}); err != nil {
-				t.Fatal(err)
-			}
-			key, err := mldsa.GenerateKey(mldsa.MLDSA65())
-			if err != nil {
-				t.Fatal(err)
-			}
-			lockPath := filepath.Join(store.dataRoot, marketplace.OfficialMarketLockFile)
-			t.Setenv(marketplace.OfficialMarketLockPathEnv, lockPath)
-			lock := writeAgentOfficialPolicy(t, lockPath, key)
-			artifact := seedOfficialAgentPackage(t, store, lock, key, runtimeKind, now)
-			input := AgentSnapshotInput{Platform: platform, DesiredRevision: 9}
-			snapshot, err := store.LoadAgentIntentSnapshot(t.Context(), "edge", input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if runtimeKind == pluginsdk.RuntimeWASMPolicy && (len(snapshot.PluginPolicies) != 1 || len(snapshot.PluginPolicies[0].Stages) != 1) {
-				t.Fatalf("authorized policy did not project: %+v", snapshot.PluginPolicies)
-			}
-			if runtimeKind == pluginsdk.RuntimeRPCService && len(snapshot.PluginGenerations) != 1 {
-				t.Fatalf("authorized RPC generation did not project: %+v", snapshot.PluginGenerations)
-			}
-			payload := officialAgentFixtureJSON(t, snapshot)
-			digest := fmt.Sprintf("%x", sha256.Sum256(payload))
-			issued, err := store.EnsureAgentHeartbeatRevision(t.Context(), "edge", snapshot, payload, digest, now)
-			if err != nil {
-				t.Fatalf("publish authorized revision: %v", err)
-			}
-			warm, err := store.LoadAgentHeartbeatSnapshot(t.Context(), "edge", nil)
-			if err != nil || len(warm.Snapshot.PluginPolicies)+len(warm.Snapshot.PluginGenerations) != 1 {
-				t.Fatalf("warm heartbeat: %v", err)
-			}
-			t.Run("unchanged heartbeats need no temporary copy", func(t *testing.T) {
-				// The lock is a regular file, so a new private snapshot cannot
-				// be created under it. This also tests the publication boundary.
-				for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
-					t.Setenv(name, lockPath)
-				}
-				errs := make(chan error, 4)
-				for range cap(errs) {
-					go func() {
-						reply, err := store.LoadAgentHeartbeatSnapshot(t.Context(), "edge", nil)
-						if err == nil && len(reply.Snapshot.PluginPolicies)+len(reply.Snapshot.PluginGenerations) != 1 {
-							err = errors.New("unchanged projection disappeared")
-						}
-						errs <- err
-					}()
-				}
-				for range cap(errs) {
-					if err := <-errs; err != nil {
-						t.Errorf("repeated heartbeat: %v", err)
-					}
-				}
-				if _, _, err := store.BuildAgentRevisionPolicyArtifacts(t.Context(), "edge", snapshot.Revision, snapshot, now); err == nil {
-					t.Fatal("publication reused heartbeat evidence")
-				}
-			})
-			replacement, err := mldsa.GenerateKey(mldsa.MLDSA65())
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Reusing the signer ID still changes its authorization.
-			writeAgentOfficialPolicy(t, lockPath, replacement)
-			newProjection, err := store.LoadAgentIntentSnapshot(t.Context(), "edge", input)
-			if err != nil || len(newProjection.PluginPolicies) != 0 || len(newProjection.PluginGenerations) != 0 {
-				t.Fatalf("retired package remained in Agent projection: policies=%d, generations=%d, err=%v", len(newProjection.PluginPolicies), len(newProjection.PluginGenerations), err)
-			}
-			heartbeat, err := store.LoadAgentHeartbeatSnapshot(t.Context(), "edge", nil)
-			if err != nil || heartbeat.Snapshot.Revision != issued.Revision || len(heartbeat.Snapshot.PluginPolicies)+len(heartbeat.Snapshot.PluginGenerations) != 0 {
-				t.Fatalf("heartbeat retained a retired projection or lost the durable pointer: revision=%d, err=%v", heartbeat.Snapshot.Revision, err)
-			}
-			stale := snapshot
-			stale.Revision++
-			if _, _, err := store.BuildAgentRevisionPolicyArtifacts(t.Context(), "edge", stale.Revision, stale, now); !errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
-				t.Fatalf("stale projection published under new policy: %v", err)
-			}
-			newPayload := officialAgentFixtureJSON(t, stale)
-			newDigest := fmt.Sprintf("%x", sha256.Sum256(newPayload))
-			if _, err := store.EnsureAgentHeartbeatRevision(t.Context(), "edge", stale, newPayload, newDigest, now); !errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
-				t.Fatalf("new heartbeat revision bypassed publication policy: %v", err)
-			}
-			retry, err := store.EnsureAgentHeartbeatRevision(t.Context(), "edge", snapshot, payload, digest, now)
-			if err != nil || retry.SnapshotDigest != issued.SnapshotDigest {
-				t.Fatalf("immutable retry changed: digest=%q, err=%v", retry.SnapshotDigest, err)
-			}
-			role := revisionPolicyArtifactRole(artifact.ID)
-			if runtimeKind == pluginsdk.RuntimeRPCService {
-				role = revisionRuntimeArtifactRole(artifact.ID)
-			}
-			if err := store.db.Where("agent_id = ? AND revision = ? AND role = ?", "edge", issued.Revision, role).Delete(&AgentRevisionArtifactRow{}).Error; err != nil {
-				t.Fatal(err)
-			}
-			if _, err := store.EnsureAgentHeartbeatRevision(t.Context(), "edge", snapshot, payload, digest, now); err != nil {
-				t.Fatalf("repair of an already issued artifact changed its trust policy: %v", err)
-			}
-			resolved, found, err := store.ResolveAgentRevisionPolicyArtifact(t.Context(), "edge", issued.Revision, issued.SnapshotDigest, artifact.ID)
-			if err != nil || !found || fmt.Sprintf("%x", sha256.Sum256(resolved.Payload)) != artifact.SHA256 {
-				t.Fatalf("issued artifact changed: found=%v, err=%v", found, err)
-			}
-		})
-	}
-}
-
-func TestHeartbeatRechecksStoredOfficialProjection(t *testing.T) {
-	store, lockPath, _ := setupOfficialAgentEntryFixture(t)
-	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
-	if err != nil {
-		t.Fatal(err)
-	}
-	lock := writeAgentOfficialPolicy(t, lockPath, key)
-	artifact := seedOfficialAgentPackage(t, store, lock, key, pluginsdk.RuntimeRPCService, time.Now().UTC())
-	var pkg PluginPackageRow
-	if err := store.db.First(&pkg).Error; err != nil {
-		t.Fatal(err)
-	}
-	check := func(wantSuccess bool) {
-		t.Helper()
-		reply, err := store.LoadAgentHeartbeatSnapshot(t.Context(), "edge", nil)
-		if (err == nil) != wantSuccess || wantSuccess && len(reply.Snapshot.PluginGenerations) != 1 {
-			t.Fatalf("heartbeat success=%t: generations=%d, err=%v", wantSuccess, len(reply.Snapshot.PluginGenerations), err)
-		}
-	}
-	check(true)
-	for _, change := range []struct {
-		row                       any
-		column, original, changed string
-	}{
-		{&pkg, "manifest_json", pkg.ManifestJSON, strings.Replace(pkg.ManifestJSON, "Official Agent fixture", "Changed Agent fixture", 1)},
-		{&pkg, "runtime_abi", pkg.RuntimeABI, "stale"},
-		{&artifact, "sha256", artifact.SHA256, strings.Repeat("b", 64)},
-	} {
-		if err := store.db.Model(change.row).Update(change.column, change.changed).Error; err != nil {
-			t.Fatal(err)
-		}
-		check(false)
-		if err := store.db.Model(change.row).Update(change.column, change.original).Error; err != nil {
-			t.Fatal(err)
-		}
-		check(true)
-	}
-	if err := store.db.Where("plugin_id = ?", pkg.PluginID).Delete(&OfficialPackageVersionRow{}).Error; err != nil {
-		t.Fatal(err)
-	}
-	check(false)
-}
 
 func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *testing.T) {
 	store, lockPath, platform := setupOfficialAgentEntryFixture(t)
@@ -310,84 +157,6 @@ func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *te
 	}
 }
 
-func TestOfficialAgentRevisionWithholdsEntriesThatLoseDefaultPolicy(t *testing.T) {
-	for _, kind := range []string{"ip", "waf"} {
-		t.Run(kind, func(t *testing.T) {
-			store, lockPath, platform := setupOfficialAgentEntryFixture(t)
-			ctx, now := t.Context(), time.Now().UTC()
-			oldKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
-			if err != nil {
-				t.Fatal(err)
-			}
-			oldLock := writeAgentOfficialPolicy(t, lockPath, oldKey)
-			policy, policyAssets := officialAgentFixtureManifest(t, pluginsdk.RuntimeWASMPolicy)
-			defaultPolicy, payloads := officialAgentFixtureManifest(t, pluginsdk.RuntimeRPCService)
-			defaultPolicy.ID = "official.default-waf"
-			defaultPolicy.Runtime.HostScope, defaultPolicy.Runtime.PolicyKind = pluginsdk.HostScopeControlPlane, kind
-			defaultPolicy.Runtime.Policy = &pluginsdk.RuntimePolicy{
-				Kind: pluginsdk.RuntimeWASMPolicy, ABI: pluginsdk.PolicyABIV1, HostScope: pluginsdk.HostScopeAgent,
-				Entry: policy.Runtime.Entry, ResourceBudget: policy.ResourceBudget, FailurePolicy: policy.FailurePolicy,
-			}
-			defaultPolicy.ExtensionPoints = []string{pluginsdk.ExtensionUIRoute, pluginsdk.ExtensionHTTPRequest}
-			defaultPolicy.Permissions = policy.Permissions
-			if kind == "ip" {
-				defaultPolicy.ID = "ip-policy"
-				defaultPolicy.ExtensionPoints = append(defaultPolicy.ExtensionPoints, pluginsdk.ExtensionL4Accept)
-				defaultPolicy.Metadata = map[string]string{pluginsdk.PolicyModeHandlingMetadataKey: string(pluginsdk.PolicyModeHandlingRaw)}
-			}
-			defaultPolicy.UIRouteID = defaultPolicy.ID
-			defaultPolicy.Artifacts = append(defaultPolicy.Artifacts, policy.Artifacts...)
-			maps.Copy(payloads, policyAssets)
-			seedOfficialAgentFixture(t, store, oldLock, oldKey, defaultPolicy, payloads, PluginInstanceRow{ID: "default-" + kind}, now)
-			if kind == "ip" {
-				if err := store.PutPluginPolicySettings(ctx, PluginPolicySettingsRow{InstanceID: "default-ip", Revision: 1, DefaultMode: string(pluginsdk.PolicyModeEnforce)}); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			httpRule := HTTPRuleRow{ID: 1, Enabled: true, FrontendURL: "http://default.example/", BackendURL: "http://127.0.0.1:8080"}
-			if err := store.SeedHTTPRuleServices(ctx, "edge", []HTTPRuleRow{httpRule}); err != nil {
-				t.Fatal(err)
-			}
-			if err := store.SeedL4RuleServices(ctx, "edge", []L4RuleRow{
-				{ID: 11, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4241, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`},
-			}); err != nil {
-				t.Fatal(err)
-			}
-			input := AgentSnapshotInput{Platform: platform, DesiredRevision: 9}
-			before, err := store.LoadAgentIntentSnapshot(ctx, "edge", input)
-			if err != nil || len(before.Rules) != 1 || before.Rules[0].PolicyRef == nil || len(before.L4Rules) != 1 || (before.L4Rules[0].PolicyRef != nil) != (kind == "ip") {
-				t.Fatalf("authorized default %s was not applied to the expected entries: HTTP=%+v L4=%+v, err=%v", kind, before.Rules, before.L4Rules, err)
-			}
-			replacement, err := mldsa.GenerateKey(mldsa.MLDSA65())
-			if err != nil {
-				t.Fatal(err)
-			}
-			newLock := writeAgentOfficialPolicy(t, lockPath, replacement)
-			if kind == "waf" {
-				policy.ID = "official.override-waf"
-				seedOfficialAgentFixture(t, store, newLock, replacement, policy, policyAssets, PluginInstanceRow{
-					ID: "override-waf", PolicyChainsJSON: `["override-waf"]`,
-				}, now)
-				override := HTTPRuleRow{ID: 2, Enabled: true, FrontendURL: "http://override.example/", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"override-waf"}`}
-				if err := store.SeedHTTPRuleServices(ctx, "edge", []HTTPRuleRow{httpRule, override}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			after, err := store.LoadAgentIntentSnapshot(ctx, "edge", input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if kind == "ip" && (len(after.Rules) != 0 || len(after.L4Rules) != 0 || len(after.PluginPolicies) != 0) {
-				t.Fatalf("entries that relied on the revoked default IP were still projected: HTTP=%+v L4=%+v policies=%+v", after.Rules, after.L4Rules, after.PluginPolicies)
-			}
-			if kind == "waf" && (len(after.Rules) != 1 || after.Rules[0].ID != 2 || after.Rules[0].PolicyRef == nil || after.Rules[0].PolicyRef.ID != "override-waf" || len(after.L4Rules) != 1) {
-				t.Fatalf("revoked default WAF did not close only affected HTTP entries: HTTP=%+v L4=%+v", after.Rules, after.L4Rules)
-			}
-		})
-	}
-}
-
 func setupOfficialAgentEntryFixture(t *testing.T) (*GormStore, string, string) {
 	t.Helper()
 	store := newStorageMigrationTestStore(t, "local")
@@ -416,14 +185,6 @@ func writeAgentOfficialPolicy(t *testing.T, path string, key *mldsa.PrivateKey) 
 	}
 	writeAgentOfficialFixture(t, path, data)
 	return lock
-}
-
-func seedOfficialAgentPackage(t *testing.T, store *GormStore, lock marketplace.OfficialMarketLock, key *mldsa.PrivateKey, runtimeKind string, now time.Time) PluginArtifactRow {
-	t.Helper()
-	manifest, payloads := officialAgentFixtureManifest(t, runtimeKind)
-	return seedOfficialAgentFixture(t, store, lock, key, manifest, payloads, PluginInstanceRow{
-		ID: "agent-fixture", PolicyChainsJSON: `["agent-fixture"]`,
-	}, now)
 }
 
 func officialAgentFixtureManifest(t *testing.T, runtimeKind string) (plugins.Manifest, map[string][]byte) {

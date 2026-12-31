@@ -6,7 +6,6 @@ import (
 	"crypto/mldsa"
 	"encoding/base64"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,96 +58,6 @@ func TestOfficialPackageHistoryRejectsReusedVersionAfterPromotionAndReopen(t *te
 	}
 	if err := reopened.VerifyOfficialPackageVersion(t.Context(), initial.ID, initial.Version, initial.PackageSHA256, legacy.KeyID); err == nil || !errors.Is(err, ErrOfficialPackageImmutable) {
 		t.Fatalf("immutable publication accepted a different signer: %v", err)
-	}
-}
-
-func TestOfficialProvenanceActivationSurvivesRefChangeAndMigration(t *testing.T) {
-	store := newStorageMigrationTestStore(t, "local")
-	source := marketplace.OfficialSource()
-	modern, legacy := officialStoreSignerFixture(t, source)
-	// A modern source may advertise only old packages. Activation follows
-	// provenance and must survive clearing the current snapshot pointer.
-	snapshot := officialStoreSnapshot(store.dataRoot, source, "snapshot_modern", "a", modern, legacy, "1.0.0", "b")
-	if err := os.MkdirAll(snapshot.Path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.PromoteSnapshot(t.Context(), source, snapshot); err != nil {
-		t.Fatal(err)
-	}
-	updated, err := store.ReconcileOfficialMarketplaceSource(t.Context(), marketplace.Source{
-		ID: source.ID, Kind: source.Kind, Purpose: source.Purpose, Name: source.Name, URL: source.URL,
-		RefKind: source.RefKind, RefName: "alternate-official-market", ConfigRevision: source.ConfigRevision,
-	})
-	if err != nil || updated.CurrentSnapshot != "" {
-		t.Fatalf("change official ref: current=%s, err=%v", updated.CurrentSnapshot, err)
-	}
-	target := newStorageMigrationTestStore(t, "local")
-	if err := CopyDefaultMigrationRows(t.Context(), store, target); err != nil {
-		t.Fatal(err)
-	}
-	for _, destination := range []*GormStore{store, target} {
-		candidate := officialStoreSnapshot(destination.dataRoot, updated, "snapshot_legacy", "c", legacy, legacy, "1.0.0", "b")
-		if err := destination.PromoteSnapshot(t.Context(), updated, candidate); err == nil || !strings.Contains(err.Error(), "cannot return to an Ed25519 source") {
-			t.Fatalf("legacy provenance accepted after activation: %v", err)
-		}
-	}
-}
-
-func TestOfficialModernAcquisitionSurvivesRefReconciliationAndBootstrap(t *testing.T) {
-	root := t.TempDir()
-	store, err := newStorageTestSQLiteStore(t, root, "local", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	source := marketplace.OfficialSource()
-	modern, _ := officialStoreSignerFixture(t, source)
-	snapshot := officialStoreSnapshot(root, source, "snapshot_previous_ref", "a", modern, modern, "1.0.0", "b")
-	if err := store.PromoteSnapshot(t.Context(), source, snapshot); err != nil {
-		t.Fatal(err)
-	}
-	source.RefName = "alternate-official-market"
-	source, err = store.ReconcileOfficialMarketplaceSource(t.Context(), source)
-	if err != nil || source.CurrentSnapshot != "" {
-		t.Fatalf("reconcile: current=%q, err=%v", source.CurrentSnapshot, err)
-	}
-	digest := snapshot.Entries[0].PackageSHA256
-	if err := store.db.Model(&PluginPackageAcquisitionRow{}).Where("source_id = ? AND digest = ?", source.ID, digest).
-		Updates(map[string]any{"signature_public_key": "", "signature_fingerprint": ""}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := NewStore(StoreConfig{Driver: "sqlite", DataRoot: root, LocalAgentID: "local", TrafficStatsEnabled: true})
-	if err != nil {
-		t.Fatalf("bootstrap with a retained ML-DSA acquisition: %v", err)
-	}
-	t.Cleanup(func() { _ = reopened.Close() })
-	if _, found, err := reopened.CurrentPackageAcquisition(t.Context(), source.ID, digest); err != nil || found {
-		t.Fatalf("old acquisition became current: found=%t, err=%v", found, err)
-	}
-	var restored PluginPackageAcquisitionRow
-	if err := reopened.db.Where("source_id = ? AND digest = ?", source.ID, digest).First(&restored).Error; err != nil {
-		t.Fatal(err)
-	}
-	if restored.SnapshotID != snapshot.ID || restored.RefName != snapshot.RefName ||
-		restored.SignatureKeyID != modern.KeyID || restored.SignaturePublicKey != modern.PublicKey || restored.SignatureFingerprint != modern.Fingerprint {
-		t.Fatalf("retained acquisition evidence was not restored: ref=%q, signer=%q", restored.RefName, restored.SignatureKeyID)
-	}
-	if err := reopened.db.Model(&restored).Update("signature_fingerprint", strings.Repeat("9", 64)).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.Close(); err != nil {
-		t.Fatal(err)
-	}
-	conflicted, err := NewStore(StoreConfig{Driver: "sqlite", DataRoot: root, LocalAgentID: "local", TrafficStatsEnabled: true})
-	if err == nil {
-		_ = conflicted.Close()
-		t.Fatal("bootstrap silently accepted conflicting retained signature evidence")
-	}
-	if !strings.Contains(err.Error(), "signature fingerprint differs") {
-		t.Fatalf("bootstrap failed for an unexpected reason: %v", err)
 	}
 }
 

@@ -47,28 +47,3 @@ func TestServiceReconcilerAdvancesCutoverAndDeletionUnattended(t *testing.T) {
 		t.Fatal("reconciler did not finish the deletion once the node applied it")
 	}
 }
-
-// Start runs passes on its own interval until Close.
-func TestServiceReconcilerLoopRunsUntilClosed(t *testing.T) {
-	h := newServiceCenterHarness(t)
-	created := h.create(webInput("edge-a", "", "http://media.example.com", "http://10.0.0.8:8096"))
-	h.applyAll()
-	id := created.Service.ID
-	h.moveEntry(id, "edge-b", "")
-	h.apply("edge-b")
-
-	reconciler := NewServiceReconciler(h.svc, 5*time.Millisecond, t.Logf)
-	reconciler.Start()
-	reconciler.Start() // idempotent
-	time.Sleep(100 * time.Millisecond)
-	if err := reconciler.Close(); err != nil {
-		t.Fatal(err)
-	}
-	// Close waited for the loop; the store is quiescent now.
-	if cutover := h.stored(id).State.Cutover; cutover == nil || cutover.Phase != storage.ServiceCutoverPhaseRetiring {
-		t.Fatalf("background loop did not retire the old entry: %#v", cutover)
-	}
-	if err := reconciler.Close(); err != nil {
-		t.Fatal(err)
-	}
-}

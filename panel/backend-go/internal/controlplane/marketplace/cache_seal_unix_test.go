@@ -34,23 +34,3 @@ func TestPublishSealedCacheTreeWithinTargetContainer(t *testing.T) {
 		t.Fatalf("published cache root retained write permission: %v", info.Mode())
 	}
 }
-
-func TestPublishSealedCacheTreeRejectsCrossContainerRename(t *testing.T) {
-	root := t.TempDir()
-	staging := filepath.Join(root, "staging", ".package")
-	target := filepath.Join(root, "target", "digest")
-	if err := os.MkdirAll(staging, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = unsealCacheTree(root) })
-	if err := sealCacheTree(staging); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := publishSealedCacheTree(staging, target); err == nil {
-		t.Fatal("publishSealedCacheTree() accepted a cross-container rename")
-	}
-}

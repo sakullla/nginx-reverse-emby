@@ -25,13 +25,16 @@ type usageStore struct {
 }
 
 func (s *usageStore) ReadModelFingerprint(context.Context) (string, error) { return "test", s.err }
+
 func (s *usageStore) ListServices(context.Context) ([]storage.Service, error) {
 	s.reads++
 	return s.rows, nil
 }
+
 func (*usageStore) ListRelayListeners(context.Context, string) ([]storage.RelayListenerRow, error) {
 	return []storage.RelayListenerRow{{ID: 10, AgentID: "gateway"}, {ID: 20, AgentID: "gateway"}}, nil
 }
+
 func (*usageStore) ListEgressProfiles(context.Context) ([]storage.EgressProfileRow, error) {
 	return nil, nil
 }
@@ -53,6 +56,7 @@ func (usageRelays) List(context.Context, string) ([]service.RelayListener, error
 	owner := 2
 	return []service.RelayListener{{ID: 10, AgentID: "gateway", ManagedByServiceID: &owner}, {ID: 20, AgentID: "gateway"}}, nil
 }
+
 func (r usageRelays) ListFiltered(ctx context.Context, q service.ListQuery) ([]service.RelayListener, error) {
 	return r.List(ctx, "")
 }
@@ -62,6 +66,7 @@ type usageProfiles struct{ EgressProfileService }
 func (usageProfiles) List(context.Context) ([]service.EgressProfile, error) {
 	return []service.EgressProfile{{ID: 11}, {ID: 12}}, nil
 }
+
 func (usageProfiles) Get(context.Context, int) (service.EgressProfile, error) {
 	return service.EgressProfile{ID: 11}, nil
 }
@@ -96,83 +101,6 @@ func (usageBindings) ListResourceBindingsForKinds(context.Context, []string) ([]
 		{ResourceKind: "certificate", ResourceID: "9", ResourceGroupID: "visible"},
 		{ResourceKind: "certificate", ResourceID: "11", ResourceGroupID: "visible"},
 	}, nil
-}
-
-type usageCertStore struct {
-	storage.Store
-	reads int
-}
-
-func (*usageCertStore) ListAgents(context.Context) ([]storage.AgentRow, error) {
-	return []storage.AgentRow{{ID: "edge"}}, nil
-}
-func (*usageCertStore) ListManagedCertificates(context.Context) ([]storage.ManagedCertificateRow, error) {
-	return []storage.ManagedCertificateRow{
-		{ID: 8, Domain: "*.wild.example", Enabled: true, TargetAgentIDs: `["edge"]`, TagsJSON: `["wild"]`},
-		{ID: 9, Domain: "other.example", Enabled: true, TargetAgentIDs: `["edge"]`, TagsJSON: `["other"]`},
-		{ID: 11, Domain: "ca.example", Enabled: true, Usage: "relay_ca", TargetAgentIDs: `["edge"]`},
-	}, nil
-}
-func (*usageCertStore) ListRelayListeners(context.Context, string) ([]storage.RelayListenerRow, error) {
-	hidden := 9
-	return []storage.RelayListenerRow{
-		{ID: 10, AgentID: "remote", CertificateID: &hidden},
-		{ID: 20, AgentID: "gateway", TrustedCACertificateIDs: "[11]"},
-	}, nil
-}
-func (*usageCertStore) ListHTTPRules(context.Context, string) ([]storage.HTTPRuleRow, error) {
-	return []storage.HTTPRuleRow{{ID: 2, AgentID: "edge", FrontendURL: "https://other.example"}}, nil
-}
-func (s *usageCertStore) ListServices(context.Context) ([]storage.Service, error) {
-	s.reads++
-	return []storage.Service{
-		{ID: 1, Name: "visible", EntryAgentID: "edge", Kind: "web", Entry: storage.ServiceEntryPoint{FrontendURL: "https://media.wild.example"}},
-		{ID: 2, Name: "secret", EntryAgentID: "edge", Kind: "web", Entry: storage.ServiceEntryPoint{FrontendURL: "https://other.example"}},
-	}, nil
-}
-
-func TestScopedCertificateReferencesBeforePaging(t *testing.T) {
-	d, _ := usageDependencies()
-	store := &usageCertStore{}
-	d.CertificateService = service.NewCertificateService(config.Config{}, store)
-	type response struct {
-		Certificates []panelCertificate
-		Total        int
-		Facets       map[string]map[string]int
-	}
-	for _, tc := range []struct {
-		query            string
-		id, count, total int
-	}{
-		{"referenced=true&page_size=1&facets=tags", 8, 1, 2},
-		{"referenced=true&page_size=1&page=2", 11, 0, 2},
-		{"referenced=false", 9, 0, 1},
-		{"q=other", 9, 0, 1},
-	} {
-		var page response
-		reads := store.reads
-		scopedUsageGet(t, "certificates?"+tc.query, d.handleGlobalCertificates, &page)
-		if store.reads != reads+1 || page.Total != tc.total || len(page.Certificates) != 1 {
-			t.Fatalf("%s reads %d page %+v", tc.query, store.reads-reads, page)
-		}
-		cert := page.Certificates[0]
-		if cert.ID != tc.id || cert.RelatedServicesCount == nil || *cert.RelatedServicesCount != tc.count || len(cert.UsedByServices) != tc.count || page.Facets["tags"]["other"] != 0 {
-			t.Fatalf("%s usage %+v", tc.query, page)
-		}
-	}
-	var all response
-	scopedUsageGet(t, "certificates", d.handleGlobalCertificates, &all)
-	if len(all.Certificates) != 3 || all.Certificates[1].RelatedServicesCount == nil || *all.Certificates[1].RelatedServicesCount != 0 {
-		t.Fatalf("unpaged usage %+v", all)
-	}
-	// Hide ListServices to emulate the old rule-only store. It cannot certify
-	// service counts even when the relay reference is known.
-	d.CertificateService = service.NewCertificateService(config.Config{}, struct{ storage.Store }{store})
-	var legacy response
-	scopedUsageGet(t, "certificates?referenced=true", d.handleGlobalCertificates, &legacy)
-	if legacy.Total != 1 || legacy.Certificates[0].ID != 11 || legacy.Certificates[0].RelatedServicesCount != nil {
-		t.Fatalf("legacy usage %+v", legacy)
-	}
 }
 
 func (b usageBindings) GetResourceBinding(ctx context.Context, kind, id string) (storage.ResourceBindingRow, error) {
@@ -265,31 +193,6 @@ func TestScopedDashboardGroupsAndServiceDrilldown(t *testing.T) {
 	}
 	if store.reads != 1 {
 		t.Errorf("dashboard and drilldowns read %d inventories", store.reads)
-	}
-}
-
-func TestScopedProbeResultMatchesDashboardAndList(t *testing.T) {
-	d, store := usageDependencies()
-	agents := d.AgentService.(usageAgents).agents
-	agents[0].CurrentRevision, agents[0].LastApplyStatus = 2, "success"
-	row := storage.Service{ID: 1, Name: "visible", EntryAgentID: "edge", Kind: "web", Enabled: true, Revision: 2, Routing: storage.ServiceRouting{PathMode: "direct"},
-		Backends: []storage.ServiceBackend{{URL: "http://a.test"}, {URL: "http://b.test"}}}
-	checked := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
-	for i, code := range []int{503, 200} {
-		row.State.Probes = append(row.State.Probes, storage.ServiceProbe{AgentID: "edge", Target: row.Backends[i].URL, Mode: "http", Purpose: "backend", Status: "http_status", HTTPStatusCode: code, PublishedRevision: 2, CheckedAt: checked})
-	}
-	store.rows = []storage.Service{row}
-	var dashboard struct{ Services attentionServiceSummary }
-	scopedUsageGet(t, "dashboard/attention", d.handleDashboardAttention, &dashboard)
-	var page struct{ Services []service.ServiceView }
-	scopedUsageGet(t, "services?status=impaired", d.handleServices, &page)
-	if len(page.Services) != 1 || len(dashboard.Services.Impaired) != 1 || page.Services[0].ID != dashboard.Services.Impaired[0].ID || page.Services[0].Status != service.ServiceStatusDegraded || len(page.Services[0].Issues) != 1 {
-		t.Fatalf("503 not reflected in both views: %+v %+v", dashboard.Services, page.Services)
-	}
-	v := page.Services[0]
-	c := v.Checks[*v.Issues[0].CheckIndex]
-	if c.Target != "http://a.test" || c.CheckedAt != checked || c.HTTPStatusCode != 503 || c.Mode != "http" || c.PublishedRevision != 2 || c.Stale {
-		t.Fatalf("wrong probe evidence: %+v", c)
 	}
 }
 

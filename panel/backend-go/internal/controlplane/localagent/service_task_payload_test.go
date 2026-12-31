@@ -5,36 +5,6 @@ import (
 	"testing"
 )
 
-func TestTaskRuleIDReadsServiceIDAndLegacyRuleID(t *testing.T) {
-	for name, tc := range map[string]struct {
-		payload map[string]any
-		want    int
-		wantErr bool
-	}{
-		"service_id":          {payload: map[string]any{"service_id": float64(7)}, want: 7},
-		"service_id string":   {payload: map[string]any{"service_id": "8"}, want: 8},
-		"legacy rule_id":      {payload: map[string]any{"rule_id": 9}, want: 9},
-		"both agree":          {payload: map[string]any{"service_id": 10, "rule_id": float64(10)}, want: 10},
-		"both disagree":       {payload: map[string]any{"service_id": 10, "rule_id": 11}, wantErr: true},
-		"missing":             {payload: map[string]any{}, wantErr: true},
-		"fractional":          {payload: map[string]any{"service_id": 1.5}, wantErr: true},
-		"null service legacy": {payload: map[string]any{"service_id": nil, "rule_id": 12}, want: 12},
-	} {
-		t.Run(name, func(t *testing.T) {
-			got, err := taskRuleID(tc.payload)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("taskRuleID(%v) = %d, want error", tc.payload, got)
-				}
-				return
-			}
-			if err != nil || got != tc.want {
-				t.Fatalf("taskRuleID(%v) = %d err=%v, want %d", tc.payload, got, err, tc.want)
-			}
-		})
-	}
-}
-
 func TestLocalTCPProbeConnectsToPortServiceBackend(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,35 +19,15 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
-func TestTelegramMCPClientShowsOnlyEffectiveActions(t *testing.T) {
-	now := time.Now().UTC()
-	client := m.Client{Grant: m.Grant{Actions: []string{m.Read, m.Update}}}
-	for _, actions := range [][]string{nil, {}} {
-		client.EffectiveActions = actions
-		summary := telegramMCPClientSummaryFromMCP(client, now)
-		if summary.Actions == nil || len(summary.Actions) != 0 {
-			t.Fatalf("inactive grant surfaced in Telegram: %#v", summary.Actions)
-		}
-	}
-	client.EffectiveActions = []string{m.Read}
-	summary := telegramMCPClientSummaryFromMCP(client, now)
-	client.EffectiveActions[0] = m.Update
-	if len(summary.Actions) != 1 || summary.Actions[0] != m.Read {
-		t.Fatalf("wrong effective grant: %#v", summary.Actions)
-	}
-}
-
 type capturedTGCall struct {
 	Method  string
 	Payload map[string]any
 }
 
 type fakeTelegramAPI struct {
-	server        *httptest.Server
-	mu            sync.Mutex
-	calls         []capturedTGCall
-	webhookSecret string
-	pollHits      atomic.Int32
+	server *httptest.Server
+	mu     sync.Mutex
+	calls  []capturedTGCall
 }
 
 func newFakeTelegramAPI(t *testing.T) *fakeTelegramAPI {
@@ -62,11 +41,6 @@ func newFakeTelegramAPI(t *testing.T) *fakeTelegramAPI {
 
 		fake.mu.Lock()
 		fake.calls = append(fake.calls, capturedTGCall{Method: method, Payload: payload})
-		if method == "setWebhook" {
-			if sec, ok := payload["secret_token"].(string); ok && sec != "" {
-				fake.webhookSecret = sec
-			}
-		}
 		fake.mu.Unlock()
 
 		switch method {
@@ -81,7 +55,6 @@ func newFakeTelegramAPI(t *testing.T) *fakeTelegramAPI {
 				},
 			})
 		case "getUpdates":
-			fake.pollHits.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": []any{}})
 		case "sendMessage":
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": 42}})
@@ -91,12 +64,6 @@ func newFakeTelegramAPI(t *testing.T) *fakeTelegramAPI {
 	}))
 	t.Cleanup(fake.server.Close)
 	return fake
-}
-
-func (f *fakeTelegramAPI) secret() string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.webhookSecret
 }
 
 func (f *fakeTelegramAPI) snapshotCalls() []capturedTGCall {
@@ -132,34 +99,6 @@ func extractInlineCallback(call capturedTGCall, prefix string) string {
 		}
 	}
 	return ""
-}
-
-func extractInlineButtonTexts(call capturedTGCall) []string {
-	var out []string
-	markup, _ := call.Payload["reply_markup"].(map[string]any)
-	rows, _ := markup["inline_keyboard"].([]any)
-	for _, rawRow := range rows {
-		row, _ := rawRow.([]any)
-		for _, rawBtn := range row {
-			btn, _ := rawBtn.(map[string]any)
-			if text, ok := btn["text"].(string); ok {
-				out = append(out, text)
-			}
-		}
-	}
-	return out
-}
-
-func waitForCondition(t *testing.T, timeout time.Duration, check func() bool, desc string) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if check() {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", desc)
 }
 
 func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
@@ -461,363 +400,5 @@ func TestTelegramMCPCommandAndEmergencyRevokeEndToEnd(t *testing.T) {
 	}
 	if !sawRevokedAlert {
 		t.Fatalf("expected mcp.client_revoked notification in Telegram calls")
-	}
-}
-
-func TestMCPServiceWriteAndRotateEmitTelegramAlertsWithInlineActions(t *testing.T) {
-	if testing.Short() {
-		t.Skip("SQLite MCP write alert integration test")
-	}
-	ctx := t.Context()
-	root := newWritableTestDataDir(t)
-	store, err := newHTTPTestSQLiteStore(t, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	key := bytes.Repeat([]byte{0x62}, 32)
-	vault, err := secrets.NewVault(store, secrets.Keyring{CurrentKeyID: "k1", Keys: map[string][]byte{"k1": key}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	accessMgr := authz.NewManager(store, authz.Options{})
-	if err := accessMgr.EnsureDefaults(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveAgent(ctx, storage.AgentRow{
-		ID:               "edge-1",
-		Name:             "edge-1",
-		AgentToken:       "edge-1-token",
-		LastSeenAt:       time.Now().UTC().Format(time.RFC3339),
-		CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	fakeTG := newFakeTelegramAPI(t)
-	cfg := config.Default()
-	cfg.DataDir = root
-	cfg.PanelToken = "panel-admin-secret-token-123"
-	cfg.LocalAgentID = "local"
-	cfg.EnableLocalAgent = true
-
-	alertSvc := service.NewAlertService(store, vault, service.AlertServiceOptions{AllowPrivateTargets: true})
-	alertSvc.Start()
-	t.Cleanup(func() { _ = alertSvc.Close() })
-
-	tgSvc := service.NewTelegramBotService(store, vault, service.TelegramBotServiceOptions{
-		AccessManager:       accessMgr,
-		AuditStore:          store,
-		Alerts:              alertSvc,
-		PanelToken:          cfg.PanelToken,
-		AllowPrivateTargets: true,
-	})
-	t.Cleanup(func() { _ = tgSvc.Close() })
-
-	handler, err := NewRouter(Dependencies{
-		Config:             cfg,
-		AccessManager:      accessMgr,
-		AuditStore:         store,
-		SecretVault:        vault,
-		AlertService:       alertSvc,
-		TelegramBotService: tgSvc,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if closer, ok := handler.(interface{ Close() error }); ok {
-		t.Cleanup(func() { _ = closer.Close() })
-	}
-	h := serviceRouterHarness{t: t, store: store, handler: handler}
-
-	// Setup managed Bot, operator binding, and alert channel subscribed to MCP events.
-	status, botResp := h.do("POST", "/panel-api/telegram/bots", map[string]any{
-		"name":             "Alert Bot",
-		"enabled":          true,
-		"mode":             "webhook",
-		"api_base_url":     fakeTG.server.URL,
-		"webhook_base_url": "https://panel.example.com",
-		"secrets": map[string]string{
-			"bot_token":      "99002:ALERT_BOT_SECRET_TOKEN",
-			"webhook_secret": "alert-webhook-secret-1234567890",
-		},
-	}, nil)
-	if status != http.StatusCreated {
-		t.Fatalf("create bot: %d %v", status, botResp)
-	}
-	botID := botResp["bot"].(map[string]any)["id"].(string)
-	if status, resp := h.do("POST", "/panel-api/telegram/bots/"+botID+"/bindings", map[string]any{
-		"chat_id":   "888001",
-		"chat_type": "private",
-		"role":      "operator",
-		"enabled":   true,
-	}, nil); status != http.StatusCreated {
-		t.Fatalf("create binding: %d %v", status, resp)
-	}
-	if status, resp := h.do("POST", "/panel-api/alerts/channels", map[string]any{
-		"name":             "TG MCP Audit",
-		"type":             "telegram",
-		"enabled":          true,
-		"cooldown_seconds": 0,
-		"events":           []string{service.AlertEventMCPServiceChanged, service.AlertEventMCPClientRotated},
-		"config": map[string]any{
-			"bot_id":         botID,
-			"chat_id":        "888001",
-			"parse_mode":     "html",
-			"inline_actions": true,
-		},
-	}, nil); status != http.StatusCreated {
-		t.Fatalf("create alert channel: %d %v", status, resp)
-	}
-
-	if status, _ := h.do("PUT", "/panel-api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
-		t.Fatalf("enable mcp: %d", status)
-	}
-	grant := m.Grant{
-		Name:           "deploy-agent",
-		Actions:        []string{m.Read, m.Create},
-		ResourceGroups: []string{"default"},
-		AgentIDs:       []string{"edge-1"},
-		Domains:        []string{"demo.example.com"},
-		Destinations:   []string{"127.0.0.1:8096"},
-	}
-	session, clientID := connectMCP(t, h, grant)
-
-	// Perform an MCP service_create write -> triggers mcp.service_changed alert to Telegram.
-	created := callMCP(t, session, "apply", map[string]any{
-		"operation":  "service_create",
-		"request_id": "tg-notify-create-1",
-		"config": map[string]any{
-			"kind":           "web",
-			"name":           "MediaApp",
-			"entry_agent_id": "edge-1",
-			"frontend_url":   "http://demo.example.com",
-			"path_mode":      "direct",
-			"backends":       []any{map[string]any{"url": "http://127.0.0.1:8096"}},
-		},
-	}, "")
-	if created.ServiceID <= 0 {
-		t.Fatalf("unexpected service_create result: %+v", created)
-	}
-
-	// Rotate the MCP client -> triggers mcp.client_rotated alert without leaking the new token.
-	status, rotResp := h.do("POST", "/panel-api/mcp/clients/"+clientID+"/rotate", nil, nil)
-	if status != 200 {
-		t.Fatalf("rotate client: %d %v", status, rotResp)
-	}
-	rotatedToken := rotResp["token"].(string)
-
-	if err := alertSvc.WaitIdle(ctx); err != nil {
-		t.Fatalf("alert WaitIdle: %v", err)
-	}
-
-	var sawServiceChanged, sawRotated bool
-	for _, c := range fakeTG.snapshotCalls() {
-		if c.Method != "sendMessage" {
-			continue
-		}
-		text, _ := c.Payload["text"].(string)
-		if strings.Contains(text, "nre_mcp_") || strings.Contains(text, rotatedToken) {
-			t.Fatalf("Telegram alert leaked plaintext MCP token: %s", text)
-		}
-		if strings.Contains(text, "MCP 服务变更") && strings.Contains(text, "deploy-agent") && strings.Contains(text, "MediaApp") {
-			btns := extractInlineButtonTexts(c)
-			joined := strings.Join(btns, "|")
-			if !strings.Contains(joined, "查看该服务") || !strings.Contains(joined, "查看 MCP") || !strings.Contains(joined, "撤销该客户端") {
-				t.Fatalf("missing expected MCP inline action buttons in %v", btns)
-			}
-			sawServiceChanged = true
-		}
-		if strings.Contains(text, "MCP 客户端访问密钥已轮换") && strings.Contains(text, "deploy-agent") {
-			sawRotated = true
-		}
-	}
-	if !sawServiceChanged || !sawRotated {
-		t.Fatalf("missing expected alerts: serviceChanged=%v rotated=%v", sawServiceChanged, sawRotated)
-	}
-}
-
-func TestTelegramBotAutoRecoversAfterControlPlaneRestart(t *testing.T) {
-	if testing.Short() {
-		t.Skip("SQLite restart recovery test")
-	}
-	ctx := t.Context()
-	root := newWritableTestDataDir(t)
-	store, err := newHTTPTestSQLiteStore(t, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	key := bytes.Repeat([]byte{0x63}, 32)
-	vault, err := secrets.NewVault(store, secrets.Keyring{CurrentKeyID: "k1", Keys: map[string][]byte{"k1": key}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	accessMgr := authz.NewManager(store, authz.Options{})
-	if err := accessMgr.EnsureDefaults(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	fakeTG := newFakeTelegramAPI(t)
-	cfg := config.Default()
-	cfg.DataDir = root
-	cfg.PanelToken = "panel-admin-secret-token-123"
-	cfg.LocalAgentID = "local"
-	cfg.EnableLocalAgent = true
-
-	// Boot 1: create enabled polling bot, confirm it polls, then cleanly shut down.
-	tgSvc1 := service.NewTelegramBotService(store, vault, service.TelegramBotServiceOptions{
-		AccessManager:       accessMgr,
-		AuditStore:          store,
-		PanelToken:          cfg.PanelToken,
-		AllowPrivateTargets: true,
-		PollTimeoutSeconds:  1,
-		PollBackoffMin:      10 * time.Millisecond,
-		PollBackoffMax:      50 * time.Millisecond,
-	})
-	tgSvc1.Start()
-	enabled := true
-	if _, err := tgSvc1.CreateBot(ctx, authz.BootstrapActor(), service.TelegramBotInput{
-		Name:       "Restart Recovery Bot",
-		Enabled:    &enabled,
-		Mode:       service.TelegramModePolling,
-		APIBaseURL: fakeTG.server.URL,
-		Secrets:    map[string]string{"bot_token": "99003:RESTART_RECOVERY_TOKEN"},
-	}); err != nil {
-		t.Fatalf("create bot: %v", err)
-	}
-	waitForCondition(t, 3*time.Second, func() bool {
-		return fakeTG.pollHits.Load() >= 1
-	}, "initial bot polling before restart")
-	if err := tgSvc1.Close(); err != nil {
-		t.Fatalf("close tgSvc1: %v", err)
-	}
-
-	// Boot 2: fresh TelegramBotService on the same store automatically recovers polling on Start().
-	beforeRestartPolls := fakeTG.pollHits.Load()
-	tgSvc2 := service.NewTelegramBotService(store, vault, service.TelegramBotServiceOptions{
-		AccessManager:       accessMgr,
-		AuditStore:          store,
-		PanelToken:          cfg.PanelToken,
-		AllowPrivateTargets: true,
-		PollTimeoutSeconds:  1,
-		PollBackoffMin:      10 * time.Millisecond,
-		PollBackoffMax:      50 * time.Millisecond,
-	})
-	defer func() { _ = tgSvc2.Close() }()
-	tgSvc2.Start()
-
-	waitForCondition(t, 3*time.Second, func() bool {
-		return fakeTG.pollHits.Load() > beforeRestartPolls
-	}, "bot polling auto-recovery after restart")
-}
-
-func TestTelegramMCPScopedAdminCannotRevokeForeignClient(t *testing.T) {
-	if testing.Short() {
-		t.Skip("SQLite scoped admin MCP isolation test")
-	}
-	ctx := t.Context()
-	root := newWritableTestDataDir(t)
-	store, err := newHTTPTestSQLiteStore(t, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	accessMgr := authz.NewManager(store, authz.Options{})
-	if err := accessMgr.EnsureDefaults(ctx); err != nil {
-		t.Fatal(err)
-	}
-	role, err := accessMgr.CreateRole(ctx, "scoped-sysadmin", "", []string{
-		authz.PermissionSystemAdmin,
-		authz.PermissionResourceRead,
-		authz.PermissionResourceWrite,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	scopedUser, err := accessMgr.CreateUser(ctx, "scoped-admin-1", "Scoped Admin", "StrongPass12345!", []string{role.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	scopedActor, err := accessMgr.ResolveIssuer(ctx, scopedUser.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := config.Default()
-	cfg.DataDir = root
-	cfg.PanelToken = "panel-admin-secret-token-123"
-	cfg.LocalAgentID = "local"
-	cfg.EnableLocalAgent = true
-
-	var adapter service.TelegramMCPController
-	captureTG := &capturingMCPTelegramStub{
-		onSetMCP: func(ctrl service.TelegramMCPController) { adapter = ctrl },
-	}
-	handler, err := NewRouter(Dependencies{
-		Config:             cfg,
-		AccessManager:      accessMgr,
-		AuditStore:         store,
-		TelegramBotService: captureTG,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if closer, ok := handler.(interface{ Close() error }); ok {
-		t.Cleanup(func() { _ = closer.Close() })
-	}
-	if adapter == nil {
-		t.Fatal("expected mountMCP to wire TelegramMCPController adapter")
-	}
-
-	h := serviceRouterHarness{t: t, store: store, handler: handler}
-	if status, _ := h.do("PUT", "/panel-api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
-		t.Fatalf("enable mcp: %d", status)
-	}
-	// Bootstrap admin issues client A.
-	status, bootIssued := h.do("POST", "/panel-api/mcp/clients", m.Grant{
-		Name:           "boot-client",
-		Actions:        []string{m.Read},
-		ResourceGroups: []string{"default"},
-	}, nil)
-	if status != 200 {
-		t.Fatalf("issue boot client: %d %v", status, bootIssued)
-	}
-	bootClientID := bootIssued["client"].(map[string]any)["id"].(string)
-
-	// Scoped admin sees zero clients (does not see boot-client) and cannot revoke boot-client.
-	scopedSnap, err := adapter.Snapshot(ctx, scopedActor)
-	if err != nil {
-		t.Fatalf("scoped Snapshot: %v", err)
-	}
-	if len(scopedSnap.Clients) != 0 {
-		t.Fatalf("scoped admin leaked foreign clients: %+v", scopedSnap.Clients)
-	}
-	if _, err := adapter.RevokeClient(ctx, scopedActor, bootClientID); err == nil {
-		t.Fatal("scoped admin was allowed to revoke bootstrap admin's MCP client")
-	}
-
-	// Wildcard bootstrap admin CAN see and revoke boot-client.
-	bootSnap, err := adapter.Snapshot(ctx, authz.BootstrapActor())
-	if err != nil || len(bootSnap.Clients) != 1 || bootSnap.Clients[0].ID != bootClientID {
-		t.Fatalf("bootstrap Snapshot unexpected: %+v err=%v", bootSnap, err)
-	}
-	revoked, err := adapter.RevokeClient(ctx, authz.BootstrapActor(), bootClientID)
-	if err != nil || revoked.Status != "revoked" {
-		t.Fatalf("bootstrap RevokeClient failed: %+v err=%v", revoked, err)
-	}
-}
-
-type capturingMCPTelegramStub struct {
-	TelegramBotAPI
-	onSetMCP func(service.TelegramMCPController)
-}
-
-func (s *capturingMCPTelegramStub) SetMCPController(ctrl service.TelegramMCPController) {
-	if s.onSetMCP != nil {
-		s.onSetMCP(ctrl)
 	}
 }

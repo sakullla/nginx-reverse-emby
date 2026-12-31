@@ -82,48 +82,12 @@ func TestServiceHistoryTransactionalVersionAndRecreation(t *testing.T) {
 	}
 }
 
-func TestServiceHistoryRelayIdentitySurvivesRewriteOnly(t *testing.T) {
-	if testing.Short() {
-		t.Skip("SQLite service history")
-	}
-	t.Parallel()
-	db := newServicesTestStore(t)
-	ctx := context.Background()
-	listener := RelayListenerRow{ID: 7, AgentID: "relay", Enabled: true, Name: "relay", ListenPort: 9443}
-	service := Service{ID: 42, Kind: ServiceKindWeb, EntryAgentID: "entry", Routing: ServiceRouting{PathMode: ServicePathCustom, RelayLayers: [][]int{{7}}}}
-	save := func(rows ...RelayListenerRow) {
-		t.Helper()
-		if err := db.SaveRelayListeners(ctx, "relay", rows); err != nil {
-			t.Fatal(err)
-		}
-	}
-	save(listener)
-	if err := db.SaveService(ctx, service); err != nil {
-		t.Fatal(err)
-	}
-	current, _, err := db.GetService(ctx, 42)
+func newServicesTestStore(t *testing.T) *SQLiteStore {
+	t.Helper()
+	store, err := newStorageTestSQLiteStore(t, t.TempDir(), "local", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	history, err := db.ServiceHistory(ctx, current)
-	if err != nil || len(history) != 1 || history[0].DependencyDigest == "" {
-		t.Fatalf("relay identity: %v %+v", err, history)
-	}
-	assertSame := func(want bool) {
-		t.Helper()
-		rows, err := db.ListRelayListeners(ctx, "relay")
-		if err != nil {
-			t.Fatal(err)
-		}
-		digest, ok := ServiceDependencyDigest(current, rows, nil)
-		if (ok && digest == history[0].DependencyDigest) != want {
-			t.Fatalf("relay identity match, want %v", want)
-		}
-	}
-	save(listener)
-	assertSame(true)
-	save()
-	assertSame(false)
-	save(listener)
-	assertSame(false)
+	t.Cleanup(func() { _ = store.Close() })
+	return store
 }

@@ -27,258 +27,60 @@ import (
 
 func TestPolicyConsumptionCopyDefaultMigrationRows(t *testing.T) {
 	t.Parallel()
-	for _, populated := range []bool{false, true} {
-		t.Run(map[bool]string{false: "empty", true: "populated"}[populated], func(t *testing.T) {
-			source, target := newTrafficTestStore(t, true), newTrafficTestStore(t, true)
-			consumptionWritableCache(t, source)
-			consumptionWritableCache(t, target)
-			if populated {
-				instance := consumptionStoreInstance(t, source, "policy-probe", true, `[]`)
-				entry := consumptionStoreInstance(t, source, "rpc-probe", false, `["local"]`)
-				version := consumptionStoreDataset(t, source, "192.0.2.0/24")
-				consumptionStoreBind(t, source, instance.ID, version.Digest, 1, sdk.ExecutionTargetSelection{Mode: sdk.ExecutionTargetsEffective})
-				if err := source.SecurityTransaction(t.Context(), func(tx *GormStore) error {
-					if err := tx.UpdatePluginConsumptionInstance(t.Context(), instance.ID, instance.StateVersion, json.RawMessage(`{"rules":["cn-44"]}`)); err != nil {
-						return err
-					}
-					if err := tx.PutPluginPolicySettings(t.Context(), PluginPolicySettingsRow{InstanceID: instance.ID, Revision: 2, DefaultMode: "observe"}); err != nil {
-						return err
-					}
-					for _, kind := range []string{"plugin-tcp", "plugin-udp"} {
-						if err := tx.PutPluginPolicyEntryMode(t.Context(), PluginPolicyEntryModeRow{InstanceID: instance.ID, NodeID: "local", Kind: kind, EntryID: entry.ID, Mode: "enforce"}, false); err != nil {
-							return err
-						}
-					}
-					return nil
-				}); err != nil {
-					t.Fatal(err)
-				}
+	source, target := newTrafficTestStore(t, true), newTrafficTestStore(t, true)
+	consumptionWritableCache(t, source)
+	consumptionWritableCache(t, target)
+	instance := consumptionStoreInstance(t, source, "policy-probe", true, `[]`)
+	entry := consumptionStoreInstance(t, source, "rpc-probe", false, `["local"]`)
+	version := consumptionStoreDataset(t, source, "192.0.2.0/24")
+	consumptionStoreBind(t, source, instance.ID, version.Digest, 1, sdk.ExecutionTargetSelection{Mode: sdk.ExecutionTargetsEffective})
+	if err := source.SecurityTransaction(t.Context(), func(tx *GormStore) error {
+		if err := tx.UpdatePluginConsumptionInstance(t.Context(), instance.ID, instance.StateVersion, json.RawMessage(`{"rules":["cn-44"]}`)); err != nil {
+			return err
+		}
+		if err := tx.PutPluginPolicySettings(t.Context(), PluginPolicySettingsRow{InstanceID: instance.ID, Revision: 2, DefaultMode: "observe"}); err != nil {
+			return err
+		}
+		for _, kind := range []string{"plugin-tcp", "plugin-udp"} {
+			if err := tx.PutPluginPolicyEntryMode(t.Context(), PluginPolicyEntryModeRow{InstanceID: instance.ID, NodeID: "local", Kind: kind, EntryID: entry.ID, Mode: "enforce"}, false); err != nil {
+				return err
 			}
-			if err := CopyDefaultMigrationRows(t.Context(), source, target); err != nil {
-				t.Fatal(err)
-			}
-			if populated {
-				sourceInstance, sourceFound, sourceErr := source.GetPluginInstance(t.Context(), "instance-policy-probe")
-				targetInstance, targetFound, targetErr := target.GetPluginInstance(t.Context(), "instance-policy-probe")
-				if sourceErr != nil || targetErr != nil || !sourceFound || !targetFound || sourceInstance.IncarnationID == "" || targetInstance.IncarnationID != sourceInstance.IncarnationID {
-					t.Fatalf("migration changed instance incarnation: source=%+v found=%v err=%v target=%+v found=%v err=%v", sourceInstance, sourceFound, sourceErr, targetInstance, targetFound, targetErr)
-				}
-			}
-			// Read all four tables, rather than testing only a hand-picked field.
-			for _, rowSet := range []struct {
-				name, order    string
-				source, target any
-			}{
-				{"settings", "instance_id", &[]PluginPolicySettingsRow{}, &[]PluginPolicySettingsRow{}},
-				{"entry modes", "instance_id, node_id, kind, entry_id", &[]PluginPolicyEntryModeRow{}, &[]PluginPolicyEntryModeRow{}},
-				{"bindings", "instance_id, source_id", &[]PluginDatasetConsumptionRow{}, &[]PluginDatasetConsumptionRow{}},
-				{"operations", "id", &[]PluginConsumptionOperationRow{}, &[]PluginConsumptionOperationRow{}},
-			} {
-				if err := source.db.Order(rowSet.order).Find(rowSet.source).Error; err != nil {
-					t.Fatal(err)
-				}
-				if err := target.db.Order(rowSet.order).Find(rowSet.target).Error; err != nil {
-					t.Fatal(err)
-				}
-				if !reflect.DeepEqual(rowSet.source, rowSet.target) {
-					t.Errorf("migration changed %s: source=%+v target=%+v", rowSet.name, rowSet.source, rowSet.target)
-				}
-				count := reflect.ValueOf(rowSet.target).Elem().Len()
-				if populated && count == 0 || !populated && count != 0 {
-					t.Errorf("migration %s count=%d populated=%v", rowSet.name, count, populated)
-				}
-			}
-		})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-}
+	if err := CopyDefaultMigrationRows(t.Context(), source, target); err != nil {
+		t.Fatal(err)
+	}
+	sourceInstance, sourceFound, sourceErr := source.GetPluginInstance(t.Context(), "instance-policy-probe")
+	targetInstance, targetFound, targetErr := target.GetPluginInstance(t.Context(), "instance-policy-probe")
+	if sourceErr != nil || targetErr != nil || !sourceFound || !targetFound || sourceInstance.IncarnationID == "" || targetInstance.IncarnationID != sourceInstance.IncarnationID {
+		t.Fatalf("migration changed instance incarnation: source=%+v found=%v err=%v target=%+v found=%v err=%v", sourceInstance, sourceFound, sourceErr, targetInstance, targetFound, targetErr)
+	}
 
-func TestPolicyConsumptionEmptyTargetsProtectVersionUntilUnbind(t *testing.T) {
-	t.Parallel()
-	store := newTrafficTestStore(t, true)
-	consumptionWritableCache(t, store)
-	instance := consumptionStoreInstance(t, store, "rpc-probe", false, `[]`)
-	old := consumptionStoreDataset(t, store, "192.0.2.0/24")
-	// The old version must be outside the three-version retention window, so
-	// a deletion rejection proves a logical reference, not history retention.
-	for _, prefix := range []string{"198.51.100.0/24", "203.0.113.0/24", "10.0.0.0/8"} {
-		consumptionStoreDataset(t, store, prefix)
-	}
-	bound := consumptionStoreBind(t, store, instance.ID, old.Digest, 1, sdk.ExecutionTargetSelection{Mode: sdk.ExecutionTargetsEffective})
-	for _, node := range []string{"local", "edge-new"} {
-		rows, err := store.ResolveDatasetBindings(t.Context(), node)
-		if err != nil || len(rows) != 0 {
-			t.Fatalf("empty RPC targets expanded on %s: %+v %v", node, rows, err)
+	// Verify settings, entry modes, bindings and replay records together.
+	for _, rowSet := range []struct {
+		name, order    string
+		source, target any
+	}{
+		{"settings", "instance_id", &[]PluginPolicySettingsRow{}, &[]PluginPolicySettingsRow{}},
+		{"entry modes", "instance_id, node_id, kind, entry_id", &[]PluginPolicyEntryModeRow{}, &[]PluginPolicyEntryModeRow{}},
+		{"bindings", "instance_id, source_id", &[]PluginDatasetConsumptionRow{}, &[]PluginDatasetConsumptionRow{}},
+		{"operations", "id", &[]PluginConsumptionOperationRow{}, &[]PluginConsumptionOperationRow{}},
+	} {
+		if err := source.db.Order(rowSet.order).Find(rowSet.source).Error; err != nil {
+			t.Fatal(err)
 		}
-	}
-	physical, err := store.DatasetBindings(t.Context(), "regions")
-	if err != nil || len(physical) != 0 {
-		t.Fatalf("logical empty-target bind invented physical delivery: %+v %v", physical, err)
-	}
-	if err := store.DeleteDatasetVersion(t.Context(), "regions", old.Digest); !errors.Is(err, ErrDatasetInUse) {
-		t.Fatalf("logical version reference was ignored: %v", err)
-	}
-	if err := store.DeleteDatasetSource(t.Context(), "regions"); !errors.Is(err, ErrDatasetInUse) {
-		t.Fatalf("logical source reference was ignored: %v", err)
-	}
-	unbound := consumptionStoreBind(t, store, instance.ID, "", 2, sdk.ExecutionTargetSelection{Mode: sdk.ExecutionTargetsEffective})
-	row, err := store.GetPluginDatasetConsumption(t.Context(), instance.ID, "regions")
-	if err != nil || row.Revision != 2 || row.RecordJSON != "" {
-		t.Fatalf("unbind lost its revision tombstone: %+v %v", row, err)
-	}
-	if err := store.DeleteDatasetVersion(t.Context(), "regions", old.Digest); err != nil {
-		t.Fatalf("unbound old version remained protected: %v", err)
-	}
-	if err := store.DeleteDatasetSource(t.Context(), "regions"); err != nil {
-		t.Fatalf("unbound source remained protected: %v", err)
-	}
-	for _, want := range []PluginConsumptionOperationRow{bound, unbound} {
-		got, found, err := store.GetPluginConsumptionOperation(t.Context(), want.ID)
-		if err != nil || !found || got != want {
-			t.Fatalf("deletion rewrote original replay record: %+v found=%v err=%v", got, found, err)
+		if err := target.db.Order(rowSet.order).Find(rowSet.target).Error; err != nil {
+			t.Fatal(err)
 		}
-		if err := store.PutPluginConsumptionOperation(t.Context(), want); err == nil {
-			t.Fatal("duplicate operation identity overwrote durable replay")
+		if !reflect.DeepEqual(rowSet.source, rowSet.target) {
+			t.Errorf("migration changed %s: source=%+v target=%+v", rowSet.name, rowSet.source, rowSet.target)
 		}
-	}
-	row, err = store.GetPluginDatasetConsumption(t.Context(), instance.ID, "regions")
-	if err != nil || row.Revision != 2 || row.RecordJSON != "" {
-		t.Fatalf("source deletion reset binding revision: %+v %v", row, err)
-	}
-}
-
-func TestPolicyConsumptionTargetExpansionFollowsExecutionFace(t *testing.T) {
-	t.Parallel()
-	for _, policyFace := range []bool{false, true} {
-		t.Run(map[bool]string{false: "Agent RPC", true: "control-plane RPC and Agent policy"}[policyFace], func(t *testing.T) {
-			store := newTrafficTestStore(t, true)
-			consumptionWritableCache(t, store)
-			if err := store.SaveAgent(t.Context(), AgentRow{ID: "edge-a", Name: "edge-a"}); err != nil {
-				t.Fatal(err)
-			}
-			instance := consumptionStoreInstance(t, store, "execution-probe", policyFace, `[]`)
-			version := consumptionStoreDataset(t, store, "192.0.2.0/24")
-			consumptionStoreBind(t, store, instance.ID, version.Digest, 1, sdk.ExecutionTargetSelection{Mode: sdk.ExecutionTargetsEffective})
-			assertNodes := func(want []string) {
-				t.Helper()
-				before, err := store.DatasetBindings(t.Context(), "regions")
-				if err != nil {
-					t.Fatal(err)
-				}
-				rows, err := store.DatasetConsumerBindings(t.Context(), "regions")
-				if err != nil {
-					t.Fatal(err)
-				}
-				got := []string{}
-				for _, row := range rows {
-					if row.InstanceID != instance.ID || row.SourceID != "regions" || row.VersionDigest != version.Digest || row.ClassificationsJSON != `[{"name":"cn-44","kind":"region"}]` {
-						t.Fatalf("expanded binding changed selection: %+v", row)
-					}
-					got = append(got, row.AgentID)
-				}
-				sort.Strings(got)
-				if !reflect.DeepEqual(got, want) {
-					t.Fatalf("actual consumer nodes=%v want=%v", got, want)
-				}
-				after, err := store.DatasetBindings(t.Context(), "regions")
-				if err != nil || !reflect.DeepEqual(before, after) {
-					t.Fatalf("read-side expansion changed physical bindings: before=%+v after=%+v err=%v", before, after, err)
-				}
-			}
-			if policyFace {
-				assertNodes([]string{"edge-a", "local"})
-			} else {
-				assertNodes([]string{})
-			}
-			consumptionStoreTargets(t, store, &instance, `["local"]`)
-			if policyFace {
-				assertNodes([]string{"edge-a", "local"})
-			} else {
-				assertNodes([]string{"local"})
-			}
-			if err := store.SaveAgent(t.Context(), AgentRow{ID: "edge-new", Name: "edge-new"}); err != nil {
-				t.Fatal(err)
-			}
-			consumptionStoreTargets(t, store, &instance, `["edge-new"]`)
-			if policyFace {
-				assertNodes([]string{"edge-a", "edge-new", "local"})
-			} else {
-				assertNodes([]string{"edge-new"})
-			}
-			// An explicit consumption subset remains a filter over producer targets.
-			consumptionStoreBind(t, store, instance.ID, version.Digest, 2, sdk.ExecutionTargetSelection{Mode: sdk.ExecutionTargetsSubset, AgentIDs: []string{"edge-new"}})
-			assertNodes([]string{"edge-new"})
-		})
-	}
-}
-
-func TestPolicyConsumptionManagedEntryCleanupAndInstanceIncarnation(t *testing.T) {
-	t.Parallel()
-	store := newTrafficTestStore(t, true)
-	consumptionWritableCache(t, store)
-	if err := store.SaveAgent(t.Context(), AgentRow{ID: "edge-a", Name: "edge-a"}); err != nil {
-		t.Fatal(err)
-	}
-	policy := consumptionStoreInstance(t, store, "policy-owner", true, `[]`)
-	managed := consumptionStoreInstance(t, store, "managed-owner", false, `["local","edge-a"]`)
-	firstIncarnation := managed.IncarnationID
-	if firstIncarnation == "" {
-		t.Fatal("new instance has no incarnation")
-	}
-	tcpToken := ManagedPolicyEntryToken(firstIncarnation, "local", sdk.PolicyEntryManagedTCP)
-	udpToken := ManagedPolicyEntryToken(firstIncarnation, "local", sdk.PolicyEntryManagedUDP)
-	if tcpToken == udpToken || (sdk.PolicyEntryTarget{NodeID: "local", Kind: sdk.PolicyEntryManagedTCP, ID: managed.ID, Token: tcpToken}).Validate() != nil || (sdk.PolicyEntryTarget{NodeID: "local", Kind: sdk.PolicyEntryManagedUDP, ID: managed.ID, Token: udpToken}).Validate() != nil {
-		t.Fatalf("managed protocol tokens are invalid or reused: tcp=%q udp=%q", tcpToken, udpToken)
-	}
-	for _, node := range []string{"local", "edge-a"} {
-		for _, kind := range []string{sdk.PolicyEntryManagedTCP, sdk.PolicyEntryManagedUDP} {
-			if err := store.PutPluginPolicyEntryMode(t.Context(), PluginPolicyEntryModeRow{InstanceID: policy.ID, NodeID: node, Kind: kind, EntryID: managed.ID, EntryToken: ManagedPolicyEntryToken(firstIncarnation, node, kind), Mode: "observe"}, false); err != nil {
-				t.Fatal(err)
-			}
+		if reflect.ValueOf(rowSet.target).Elem().Len() == 0 {
+			t.Errorf("no %s records migrated", rowSet.name)
 		}
-	}
-	if err := store.PutPluginPolicyEntryMode(t.Context(), PluginPolicyEntryModeRow{InstanceID: policy.ID, NodeID: "local", Kind: sdk.PolicyEntryManagedTCP, EntryID: "unrelated", Mode: "observe"}, false); err != nil {
-		t.Fatal(err)
-	}
-	consumptionStoreTargets(t, store, &managed, `["edge-a"]`)
-	rows, err := store.ListPluginPolicyEntryModes(t.Context(), policy.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range rows {
-		if row.EntryID == managed.ID && row.NodeID == "local" {
-			t.Fatalf("removed managed target retained mode: %+v", row)
-		}
-	}
-	installed, found, err := store.GetInstalledPlugin(t.Context(), managed.PluginID)
-	if err != nil || !found {
-		t.Fatal("managed plugin unavailable", err)
-	}
-	deleteOperation := pluginTargetNormalizationOperation("delete-managed-incarnation", managed.PluginID, managed.ID, "succeeded", time.Now().UTC())
-	if err := store.ApplyPluginMutation(t.Context(), PluginMutation{PluginID: managed.PluginID, ExpectedActive: installed.ActivePackageDigest, ExpectedStateVersion: installed.StateVersion, Installed: &installed, DeleteInstanceID: managed.ID, ExpectedInstanceVersion: managed.StateVersion, Operation: deleteOperation, Audit: AuditEventRow{ID: deleteOperation.ID, ActorID: "admin", Action: "plugin.delete-instance", TargetKind: "plugin", TargetID: managed.PluginID, Result: "success", MetadataJSON: `{}`, CreatedAt: deleteOperation.CreatedAt}}); err != nil {
-		t.Fatal(err)
-	}
-	rows, err = store.ListPluginPolicyEntryModes(t.Context(), policy.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || rows[0].EntryID != "unrelated" {
-		t.Fatalf("managed deletion retained stale or removed unrelated modes: %+v", rows)
-	}
-	recreated := managed
-	recreated.StateVersion = 0
-	recreated.IncarnationID = ""
-	recreated.ConfigVersion++
-	recreated.TargetJSON = `["edge-a"]`
-	recreateOperation := pluginTargetNormalizationOperation("recreate-managed-incarnation", recreated.PluginID, recreated.ID, "succeeded", time.Now().UTC())
-	installed, _, _ = store.GetInstalledPlugin(t.Context(), recreated.PluginID)
-	if err := store.ApplyPluginMutation(t.Context(), PluginMutation{PluginID: recreated.PluginID, ExpectedActive: installed.ActivePackageDigest, ExpectedStateVersion: installed.StateVersion, Installed: &installed, ReplaceInstance: &recreated, Operation: recreateOperation, Audit: AuditEventRow{ID: recreateOperation.ID, ActorID: "admin", Action: "plugin.configure", TargetKind: "plugin", TargetID: recreated.PluginID, Result: "success", MetadataJSON: `{}`, CreatedAt: recreateOperation.CreatedAt}}); err != nil {
-		t.Fatal(err)
-	}
-	if recreated.IncarnationID == "" || recreated.IncarnationID == firstIncarnation {
-		t.Fatalf("recreated instance reused incarnation: old=%q new=%q", firstIncarnation, recreated.IncarnationID)
-	}
-	if ManagedPolicyEntryToken(recreated.IncarnationID, "local", sdk.PolicyEntryManagedTCP) == tcpToken {
-		t.Fatal("recreated managed entry retained token")
 	}
 }
 

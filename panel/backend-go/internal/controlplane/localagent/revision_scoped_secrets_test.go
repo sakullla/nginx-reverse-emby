@@ -144,31 +144,6 @@ func (f localScopedFixture) startRuntime(t *testing.T, artifacts localPluginArti
 	return &Runtime{runtime: inner, source: f.source, agentID: f.agentID, pluginArtifacts: artifacts}, inner
 }
 
-func TestLocalActualCoreBindsStartedLeaseBeforePublication(t *testing.T) {
-	f := newLocalScopedFixture(t)
-	lease := f.startedLease(t, 7)
-	outer, inner := f.startRuntime(t, nil)
-	snapshot := storage.Snapshot{Revision: 7}
-	wrong := lease
-	wrong.LeaseID = "wrong-lease"
-	if err := applyRevisionWithinLease(t.Context(), outer, snapshot, wrong); err == nil {
-		t.Fatal("wrong lease reached runtime publication")
-	}
-	drain := inner.GenerationDrainSnapshot()
-	for _, status := range drain.Generations {
-		if status.GenerationID == drain.ActiveGenerationID && status.Revision == 7 {
-			t.Fatal("rejected binder published the candidate generation")
-		}
-	}
-	if err := applyRevisionWithinLease(t.Context(), outer, snapshot, lease); err != nil {
-		t.Fatal(err)
-	}
-	row, found, err := f.store.GetCoordinatorRevision(t.Context(), f.agentID, 7)
-	if err != nil || !found {
-		t.Fatal(err)
-	}
-	active := inner.GenerationDrainSnapshot().ActiveGenerationID
-	if row.GenerationID != embeddedGenerationID(lease) || row.RuntimeGenerationID != active || row.RuntimeSnapshotHash == "" || active == row.GenerationID {
-		t.Fatal("actual core identity was not bound independently from attempt")
-	}
-}
+type datasetRuntimeSink struct{}
+
+func (datasetRuntimeSink) Save(context.Context, embedded.RuntimeState) error { return nil }

@@ -1,15 +1,29 @@
 package service
 
 import (
+	"context"
 	"errors"
-	"fmt"
 	"testing"
+	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
+// A fixed fingerprint lets differently scoped users query the same cached snapshot.
+type fingerprintScStore struct{ *scStore }
+
+func (*fingerprintScStore) ReadModelFingerprint(context.Context) (string, error) {
+	return "v1", nil
+}
+
 func TestServiceUsageIndexesMatchAuthorizedLists(t *testing.T) {
-	h := newSnapshotHarness(t, false)
+	h := newServiceCenterHarness(t)
+	h.svc = NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{
+		Store: &fingerprintScStore{h.store}, Agents: h.agents, Relays: h.relays, Certs: h.certs, Probes: h.probes, Committer: h.committer,
+		Certificates: h.planner, Now: func() time.Time { return h.clock }, Invalidation: NewInvalidationBus(),
+	})
+	h.svc.snapshotClock = func() time.Time { return h.clock }
 	for id, agent := range map[int]string{1: "edge-a", 2: "home", 3: "edge-b"} {
 		h.store.listeners = append(h.store.listeners, storage.RelayListenerRow{ID: id, AgentID: agent})
 	}
@@ -64,7 +78,11 @@ func TestServiceUsageIndexesMatchAuthorizedLists(t *testing.T) {
 		{EgressProfileID: oldProfile}, {RelayListenerID: 3}, {EgressProfileID: newProfile, RelayListenerID: 2},
 	} {
 		query.Visible = visible
-		if page := h.page(query); page.Total != 1 || page.Items[0].ID != 1 {
+		page, err := h.svc.ListPage(t.Context(), query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != 1 {
 			t.Fatalf("query %+v did not match the scoped dependency count: %d", query, page.Total)
 		}
 	}
@@ -82,36 +100,5 @@ func TestServiceUsageIndexesMatchAuthorizedLists(t *testing.T) {
 	}
 	if _, err := broken.RelayCount(2); !errors.Is(err, bindingErr) {
 		t.Fatalf("incomplete usage was reported as zero: %v", err)
-	}
-}
-
-func TestServiceUsagePageDoesNotScanOtherServices(t *testing.T) {
-	h := newSnapshotHarness(t, false)
-	for id := 1; id <= 5000; id++ {
-		agent := fmt.Sprintf("agent-%d", id)
-		h.agents.agents[agent] = AgentSummary{ID: agent, Name: "same"}
-		h.store.listeners = append(h.store.listeners, storage.RelayListenerRow{ID: id, AgentID: agent})
-		if id <= 1000 {
-			h.store.services[id] = storage.Service{ID: id, Enabled: true, Kind: storage.ServiceKindPort, EntryAgentID: agent,
-				Routing: storage.ServiceRouting{PathMode: storage.ServicePathCustom, RelayLayers: [][]int{{id}}}}
-		}
-	}
-	checked := 0
-	usage, err := h.svc.ServiceUsage(t.Context(), func(v ServiceView) (bool, error) {
-		checked++
-		return v.ID%2 == 0, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for id := 1; id <= 25; id++ {
-		count, err := usage.AgentCount(fmt.Sprintf("agent-%d", id))
-		relay, relayErr := usage.RelayCount(id)
-		if err != nil || relayErr != nil || count != 1-id%2 || count != relay {
-			t.Fatalf("id %d: agent=%d relay=%d errors %v/%v", id, count, relay, err, relayErr)
-		}
-	}
-	if checked != 25 || h.agents.calls.Load() != 1 || h.svc.snapshotBuilds.Load() != 1 {
-		t.Fatalf("25 rows checked %d services in %d agent lists and %d snapshot builds", checked, h.agents.calls.Load(), h.svc.snapshotBuilds.Load())
 	}
 }

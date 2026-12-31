@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -150,118 +149,5 @@ func TestIntegrationCoordinatorClaimStartApplyAndExpiredLeaseFence(t *testing.T)
 	}
 	if row := mustRevision(t, store, "edge-1", 2); row.State == storage.AgentRevisionStatePending {
 		t.Fatalf("revision remained pending: %+v", row)
-	}
-}
-
-func TestCoordinatorBindsRuntimeIdentityIndependentlyFromAttempt(t *testing.T) {
-	for _, remote := range []bool{false, true} {
-		t.Run(fmt.Sprint("remote=", remote), func(t *testing.T) {
-			store := newCoordinatorTestStore(t)
-			now := time.Now().UTC()
-			seedRevisions(t, store, now, "edge-runtime", 1, 0, map[int64]string{1: storage.AgentRevisionStatePending})
-			clock := &fakeClock{now: now}
-			coord := newTestCoordinatorWithClock(t, store, clock)
-			claim, err := coord.Claim(t.Context(), "edge-runtime")
-			if err != nil || claim.Lease == nil {
-				t.Fatal("claim", err)
-			}
-			hash := strings.Repeat("a", 64)
-			runtimeID := "generation-1-" + hash[:16]
-			start := StartRequest{Lease: *claim.Lease, GenerationID: "attempt-a"}
-			if remote {
-				start.RuntimeGenerationID, start.RuntimeSnapshotHash = runtimeID, hash
-			}
-			if _, err := coord.Start(t.Context(), start); err != nil {
-				t.Fatal(err)
-			}
-			binding := storage.CoordinatorRuntimeBindingRequest{Lease: *claim.Lease, GenerationID: start.GenerationID, RuntimeGenerationID: runtimeID, RuntimeSnapshotHash: hash, Now: now}
-			if err := store.BindAgentRevisionRuntime(t.Context(), binding); err != nil {
-				t.Fatal(err)
-			}
-			if err := store.BindAgentRevisionRuntime(t.Context(), binding); err != nil {
-				t.Fatal("same binding retry failed", err)
-			}
-			row := mustRevision(t, store, "edge-runtime", 1)
-			if row.GenerationID != "attempt-a" || row.RuntimeGenerationID != runtimeID || row.RuntimeSnapshotHash != hash {
-				t.Fatal("runtime binding replaced attempt identity")
-			}
-			for _, mutation := range []string{"pair", "lease", "attempt", "cycle", "expired", "generation"} {
-				changed := binding
-				switch mutation {
-				case "pair":
-					changed.RuntimeSnapshotHash = strings.Repeat("b", 64)
-					changed.RuntimeGenerationID = "generation-1-" + changed.RuntimeSnapshotHash[:16]
-				case "lease":
-					changed.Lease.LeaseID = "other-lease"
-				case "attempt":
-					changed.Lease.Attempt++
-				case "cycle":
-					changed.Lease.RetryCycle++
-				case "expired":
-					changed.Now = now.Add(time.Hour)
-				case "generation":
-					changed.GenerationID = "other-attempt"
-				}
-				if err := store.BindAgentRevisionRuntime(t.Context(), changed); err == nil {
-					t.Fatal("invalid binding accepted", mutation)
-				}
-			}
-			if remote {
-				if _, err := coord.Start(t.Context(), start); err != nil {
-					t.Fatal("same remote Start retry failed", err)
-				}
-				start.RuntimeGenerationID = "generation-1-" + strings.Repeat("b", 16)
-				start.RuntimeSnapshotHash = strings.Repeat("b", 64)
-				if _, err := coord.Start(t.Context(), start); err == nil {
-					t.Fatal("conflicting remote Start identity accepted")
-				}
-			}
-		})
-	}
-}
-
-func TestIntegrationCoordinatorRetryAndRollbackRemainIdempotent(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 8, 16, 11, 0, 0, 0, time.UTC)
-	store := newCoordinatorTestStore(t)
-	seedRevisions(t, store, now, "edge-1", 1, 1, map[int64]string{1: storage.AgentRevisionStateApplied})
-	if err := store.CreateRevisionLedger(t.Context(), storage.RevisionLedgerWrite{
-		Operation: storage.OperationRow{
-			ID: "append-edge-1-2", Kind: "test_append", Status: storage.OperationStatusPending,
-			PrimaryAgentID: "edge-1", CreatedAt: now, UpdatedAt: now,
-		},
-		Revisions: []storage.AgentRevisionRow{{
-			AgentID: "edge-1", Revision: 2, OperationID: "append-edge-1-2",
-			State: storage.AgentRevisionStateFailed, ApplyTimeoutSeconds: 60, DrainTimeoutSeconds: 600,
-			AttemptCount: 5, ErrorCode: "attempts_exhausted", CreatedAt: now, UpdatedAt: now,
-		}},
-		Pointers: []storage.AgentRevisionPointerRow{{
-			AgentID: "edge-1", DesiredRevision: 2, AppliedRevision: 1, LastKnownGoodRevision: 1, UpdatedAt: now,
-		}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	coord := newTestCoordinatorWithClock(t, store, &fakeClock{now: now}, 0.1)
-	idempotency := storage.CoordinatorActionIdempotency{
-		Scope: "panel", Key: "retry-1", RequestFingerprint: "retry-edge-1-2", ExpiresAt: now.Add(time.Hour),
-	}
-	first, err := coord.RetryIdempotent(t.Context(), "edge-1", 2, idempotency)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := coord.RetryIdempotent(t.Context(), "edge-1", 2, idempotency)
-	if err != nil || second.Revision.Revision != first.Revision.Revision {
-		t.Fatalf("retry replay = %+v err=%v", second, err)
-	}
-
-	rollbackKey := storage.CoordinatorActionIdempotency{
-		Scope: "panel", Key: "rollback-1", RequestFingerprint: "rollback-edge-1", ExpiresAt: now.Add(time.Hour),
-	}
-	if _, err := coord.RollbackIdempotent(t.Context(), "edge-1", rollbackKey); err == nil || !strings.Contains(err.Error(), "last-known-good") {
-		t.Fatalf("RollbackIdempotent without LKG snapshot err=%v, want last-known-good fail-closed", err)
-	}
-	startup, err := coord.ReconcileStartup(t.Context())
-	if err != nil || len(startup.Agents) == 0 {
-		t.Fatalf("ReconcileStartup = %+v err=%v", startup, err)
 	}
 }

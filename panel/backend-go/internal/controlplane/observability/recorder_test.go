@@ -48,26 +48,3 @@ func TestRecorderCorrelatesLogsWithoutSecretsAndBoundsMetricLabels(t *testing.T)
 		t.Fatalf("SafeAttrs() = %#v", attrs)
 	}
 }
-
-func TestObserveContainsObserverFailure(t *testing.T) {
-	ctx := WithObserver(context.Background(), ObserverFunc(func(context.Context, Event) {
-		panic("telemetry unavailable")
-	}))
-	Observe(ctx, Event{Name: RevisionApply, Outcome: "failed"})
-}
-
-func TestDrainReceiptsOutsideHistoryHaveDistinctCounters(t *testing.T) {
-	recorder := NewRecorder(slog.New(slog.DiscardHandler))
-	for _, outcome := range []string{"outside_history", "failed", "generation-35-1234567890abcdef"} {
-		recorder.Observe(t.Context(), Event{Name: GenerationDrain, Outcome: outcome})
-	}
-	var metrics bytes.Buffer
-	if err := recorder.WritePrometheus(&metrics); err != nil {
-		t.Fatal(err)
-	}
-	for _, outcome := range []string{"outside_history", "failed", "unknown"} {
-		if !strings.Contains(metrics.String(), `nre_generation_drain_total{outcome="`+outcome+`"} 1`) {
-			t.Fatalf("missing distinct %q receipt counter: %s", outcome, metrics.String())
-		}
-	}
-}

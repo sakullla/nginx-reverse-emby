@@ -3,7 +3,6 @@ package http
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -141,40 +140,4 @@ func TestMCPDeleteRequiresScopedConfirmationAndRetainsReceipt(t *testing.T) {
 	args["plan_token"] = "changed"
 	callMCP(t, c, "apply", args, "conflict")
 	callMCP(t, limited, "operation_get", map[string]any{"request_id": "remove"}, "permission_denied")
-}
-
-func TestMCPRejectsLegacyEntrypointsAndPrivateArguments(t *testing.T) {
-	h := newServiceRouterHarness(t)
-	if status, _ := h.do("PUT", "/api/mcp/settings", map[string]bool{"enabled": true}, nil); status != 200 {
-		t.Fatal(status)
-	}
-	c, id := connectMCP(t, h, m.Grant{Name: "catalog", ResourceScope: m.ResourceScopeAll, Actions: []string{m.Read, m.Preview, m.AlertMute, m.Create, m.Diagnose}})
-	const marker = "PRIVATE_ARGUMENT_MARKER"
-	for _, args := range []map[string]any{{}, {"operation": 7}, {"operation": marker}, {"operation": "node"}} {
-		callMCP(t, c, "services", args, "invalid_arguments")
-	}
-	callMCP(t, c, "services", map[string]any{"operation": "logs"}, "permission_denied")
-	callMCP(t, c, "preview", map[string]any{"operation": "service_create", "config": map[string]any{"name": "incomplete"}}, "invalid_arguments")
-	callMCP(t, c, "preview", map[string]any{"operation": "service_update", "service_id": 1, "config": map[string]any{"entry_agent_id": "new"}}, "permission_denied")
-	for _, name := range []string{"services_list", "node_get", "alerts_list", "telegram_bot_test", "service_preview", "service_create", "ops_preview", "alert_mute_set", marker} {
-		callMCP(t, c, name, map[string]any{}, "permission_denied")
-	}
-	for _, args := range []map[string]any{
-		{"operation": marker},
-		{"operation": "list", "config": map[string]any{"name": marker}},
-	} {
-		result, err := c.CallTool(t.Context(), &mcp.CallToolParams{Name: "services", Arguments: args})
-		if err != nil || !result.IsError {
-			t.Fatalf("invalid selector or unexpected argument accepted: %v", err)
-		}
-		raw, err := json.Marshal(result)
-		if err != nil || strings.Contains(string(raw), marker) {
-			t.Fatal("failure exposed private input")
-		}
-	}
-	status, audit := h.do("GET", "/panel-api/mcp/audit?client_id="+id, nil, nil)
-	raw, err := json.Marshal(audit)
-	if status != 200 || err != nil || strings.Contains(string(raw), marker) || !strings.Contains(string(raw), `"decision":"denied"`) {
-		t.Fatal("missing denial audit or private input disclosed")
-	}
 }

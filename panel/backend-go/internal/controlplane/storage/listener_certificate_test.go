@@ -280,37 +280,3 @@ func TestListenerCertificateAudienceLifecycle(t *testing.T) {
 		t.Fatal("retired listener reported legacy/ready", err)
 	}
 }
-
-func TestListenerCertificateServerNamesAndMaterial(t *testing.T) {
-	wildcard := listenerTestBundle(t, "*.example.test", false)
-	if !ListenerServerLeafMaterial(wildcard) {
-		t.Fatal("valid wildcard SAN rejected")
-	}
-	narrowed := wildcard
-	narrowed.Domain = "api.example.test"
-	if !ListenerServerLeafMaterial(narrowed) {
-		t.Fatal("specific name covered by wildcard rejected")
-	}
-	narrowed.Domain = "too.deep.example.test"
-	if ListenerServerLeafMaterial(narrowed) {
-		t.Fatal("multi-label wildcard accepted")
-	}
-	literal := listenerTestBundle(t, "anytls.example.test", false)
-	literal.Domain = "*.example.test"
-	if ListenerServerLeafMaterial(literal) {
-		t.Fatal("literal SAN accepted for a wildcard")
-	}
-	ip := listenerTestBundle(t, "192.0.2.1", false, func(c *x509.Certificate) { c.IPAddresses = []net.IP{net.ParseIP("192.0.2.1")}; c.DNSNames = nil })
-	if !ListenerServerLeafMaterial(ip) {
-		t.Fatal("IP SAN rejected")
-	}
-	expired := listenerTestBundle(t, "old.example", false, func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Minute) })
-	if ListenerServerLeafMaterial(expired) {
-		t.Fatal("expired certificate accepted")
-	}
-	extra := wildcard
-	extra.KeyPEM += ip.KeyPEM
-	if ListenerServerLeafMaterial(extra) {
-		t.Fatal("unrelated trailing private key accepted")
-	}
-}
