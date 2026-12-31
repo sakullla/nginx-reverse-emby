@@ -66,6 +66,14 @@ describe('plugin change scope', () => {
     expect(pluginImpact(all).services.map(row => row.id)).toEqual([18, 9])
   })
 
+  it('marks confirmed references as partial when implicit entry policies may also apply', () => {
+    const current = detail('waf')
+    current.policy_services_partial = true
+    const scope = pluginImpact(current)
+    expect(scope.services.map(row => row.id)).toEqual([1, 2, 3])
+    expect(scope.partial).toBe(true)
+  })
+
   it('does not report zero sites from a legacy response, and refreshes the policy scope on demand', async () => {
     const detail = { plugin: { plugin_id: 'waf' }, instances: [{ id: 'one', targets: ['edge'] }] }
     fetchPluginDetail.mockResolvedValueOnce({ ...detail, policy_services: [] })

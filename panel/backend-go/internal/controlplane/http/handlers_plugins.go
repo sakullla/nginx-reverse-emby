@@ -509,24 +509,25 @@ func (d Dependencies) handlePlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, pluginDetailView{
 		PluginDetail: detail, PublishedEntries: entries,
-		PolicyServices: d.pluginPolicyServices(r.Context(), actor, detail.Instances),
+		PolicyServices:        d.pluginPolicyServices(r.Context(), actor, detail),
+		PolicyServicesPartial: detail.HasAutomaticEntryPolicies(),
 	})
 }
 
 // A missing list means usage could not be established. An empty list is
 // returned only after checking the caller's authorized services.
-func (d Dependencies) pluginPolicyServices(ctx context.Context, actor authz.Actor, instances []service.PluginInstanceDetail) *[]service.PluginPolicyService {
+func (d Dependencies) pluginPolicyServices(ctx context.Context, actor authz.Actor, detail service.PluginDetail) *[]service.PluginPolicyService {
 	if !actor.Bootstrap && !actor.Has(authz.PermissionResourceRead) {
 		return nil
 	}
-	if len(instances) == 0 {
+	if len(detail.Instances) == 0 || !detail.ProjectsAgentPolicy() {
 		return &[]service.PluginPolicyService{}
 	}
 	usage := d.serviceUsage(ctx)
 	if usage == nil {
 		return nil
 	}
-	refs, err := usage.PolicyServices(instances)
+	refs, err := usage.PolicyServices(detail, d.Config.LocalAgentID)
 	if err != nil {
 		return nil
 	}
@@ -873,8 +874,9 @@ func (d Dependencies) handlePluginUnpublish(w http.ResponseWriter, r *http.Reque
 
 type pluginDetailView struct {
 	service.PluginDetail
-	PublishedEntries []pluginPublishedEntry         `json:"published_entries"`
-	PolicyServices   *[]service.PluginPolicyService `json:"policy_services,omitempty"`
+	PublishedEntries      []pluginPublishedEntry         `json:"published_entries"`
+	PolicyServicesPartial bool                           `json:"policy_services_partial,omitempty"`
+	PolicyServices        *[]service.PluginPolicyService `json:"policy_services,omitempty"`
 }
 
 type pluginPublishResult struct {

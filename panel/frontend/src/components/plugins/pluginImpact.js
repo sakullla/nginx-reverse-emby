@@ -16,7 +16,7 @@ export function pluginImpact(detail, { instanceId, agentId, services = [], restr
   const related = new Map()
   const labels = new Map(services.map(service => [serviceId(service.id ?? service.service_id), service.name]))
   const policies = Array.isArray(detail.policy_services) ? detail.policy_services : null
-  let partial = restricted || (policies === null && instanceIDs.size > 0)
+  let partial = restricted || detail.policy_services_partial === true || (policies === null && instanceIDs.size > 0)
   function addService(rawId) {
     const id = serviceId(rawId)
     if (!id || (restricted && !labels.has(id))) {
