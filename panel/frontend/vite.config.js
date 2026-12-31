@@ -11,30 +11,10 @@ export default defineConfig({
     environment: 'jsdom',
     pool: 'vmThreads',
     setupFiles: ['./src/test/setup.js', './src/i18n/testSetup.js'],
-    exclude: [
-      'src/context/agentSelection.test.mjs',
-      'src/hooks/__tests__/useIdSearch.test.js',
-      'src/pages/outboundProxyURL.test.js',
-      'src/utils/agentFilter.test.js',
-      'src/utils/agentMetrics.test.js',
-      'src/utils/resolveResourceAgent.test.js',
-      'src/utils/resourceCardStatus.test.js',
-      'src/components/traffic/TrafficHistoryManager.test.js',
-      'src/components/traffic/TrafficPolicyForm.test.js',
-      'src/utils/__tests__/scrollHighlight.test.js'
-    ],
     include: [
-      'src/components/**/*.test.{js,mjs}',
-      'src/pages/**/*.test.js',
-      'src/api/**/*.test.{js,mjs}',
-      'src/composables/**/*.test.js',
-      'src/constants/**/*.{test,spec}.{js,mjs}',
-      'src/context/**/*.test.mjs',
-      'src/hooks/**/*.{test,spec}.{js,mjs}',
-      'src/i18n/**/*.test.{js,mjs}',
-      'src/stores/**/*.test.js',
-      'src/utils/**/*.{test,spec}.{js,mjs}',
-      'scripts/capture/**/*.test.mjs'
+      'src/**/*.{test,spec}.{js,mjs}',
+      'scripts/**/*.{test,spec}.{js,mjs}',
+      '*.{test,spec}.{js,mjs}'
     ]
   },
   build: {
