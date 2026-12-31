@@ -121,12 +121,12 @@
   box-shadow: none;
 }
 
-/* Secondary — plain surface with a control border */
+/* The label identifies a secondary action, unlike an empty input. */
 .btn-secondary,
 .btn--secondary {
   background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  border-color: var(--color-border-control);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-strong);
   box-shadow: none;
 }
 
@@ -275,7 +275,7 @@
   .btn--ghost,
   .btn--danger-soft,
   .btn--danger-ghost {
-    min-height: 2.5rem;
+    min-height: var(--control-height-lg);
     padding-inline: var(--space-3);
     border-radius: var(--radius-control);
   }
@@ -837,8 +837,8 @@
   position: fixed;
   inset: 0;
   background: var(--color-overlay);
-  backdrop-filter: blur(6px) saturate(125%);
-  -webkit-backdrop-filter: blur(6px) saturate(125%);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
   z-index: var(--z-modal-backdrop);
   display: flex;
   align-items: center;

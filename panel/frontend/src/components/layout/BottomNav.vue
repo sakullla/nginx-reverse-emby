@@ -323,7 +323,7 @@ onMounted(() => {
 
 .nav-item.active .nav-item__icon {
   background: var(--color-nav-selected);
-  color: var(--color-nav-selected-text);
+  color: var(--color-nav-indicator);
 }
 
 @media (min-width: 641px) {

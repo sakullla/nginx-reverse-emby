@@ -91,33 +91,33 @@ describe('navigation config', () => {
     expect(navBreadcrumbs('certs', t)).toEqual([{ label: '基础设施', to: null }])
     expect(navBreadcrumbs('pki', t)).toEqual([
       { label: '基础设施', to: null },
-      { label: '证书中心', to: '/certs' }
+      { label: '证书', to: '/certs' }
     ])
     expect(navBreadcrumbs('relay-listeners', t)).toEqual([{ label: '基础设施', to: null }])
     expect(navBreadcrumbs('egress-profiles', t)).toEqual([
       { label: '基础设施', to: null },
       { label: '网络与中继', to: '/relay-listeners' }
     ])
-    expect(navBreadcrumbs('notifications', t)).toEqual([{ label: '观测与告警', to: null }])
-    expect(navBreadcrumbs('logs', t)).toEqual([{ label: '观测与告警', to: null }])
-    expect(navBreadcrumbs('plugins', t)).toEqual([{ label: '扩展生态', to: null }])
+    expect(navBreadcrumbs('notifications', t)).toEqual([{ label: '监控', to: null }])
+    expect(navBreadcrumbs('logs', t)).toEqual([{ label: '监控', to: null }])
+    expect(navBreadcrumbs('plugins', t)).toEqual([{ label: '扩展', to: null }])
     expect(navBreadcrumbs('plugin-detail', t)).toEqual([
-      { label: '扩展生态', to: null },
-      { label: '插件中心', to: '/plugins' }
+      { label: '扩展', to: null },
+      { label: '插件', to: '/plugins' }
     ])
     expect(navBreadcrumbs('plugin-marketplace', t)).toEqual([
-      { label: '扩展生态', to: null },
-      { label: '插件中心', to: '/plugins' }
+      { label: '扩展', to: null },
+      { label: '插件', to: '/plugins' }
     ])
     expect(navBreadcrumbs('plugin-repositories', t)).toEqual([
-      { label: '扩展生态', to: null },
-      { label: '插件中心', to: '/plugins' }
+      { label: '扩展', to: null },
+      { label: '插件', to: '/plugins' }
     ])
     expect(navBreadcrumbs('unknown', t)).toEqual([])
 
     // Direct parent helper remains consistent.
-    expect(navBreadcrumbSection('plugin-repositories', t)).toEqual({ label: '插件中心', to: '/plugins' })
-    expect(navBreadcrumbSection('pki', t)).toEqual({ label: '证书中心', to: '/certs' })
+    expect(navBreadcrumbSection('plugin-repositories', t)).toEqual({ label: '插件', to: '/plugins' })
+    expect(navBreadcrumbSection('pki', t)).toEqual({ label: '证书', to: '/certs' })
     expect(navBreadcrumbSection('dashboard', t)).toBeNull()
   })
 
@@ -139,8 +139,8 @@ describe('navigation config', () => {
     expect(appsSection.items).toHaveLength(1)
     expect(appsSection.items[0]).toMatchObject({ href: '/panel-api/plugins/dns/', label: 'DNS', external: true })
     expect(sections.find((section) => section.key === INFRASTRUCTURE_GROUP_KEY).label).toBe('基础设施')
-    expect(sections.find((section) => section.key === OBSERVE_GROUP_KEY).label).toBe('观测与告警')
-    expect(sections.find((section) => section.key === PLUGINS_GROUP_KEY).label).toBe('扩展生态')
+    expect(sections.find((section) => section.key === OBSERVE_GROUP_KEY).label).toBe('监控')
+    expect(sections.find((section) => section.key === PLUGINS_GROUP_KEY).label).toBe('扩展')
   })
 
   it('omits the pluginApps section when no plugin declares a UI page', () => {

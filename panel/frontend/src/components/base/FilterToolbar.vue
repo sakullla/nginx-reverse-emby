@@ -314,7 +314,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
   max-width: 26rem;
   min-height: var(--control-height-md);
   padding: 0 var(--space-1-5) 0 var(--space-3);
-  border: 1px solid var(--color-border-control);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   box-shadow: none;
@@ -437,7 +437,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
   gap: var(--space-1-5);
   min-height: var(--control-height-md);
   padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-control);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   box-shadow: none;

@@ -80,6 +80,7 @@
 
 <script setup>
 import { computed, ref, useId, useSlots } from 'vue'
+import { useVisibleField } from './useVisibleField'
 import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useI18n } from '../../i18n'
 import { useAutoI18n } from '../../i18n/domTranslator'
@@ -127,6 +128,8 @@ const backdropStyle = useDialogFocus({
     if (props.closeOnClickModal || typeof props.beforeClose === 'function') requestClose('escape')
   }
 })
+useVisibleField(bodyRef, backdropStyle)
+
 let isClosing = false
 
 const drawerSizeClass = computed(() => `drawer--${props.size}`)
@@ -186,8 +189,8 @@ defineExpose({
   justify-content: flex-end;
   align-items: stretch;
   background: var(--color-overlay);
-  backdrop-filter: blur(6px) saturate(125%);
-  -webkit-backdrop-filter: blur(6px) saturate(125%);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
 }
 
 .drawer {
@@ -210,7 +213,7 @@ defineExpose({
 }
 
 .drawer--lg {
-  width: min(720px, 100vw);
+  width: min(680px, 100vw);
 }
 
 .drawer--xl {
@@ -222,7 +225,7 @@ defineExpose({
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4) var(--space-6);
   border-bottom: 1px solid var(--color-border-subtle);
   background: var(--color-bg-surface-raised);
   flex-shrink: 0;
@@ -235,7 +238,7 @@ defineExpose({
 
 .drawer__title {
   margin: 0;
-  font-size: var(--text-lg);
+  font-size: var(--text-xl);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   letter-spacing: -0.02em;
@@ -297,10 +300,10 @@ defineExpose({
 .drawer__body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: var(--space-5);
+  padding: var(--space-6);
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-5);
   overflow-y: auto;
   overflow-x: hidden;
   overflow-anchor: none;
@@ -320,8 +323,8 @@ defineExpose({
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-5);
-  padding-bottom: max(var(--space-3), env(safe-area-inset-bottom, 0px));
+  padding: var(--space-4) var(--space-6);
+  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--color-border-subtle);
   background: var(--color-bg-surface-raised);
   flex-shrink: 0;
@@ -367,6 +370,7 @@ defineExpose({
     height: auto;
     max-height: 96vh;
     max-height: 96dvh;
+    min-height: 0;
     border-left: none;
     border-top: 1px solid var(--color-border-default);
     border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
@@ -377,7 +381,7 @@ defineExpose({
   }
 
   .drawer__title {
-    font-size: var(--text-lg);
+    font-size: var(--text-xl);
   }
 
   .drawer-backdrop > .drawer {
@@ -401,14 +405,14 @@ defineExpose({
   }
 
   .drawer__close {
-    width: 2.5rem;
-    height: 2.5rem;
+    width: var(--control-height-lg);
+    height: var(--control-height-lg);
     margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0 0;
   }
 
   .drawer__body {
     padding: var(--space-4);
-    gap: var(--space-3);
+    gap: var(--space-4);
     scrollbar-gutter: auto;
   }
 

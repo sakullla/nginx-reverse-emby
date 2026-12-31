@@ -37,7 +37,7 @@
               </svg>
             </button>
           </div>
-          <div class="modal__body">
+          <div ref="bodyRef" class="modal__body">
             <slot />
           </div>
           <div v-if="showFooter" class="modal__footer">
@@ -54,6 +54,7 @@
 
 <script setup>
 import { ref, computed, useId } from 'vue'
+import { useVisibleField } from './useVisibleField'
 import { useDialogFocus } from '../../composables/useDialogFocus'
 import { useI18n } from '../../i18n'
 import { useAutoI18n } from '../../i18n/domTranslator'
@@ -86,6 +87,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'confirm'])
 const modalRef = ref(null)
+const bodyRef = ref(null)
 useAutoI18n(modalRef)
 const titleId = `modal-title-${useId()}`
 const backdropStyle = useDialogFocus({
@@ -96,6 +98,8 @@ const backdropStyle = useDialogFocus({
     if (props.closeOnClickModal || typeof props.beforeClose === 'function') requestClose('escape')
   }
 })
+useVisibleField(bodyRef, backdropStyle)
+
 let isClosing = false
 
 const modalSizeClass = computed(() => {
@@ -181,7 +185,7 @@ const confirm = () => {
 }
 
 .modal__title {
-  font-size: var(--text-lg);
+  font-size: var(--text-xl);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   margin: 0;
@@ -237,8 +241,8 @@ const confirm = () => {
   }
 
   .modal__close {
-    width: 2.5rem;
-    height: 2.5rem;
+    width: var(--control-height-lg);
+    height: var(--control-height-lg);
     margin-right: calc(-1 * var(--space-2));
   }
 

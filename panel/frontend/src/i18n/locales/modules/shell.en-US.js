@@ -23,14 +23,14 @@ export default {
       certificates: 'Certificates',
       certCenter: 'Certificates',
       publicCertificates: 'Public Certs',
-      observe: 'Observe & Alerts',
+      observe: 'Monitoring',
       logs: 'Logs',
-      logCenter: 'Log Center',
+      logCenter: 'Logs',
       notifications: 'Notifications',
-      alertCenter: 'Alert Center',
+      alertCenter: 'Alerts',
       extend: 'Extend',
       plugins: 'Extensions',
-      pluginCenter: 'Plugin Center',
+      pluginCenter: 'Plugins',
       pluginsInstalled: 'Installed',
       marketplace: 'Marketplace',
       advanced: 'Advanced',
@@ -47,7 +47,7 @@ export default {
       title: 'All pages',
       groups: {
         primary: 'Core',
-        observe: 'Observe & Alerts',
+        observe: 'Monitoring',
         secondary: 'Tools',
         system: 'System'
       }

@@ -97,7 +97,7 @@ const routes = [
   stroke-dasharray: 12 88;
   stroke-dashoffset: 12;
   stroke-width: 2;
-  animation: route-flow 3.3s linear infinite;
+  animation: route-flow 3.3s linear 1;
 }
 
 @keyframes route-flow {
@@ -127,8 +127,8 @@ const routes = [
   padding: 0 var(--space-2-5);
   border: 1px solid var(--color-sidebar-border);
   border-radius: var(--radius-control);
-  background: var(--color-sidebar-active-bg);
-  color: var(--color-sidebar-active-text);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
   font-family: var(--font-sans);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
@@ -144,7 +144,7 @@ const routes = [
   width: 1.125rem;
   height: 1.125rem;
   margin-inline-end: var(--space-0-5);
-  color: var(--color-sidebar-muted);
+  color: var(--color-primary);
 }
 
 @container (max-width: 375px) {

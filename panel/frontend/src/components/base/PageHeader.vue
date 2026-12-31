@@ -39,7 +39,7 @@ defineProps({
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3-5);
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-6);
 }
 
 .page-header--compact {
@@ -72,7 +72,7 @@ defineProps({
   overflow-wrap: break-word;
   word-break: normal;
   color: var(--color-text-primary);
-  font-size: clamp(1.375rem, 1.85vw, 1.75rem);
+  font-size: clamp(1.5rem, 1.92vw, 1.75rem);
   font-weight: var(--font-display);
   letter-spacing: var(--tracking-tight);
   line-height: var(--leading-tight);
@@ -115,7 +115,7 @@ defineProps({
   }
 
   .page-header__title {
-    font-size: 1.3125rem;
+    font-size: 1.375rem;
     white-space: normal;
   }
 
@@ -127,7 +127,7 @@ defineProps({
 
   .page-header--inline:has(.page-header__actions) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) fit-content(70%);
     gap: var(--space-1) var(--space-2);
   }
 

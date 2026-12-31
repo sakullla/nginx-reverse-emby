@@ -194,11 +194,18 @@ onUnmounted(() => {
   min-width: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  --content-inset-top: var(--space-6);
+  --content-inset-top: var(--space-7);
   --content-inset-bottom: var(--space-10);
   padding: var(--content-inset-top) var(--content-gutter) var(--content-inset-bottom);
   overscroll-behavior-y: contain;
   scroll-padding-block: var(--space-4);
+}
+
+/* Keyboard navigation should land below the sticky tab strip. */
+@media (min-height: 34rem) {
+  .content:has(.base-tabs--page) {
+    scroll-padding-top: calc(2.75rem + var(--space-4));
+  }
 }
 
 .content__inner {
@@ -255,7 +262,7 @@ onUnmounted(() => {
 
 @media (max-width: 640px) {
   .app-shell {
-    --content-gutter: var(--space-3-5);
+    --content-gutter: var(--space-4);
   }
 
   .content {

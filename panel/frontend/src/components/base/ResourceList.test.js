@@ -1,12 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { parse } from '@vue/compiler-sfc'
 import ResourceList from './ResourceList.vue'
 import ResourceRow from './ResourceRow.vue'
 import SkeletonList from './SkeletonList.vue'
-import resourceListSource from './ResourceList.vue?raw'
-import skeletonListSource from './SkeletonList.vue?raw'
-import resourceRowSource from './ResourceRow.vue?raw'
 
 let wrapper
 afterEach(() => {
@@ -132,35 +128,22 @@ describe('ResourceList / ResourceRow', () => {
     expect(row.find('.resource-row__leading').attributes('aria-hidden')).toBe('true')
   })
 
-  it('renders rows and loading placeholders inside a refined surface container and flattens inside overlays', () => {
-    const styles = (source) => parse(source).descriptor.styles.map((style) => style.content).join('\n')
-    const list = styles(resourceListSource)
-    const listBase = list.match(/\.resource-list \{[^}]*\}/)[0]
-    expect(listBase).toContain('background: var(--color-bg-surface)')
-    expect(listBase).toContain('border: 1px solid var(--color-border-default)')
-    expect(listBase).toContain('border-radius: var(--radius-xl)')
-    expect(listBase).toContain('box-shadow: var(--shadow-surface)')
-    expect(list).toMatch(/:is\([^)]*\[role="dialog"\][^)]*\) \.resource-list\.resource-list[\s\S]*?background: transparent;[\s\S]*?box-shadow: none;/)
-
-    const row = styles(resourceRowSource).match(/\.resource-row \{[^}]*\}/)[0]
-    expect(row).toContain('padding: var(--space-2) var(--resource-row-px, var(--space-4));')
-
-    const skeleton = styles(skeletonListSource)
-    expect(skeleton).toContain('background: var(--color-bg-surface)')
-    expect(skeleton).toContain('box-shadow: var(--shadow-surface)')
-    expect(skeleton).toMatch(/:is\([^)]*\[role="dialog"\][^)]*\) \.skeleton-list--rows\.skeleton-list--rows[\s\S]*?background: transparent;/)
+  it('announces loading once and leaves the placeholder rows out of the accessibility tree', () => {
     wrapper = mount(SkeletonList, { props: { count: 2, label: '加载服务' } })
     expect(wrapper.get('[role="status"]').attributes('aria-label')).toBe('加载服务')
-    expect(wrapper.findAll('.skeleton-list__item')).toHaveLength(2)
+    expect(wrapper.findAll('.skeleton-list__item[aria-hidden="true"]')).toHaveLength(2)
   })
 
-  it('folds into multiple lines at phone widths without hiding content', () => {
-    const { descriptor } = parse(resourceRowSource)
-    const css = descriptor.styles.map((style) => style.content).join('\n')
-    const phone = css.slice(css.indexOf('@media (max-width: 640px)'))
-    expect(phone).toContain('flex-wrap: wrap')
-    expect(phone).toMatch(/\.resource-row__meta \{[^}]*flex: 1 0 100%/)
-    expect(phone).toMatch(/\.resource-row__subtitle \{[^}]*white-space: normal/)
-    expect(phone).not.toMatch(/display: none/)
+  it('keeps the complete address and row controls available through a status update', async () => {
+    const address = 'https://long-name.with-several-labels.example.com:8443'
+    mountList([{ id: 7, meta: '东京入口', props: { title: '文档站', subtitle: address, status: 'pending' } }])
+    const menu = wrapper.get('.row-menu').element
+    menu.focus()
+    await wrapper.setData({ rows: [
+      { id: 7, meta: '东京入口', props: { title: '文档站', subtitle: address, status: 'failed' } }
+    ] })
+    expect(wrapper.text()).toContain(address)
+    expect(wrapper.get('.status-pill').attributes('data-status')).toBe('failed')
+    expect(document.activeElement).toBe(menu)
   })
 })

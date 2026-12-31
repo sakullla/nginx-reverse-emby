@@ -68,18 +68,18 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     const primaryLabels = expandedNav(sidebar).get('[data-nav-section="primary"]').findAll('a').map((a) => a.text())
     expect(primaryLabels).toEqual(['概览', '服务'])
     const infraLabels = expandedNav(sidebar).get('[data-nav-section="infrastructure"]').findAll('a').map((a) => a.text())
-    expect(infraLabels).toEqual(['节点', '证书中心', '网络与中继'])
+    expect(infraLabels).toEqual(['节点', '证书', '网络与中继'])
     const observeLabels = expandedNav(sidebar).get('[data-nav-section="observe"]').findAll('a').map((a) => a.text())
-    expect(observeLabels).toEqual(['告警中心', '日志中心'])
+    expect(observeLabels).toEqual(['告警', '日志'])
     const pluginLabels = expandedNav(sidebar).get('[data-nav-section="plugins"]').findAll('a').map((a) => a.text())
-    expect(pluginLabels).toEqual(['插件中心'])
+    expect(pluginLabels).toEqual(['插件'])
   })
 
   it('keeps all streamlined domain sections expanded by default', () => {
     const sidebar = mountSidebar()
     const headers = expandedNav(sidebar).findAll('button.nav-section__header')
     expect(headers).toHaveLength(3)
-    expect(headers.map((h) => h.text())).toEqual(['基础设施', '观测与告警', '扩展生态'])
+    expect(headers.map((h) => h.text())).toEqual(['基础设施', '监控', '扩展'])
     for (const key of ['infrastructure', 'observe', 'plugins']) {
       expect(groupHeader(sidebar, key).attributes('aria-expanded')).toBe('true')
     }
@@ -161,8 +161,36 @@ describe('Sidebar navigation (domain-grouped flat sections)', () => {
     queryClient.clear()
   })
 
+  it('updates the service total from the latest global snapshot without ever counting a filtered page', async () => {
+    const queryClient = new QueryClient()
+    const sidebar = mountSidebar({ global: { provide: { VUE_QUERY_CLIENT: queryClient } } })
+    const badge = () => sidebar.find('[data-testid="nav-item-badge-services"]')
+    for (const scope of [{ q: 'abc' }, { status: 'impaired' }, { via_agent_id: 'a' }, { tag: 'a' }, { relay_listener_id: '3' }]) {
+      queryClient.setQueryData(['services', 'page', scope], { counts: { all: 4 } })
+    }
+    await nextTick()
+    expect(badge().exists()).toBe(false)
+    const key = ['services', 'page', { page: 2, page_size: 20, sort: 'name', facets: 1 }]
+    queryClient.setQueryData(key, { counts: { all: 36 } }, { updatedAt: 100 })
+    await nextTick()
+    expect(badge().text()).toBe('36')
+    queryClient.setQueryData(['dashboard-attention'], { services: { total: 37 } }, { updatedAt: 110 })
+    await nextTick()
+    expect(badge().text()).toBe('37')
+    queryClient.setQueryData(key, { counts: { all: 0 } }, { updatedAt: 120 })
+    await nextTick()
+    expect(badge().exists()).toBe(false)
+    queryClient.clear()
+  })
+
   it('ignores filtered agent page caches and falls back to unfiltered counts, [' + "'agents'" + '], or [' + "'system-info'" + '] for the global fleet ratio', async () => {
     const queryClient = new QueryClient()
+    // These query scopes also narrow the aggregate counts.
+    for (const params of [{ offline_for: 86400 }, { upgrade: 1 }, { upgrade: 0 }, { sync: 'failed' }, { connection: 'offline' }]) {
+      queryClient.setQueryData(['agents', 'page', { page: 1, ...params }], {
+        counts: { all: 7, online: 2, offline: 5 }
+      })
+    }
     // Seed narrowing-filtered agent pages BEFORE any unfiltered page exists.
     queryClient.setQueryData(['agents', 'page', { page: 1, q: 'hk' }], {
       counts: { all: 1, online: 1, offline: 0 }
@@ -463,7 +491,7 @@ describe('Shell colours follow the theme', () => {
     const items = [
       [styles('./Sidebar.vue'), '.sidebar__nav-icon--active:hover', 'sidebar-active-bg', 'sidebar-active-text'],
       [styles('./SidebarFlyout.vue'), '.sidebar-flyout__item--active:hover', 'nav-selected', 'nav-selected-text'],
-      [styles('./BottomNav.vue'), '.nav-item.active .nav-item__icon', 'nav-selected', 'nav-selected-text'],
+      [styles('./BottomNav.vue'), '.nav-item.active .nav-item__icon', 'nav-selected', 'nav-indicator'],
       [styles('./BottomNav.vue'), '.more-sheet__item--active:hover', 'nav-selected', 'nav-selected-text']
     ]
     for (const [css, selector, bg, text] of items) {

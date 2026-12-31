@@ -13,9 +13,7 @@
 </template>
 
 <script setup>
-// Container for compact ResourceRow items. Renders as a refined layered surface
-// card on the page canvas; flattens cleanly when `flush` is set or when placed
-// inside a SectionCard or modal/drawer overlay so no nested boxes appear.
+// Standalone lists own their edge dividers. Embedded lists inherit the parent spacing.
 defineProps({
   ariaLabel: { type: String, default: '' },
   flush: { type: Boolean, default: false },
@@ -24,12 +22,10 @@ defineProps({
 
 <style scoped>
 .resource-list {
-  --resource-row-px: var(--space-4);
+  --resource-row-px: var(--space-3);
   min-width: 0;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
+  border-block: 1px solid var(--color-border-default);
   box-sizing: border-box;
 }
 
@@ -37,13 +33,12 @@ defineProps({
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 2.25rem;
+  min-height: 2.5rem;
   padding: 0 var(--resource-row-px);
   border-bottom: 1px solid var(--color-border-subtle);
-  border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
-  background: transparent;
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
 }
 
@@ -55,23 +50,6 @@ defineProps({
 
 .resource-list__rows > :deep(.resource-row + .resource-row) {
   border-top: 1px solid var(--color-border-subtle);
-}
-
-/* Lists that hide their column header on narrow screens set
-   --resource-list-top-radius on the rows so the first row still follows the panel. */
-.resource-list:not(.resource-list--flush) > .resource-list__rows > :deep(.resource-row:first-child) {
-  border-top-left-radius: var(--resource-list-top-radius, 0);
-  border-top-right-radius: var(--resource-list-top-radius, 0);
-}
-
-.resource-list:not(.resource-list--flush) > .resource-list__rows:first-child > :deep(.resource-row:first-child) {
-  border-top-left-radius: calc(var(--radius-xl) - 1px);
-  border-top-right-radius: calc(var(--radius-xl) - 1px);
-}
-
-.resource-list:not(.resource-list--flush) > .resource-list__rows:last-child > :deep(.resource-row:last-child) {
-  border-bottom-left-radius: calc(var(--radius-xl) - 1px);
-  border-bottom-right-radius: calc(var(--radius-xl) - 1px);
 }
 
 .resource-list__footer {
@@ -95,8 +73,8 @@ defineProps({
 }
 
 @media (max-width: 640px) {
-  .resource-list {
-    --resource-row-px: var(--space-3-5);
+  .resource-list:not(.resource-list--flush) {
+    --resource-row-px: var(--space-1);
   }
 }
 </style>

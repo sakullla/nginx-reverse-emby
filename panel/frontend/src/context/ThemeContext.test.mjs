@@ -327,14 +327,18 @@ function distance(map, a, b) {
 }
 
 describe('design tokens (themes.css)', () => {
-  it('defines the same complete colour set in every theme block and falls back to blue', () => {
-    const keys = Object.keys(accentBlock('light', DEFAULT_ACCENT)).sort()
+  it('shares neutral roles, keeps each palette complete and falls back to blue', () => {
+    const keys = Object.keys(tokens('light')).sort()
+    const overrides = Object.keys(accentBlock('light', DEFAULT_ACCENT)).sort()
+    expect(overrides.length).toBeGreaterThan(0)
+    for (const token of overrides) expect(token).toMatch(/^--color-(primary|button-|chart-)/)
     for (const part of ['text-primary', 'bg-canvas', 'bg-surface', 'bg-sidebar', 'sidebar-active-bg', 'border-control', 'primary', 'button-bg', 'button-ink', 'chart-7', ...STATUSES.flatMap((status) => [status, `${status}-mark`, `${status}-solid`])]) {
       expect(keys).toContain(`--color-${part}`)
     }
     expect(keys).toContain('--shadow-color')
     for (const [scheme, preset] of SCHEME_PRESETS) {
-      expect(Object.keys(accentBlock(scheme, preset)).sort(), `${scheme}/${preset}`).toEqual(keys)
+      expect(Object.keys(accentBlock(scheme, preset)).sort()).toEqual(overrides)
+      for (const key of keys) expect(tokens(scheme, preset)[key], key).toBeDefined()
     }
     for (const scheme of SCHEMES) {
       const fallback = parsedTokens.tokens(scheme)
@@ -346,8 +350,8 @@ describe('design tokens (themes.css)', () => {
 
   it.each(SCHEMES)('%s themes share a pure neutral canvas/sidebar while differing in primary, button and chart accent', (scheme) => {
     const expectedNeutral = scheme === 'dark'
-      ? { '--color-bg-canvas': '#090a0d', '--color-bg-sidebar': '#0c0e12', '--color-bg-surface': '#111318', '--color-bg-surface-raised': '#161920' }
-      : { '--color-bg-canvas': '#f7f8fa', '--color-bg-sidebar': '#f1f3f6', '--color-bg-surface': '#ffffff', '--color-bg-surface-raised': '#ffffff' }
+      ? { '--color-bg-canvas': '#101115', '--color-bg-sidebar': '#14151a', '--color-bg-surface': '#17191e', '--color-bg-surface-raised': '#1c1e24' }
+      : { '--color-bg-canvas': '#ffffff', '--color-bg-sidebar': '#f7f8fa', '--color-bg-surface': '#ffffff', '--color-bg-surface-raised': '#ffffff' }
     for (const [token, expectedValue] of Object.entries(expectedNeutral)) {
       const values = new Set(PRESETS.map((preset) => resolve(tokens(scheme, preset), `var(${token})`)))
       expect([...values], token).toEqual([expectedValue])
@@ -384,6 +388,7 @@ describe('design tokens (themes.css)', () => {
       expect(map[token]).not.toContain('button')
     }
     expect(contrast(map, '--color-nav-selected-text', '--color-nav-selected')).toBeGreaterThanOrEqual(AA)
+    expect(contrast(map, '--color-nav-indicator', '--color-nav-selected')).toBeGreaterThanOrEqual(3)
   })
 
   it.each(SCHEME_PRESETS)('%s/%s meters use the chart colour and status colours only for warning and danger', (scheme, preset) => {

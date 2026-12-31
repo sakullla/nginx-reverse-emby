@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { parse } from '@vue/compiler-sfc'
 import BaseDrawer from './BaseDrawer.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import WorkbenchSection from './WorkbenchSection.vue'
-import baseDrawerSource from './BaseDrawer.vue?raw'
 import { resetModalStack } from '../../composables/useModalStack'
 import { setLocale } from '../../i18n'
 
@@ -25,6 +23,7 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('BaseDrawer', () => {
@@ -67,27 +66,38 @@ describe('BaseDrawer', () => {
     expect(panel.classList.contains('drawer--lg')).toBe(true)
   })
 
-  it('defines md/lg/xl desktop widths, mobile bottom-sheet layout, and reduced-motion CSS contracts', () => {
-    const { descriptor } = parse(baseDrawerSource)
-    const css = descriptor.styles.map((s) => s.content).join('\n')
-
-    expect(css).toContain('.drawer--md')
-    expect(css).toContain('540px')
-    expect(css).toContain('.drawer--lg')
-    expect(css).toContain('720px')
-    expect(css).toContain('.drawer--xl')
-    expect(css).toContain('min(92vw, 880px)')
-
-    const mobileIdx = css.indexOf('@media (max-width: 640px)')
-    expect(mobileIdx).toBeGreaterThan(-1)
-    const mobileBlock = css.slice(mobileIdx)
-    expect(mobileBlock).toContain('align-items: flex-end;')
-    expect(mobileBlock).toContain('max-height: 96dvh;')
-    expect(mobileBlock).toContain('border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;')
-    expect(mobileBlock).toContain('transform: translateY(100%);')
-
-    expect(css).toContain('@media (prefers-reduced-motion: reduce)')
-    expect(css).toContain('overflow-anchor: none;')
+  it('keeps the focused field above the keyboard without moving it on unrelated viewport changes', async () => {
+    const viewport = Object.assign(new EventTarget(), { scale: 1, height: 844, offsetTop: 0 })
+    vi.stubGlobal('visualViewport', viewport)
+    const wrapper = track(mount(BaseDrawer, {
+      attachTo: document.body,
+      props: { modelValue: true, title: 'Edit', mobileFull: true },
+      slots: { default: '<input aria-label="Target" />' }
+    }))
+    await nextTick()
+    const input = document.querySelector('.drawer input')
+    const body = document.querySelector('.drawer__body')
+    const backdrop = document.querySelector('.drawer-backdrop')
+    input.focus()
+    input.scrollIntoView = vi.fn()
+    vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({ top: 80, bottom: 350 })
+    vi.spyOn(input, 'getBoundingClientRect').mockReturnValue({ top: 410, bottom: 454 })
+    viewport.height = 430
+    viewport.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(backdrop.style.getPropertyValue('--overlay-height')).toBe('430px')
+    expect(input.scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(input.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }))
+    viewport.offsetTop = 30
+    viewport.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(backdrop.style.getPropertyValue('--overlay-top')).toBe('30px')
+    viewport.height = 844
+    viewport.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(input.scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(input)
+    await wrapper.setProps({ modelValue: false })
   })
 
   it('integrates useModalStack with dynamic z-index and isolates Escape/Tab to ConfirmDialog stacked above BaseDrawer', async () => {

@@ -17,7 +17,7 @@ export const themes = [
 
 // `canvas` is --color-bg-canvas of the theme, used for the browser chrome colour.
 // All five accents share the same pure neutral light/dark canvas scale.
-const NEUTRAL_CANVAS = Object.freeze({ light: '#f7f8fa', dark: '#090a0d' })
+const NEUTRAL_CANVAS = Object.freeze({ light: '#ffffff', dark: '#101115' })
 export const accents = [
   { id: 'blue', label: '靛蓝', canvas: NEUTRAL_CANVAS },
   { id: 'green', label: '翠青', canvas: NEUTRAL_CANVAS },

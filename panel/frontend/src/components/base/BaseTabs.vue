@@ -311,12 +311,14 @@ function handleKeydown(event, currentIndex) {
 .base-tabs__short { display: none; }
 
 .base-tabs--page {
+  gap: var(--space-5);
   min-width: 0;
   background: var(--color-bg-canvas);
   border-color: var(--color-border-default);
 }
 
 .base-tabs--page .base-tabs__tab {
+  padding-inline: var(--space-1);
   min-height: 2.75rem;
   font-size: var(--text-base);
   color: var(--color-text-secondary);
@@ -325,6 +327,10 @@ function handleKeydown(event, currentIndex) {
 .base-tabs--page .base-tabs__tab--active {
   color: var(--color-primary);
   font-weight: var(--font-semibold);
+}
+
+.base-tabs--page .base-tabs__tab--active::after {
+  inset-inline: 0;
 }
 
 @media (min-height: 34rem) {

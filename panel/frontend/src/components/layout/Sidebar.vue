@@ -320,7 +320,7 @@ const footerItems = computed(() => buildNavFooter(t))
 
 // Passive telemetry reader: reflects cached query data (version, service/node
 // counts, expiring certs, firing alerts) without issuing extra requests.
-const TELEMETRY_QUERY_ROOTS = new Set(['system-info', 'dashboard-attention', 'agents', 'alert-rules'])
+const TELEMETRY_QUERY_ROOTS = new Set(['system-info', 'dashboard-attention', 'services', 'agents', 'alert-rules'])
 const ALL_FILTER_VALUES = new Set(['', 'all', '__all__', '*'])
 const cacheTick = ref(0)
 let unsubscribeCache = null
@@ -337,6 +337,9 @@ function hasNarrowingAgentFilter(params) {
   const mode = String(params.mode ?? '').trim().toLowerCase()
   if (!ALL_FILTER_VALUES.has(mode)) return true
   if (String(params.tag ?? '').trim()) return true
+  // Unlike status tabs, these conditions narrow the counts themselves.
+  if (Number(params.offline_for) > 0) return true
+  if ([params.upgrade, params.sync, params.connection].some(value => !ALL_FILTER_VALUES.has(String(value ?? '').trim()))) return true
   const ids = Array.isArray(params.ids)
     ? params.ids.map((id) => String(id ?? '').trim()).filter(Boolean)
     : String(params.ids ?? '').split(',').map((id) => id.trim()).filter(Boolean)
@@ -347,26 +350,33 @@ function hasValidCountsAll(counts) {
   return Boolean(counts && counts.all != null && counts.all !== '' && Number.isFinite(Number(counts.all)))
 }
 
-function readUnfilteredAgentCounts(client) {
-  const queries = client?.getQueryCache?.()?.findAll?.({ queryKey: ['agents', 'page'] })
+// Every unfiltered page carries totals for the full visible list. Be
+// conservative about unfamiliar filters so a subset never replaces the total.
+const SERVICE_PAGE_OPTIONS = new Set(['page', 'page_size', 'sort', 'facets'])
+function hasNarrowingServiceFilter(params) {
+  return Object.keys(params || {}).some(key => !SERVICE_PAGE_OPTIONS.has(key))
+}
+
+function readPageCounts(client, resource, hasFilter, since = 0) {
+  const queries = client?.getQueryCache?.()?.findAll?.({ queryKey: [resource, 'page'] })
   if (Array.isArray(queries)) {
     let latestCounts = null
-    let latestUpdatedAt = -1
+    let latestUpdatedAt = since
     for (const query of queries) {
-      if (hasNarrowingAgentFilter(query?.queryKey?.[2])) continue
+      if (hasFilter(query?.queryKey?.[2])) continue
       const counts = query?.state?.data?.counts
       if (!hasValidCountsAll(counts)) continue
       const updatedAt = Number(query?.state?.dataUpdatedAt) || 0
-      if (!latestCounts || updatedAt >= latestUpdatedAt) {
+      if (updatedAt >= latestUpdatedAt) {
         latestCounts = counts
         latestUpdatedAt = updatedAt
       }
     }
     return latestCounts
   }
-  const entries = client?.getQueriesData?.({ queryKey: ['agents', 'page'] }) || []
+  const entries = client?.getQueriesData?.({ queryKey: [resource, 'page'] }) || []
   for (const [queryKey, data] of entries) {
-    if (hasNarrowingAgentFilter(queryKey?.[2])) continue
+    if (hasFilter(queryKey?.[2])) continue
     if (hasValidCountsAll(data?.counts)) {
       return data.counts
     }
@@ -387,12 +397,14 @@ const navBadges = computed(() => {
   const info = queryClient.getQueryData(['system-info'])
   const attention = queryClient.getQueryData(['dashboard-attention'])
 
-  const servicesTotal = Number(attention?.services?.total)
+  const attentionTime = queryClient.getQueryState?.(['dashboard-attention'])?.dataUpdatedAt
+  const serviceCounts = readPageCounts(queryClient, 'services', hasNarrowingServiceFilter, attentionTime)
+  const servicesTotal = Number(serviceCounts?.all ?? attention?.services?.total)
   if (Number.isFinite(servicesTotal) && servicesTotal > 0) {
     badges.services = { text: String(servicesTotal), tone: 'neutral' }
   }
 
-  const nodeCounts = readUnfilteredAgentCounts(queryClient)
+  const nodeCounts = readPageCounts(queryClient, 'agents', hasNarrowingAgentFilter)
   if (nodeCounts) {
     const online = Math.max(0, connectedAgentCount(nodeCounts) ?? 0)
     const all = Math.max(0, Number(nodeCounts.all) || 0)
@@ -661,7 +673,7 @@ watch([() => route.path, collapsed], async () => {
 
 <style scoped>
 .sidebar {
-  --nav-item-height: 2.625rem;
+  --nav-item-height: 2.5rem;
   --nav-offset: 0.75rem;
   position: relative;
   z-index: var(--z-sticky);
@@ -685,8 +697,8 @@ watch([() => route.path, collapsed], async () => {
   align-items: center;
   gap: var(--space-2);
   flex-shrink: 0;
-  min-height: 4.5rem;
-  padding-inline: var(--space-5) var(--space-3);
+  min-height: 4.875rem;
+  padding-inline: var(--space-6) var(--space-3);
 }
 
 .sidebar__version {
@@ -695,8 +707,7 @@ watch([() => route.path, collapsed], async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--color-sidebar-muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
@@ -704,22 +715,23 @@ watch([() => route.path, collapsed], async () => {
 
 .sidebar__search {
   flex-shrink: 0;
-  padding: 0 var(--space-3-5) var(--space-3);
+  padding: 0 var(--space-4) var(--space-4);
 }
 
 .sidebar__search :deep(.topbar__search) {
   width: 100%;
   margin: 0;
-  border-color: var(--color-sidebar-border);
-  background: transparent;
+  border-color: var(--color-border-default);
+  background: var(--color-bg-surface);
   box-shadow: none;
   color: var(--color-sidebar-text);
 }
 
 .sidebar__search :deep(.topbar__search-kbd) {
-  border-color: var(--color-sidebar-border);
-  background: var(--color-bg-sidebar);
-  color: var(--color-sidebar-text);
+  border: 0;
+  background: transparent;
+  color: var(--color-sidebar-muted);
+  padding-inline: 0;
 }
 
 .sidebar__search :deep(.topbar__search:hover) {
@@ -752,7 +764,7 @@ watch([() => route.path, collapsed], async () => {
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
-  padding: var(--space-2) var(--space-3) max(var(--space-3), env(safe-area-inset-bottom));
+  padding: var(--space-2) var(--space-2) max(var(--space-3), env(safe-area-inset-bottom));
 }
 
 .sidebar--collapsed .sidebar__account {
@@ -805,9 +817,9 @@ watch([() => route.path, collapsed], async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 1.3125rem;
-  font-weight: 750;
-  letter-spacing: -0.045em;
+  font-size: 1.1875rem;
+  font-weight: var(--font-bold);
+  letter-spacing: -0.015em;
   line-height: 1.2;
 }
 
@@ -826,7 +838,7 @@ watch([() => route.path, collapsed], async () => {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--color-sidebar-border) transparent;
-  padding: var(--space-1) var(--space-3-5) var(--space-4);
+  padding: var(--space-1) var(--space-4) var(--space-4);
   scroll-padding-block: var(--space-3);
 }
 
@@ -836,7 +848,7 @@ watch([() => route.path, collapsed], async () => {
 }
 
 .nav-section {
-  margin-top: var(--space-4);
+  margin-top: var(--space-5);
 }
 
 .nav-section__header,
@@ -884,8 +896,7 @@ watch([() => route.path, collapsed], async () => {
   padding: 0;
   background: transparent;
   color: var(--color-sidebar-muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
@@ -990,8 +1001,7 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-badge {
   flex-shrink: 0;
   color: var(--color-sidebar-muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
@@ -1016,13 +1026,13 @@ watch([() => route.path, collapsed], async () => {
 }
 
 .sidebar__nav-badge--danger {
-  background: var(--color-sidebar-alert-bg);
-  color: var(--color-sidebar-alert-text);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
 }
 
 .sidebar__nav-badge--warning {
-  background: var(--color-warning-solid);
-  color: var(--color-warning-on-solid);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
 }
 
 /* The mark takes the text colour: the status fill is already behind it. */
@@ -1041,7 +1051,7 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-icon--active :deep(.nav-icon-glyph),
 .sidebar__nav-item--active:hover :deep(.nav-icon-glyph),
 .sidebar__nav-icon--active:hover :deep(.nav-icon-glyph) {
-  color: var(--color-sidebar-active-text);
+  color: var(--color-nav-indicator);
 }
 
 .sidebar :is(a, button):focus-visible {

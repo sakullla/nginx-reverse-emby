@@ -63,12 +63,10 @@ const resolvedLabel = computed(() => {
   flex-direction: column;
 }
 
-/* Row variant — mirrors ResourceList layered surface card */
+/* Match the row list while its data loads. */
 .skeleton-list--rows {
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
+  border-block: 1px solid var(--color-border-default);
   overflow: hidden;
 }
 

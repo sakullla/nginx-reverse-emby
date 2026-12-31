@@ -130,8 +130,8 @@ function onRowKey(event) {
   display: flex;
   align-items: center;
   gap: var(--row-gap);
-  min-height: 3.25rem;
-  padding: var(--space-2) var(--resource-row-px, var(--space-4));
+  min-height: 3.5rem;
+  padding: var(--space-2-5) var(--resource-row-px, var(--space-4));
   background: transparent;
   box-sizing: border-box;
   transition: background-color var(--duration-fast) var(--ease-default);

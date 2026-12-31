@@ -19,7 +19,7 @@
         <span v-if="accountInitial">{{ accountInitial }}</span>
         <span v-else class="i-ph-user"></span>
       </span>
-      <span v-if="!compact" class="topbar__account-label">{{ accountLabel }}</span>
+      <span v-if="!compact" class="topbar__account-label" :title="accountLabel">{{ accountLabel }}</span>
       <span v-if="!compact && accountLabel" class="visually-hidden">{{ t('topbar.account') }}</span>
       <span v-if="!compact" class="i-ph-caret-up-down topbar__caret" aria-hidden="true"></span>
     </button>
@@ -550,6 +550,8 @@ async function handleLogout() {
 .topbar__account--up .topbar__avatar {
   justify-content: flex-start;
   width: 100%;
+  padding-inline: var(--space-1);
+  gap: var(--space-1-5);
   margin-right: 0;
 }
 .topbar__account--up .topbar__account-label {
