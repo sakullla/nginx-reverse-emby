@@ -17,7 +17,8 @@ CGO_ENABLED=0 NRE_SS_PLUGIN_ROOT=/path/to/sakullla-plugins NRE_SS_CAPACITY=3000 
 The fixture reports peak host and plugin-tree RSS; these measurements are not a
 bandwidth guarantee for a particular VPS.
 
-For an explicit read-only Docker metadata diagnostic on an Agent, compile the
+For an explicit read-only Docker metadata diagnostic, use a Linux Agent with
+the Docker CLI at `/usr/bin/docker` and a reachable daemon. Compile the
 `go-agent/internal/plugins/dockerproxy` tests for that host and run
 `TestLiveDockerProxyReadOnlyMetadata` with `NRE_DOCKER_APP_LIVE_IMAGES` containing
 space-separated, already installed image references. It exercises the command
@@ -56,20 +57,50 @@ do
 done
 ```
 
-The backend integration command requires a disposable PostgreSQL database in
-addition to the ACME fixture documented below. Set `NRE_TEST_POSTGRES_DSN` to
-that database before running the command. A missing DSN is a gate failure, not
-a skipped success. Scheduled CI provisions the database automatically.
+The backend integration command requires a disposable PostgreSQL database.
+Set `NRE_TEST_POSTGRES_DSN` before running it. A missing DSN fails the gate.
+Scheduled CI provisions this database. For MySQL release queries, also set
+`NRE_TEST_MYSQL_DSN` to a disposable server where the test account can create
+and drop a temporary database. Without it the MySQL check is skipped.
 
 The frontend has one behavior suite rather than separate fast and full commands. The Go fast and full tiers use an explicit package manifest so packages with no canonical tests do not pay a test-binary link and startup cost. The `fast` tag also prevents full-tier SQLite and filesystem fixtures from being compiled into the fast binaries. The integration tier selects only packages that own canonical `integration`-tagged tests and uses the repository-wide `TestIntegration` prefix, avoiding a second run of unrelated unit packages.
 
-Large compatibility matrices removed from the time-bounded tiers remain available for focused investigations with the `exhaustive` tag. They are not release gates and have no runtime SLA:
+## Test and screenshot budgets
+
+Keep fewer than 500 automated cases across the repository and count saved UI
+images separately. Prefer one representative user workflow with assertions at
+each important transition. Keep failures independently diagnosable.
+
+- For Go, count each package and test name once across build tags and platforms.
+  Include optional tests and named subtests from `go test -json`, even when the
+  parent is also counted. Exclude benchmarks and `TestMain`.
+- For the frontend, use the Vitest case total from `npm test`. Vitest collects
+  `.test` and `.spec` files in `src/`, `scripts/` and the frontend root.
+- Include Python test methods and their subtests. Count stand-alone acceptance
+  scripts once each. Wrappers and reruns on other platforms count only once.
+
+With the Vite development server running, use fresh output directories for
+each locale and dataset. This example runs the regular and large-data suites
+from `panel/frontend` without touching earlier captures.
 
 ```sh
-cd go-agent && go test -tags=exhaustive -count=1 ./...
-cd panel/backend-go && go test -tags=exhaustive -count=1 ./...
-cd panel/backend-go && go test -tags='exhaustive integration' -count=1 -run '^TestIntegration' ./internal/controlplane/storage
+out="docs/verification/$(date +%Y%m%d-%H%M%S)"
+for locale in zh-CN en-US
+do
+  NRE_CAPTURE_LOCALE="$locale" NRE_CAPTURE_OUT="$out/$locale" npm run capture:ui
+  NRE_CAPTURE_LOCALE="$locale" NRE_CAPTURE_SCALE=large \
+    NRE_CAPTURE_OUT="$out/$locale-large" npm run capture:ui
+done
 ```
+
+The four `report.json` files list the saved PNGs in `screenshots`. Keep their
+combined count below 500 with the default widths and themes. Each checkpoint
+still checks layout even when no PNG is saved. The `stepRecords` array records
+the steps executed. For debugging, setting `NRE_CAPTURE_STEPS` to one step
+(for example, `login`) keeps every intermediate view for that step. Use a
+separate output directory for a focused run.
+
+## Go test execution
 
 The canonical Go commands use 16 package workers so package compilation and execution overlap on developer and CI machines. Tests that own isolated temporary stores use `t.Parallel`; process environment, fixed-port, and shared router-state tests remain serial. On constrained machines, reduce `-p` to the logical CPU count; the package manifest, not oversubscription, is the primary speedup.
 
@@ -141,7 +172,7 @@ networkless cross-repository migration replay.
 
 ## Internal PKI Multi-Process E2E
 
-The internal PKI harness is a third, standalone Go module. Its canonical entry point is identical on Windows and Linux and does not require a shell, WSL, Docker, or the local ACME fixture:
+The internal PKI harness is a standalone Go module. The same command works on Windows and Linux without WSL, Docker or the local ACME fixture.
 
 ```sh
 cd tests/internal-pki
@@ -150,22 +181,29 @@ go test -tags=integration -count=1 ./...
 
 The harness builds the control-plane and agent integration-tag binaries, starts them below `t.TempDir()` on dynamically allocated loopback ports, and observes only public CLI, HTTP, listener, exit-status, and persisted-file boundaries. It owns the multi-process assertions for enrollment replay, remote/embedded identity separation, relay mTLS attacks and convergence, crash-safe generations, protected backup and migration, epoch fencing, cooperative single-active behavior, and the token-authenticated control-protocol boundary. Product binaries do not expose the harness clock or fault barriers in release builds.
 
-The product binaries are built once in parallel per harness process and shared read-only by all scenarios; per-test data and processes remain isolated. This standalone multi-process acceptance suite is not part of the 10-second package-integration SLA because product compilation and real process convergence are intentional parts of its contract.
+The harness builds the product binaries once in parallel. Scenarios share
+read-only binaries and use separate data directories and processes. On a
+busy machine, add `-parallel=1 -timeout=25m` to run the scenarios serially.
+Individual operation deadlines still apply.
 
-On POSIX systems, `scripts/test-internal-pki-e2e.sh` is only a convenience adapter: it resolves the repository root, changes to the standalone module, and `exec`s the canonical Go command. Windows runs the Go command directly. The scheduled and manually dispatched CI integration tier uses a separate Ubuntu job for this module; it is not added to the two-product-module matrix and does not share the Pebble Docker fixture.
+On POSIX systems, `scripts/test-internal-pki-e2e.sh` verifies discovery of the required scenarios before running the standalone module. Windows runs the Go command directly. Scheduled and manually dispatched CI use a separate Ubuntu job for this module without the Pebble Docker fixture.
 
-Integration test names use the `TestInternalPKI` prefix. Before using a focused `-run` expression, confirm the intended name is present so a successful `no tests to run` result cannot be mistaken for coverage:
+Check both name prefixes before using a focused `-run` expression. Go accepts
+patterns that match zero tests.
 
 ```sh
 cd tests/internal-pki
-go test -tags=integration -list '^TestInternalPKI' ./...
+go test -tags=integration -list '^(TestInternalPKI|TestAgentControlTransport)' ./...
 ```
 
-The production regression for a degraded PKI heartbeat with no revision update remains in `go-agent/internal/app/pki_sync_lifecycle_test.go`: it exercises App to SyncController to Runtime, closes the active relay listener and session, and preserves ordinary token-authenticated heartbeat and revision pull. The standalone E2E module treats that product-level regression as a dependency rather than importing or copying either product module's `internal` packages.
+The agent tests in `go-agent/internal/app/pki_sync_matrix_test.go` check that a
+degraded heartbeat retains valid security updates, leaves enrollment available
+for retry and rejects unsolicited credentials.
 
 ## Local ACME Fixture
 
-Real ACME lifecycle tests use the test-only Pebble fixture in `scripts/acme-integration`. Start it before the Go integration tier:
+The Go tests use local ACME doubles. For an optional real ACME environment
+or to reproduce the CI fixture setup, start Pebble from the repository root.
 
 ```sh
 docker compose -f scripts/acme-integration/docker-compose.yaml up -d --wait --wait-timeout 60
