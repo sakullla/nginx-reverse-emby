@@ -1,5 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { fetchAgent } from '../../api'
+import { serviceReadBlocked } from '../../api/serviceModel.js'
 import { agentSyncStatus, syncFailureReason } from '../../utils/agentHelpers.js'
 import { isAgentNeedsUpgrade } from './agentUpgrade.js'
 
@@ -8,6 +9,7 @@ import { isAgentNeedsUpgrade } from './agentUpgrade.js'
 export function useJoinProgress(joined, t) {
   const detail = ref(null)
   const failed = ref(false)
+  const denied = ref(false)
   const checking = ref(false)
   const retryKey = ref(0)
   const state = computed(() => {
@@ -31,7 +33,10 @@ export function useJoinProgress(joined, t) {
     })
     failed.value = false
     checking.value = false
-    if (node !== previous?.[0]) detail.value = null
+    if (node !== previous?.[0]) {
+      detail.value = null
+      denied.value = false
+    }
     if (!node?.id) return
 
     async function read() {
@@ -43,12 +48,18 @@ export function useJoinProgress(joined, t) {
           failed.value = true
           return
         }
+        denied.value = false
         detail.value = current
         if (['pending', 'unknown'].includes(state.value) && ++attempts < 20) {
           timer = setTimeout(read, 3000)
         }
-      } catch {
-        if (active) failed.value = true
+      } catch (error) {
+        if (!active) return
+        if (serviceReadBlocked(error)) {
+          detail.value = null
+          denied.value = true
+        }
+        failed.value = true
       } finally {
         if (active) checking.value = false
       }
@@ -57,6 +68,7 @@ export function useJoinProgress(joined, t) {
   })
 
   const label = computed(() => {
+    if (denied.value) return t('infra.impact.accessLost')
     const agent = detail.value
     switch (state.value) {
       case 'error': return t('agents.impact.joinCheckError')
@@ -69,5 +81,5 @@ export function useJoinProgress(joined, t) {
       default: return t('agents.impact.unconfirmed')
     }
   })
-  return { state, label, checking, retry: () => { retryKey.value++ } }
+  return { state, label, checking, denied, retry: () => { retryKey.value++ } }
 }

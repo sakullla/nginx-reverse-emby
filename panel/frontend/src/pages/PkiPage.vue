@@ -1,5 +1,5 @@
 <template>
-  <div class="pki-page">
+  <div v-if="canAdmin" class="pki-page">
     <CertificateCenterChrome
       domain="internal"
       :title="t('infra.certCenter.eyebrow')"
@@ -345,10 +345,16 @@
       </template>
     </BaseModal>
   </div>
+  <div v-else class="pki-page">
+    <CertificateCenterChrome domain="internal" :title="t('infra.certCenter.eyebrow')" />
+    <p role="alert">{{ t('infra.impact.accessLost') }}</p>
+  </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useResourceAccess, useResourceResult } from '../context/resourceAccess.js'
+import { serviceReadBlocked } from '../api/serviceModel.js'
 import { useRoute, useRouter } from 'vue-router'
 import { useIntervalFn } from '@vueuse/core'
 import { certExpiryInfo } from '../utils/certExpiry.js'
@@ -398,6 +404,7 @@ import { messageStore } from '../stores/messages'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+const { canAdmin, canRead } = useResourceAccess()
 const loading = ref(true)
 const hasLoadedOnce = ref(false)
 const pageError = ref('')
@@ -509,15 +516,16 @@ function requestAgentName(id) {
     if (next.length !== nameLookupIds.value.length) nameLookupIds.value = next
   })
 }
-const { data: agentNamesData } = useAgentOptionsByIds(nameLookupIds)
+const { data: agentNamesData } = useResourceResult(useAgentOptionsByIds(nameLookupIds), canRead)
 
 const {
   operations,
   errors: operationErrors,
   track,
   refresh: refreshOperation,
-  forget: forgetOperation
-} = usePkiOperations()
+  forget: forgetOperation,
+  stopPolling
+} = usePkiOperations({ refreshOnRestore: canAdmin.value })
 
 const agents = computed(() => {
   if (mockAgents.value.length) return mockAgents.value
@@ -1001,6 +1009,7 @@ watch(() => filteredEvents.value.length, total => clampPage(eventPage, total))
 let eventRequest = 0
 let lastEventFilter = ''
 async function loadEvents() {
+  if (!canAdmin.value) return
   const request = ++eventRequest
   const filters = { ...eventFilters }
   const query = JSON.stringify(filters)
@@ -1020,7 +1029,12 @@ async function loadEvents() {
     }
     lastEventFilter = query
   } catch (error) {
-    if (request === eventRequest) eventError.value = error?.message || t('infra.pki.auditLoadFailed')
+    if (request !== eventRequest) return
+    if (serviceReadBlocked(error)) {
+      events.value = []
+      for (const key of Object.keys(eventChoices)) eventChoices[key] = []
+      eventError.value = t('infra.impact.accessLost')
+    } else eventError.value = error?.message || t('infra.pki.auditLoadFailed')
   } finally {
     if (request === eventRequest) eventLoading.value = false
   }
@@ -1104,6 +1118,7 @@ function applyMockData() {
 
 let dataRequest = 0
 async function loadAll() {
+  if (!canAdmin.value) return
   const request = ++dataRequest
   loading.value = true
   migrationRef.value?.refresh()
@@ -1125,7 +1140,9 @@ async function loadAll() {
     hasLoadedOnce.value = true
   } catch (error) {
     if (request !== dataRequest) return
-    if (isMockPreview.value) {
+    if (serviceReadBlocked(error)) {
+      withdrawPki()
+    } else if (isMockPreview.value) {
       authorityFeed.reset()
       alertFeed.reset()
       applyMockData()
@@ -1285,7 +1302,9 @@ async function submitAction() {
       confirmationNonce = confirmation?.nonce || ''
       if (!confirmationNonce) throw new Error(t('infra.pki.actionNonceError'))
     }
+    if (!canAdmin.value || pendingAction.value !== action) return
     const operation = await action.invoke({ reason, confirmationNonce })
+    if (!canAdmin.value || pendingAction.value !== action) return
     track(operation)
     operationPage.value = 1
     if (isUnsuccessful(operation)) {
@@ -1329,6 +1348,8 @@ function setBackupMessage(message, kind = 'success') {
 }
 
 async function exportBackup() {
+  if (!canAdmin.value) return
+  const scope = accessVersion
   if (backupBusy.value || exportArchive.value) return
   if (!exportPassphrase.value.trim() || exportPassphrase.value !== exportPassphraseConfirm.value) {
     setBackupMessage(t('infra.pki.backupMismatchError'), 'error')
@@ -1341,6 +1362,7 @@ async function exportBackup() {
   setBackupMessage('')
   try {
     const operation = await exportProtectedPki(passphrase)
+    if (scope !== accessVersion || !canAdmin.value) return
     // Keep the encrypted file only until download, outside the operation history.
     track({ ...operation, result: null })
     operationPage.value = 1
@@ -1397,6 +1419,8 @@ function clearImportFile() {
 }
 
 async function importBackup() {
+  if (!canAdmin.value) return
+  const scope = accessVersion
   if (backupBusy.value || !importFile || !importPassphrase.value.trim() || !importReason.value.trim()) return
   const archive = importFile
   const passphrase = importPassphrase.value
@@ -1410,6 +1434,7 @@ async function importBackup() {
       passphrase,
       reason: importReason.value.trim()
     })
+    if (scope !== accessVersion || !canAdmin.value) return
     track(operation)
     operationPage.value = 1
     if (isUnsuccessful(operation)) {
@@ -1427,7 +1452,44 @@ async function importBackup() {
   }
 }
 
-onMounted(loadAll)
+let accessVersion = 0
+function withdrawPki() {
+  accessVersion++
+  dataRequest++
+  eventRequest++
+  stopPolling?.()
+  loading.value = false
+  eventLoading.value = false
+  hasLoadedOnce.value = false
+  pageError.value = t('infra.impact.accessLost')
+  overview.value = {}
+  identities.value = []
+  certificates.value = []
+  events.value = []
+  for (const key of Object.keys(eventChoices)) eventChoices[key] = []
+  mockAgents.value = []
+  nameLookupIds.value = []
+  pendingNameIds.clear()
+  authorityFeed.reset()
+  alertFeed.reset()
+  selectedId.value = ''
+  exportPassphrase.value = ''
+  exportPassphraseConfirm.value = ''
+  importPassphrase.value = ''
+  importReason.value = ''
+  clearImportFile()
+  discardArchive()
+  resetAction()
+}
+
+watch(canAdmin, allowed => {
+  if (allowed) loadAll()
+  else withdrawPki()
+})
+onMounted(() => {
+  if (canAdmin.value) loadAll()
+  else stopPolling?.()
+})
 </script>
 
 <style scoped>

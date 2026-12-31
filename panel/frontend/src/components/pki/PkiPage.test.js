@@ -16,6 +16,12 @@ import indexDocumentSource from '../../../index.html?raw'
 
 const modalUtilitiesSource = readFileSync(resolve('src/styles/utilities.css'), 'utf8')
 
+const accessActor = ref(null)
+vi.mock('../../context/useAccessControl', () => ({
+  useAccessControl: () => ({ actor: accessActor })
+}))
+beforeEach(() => { accessActor.value = null })
+
 const pki = vi.hoisted(() => ({
   overview: vi.fn(),
   authorities: vi.fn(),
@@ -225,6 +231,45 @@ describe('PkiPage behavior boundary', () => {
     pki.enrollment.mockResolvedValue({ token: 'one-time-secret', scope: 'new_agent', expires_at: '2026-08-03T02:00:00Z' })
     pki.confirmation.mockResolvedValue({ nonce: 'nonce-1', action: 'revoke', target_id: 'identity-1' })
     pki.revoke.mockResolvedValue({ id: 'op-revoke', state: 'accepted', kind: 'revoke' })
+  })
+
+  it('keeps resource writers out of the PKI deep link, discards revoked identities and ignores a late confirmation', async () => {
+    accessActor.value = { permissions: ['resource.read', 'resource.write'] }
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(pki.overview).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('已无法访问')
+    accessActor.value = { permissions: ['resource.read', 'system.admin'] }
+    await flushPromises()
+    expect(wrapper.text()).toContain('香港边缘节点')
+    await openIdentityAction(wrapper, 'revoke')
+    expect(document.body.querySelector('[data-test="action-reason"]')).toBeTruthy()
+    let releaseNonce
+    pki.confirmation.mockReturnValueOnce(new Promise(resolve => { releaseNonce = resolve }))
+    setInputValue('[data-test="action-reason"]', 'retire node')
+    setInputValue('[data-test="action-confirmation"]', 'identity-1')
+    await flushPromises()
+    findInPage('[data-test="action-submit"]').click()
+    await flushPromises()
+    expect(pki.confirmation).toHaveBeenCalledOnce()
+    accessActor.value = { permissions: ['resource.read'] }
+    await flushPromises()
+    releaseNonce({ nonce: 'late-response' })
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="action-reason"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('香港边缘节点')
+    expect(pki.revoke).not.toHaveBeenCalled()
+  })
+
+  it('withdraws the PKI snapshot on a denied refresh even if preview data is requested', async () => {
+    const wrapper = await mountPage('/pki?preview=1')
+    await flushPromises()
+    expect(wrapper.text()).toContain('香港边缘节点')
+    pki.overview.mockRejectedValueOnce({ response: { status: 403 } })
+    await wrapper.get('.page-header button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('已无法访问')
+    expect(wrapper.find('[data-test="identity-row"]').exists()).toBe(false)
   })
 
   it('displays SkeletonList during initial load instead of flashing zeroed metrics', async () => {

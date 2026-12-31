@@ -16,6 +16,11 @@ let agentRecord
 let agentsListOverride = null
 let agentsLoadingState = false
 let agentsErrorState = false
+const detailError = ref(null)
+const accessActor = ref(null)
+vi.mock('../context/useAccessControl', () => ({
+  useAccessControl: () => ({ actor: accessActor, can: key => accessActor.value?.permissions?.includes(key) })
+}))
 let currentAgentStats
 let mockServices = []
 let servicesQueryOptions = []
@@ -97,7 +102,8 @@ vi.mock('../components/agent/useAgentDetail', async () => {
     useAgentDetail: (idRef) => ({
       data: computed(() => (agentsListOverride !== null ? agentsListOverride : [agentRecord]).find((item) => item.id === unref(idRef)) || null),
       isLoading: ref(agentsLoadingState),
-      isError: ref(agentsErrorState),
+      isError: computed(() => agentsErrorState || !!detailError.value),
+      error: detailError,
       isFetching: ref(false),
       refetch: refetchAgentsMock
     })
@@ -236,6 +242,8 @@ beforeEach(() => {
   agentsListOverride = null
   agentsLoadingState = false
   agentsErrorState = false
+  detailError.value = null
+  accessActor.value = null
   refetchAgentsMock.mockReset()
   mockServices = []
   servicesQueryOptions = []
@@ -361,6 +369,65 @@ describe('AgentDetailPage', () => {
     expect(operationStatus.text()).not.toContain('edge-1')
     expect(operationStatus.text()).not.toContain('edge-2')
     disposePage(wrapper)
+  })
+
+  it('withdraws a cached node and open editor on a 403 but preserves both for a temporary outage', async () => {
+    agentRecord.last_seen_ip = '192.0.2.5'
+    const wrapper = await mountPage()
+    await selectHeaderMenu(wrapper, 'edit')
+    detailError.value = { status: 503 }
+    await nextTick()
+    expect(wrapper.get('[data-testid="detail-edit-name"]').element.value).toBe(agentRecord.name)
+    detailError.value = { response: { status: 403 } }
+    await nextTick()
+    expect(wrapper.text()).not.toContain(agentRecord.name)
+    expect(wrapper.text()).not.toContain(agentRecord.last_seen_ip)
+    expect(wrapper.find('[data-testid="detail-action-more"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="detail-edit-name"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="detail-load-error"]').exists()).toBe(true)
+    detailError.value = null
+    await nextTick()
+    expect(wrapper.text()).toContain(agentRecord.name)
+    expect(wrapper.find('[data-testid="detail-edit-name"]').exists()).toBe(false)
+  })
+
+  it('keeps the node readable when write access is lost, closes edits and hides publication, DDNS and traffic management', async () => {
+    const wrapper = await mountPage()
+    await selectHeaderMenu(wrapper, 'edit')
+    accessActor.value = { permissions: ['resource.read'] }
+    await nextTick()
+    expect(wrapper.find('[data-testid="detail-edit-name"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="detail-action-more"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="detail-action-refresh"]').trigger('click')
+    expect(refetchAgentsMock).toHaveBeenCalled()
+    await openTab(wrapper, 'related')
+    expect(wrapper.find('[data-testid="detail-services-publish"]').exists()).toBe(false)
+    await openTab(wrapper, 'system')
+    expect(wrapper.find('[data-testid="detail-system-ddns"]').exists()).toBe(false)
+    await openTab(wrapper, 'traffic')
+    expect(wrapper.find('.agent-traffic__management').exists()).toBe(false)
+  })
+
+  it('points to the failing second backend and neither invents success nor discards the configuration state', async () => {
+    const checked_at = new Date().toISOString()
+    mockServices = [{
+      id: 61, name: 'Emby', entry_agent_id: 'edge-1', kind: 'web', status: 'active', enabled: true,
+      backends: [{ url: 'http://healthy.example' }, { url: 'http://bad.example' }],
+      health: { state: 'degraded', targets: [
+        { backend: 0, protocol: 'http', state: 'healthy', status_code: 200, checked_at },
+        { backend: 1, protocol: 'http', state: 'unhealthy', reason: 'unexpected_status', status_code: 503, checked_at }
+      ] }
+    }, { id: 62, entry_agent_id: 'edge-1', kind: 'port', enabled: true }]
+    const wrapper = await mountPage()
+    await openTab(wrapper, 'related')
+    const row = wrapper.get('[data-testid="detail-service-row-61"]')
+    expect(row.text()).toContain('2 个后端，1 个异常')
+    expect(row.text()).toContain('http://bad.example')
+    expect(row.text()).toContain('HTTP 503')
+    expect(row.get('[data-config-status]').attributes('data-config-status')).toBe('active')
+    expect(wrapper.get('[data-testid="detail-service-row-62"]').text()).toContain('状态待确认')
+    await row.trigger('click')
+    expect(routerPush).toHaveBeenCalledWith('/services/61')
   })
 
   it('exposes the list-page edit action and saves name/outbound proxy', async () => {
@@ -955,6 +1022,27 @@ describe('AgentDetailPage', () => {
     await section.get('[data-testid="detail-retry-certificates"]').trigger('click')
     expect(query.refetch).toHaveBeenCalledTimes(2)
     expect(refetchAgentsMock).not.toHaveBeenCalled()
+  })
+
+  it('withdraws cached resources only in the section that returned 403', async () => {
+    const query = certificateQueryOverride = {
+      data: ref([{ id: 92, domain: 'private.example' }]), error: ref(null),
+      isError: ref(false), isFetching: ref(false), refetch: vi.fn()
+    }
+    mockServices = [{ id: 61, name: 'Allowed', entry_agent_id: 'edge-1', kind: 'web' }]
+    const wrapper = await mountPage()
+    await openTab(wrapper, 'related')
+    expect(wrapper.text()).toContain('private.example')
+    query.isError.value = true
+    query.error.value = { status: 403 }
+    await nextTick()
+    expect(wrapper.text()).not.toContain('private.example')
+    expect(wrapper.text()).toContain('Allowed')
+    await wrapper.get('[data-testid="detail-retry-certificates"]').trigger('click')
+    expect(query.refetch).toHaveBeenCalledOnce()
+    query.error.value = { status: 503 }
+    await nextTick()
+    expect(wrapper.text()).not.toContain('private.example')
   })
 
   it('limits long service lists to 10 rows with an expand-all / collapse entry', async () => {

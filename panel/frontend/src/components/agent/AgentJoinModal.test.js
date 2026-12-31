@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { nextTick, ref } from 'vue'
 import AgentJoinModal, { powershellRemoteInvoke } from './AgentJoinModal.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
+
+const actor = ref(null)
+vi.mock('../../context/useAccessControl.js', () => ({
+  useAccessControl: () => ({ actor })
+}))
 
 const createPkiEnrollmentToken = vi.fn()
 const fetchSystemInfo = vi.fn()
@@ -63,6 +68,7 @@ async function commandText(wrapper) {
 }
 
 beforeEach(() => {
+  actor.value = null
   createPkiEnrollmentToken.mockReset()
   createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   fetchSystemInfo.mockReset()
@@ -78,6 +84,36 @@ afterEach(() => {
 })
 
 describe('AgentJoinModal', () => {
+  it('requires admin to enroll and wildcard access for the fixed token, including in-flight changes', async () => {
+    let finish
+    fetchSystemInfo.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    createPkiEnrollmentToken.mockResolvedValue({ token: 'example-once' })
+    actor.value = { permissions: ['resource.read', 'resource.write'] }
+    const wrapper = mountModal()
+    await open(wrapper)
+    expect(createPkiEnrollmentToken).not.toHaveBeenCalled()
+    expect(wrapper.find('.modal-stub').exists()).toBe(false)
+    actor.value = { permissions: ['resource.read', 'system.admin'] }
+    await flushPromises()
+    expect(createPkiEnrollmentToken).toHaveBeenCalledOnce()
+    expect(wrapper.find('[data-testid="agents-join-one-time"]').exists()).toBe(false)
+    expect(fetchSystemInfo).not.toHaveBeenCalled()
+    actor.value = { permissions: ['*'] }
+    await nextTick()
+    await wrapper.get('[data-testid="agents-join-one-time"]').setValue(false)
+    await flushPromises()
+    expect(fetchSystemInfo).toHaveBeenCalledOnce()
+    actor.value = { permissions: ['resource.read', 'system.admin'] }
+    await nextTick()
+    finish({ master_register_token: 'example-fixed' })
+    await flushPromises()
+    expect(await commandText(wrapper)).toContain('example-once')
+    expect(wrapper.html()).not.toContain('example-fixed')
+    actor.value = { permissions: ['resource.read'] }
+    await nextTick()
+    expect(wrapper.find('.modal-stub').exists()).toBe(false)
+  })
+
   it('issues a one-time token on open and can close while the request is pending', async () => {
     const wrapper = mountModal()
     expect(createPkiEnrollmentToken).not.toHaveBeenCalled()
@@ -442,6 +478,28 @@ describe('AgentJoinModal credential and discovery lifetime', () => {
     expect(sync()).toContain('配置已同步 · 版本 4')
     await vi.advanceTimersByTimeAsync(30000)
     expect(fetchAgent).toHaveBeenCalledTimes(3)
+  })
+
+  it('withdraws a discovered node after a denied sync check until a successful read', async () => {
+    fetchAgentOptions.mockResolvedValueOnce({ ids: [] })
+      .mockResolvedValueOnce({ items: [{ id: 'private-node', online: true }] })
+    fetchAgent.mockRejectedValueOnce({ response: { status: 403 } })
+      .mockRejectedValueOnce({ status: 503 })
+      .mockResolvedValueOnce({ id: 'private-node', status: 'online', current_revision: 2 })
+    const wrapper = mountModal()
+    await open(wrapper)
+    await manualCheck(wrapper)
+    const retry = () => wrapper.get('[data-testid="agents-join-sync-retry"]').trigger('click')
+    expect(wrapper.text()).not.toContain('private-node')
+    expect(wrapper.find('[data-testid="agents-join-publish-btn"]').exists()).toBe(false)
+    await retry()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('private-node')
+    expect(wrapper.find('[data-testid="agents-join-view-node-btn"]').exists()).toBe(false)
+    await retry()
+    await flushPromises()
+    expect(wrapper.text()).toContain('private-node')
+    expect(wrapper.find('[data-testid="agents-join-publish-btn"]').exists()).toBe(true)
   })
 
   it('keeps the selected node during a transient read failure and distinguishes upgrade and apply blocks', async () => {

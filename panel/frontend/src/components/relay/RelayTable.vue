@@ -28,7 +28,7 @@
       :selected="selectable && !row.managed && isSelected(row.key)"
       :select-label="t('infra.relay.selectListenerAria', { id: row.listener.id })"
       :muted="!row.listener.enabled"
-      :clickable="!row.managed"
+      :clickable="canWrite && !row.managed"
       :class="{ 'relay-list__row--open': expanded.has(row.key) }"
       data-testid="relay-row"
       @update:selected="$emit('select', row.listener)"
@@ -80,7 +80,7 @@
       <template #status>
         <span class="relay-list__state">{{ row.status }}</span>
         <BaseSwitch
-          v-if="!selectable && !row.managed"
+          v-if="canWrite && !selectable && !row.managed"
           size="sm"
           :model-value="Boolean(row.listener.enabled)"
           :aria-label="row.toggleLabel + ' · ' + row.name"
@@ -93,7 +93,7 @@
 
       <template v-if="!selectable" #actions>
         <BaseActionMenu
-          :items="row.managed ? managedMenu : menuItems"
+          :items="row.managed || !canWrite ? managedMenu : menuItems"
           :label="t('common.moreActions') + ' · ' + row.name"
           data-testid="relay-row-menu"
           @select="onAction(row.listener, $event.id)"
@@ -106,6 +106,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess } from '../../context/resourceAccess.js'
 import { computed, reactive, useId } from 'vue'
 import { useI18n } from '../../i18n'
 import { BaseActionMenu, BaseSwitch, ResourceList, ResourceRow } from '../base'
@@ -130,6 +131,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['toggle', 'edit', 'delete', 'select', 'select-all', 'traffic-click', 'select-tag'])
 const { t } = useI18n()
+const { canWrite } = useResourceAccess()
 const menuItems = computed(() => relayActions(t))
 const managedMenu = computed(() => relayActions(t, true))
 const rows = computed(() => props.listeners.map(listener =>
@@ -148,6 +150,7 @@ function isSelected(key) {
 }
 
 function onAction(listener, id) {
+  if (!canWrite.value && id !== 'traffic') return
   emit(id === 'traffic' ? 'traffic-click' : id, listener)
 }
 </script>

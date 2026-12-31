@@ -1,5 +1,6 @@
 // Pure formatting helpers for the node detail page and its tabs.
 // Functions that produce user-visible text take the i18n `t` (and `locale`).
+import { serviceBackendFindings } from '../../service/list/servicePresenter.js'
 import { reportedTrafficBucket } from '../../../utils/trafficStats.js'
 
 export function listTags(tags) {
@@ -34,21 +35,13 @@ export function serviceEntrySubtitle(service) {
   return entry
 }
 
-export function serviceBackend(service) {
-  const backends = Array.isArray(service?.backends) ? service.backends : []
-  if (!backends.length) return ''
-  const first = backends[0]
-  let addr = ''
-  if (first?.url) addr = String(first.url).trim()
-  else if (first?.host && first?.port) addr = hostPort(first.host, first.port)
-  else if (first?.provider_id) addr = String(first.provider_id).trim()
-  if (!addr) return ''
-  return backends.length > 1 ? `${addr} +${backends.length - 1}` : addr
-}
-
-export function serviceStatus(service) {
-  if (service?.status) return service.status
-  return service?.enabled === false ? 'disabled' : 'active'
+export function serviceBackend(service, t) {
+  const { focus, entries } = serviceBackendFindings(service, t)
+  if (focus && service?.enabled !== false && !['deleted', 'deleting', 'disabled'].includes(service?.status)) {
+    return [focus.label, focus.detail].filter(Boolean).join(' · ')
+  }
+  const first = entries[0]?.label || ''
+  return entries.length > 1 ? `${first} +${entries.length - 1}` : first
 }
 
 // Roles this node plays for a service.
@@ -78,7 +71,7 @@ export function serviceNodeRoles(service, agentId, t, listenerIds) {
   if (roles.has('retiring')) {
     result.push({ key: 'retiring', label: t('agents.detail.services.roleRetiring'), tone: 'info' })
   }
-  if (roles.has('deleting') && serviceStatus(service) !== 'deleting') {
+  if (roles.has('deleting') && service?.status !== 'deleting') {
     result.push({ key: 'deleting', label: t('agents.detail.services.roleDeleting'), tone: 'info' })
   }
   if (!result.length) result.push({ key: 'other', label: t('agents.impact.other'), tone: 'neutral' })

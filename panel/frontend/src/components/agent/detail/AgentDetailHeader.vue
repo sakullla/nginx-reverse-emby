@@ -46,13 +46,14 @@
           <span class="agent-detail-header__addr-text"><template v-for="(part, idx) in breakableUrl(endpoint.primary)" :key="idx"><wbr v-if="idx" />{{ part }}</template><template v-if="endpoint.extraCount"> +{{ endpoint.extraCount }}</template></span>
         </span>
         <button
-          v-if="ddnsFailed"
+          v-if="ddnsFailed && canWrite"
           type="button"
           class="agent-detail-header__ddns"
           data-testid="detail-ddns-status"
           :title="agent.ddns_domain"
           @click="$emit('ddns')"
         >DDNS {{ ddnsBadge.label }}</button>
+        <span v-else-if="ddnsFailed" class="agent-detail-header__ddns">DDNS {{ ddnsBadge.label }}</span>
       </div>
     </template>
 
@@ -71,6 +72,7 @@
         <span v-if="!refreshing" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
       </BaseButton>
       <BaseMenu
+        v-if="canWrite"
         data-testid="detail-action-more"
         variant="icon"
         :aria-label="t('common.moreActions')"
@@ -83,6 +85,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { useI18n } from '../../../i18n/index.js'
 import { canDeleteAgent, getAgentEndpointDisplay, getAgentStatus } from '../../../utils/agentHelpers.js'
@@ -105,6 +108,7 @@ const props = defineProps({
 
 const emit = defineEmits(['refresh', 'edit', 'ddns', 'delete'])
 const { t } = useI18n()
+const { canWrite } = useResourceAccess()
 
 const agentTitle = computed(() => props.agent.name || props.agent.id || t('agents.page.unnamed'))
 const offline = computed(() => getAgentStatus(props.agent) === 'offline')
@@ -134,6 +138,7 @@ const menuItems = computed(() => [
 ])
 
 function onMenuSelect(item) {
+  if (!canWrite.value) return
   if (item.id === 'delete' && !canDeleteAgent(props.agent)) return
   emit(item.id)
 }

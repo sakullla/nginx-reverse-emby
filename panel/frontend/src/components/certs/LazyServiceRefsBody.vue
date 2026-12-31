@@ -63,7 +63,7 @@ const query = useQuery({
   enabled: computed(() => !!scope.value),
   queryFn: async ({ queryKey: [, , params, current] }) => {
     if (!params) throw new Error('Missing resource ID')
-    const response = await fetchServicesPage({ ...params, page: current, pageSize: PAGE_SIZE, sort: 'name' })
+    const response = await fetchServicesPage({ ...params, page: current, pageSize: PAGE_SIZE, sort: 'name' }, { requireComplete: true })
     if (!Array.isArray(response?.items) || !Number.isSafeInteger(response.total) || response.total < response.items.length ||
       response.items.some(service => !normalizeServiceReference(service)) ||
       (current === 1 && response.total > 0 && !response.items.length)) throw new Error('Incomplete reference list')

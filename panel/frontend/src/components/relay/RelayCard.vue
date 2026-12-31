@@ -1,6 +1,7 @@
 <template>
   <BaseListCard
     class="relay-card"
+    :clickable="canWrite && !row.managed"
     :status="enabledStatusTone(!!listener.enabled)"
     :disabled="!listener.enabled"
     :class="{ 'relay-card--selected': selectable && selected }"
@@ -20,7 +21,7 @@
     </template>
     <template v-if="!selectable" #header-right>
       <BaseSwitch
-        v-if="!row.managed"
+        v-if="canWrite && !row.managed"
         size="sm"
         :model-value="Boolean(listener.enabled)"
         :disabled="busy"
@@ -68,6 +69,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess } from '../../context/resourceAccess.js'
 import { computed } from 'vue'
 import { useI18n } from '../../i18n'
 import BaseListCard from '../base/BaseListCard.vue'
@@ -97,8 +99,9 @@ const props = defineProps({
 })
 defineEmits(['edit', 'delete', 'toggle', 'traffic-click', 'select', 'select-tag'])
 const { t } = useI18n()
+const { canWrite } = useResourceAccess()
 const row = computed(() => presentListener(props.listener, t, props))
-const menuItems = computed(() => relayActions(t, row.value.managed))
+const menuItems = computed(() => relayActions(t, row.value.managed || !canWrite.value))
 const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.traffic))
 </script>
 

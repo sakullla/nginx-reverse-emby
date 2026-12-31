@@ -46,6 +46,37 @@ const review = (items, options = {}) => render(ResourceImpactDialog, {
 })
 
 describe('Resource impact and permission boundaries', () => {
+  it.each(['relay', 'egress'])('keeps %s deletion blocked through malformed raw pages until the server explicitly reports zero', async kind => {
+    const { api: client } = await import('../../api/client.js')
+    const { fetchServicesPage } = await import('../../api/services.js')
+    const get = vi.spyOn(client, 'get')
+    try {
+      for (const data of [{ ok: true }, { services: [], total: null }, { services: [], total: -1 }, { services: [], total: 0 }]) {
+        get.mockResolvedValueOnce({ data })
+      }
+      api.fetchServicesPage.mockImplementation(fetchServicesPage)
+      const wrapper = review([{ id: 6, name: 'Restricted' }], { kind })
+      await flushPromises()
+      for (let attempt = 0; attempt < 3; attempt++) {
+        expect(confirm().disabled).toBe(true)
+        expect(dialog().textContent).toContain('无法确认完整的服务依赖')
+        expect(dialog().textContent).not.toContain('未发现可见服务引用')
+        confirm().click()
+        expect(wrapper.emitted('confirm')).toBeUndefined()
+        dialog().querySelector('.lazy-service-refs__retry').click()
+        await flushPromises()
+      }
+      const key = kind === 'relay' ? 'relay_listener_id' : 'egress_profile_id'
+      expect(get).toHaveBeenCalledTimes(4)
+      expect(get).toHaveBeenLastCalledWith('/services', { params: expect.objectContaining({ [key]: '6' }) })
+      expect(confirm().disabled).toBe(false)
+      confirm().click()
+      expect(wrapper.emitted('confirm')).toHaveLength(1)
+    } finally {
+      get.mockRestore()
+    }
+  })
+
   it('queries only expanded rows, identifies same-name services by ID and continues beyond the first page', async () => {
     const services = Array.from({ length: 21 }, (_, index) => ({
       id: index + 1, name: index < 2 ? 'Edge' : 'App ' + (index + 1),
@@ -58,7 +89,7 @@ describe('Resource impact and permission boundaries', () => {
     expect(api.fetchServicesPage).not.toHaveBeenCalled()
     await wrapper.get('[data-testid="lazy-service-refs-toggle"]').trigger('click')
     await flushPromises()
-    expect(api.fetchServicesPage).toHaveBeenCalledWith({ relayListenerId: '9', page: 1, pageSize: 20, sort: 'name' })
+    expect(api.fetchServicesPage).toHaveBeenCalledWith({ relayListenerId: '9', page: 1, pageSize: 20, sort: 'name' }, { requireComplete: true })
     const links = () => wrapper.findAll('[data-testid="service-ref-link"]')
     expect(links()[0].text()).toContain('Edge#1')
     expect(links()[1].text()).toContain('Edge#2')
@@ -71,7 +102,7 @@ describe('Resource impact and permission boundaries', () => {
     expect(links()).toHaveLength(1)
     expect(links()[0].attributes('href')).toBe('/services/21')
     expect(links()[0].text()).toContain('第 1 跳')
-    expect(api.fetchServicesPage).toHaveBeenLastCalledWith(expect.objectContaining({ relayListenerId: '9', page: 2 }))
+    expect(api.fetchServicesPage).toHaveBeenLastCalledWith(expect.objectContaining({ relayListenerId: '9', page: 2 }), { requireComplete: true })
     await wrapper.get('[data-testid="service-refs-prev"]').trigger('click')
     await flushPromises()
     expect(links()[0].attributes('href')).toBe('/services/1')
@@ -84,7 +115,7 @@ describe('Resource impact and permission boundaries', () => {
     expect(confirm().disabled).toBe(true)
     await flushPromises()
     expect(api.fetchServicesPage).toHaveBeenCalledTimes(1)
-    expect(api.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ relayListenerIds: ['1', '2'] }))
+    expect(api.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ relayListenerIds: ['1', '2'] }), { requireComplete: true })
     expect(dialog().textContent).not.toContain('未发现可见服务引用')
     dialog().querySelector('.lazy-service-refs__retry').click()
     await flushPromises()
@@ -111,7 +142,7 @@ describe('Resource impact and permission boundaries', () => {
     await flushPromises()
     expect(confirm().disabled).toBe(true)
     expect(dialog().textContent).toContain('Live')
-    expect(api.fetchServicesPage).toHaveBeenLastCalledWith(expect.objectContaining({ egressProfileId: '14' }))
+    expect(api.fetchServicesPage).toHaveBeenLastCalledWith(expect.objectContaining({ egressProfileId: '14' }), { requireComplete: true })
   })
 
   it('does not issue an unfiltered lookup on a missing or malformed ID', async () => {

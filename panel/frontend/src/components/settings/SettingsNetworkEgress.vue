@@ -1,12 +1,12 @@
 <template>
   <div class="settings-egress">
-    <ServiceReturnLink v-if="hasOrigin" />
+    <ServiceReturnLink v-if="hasOrigin && !denied" />
     <NetworkCenterChrome
       domain="egress"
       :title="t('infra.networkCenter.title')"
       class="settings-egress__header"
     >
-      <template #actions>
+      <template v-if="canManage" #actions>
         <BaseButton variant="primary" class="settings-egress__create-btn" @click="startCreate">
           <span class="i-ph-plus-bold" aria-hidden="true"></span>
           {{ t('infra.egress.createBtn') }}
@@ -36,9 +36,9 @@
       v-else-if="!profiles.length"
       illustration="generic"
       :title="t('infra.egress.emptyTitle')"
-      :description="t('infra.egress.emptyHint')"
+      :description="canManage ? t('infra.egress.emptyHint') : ''"
     >
-      <template #action>
+      <template v-if="canManage" #action>
         <BaseButton variant="primary" @click="startCreate">{{ t('infra.egress.emptyCreateCta') }}</BaseButton>
       </template>
     </EmptyState>
@@ -83,7 +83,7 @@
         :title="t('infra.egress.noMatchTitle')"
         description=""
       >
-        <template #action>
+        <template v-if="canManage" #action>
           <BaseButton variant="secondary" data-testid="egress-clear-filters" @click="clearFilters">
             {{ t('infra.common.clearFilters') }}
           </BaseButton>
@@ -107,6 +107,7 @@
     </template>
 
     <BaseModal
+      v-if="canManage"
       :model-value="showForm"
       :title="editingProfile ? t('infra.egress.modalEditTitle') : t('infra.egress.modalCreateTitle')"
       :subtitle="formSubtitle"
@@ -138,6 +139,7 @@
     />
 
     <ResourceImpactDialog
+      v-if="canManage"
       kind="egress"
       require-unused
       irreversible
@@ -155,7 +157,8 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useResourceAccess, useResourceResult } from '../../context/resourceAccess.js'
 import {
   useEgressProfiles,
   useCreateEgressProfile,
@@ -183,15 +186,19 @@ import { formatResourceInUseError } from '../relay/serviceReferences.js'
 import { useI18n } from '../../i18n'
 
 const { t } = useI18n()
+const { canRead, canWrite } = useResourceAccess()
 
 const {
   data: profilesData,
   isLoading,
-  isError = ref(false),
+  denied,
+  isError: queryFailed = ref(false),
   error: profilesError = ref(null),
   isFetching = ref(false),
   refetch = () => {}
-} = useEgressProfiles()
+} = useResourceResult(useEgressProfiles(), canRead)
+const isError = computed(() => denied.value || queryFailed.value)
+const canManage = computed(() => canWrite.value && !denied.value)
 const createEgressProfile = useCreateEgressProfile()
 const updateEgressProfile = useUpdateEgressProfile()
 const deleteEgressProfile = useDeleteEgressProfile()
@@ -199,7 +206,7 @@ const deleteEgressProfile = useDeleteEgressProfile()
 const profiles = computed(() => profilesData.value ?? [])
 const isSaving = computed(() => createEgressProfile.isPending.value || updateEgressProfile.isPending.value)
 const profilesErrorMessage = computed(
-  () => safeProxyText(profilesError.value?.response?.data?.message || profilesError.value?.message) || t('infra.egress.errorFallback')
+  () => denied.value ? t('infra.impact.accessLost') : safeProxyText(profilesError.value?.response?.data?.message || profilesError.value?.message) || t('infra.egress.errorFallback')
 )
 
 const {
@@ -221,12 +228,20 @@ const formSubtitle = computed(() => {
   return ['#' + profile.id, revision].filter(Boolean).join(' · ')
 })
 
+watch(canManage, allowed => {
+  if (allowed) return
+  closeForm()
+  closeDeleteConfirm()
+})
+
 function startCreate() {
+  if (!canManage.value) return
   editingProfile.value = null
   showForm.value = true
 }
 
 function startEdit(profile) {
+  if (!canManage.value) return
   editingProfile.value = profile
   showForm.value = true
 }
@@ -240,6 +255,7 @@ function closeForm() {
 }
 
 function openDeleteConfirm(row) {
+  if (!canManage.value) return
   deleteError.value = ''
   deleteItem.value = row.profile
 }
@@ -250,6 +266,7 @@ function closeDeleteConfirm() {
 }
 
 async function handleSubmit(payload) {
+  if (!canManage.value) return
   if (isSaving.value) return
   submitError.value = ''
   try {
@@ -265,6 +282,7 @@ async function handleSubmit(payload) {
 }
 
 function confirmDelete() {
+  if (!canManage.value) return
   if (!deleteItem.value || deleteEgressProfile.isPending?.value) return
   deleteError.value = ''
   deleteEgressProfile.mutate(deleteItem.value.id, {

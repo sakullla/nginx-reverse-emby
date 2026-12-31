@@ -25,7 +25,7 @@
         >
           <span v-if="!isFetching" class="i-ph-arrow-clockwise" aria-hidden="true"></span>
         </BaseButton>
-        <BaseButton v-if="!noAgentsAtAll" variant="primary" data-testid="agents-join-btn" @click="openJoinModal">
+        <BaseButton v-if="canJoin && !noAgentsAtAll" variant="primary" data-testid="agents-join-btn" @click="openJoinModal">
           <span class="i-ph-plus" aria-hidden="true" />
           {{ t('agents.page.addNode') }}
         </BaseButton>
@@ -36,10 +36,10 @@
       {{ changingPage ? t('agents.page.updating') : subtitleText }}
     </p>
 
-    <OperationStatusList />
+    <OperationStatusList v-if="!denied" />
 
     <AgentFilterBar
-      v-if="!noAgentsAtAll"
+      v-if="!noAgentsAtAll && !denied"
       ref="filterBar"
       tabindex="-1"
       v-model:view="view"
@@ -73,7 +73,7 @@
       v-if="isError && !hasResult && !isLoading"
       data-testid="agents-error"
       :title="t('agents.page.loadErrorTitle')"
-      :message="t('agents.page.loadErrorMessage')"
+      :message="denied ? t('infra.impact.accessLost') : t('agents.page.loadErrorMessage')"
       :retrying="isFetching"
       @retry="refreshAgents"
     />
@@ -106,6 +106,7 @@
       :sort-order="sortOrder"
       :traffic-summaries="trafficSummaries"
       :show-traffic="trafficStatsEnabled"
+      :show-actions="canManage"
       :clickable="true"
       :selectable="bulkMode"
       :selected-keys="bulk.selectedIds.value"
@@ -118,7 +119,7 @@
       @related="openNode($event, 'related')"
       @upgrade="showAgentUpgrade"
       @rename="startEdit"
-      @delete="startDelete"
+      @delete="canManage && startDelete($event)"
     />
 
     <transition-group
@@ -145,7 +146,7 @@
         @open-tab="tab => openNode(agent, tab)"
         @upgrade="showAgentUpgrade"
         @rename="startEdit"
-        @delete="startDelete"
+        @delete="canManage && startDelete($event)"
       />
     </transition-group>
 
@@ -177,11 +178,11 @@
       v-if="noAgentsAtAll"
       illustration="nodes"
       :title="t('agents.page.emptyTitle')"
-      :description="t('agents.page.emptyDescription')"
+      :description="canJoin ? t('agents.page.emptyDescription') : ''"
       data-testid="agents-empty"
     >
       <template #action>
-        <BaseButton variant="primary" data-testid="agents-empty-join" @click="openJoinModal">
+        <BaseButton v-if="canJoin" variant="primary" data-testid="agents-empty-join" @click="openJoinModal">
           <span class="i-ph-plus" aria-hidden="true"></span>
           {{ t('agents.page.emptyAddCta') }}
         </BaseButton>
@@ -204,12 +205,12 @@
     />
 
     <!-- Mounted on first use: no token or system-info request before that. -->
-    <AgentJoinModal v-if="joinModalMounted" v-model="showJoinModal" />
+    <AgentJoinModal v-if="canJoin && joinModalMounted" v-model="showJoinModal" />
 
-    <AgentEditModal :agent="editingAgent" testid-prefix="agents-edit" @close="editingAgent = null" />
+    <AgentEditModal v-if="canManage" :agent="editingAgent" testid-prefix="agents-edit" @close="editingAgent = null" />
 
     <DeleteConfirmDialog
-      :show="!!deletingAgent"
+      :show="canManage && !!deletingAgent"
       :title="t('agents.page.deleteTitle')"
       :message="t('agents.page.deleteMessage')"
       :name="deletingAgent?.name"
@@ -225,7 +226,7 @@
     </DeleteConfirmDialog>
 
     <DeleteConfirmDialog
-      :show="bulkDeleteOpen"
+      :show="canManage && bulkDeleteOpen"
       :title="t('agents.page.bulkDeleteTitle')"
       :message="t('agents.page.bulkDeleteMessage', { count: bulk.selectedCount.value })"
       :name="bulkDeleteOpen ? selectedAgentsList().map(item => item.name || item.id).join(', ') : ''"
@@ -246,6 +247,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '../i18n/index.js'
+import { useResourceAccess, useResourceResult } from '../context/resourceAccess.js'
 import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
 import { canDeleteAgent, connectedAgentCount, duplicateAgentNames } from '../utils/agentHelpers.js'
 import { useAgentsPage } from '../hooks/useAgentsPage'
@@ -309,7 +311,8 @@ const combinedConditions = {
   upgrade: computed(() => conditions.value.upgrade)
 }
 
-const { data, isLoading, isError, isFetching, isPlaceholderData, refetch } = useAgentsPage({
+const { canRead, canWrite, canAdmin } = useResourceAccess()
+const { data, isLoading, isError: failed, isFetching, isPlaceholderData, refetch, denied } = useResourceResult(useAgentsPage({
   page,
   pageSize: AGENT_PAGE_SIZE,
   q: computed(() => listParams.value.q),
@@ -320,7 +323,11 @@ const { data, isLoading, isError, isFetching, isPlaceholderData, refetch } = use
   sort: computed(() => listParams.value.sort),
   facets: ['tags'],
   refetchInterval: 10_000,
-})
+  enabled: canRead,
+}), canRead)
+const isError = computed(() => failed?.value || denied.value)
+const canManage = computed(() => canWrite.value && !denied.value)
+const canJoin = computed(() => canAdmin.value && !denied.value)
 const { deletingAgent, deleting, deleteError, startDelete, cancelDelete, confirmDelete } = useAgentDeletion()
 
 const pageItems = computed(() => data.value?.items ?? [])
@@ -393,7 +400,7 @@ const {
   isStale: upgradesStale,
   isFetching: updatingUpgrades,
   refetch: retryUpgrades
-} = useAgentsPage({
+} = useResourceResult(useAgentsPage({
   page: 1,
   pageSize: 100,
   status: 'upgrade',
@@ -402,7 +409,7 @@ const {
   mode: modeFilter,
   tag: tagFilter,
   enabled: showUpgradeList,
-})
+}), canRead)
 // The regular page polls. Refresh the open guide only when its count goes
 // out of date or the loaded list is stale.
 const outdatedUpgrades = computed(() => Boolean(
@@ -502,10 +509,11 @@ const bulkActions = computed(() => [
 ])
 const pageAgentIds = computed(() => pagedAgents.value.filter(canDeleteAgent).map((agent) => String(agent.id)))
 const bulk = useBulkSelection(pageAgentIds)
-const canBulk = computed(() => !changingPage.value && pageAgentIds.value.length > 0)
+const canBulk = computed(() => canManage.value && !changingPage.value && pageAgentIds.value.length > 0)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
 function toggleBulkMode() {
+  if (!canManage.value) return
   if (bulkMode.value) exitBulkMode()
   else bulkMode.value = true
 }
@@ -582,9 +590,10 @@ function closeBulkDelete() {
 
 async function confirmBulkDelete() {
   const targets = selectedAgentsList()
-  if (!bulkDeleteOpen.value || !targets.length || bulkBusy.value) return
+  if (!canManage.value || !bulkDeleteOpen.value || !targets.length || bulkBusy.value) return
   bulkDeleteError.value = ''
   const result = await executeBulk(targets, (agent) => {
+    if (!canManage.value) throw new Error(t('infra.impact.accessLost'))
     if (!canDeleteAgent(agent)) {
       throw new Error(t('agents.page.localNodeCannotDelete'))
     }
@@ -621,7 +630,23 @@ const showJoinModal = ref(false)
 const editingAgent = ref(null)
 const joinModalMounted = ref(false)
 
+watch(canJoin, allowed => {
+  if (!allowed) showJoinModal.value = false
+})
+watch(canManage, allowed => {
+  if (allowed) return
+  editingAgent.value = null
+  deletingAgent.value = null
+  bulkDeleteOpen.value = false
+  bulkMode.value = false
+  bulk.clear()
+})
+watch(denied, blocked => {
+  if (blocked) upgradeGuideOpen.value = false
+})
+
 function openJoinModal() {
+  if (!canJoin.value) return
   joinModalMounted.value = true
   showJoinModal.value = true
 }
@@ -629,7 +654,7 @@ function openJoinModal() {
 defineExpose({ startCreate: openJoinModal })
 
 function startEdit(agent) {
-  editingAgent.value = agent
+  if (canManage.value) editingAgent.value = agent
 }
 
 </script>

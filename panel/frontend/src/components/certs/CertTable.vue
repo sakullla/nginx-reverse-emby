@@ -30,7 +30,7 @@
       :selected="selectable && isSelected(row.cert)"
       :select-label="t('infra.certs.selectCertAria', { id: row.cert.id })"
       :muted="!row.cert.enabled"
-      clickable
+      :clickable="canWrite"
       :class="{ 'cert-list__row--open': expanded.has(itemKey(row.cert)) }"
       data-testid="cert-row"
       @update:selected="$emit('select', row.cert)"
@@ -75,7 +75,7 @@
           v-if="row.problem"
           class="cert-list__problem"
           :row="row"
-          :readonly="selectable"
+          :readonly="selectable || !canWrite"
           data-testid="cert-row-problem"
           @retry="$emit('issue', row.cert)"
           @replace="$emit('edit', row.cert)"
@@ -110,7 +110,7 @@
         </div>
       </template>
 
-      <template v-if="!selectable" #actions>
+      <template v-if="canWrite && !selectable" #actions>
         <BaseActionMenu
           :items="row.actions"
           :label="`${t('common.moreActions')} · ${row.cert.domain || row.cert.id}`"
@@ -123,6 +123,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess } from '../../context/resourceAccess.js'
 import { computed, reactive, useId } from 'vue'
 import { useI18n } from '../../i18n'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
@@ -149,6 +150,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['edit', 'delete', 'issue', 'select', 'select-all', 'select-tag'])
 const { t } = useI18n()
+const { canWrite } = useResourceAccess()
 
 const rows = computed(() => props.certificates.map(cert => presentCertificate(cert, t, props.now)))
 
@@ -169,7 +171,7 @@ function isSelected(cert) {
 }
 
 function onMenuSelect(cert, item) {
-  if (!props.selectable && ['issue', 'edit', 'delete'].includes(item?.id)) emit(item.id, cert)
+  if (canWrite.value && !props.selectable && ['issue', 'edit', 'delete'].includes(item?.id)) emit(item.id, cert)
 }
 </script>
 

@@ -17,6 +17,7 @@ export default {
       next: 'Next step · {next}'
     },
     impact: {
+      accessLost: 'Access to this resource is no longer available. Check your permissions and retry.',
       count: 'Related services · {count}',
       unknown: 'Related services unknown',
       hiddenOwner: 'Service-managed · owner unavailable',

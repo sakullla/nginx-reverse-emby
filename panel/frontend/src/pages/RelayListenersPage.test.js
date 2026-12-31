@@ -17,6 +17,12 @@ let listenersPageData
 let apiUpdateRelayListener
 let apiDeleteRelayListener
 let deleteListenerMutateAsync = vi.fn()
+const currentActor = ref(null)
+vi.mock('../context/useAccessControl', () => ({
+  useAccessControl: () => ({ actor: currentActor })
+}))
+beforeEach(() => { currentActor.value = null })
+
 let listState
 const mountedWrappers = []
 const queryClients = []
@@ -163,6 +169,34 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     selectedAgentId = '1'
     agentsData = [{ id: 1, name: 'master' }]
     listenersPageData = { items: [], total: 0, page: 1, page_size: 20 }
+  })
+
+  it('retains read-only inspection, drops open actions and cached rows when a refresh revokes access', async () => {
+    localStorage.setItem('view:relay', 'list')
+    const item = { id: 6, agent_id: 1, name: 'restricted.example', enabled: true }
+    listenersPageData = { items: [item], total: 1, page: 1, page_size: 20 }
+    const wrapper = mountPage()
+    await flushPromises()
+    const table = () => wrapper.findComponent({ name: 'RelayTable' })
+    expect(table().exists()).toBe(true)
+    table().vm.$emit('delete', item)
+    await flushPromises()
+    expect(wrapper.find('.delete-stub').exists()).toBe(true)
+    currentActor.value = { permissions: ['resource.read'] }
+    await flushPromises()
+    expect(table().exists()).toBe(true)
+    expect(wrapper.find('.delete-stub').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="bulk-stub"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="relay-create"]').exists()).toBe(false)
+    listState.error.value = { status: 503 }
+    listState.isError.value = true
+    await flushPromises()
+    expect(table().exists()).toBe(true)
+    listState.error.value = { response: { status: 403 } }
+    await flushPromises()
+    expect(table().exists()).toBe(false)
+    expect(wrapper.text()).toContain('已无法访问')
+    expect(wrapper.findComponent({ name: 'ListPagination' }).exists()).toBe(false)
   })
 
   it('keeps the view switch in the list toolbar, defaults to compact rows and maps filter events', async () => {

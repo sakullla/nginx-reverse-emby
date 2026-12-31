@@ -11,7 +11,15 @@ const createPkiEnrollmentToken = vi.fn()
 const updateAgentMutateAsync = vi.fn()
 const apiDeleteAgent = vi.fn()
 let agentsData
+const currentActor = ref(null)
+vi.mock('../context/useAccessControl', () => ({
+  useAccessControl: () => ({ actor: currentActor })
+}))
+beforeEach(() => { currentActor.value = null })
+
 let agentsError
+const pageError = ref(null)
+beforeEach(() => { pageError.value = null })
 let monitorData
 let monitorActive
 let monitorStreamLastOptions
@@ -81,6 +89,7 @@ function fakeAgentsPage(options = {}) {
     data,
     isLoading: ref(false),
     isError: agentsError,
+    error: pageError,
     isFetching: ref(false),
     refetch: refetchAgents
   }
@@ -190,6 +199,29 @@ describe('AgentsPage header, join and states', () => {
     trafficSummariesCalls = []
     createPkiEnrollmentToken.mockReset()
     createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
+  })
+
+  it('requires administrator access to enroll and resource write to edit, but lets readers follow references', async () => {
+    agentsData.value = [{ id: 'edge-1', name: 'Restricted', status: 'online' }]
+    currentActor.value = { permissions: ['resource.read', 'resource.write'] }
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentJoinModal: true, AgentEditModal: true } }
+    })
+    expect(wrapper.find('[data-testid="agents-join-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-row-actions"]').exists()).toBe(true)
+    currentActor.value = { permissions: ['resource.read'] }
+    await nextTick()
+    expect(wrapper.find('[data-testid="agent-row-actions"]').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'AgentFilterBar' }).props('canBulk')).toBe(false)
+    await wrapper.get('[data-testid="agent-table-services"]').trigger('click')
+    expect(routerPush).toHaveBeenCalledWith({ path: '/agents/edge-1', query: { tab: 'related' } })
+    pageError.value = { status: 403 }
+    agentsError.value = true
+    await nextTick()
+    expect(wrapper.text()).not.toContain('Restricted')
+    expect(wrapper.find('[data-testid="agents-subtitle"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="agents-error"]').text()).toContain('已无法访问')
+    wrapper.unmount()
   })
 
   it('refreshes the current nodes from the header without starting enrollment', async () => {

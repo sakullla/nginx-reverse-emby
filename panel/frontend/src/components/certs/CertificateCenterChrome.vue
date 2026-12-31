@@ -28,6 +28,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess } from '../../context/resourceAccess.js'
 import { computed } from 'vue'
 import PageHeader from '../base/PageHeader.vue'
 import { useI18n } from '../../i18n'
@@ -46,10 +47,11 @@ defineProps({
 
 const { t } = useI18n()
 
+const { canRead, canAdmin } = useResourceAccess()
 const tabs = computed(() => [
   { id: 'public', path: '/certs', icon: 'i-ph-certificate', label: t('infra.certCenter.publicTab') },
   { id: 'internal', path: '/pki', icon: 'i-ph-shield-check', label: t('infra.certCenter.internalTab') },
-])
+].filter(tab => tab.id === 'internal' ? canAdmin.value : canRead.value))
 </script>
 
 <style scoped>

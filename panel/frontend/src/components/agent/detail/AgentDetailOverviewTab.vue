@@ -213,6 +213,7 @@
               <span v-else>{{ directionLabel }}</span>
               <button
                 type="button"
+                v-if="canWrite"
                 class="agent-overview__inline-action"
                 data-testid="detail-overview-calibrate"
                 @click="$emit('open-management')"
@@ -234,6 +235,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import { computed } from 'vue'
 import { useI18n } from '../../../i18n/index.js'
 import AgentMetricTile from '../../AgentMetricTile.vue'
@@ -274,6 +276,7 @@ const props = defineProps({
 defineEmits(['retry-metrics', 'open-tab', 'open-related', 'open-management', 'retry-resource'])
 
 const { t } = useI18n()
+const { canWrite } = useResourceAccess()
 
 const offline = computed(() => Boolean(props.agent) && getAgentStatus(props.agent) === 'offline')
 

@@ -21,7 +21,7 @@
     >
       <template #title>{{ t('agents.detail.services.title') }} <span v-if="!hasNotice('services')" class="agent-related__count">{{ matchingServices.length }}</span></template>
       <template #actions>
-        <BaseButton variant="secondary" size="sm" :to="{ path: '/services/new', query: { agent_id: agentId } }" data-testid="detail-services-publish">
+        <BaseButton v-if="canWrite" variant="secondary" size="sm" :to="{ path: '/services/new', query: { agent_id: agentId } }" data-testid="detail-services-publish">
           <span class="i-ph-plus" aria-hidden="true"></span>
           {{ t('agents.detail.services.publishCta') }}
         </BaseButton>
@@ -49,7 +49,7 @@
         <ResourceRow
           v-for="service in visibleServices"
           :key="service.id"
-          class="agent-related__row"
+          class="agent-related__row agent-related__row--service"
           :title="servicePrimary(service)"
           :to="`/services/${service.id}`"
           clickable
@@ -73,16 +73,16 @@
           </template>
           <template #subtitle>
             <span v-if="serviceEntrySubtitle(service)" class="agent-related__mono" :title="serviceEntrySubtitle(service)"><template v-for="(part, idx) in breakableUrl(serviceEntrySubtitle(service))" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
-            <template v-if="serviceBackend(service)">
+            <template v-if="backendById.get(service.id)">
               <span class="agent-related__arrow" aria-hidden="true">→</span>
-              <span class="agent-related__mono" :title="serviceBackend(service)"><template v-for="(part, idx) in breakableUrl(serviceBackend(service))" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
+              <span class="agent-related__mono" :title="backendById.get(service.id)"><template v-for="(part, idx) in breakableUrl(backendById.get(service.id))" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             </template>
           </template>
           <template v-if="query && listTags(service.tags).length" #meta>
             <span class="agent-related__tags" :title="listTags(service.tags).join(', ')">{{ listTags(service.tags).join(' · ') }}</span>
           </template>
           <template #status>
-            <StatusPill :status="serviceStatus(service)" size="sm" />
+            <ServiceStatusBadge :service="service" size="sm" />
           </template>
         </ResourceRow>
         <template v-if="matchingServices.length > previewLimit" #footer>
@@ -223,6 +223,8 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { breakableUrl } from '../../../utils/breakableUrl.js'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
+import ServiceStatusBadge from '../../service/list/ServiceStatusBadge.vue'
 import AgentResourceNotice from './AgentResourceNotice.vue'
 import { useI18n } from '../../../i18n/index.js'
 import FilterToolbar from '../../base/FilterToolbar.vue'
@@ -244,7 +246,6 @@ import {
   serviceEntrySubtitle,
   serviceNodeRoles,
   servicePrimary,
-  serviceStatus,
 } from './agentDetailFormat.js'
 
 const props = defineProps({
@@ -259,6 +260,7 @@ const props = defineProps({
 defineEmits(['navigate', 'retry-resource'])
 
 const { t, locale } = useI18n()
+const { canWrite } = useResourceAccess()
 
 function hasNotice(key) {
   const state = props.resourceStates[key]
@@ -291,7 +293,7 @@ const listenerIds = computed(() => new Set(props.listeners
   .map(listener => String(listener.id))))
 const rolesById = computed(() => new Map(props.services.map(service => [service.id, serviceNodeRoles(service, props.agentId, t, listenerIds.value)])))
 const searchedServices = computed(() => matching(props.services, item => [
-  serviceEntrySubtitle(item), serviceBackend(item), item.kind, ...rolesById.value.get(item.id).map(role => role.label),
+  serviceEntrySubtitle(item), serviceBackend(item, t), item.kind, ...rolesById.value.get(item.id).map(role => role.label),
 ]))
 function matchesRole(service, key) {
   if (!key) return true
@@ -320,6 +322,7 @@ function preview(list, key) {
 }
 
 const visibleServices = computed(() => preview(matchingServices.value, 'services'))
+const backendById = computed(() => new Map(visibleServices.value.map(service => [service.id, serviceBackend(service, t)])))
 const visibleCertificates = computed(() => preview(matchingCertificates.value, 'certificates'))
 const visibleListeners = computed(() => preview(matchingListeners.value, 'listeners'))
 
@@ -456,6 +459,15 @@ function managedLink(path, id) {
   box-shadow: var(--shadow-focus);
 }
 
+.agent-related__row--service :deep(.resource-row__subtitle) {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.agent-related__row--service .agent-related__mono {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 @media (max-width: 760px) {
   .agent-related__row :deep(.resource-row__meta) { display: none; }
   .agent-related__row :deep(.resource-row__status) { min-width: 0; }
@@ -492,5 +504,11 @@ function managedLink(path, id) {
   .agent-related__row :deep(.resource-row__status) { grid-column: 2; }
   .agent-related__row :deep(.resource-row__title-line) { grid-column: 1; }
   .agent-related__row :deep(.resource-row__subtitle) { grid-column: 1 / -1; }
+  .agent-related__row--service :deep(.resource-row__title-line) { grid-column: 1 / -1; }
+  .agent-related__row--service :deep(.resource-row__status) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
+  }
 }
 </style>

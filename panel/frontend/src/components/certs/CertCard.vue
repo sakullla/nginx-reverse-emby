@@ -1,6 +1,7 @@
 <template>
   <BaseListCard
     class="cert-card"
+    :clickable="canWrite"
     :status="tone"
     :aria-label="cert.domain || '#' + cert.id"
     data-testid="cert-card"
@@ -29,7 +30,7 @@
         data-testid="cert-copy-domain"
       />
     </template>
-    <template v-if="!selectable" #header-right>
+    <template v-if="canWrite && !selectable" #header-right>
       <BaseActionMenu
         :items="row.actions"
         :label="`${t('common.moreActions')} · ${cert.domain || cert.id}`"
@@ -48,7 +49,7 @@
     </div>
     <CertStatus :row="row" />
 
-    <CertProblem v-if="row.problem" :row="row" :readonly="selectable" @retry="$emit('issue', cert)" @replace="$emit('edit', cert)" />
+    <CertProblem v-if="row.problem" :row="row" :readonly="selectable || !canWrite" @retry="$emit('issue', cert)" @replace="$emit('edit', cert)" />
 
     <dl
       v-if="row.showUsage"
@@ -89,6 +90,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess } from '../../context/resourceAccess.js'
 import { computed } from 'vue'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
 import BaseListCard from '../base/BaseListCard.vue'
@@ -113,6 +115,7 @@ const props = defineProps({
 
 defineEmits(['edit', 'delete', 'issue', 'select', 'select-tag'])
 const { t } = useI18n()
+const { canWrite } = useResourceAccess()
 const row = computed(() => presentCertificate(props.cert, t, props.now))
 const tone = computed(() => ['danger', 'warning'].includes(row.value.status) ? row.value.status : certCardStatusTone(props.cert))
 const hasDetails = computed(() => Boolean(

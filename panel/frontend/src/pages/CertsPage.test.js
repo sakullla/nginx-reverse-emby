@@ -18,6 +18,12 @@ let certsPageData
 let deleteMutateAsync
 let apiDeleteCertificate
 let apiIssueCertificate
+const currentActor = ref(null)
+vi.mock('../context/useAccessControl', () => ({
+  useAccessControl: () => ({ actor: currentActor })
+}))
+beforeEach(() => { currentActor.value = null })
+
 let listState
 const mountedWrappers = []
 const queryClients = []
@@ -256,6 +262,34 @@ describe('CertsPage toolbar & boundary states', () => {
     agentsData = [{ id: 1, name: 'master' }]
     certsPageData = { items: [], total: 0, page: 1, page_size: 20 }
     deleteMutateAsync = vi.fn()
+  })
+
+  it('retains read-only inspection, drops open actions and cached rows when a refresh revokes access', async () => {
+    localStorage.setItem('view:certs', 'list')
+    const item = { id: 6, agent_id: 1, domain: 'restricted.example', enabled: true, status: 'active' }
+    certsPageData = { items: [item], total: 1, page: 1, page_size: 20 }
+    const wrapper = mountPage()
+    await flushPromises()
+    const table = () => wrapper.findComponent({ name: 'CertTable' })
+    expect(table().exists()).toBe(true)
+    table().vm.$emit('delete', item)
+    await flushPromises()
+    expect(wrapper.find('.delete-stub').exists()).toBe(true)
+    currentActor.value = { permissions: ['resource.read'] }
+    await flushPromises()
+    expect(table().exists()).toBe(true)
+    expect(wrapper.find('.delete-stub').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="bulk-stub"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="certs-create"]').exists()).toBe(false)
+    listState.error.value = { status: 503 }
+    listState.isError.value = true
+    await flushPromises()
+    expect(table().exists()).toBe(true)
+    listState.error.value = { response: { status: 403 } }
+    await flushPromises()
+    expect(table().exists()).toBe(false)
+    expect(wrapper.text()).toContain('已无法访问')
+    expect(wrapper.findComponent({ name: 'ListPagination' }).exists()).toBe(false)
   })
 
   it('keeps the view switch in the list toolbar and defaults to the compact list', async () => {

@@ -4,7 +4,7 @@
     :class="{ 'infra-list-page--bulk-active': bulkBarVisible }"
     :style="bulkBarVisible ? { '--bulk-height': bulkHeight + 'px' } : undefined"
   >
-    <ServiceReturnLink :agent-id="returnAgentId" />
+    <ServiceReturnLink v-if="!denied" :agent-id="returnAgentId" />
     <CertificateCenterChrome
       domain="public"
       :title="t('infra.certCenter.eyebrow')"
@@ -20,10 +20,10 @@
       </template>
     </CertificateCenterChrome>
 
-    <OperationStatusList />
+    <OperationStatusList v-if="!denied" />
 
     <InfraListToolbar
-      v-if="hasNodes"
+      v-if="hasNodes && !denied"
       :inert="bulkBusy"
       :search="searchQuery"
       :search-placeholder="t('infra.certs.searchPlaceholder')"
@@ -44,7 +44,7 @@
       @select-more="startCreate"
     />
 
-    <div v-if="hasNodes" ref="resultsStart" class="infra-list-page__tools" tabindex="-1">
+    <div v-if="hasNodes && !denied" ref="resultsStart" class="infra-list-page__tools" tabindex="-1">
       <InfraListShortcuts
         v-model:sort="sort"
         prefix="certs"
@@ -65,10 +65,10 @@
       v-if="!hasNodes"
       illustration="nodes"
       :title="t('infra.common.noNodesTitle')"
-      :description="t('infra.certs.noNodesDesc')"
+      :description="canAdmin ? t('infra.certs.noNodesDesc') : ''"
     >
       <template #action>
-        <BaseButton variant="primary" to="/agents">{{ t('infra.common.addNodeCta') }}</BaseButton>
+        <BaseButton v-if="canAdmin" variant="primary" to="/agents">{{ t('infra.common.addNodeCta') }}</BaseButton>
       </template>
     </EmptyState>
 
@@ -99,7 +99,7 @@
       v-else-if="!certificates.length"
       illustration="certs"
       :title="t('infra.certs.emptyTitle')"
-      :description="!canCreate ? t('infra.common.allNodesSelectFirst') : t('infra.certs.emptyHint')"
+      :description="canCreate ? t('infra.certs.emptyHint') : ''"
       data-testid="certs-empty"
     >
       <template v-if="canCreate" #action>
@@ -184,6 +184,7 @@
     </BulkActionBar>
 
     <BaseModal
+      v-if="canManage"
       :model-value="showAddForm || !!editingCert"
       :title="formTitle"
       :subtitle="formModalSubtitle"
@@ -217,6 +218,7 @@
     />
 
     <ResourceImpactDialog
+      v-if="canManage"
       kind="cert"
       irreversible
       :items="deletingCert ? [deletingCert] : []"
@@ -231,6 +233,7 @@
     />
 
     <ResourceImpactDialog
+      v-if="canManage"
       kind="cert"
       irreversible
       :show="bulkDeleteOpen"
@@ -255,6 +258,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess, useResourceResult } from '../context/resourceAccess.js'
 import ServiceReturnLink from '../components/common/ServiceReturnLink.vue'
 import { computed, ref, watch } from 'vue'
 import { useElementSize, useIntervalFn } from '@vueuse/core'
@@ -331,7 +335,8 @@ const {
   resolveCreateOwner
 } = useInfraNodeScope({ route, selectedAgentId, extraIds: () => [formAgentId.value] })
 
-const canCreate = computed(() => hasNodes.value)
+const { canRead, canWrite, canAdmin } = useResourceAccess()
+const canCreate = computed(() => canManage.value && hasNodes.value)
 const formAgent = computed(() => agentById(formAgentId.value))
 const formModalSubtitle = computed(() => {
   const name = String(formAgent.value?.name || formAgentId.value || '').trim()
@@ -484,13 +489,14 @@ const tagFacets = useListTagFacets({
 
 const {
   data: certsPage,
+  denied,
   isLoading,
   isError: isListErrorRef,
   isPlaceholderData,
   error: listErrorRef,
   isFetching: isListFetchingRef,
   refetch: refetchList
-} = useCertificatesList({
+} = useResourceResult(useCertificatesList({
   agentFilter,
   page,
   pageSize,
@@ -498,8 +504,9 @@ const {
   enabledFilter,
   status: listStatus,
   filters: listFilters,
-  enabled: hasNodes
-})
+  enabled: computed(() => hasNodes.value && canRead.value)
+}), canRead)
+const canManage = computed(() => canWrite.value && !denied.value)
 
 function requireMutationAgent(resource, actionLabel) {
   const resolved = resolveMutationAgentId(resource, agentFilter.value, {
@@ -513,6 +520,7 @@ function requireMutationAgent(resource, actionLabel) {
 }
 
 function startCreate(preset = '') {
+  if (!canManage.value) return
   createPreset.value = typeof preset === 'string' ? preset : ''
   const resolved = resolveCreateOwner()
   if (resolved.agentId) {
@@ -539,6 +547,7 @@ const moreMenuItems = computed(() => (canCreate.value && !bulkMode.value
 defineExpose({ startCreate: () => startCreate('https') })
 
 function confirmCreateAgent(agent) {
+  if (!canManage.value) return
   const id = String(agent?.id || agent?.agent_id || '').trim()
   if (!id) {
     messageStore.error(t('infra.common.selectValidNode'))
@@ -575,9 +584,10 @@ const formGuard = useUnsavedGuard({ isDirty: formDirty })
 const deletingCert = ref(null)
 const deleteError = ref('')
 
-const isListError = computed(() => isListErrorRef?.value === true)
+const isListError = computed(() => denied.value || isListErrorRef?.value === true)
 const isListFetching = computed(() => isListFetchingRef?.value === true)
 const listErrorMessage = computed(() => {
+  if (denied.value) return t('infra.impact.accessLost')
   const error = listErrorRef?.value
   return String(error?.response?.data?.message || error?.message || '').trim() || t('infra.common.networkRetryHint')
 })
@@ -632,6 +642,7 @@ function clearFilters(search = false) {
 }
 
 function issueCert(cert) {
+  if (!canManage.value) return
   const sync = canSyncCertificate(cert)
   if (!sync && !canIssueCertificate(cert)) return
   const target = requireMutationAgent(cert, t(sync ? 'infra.certs.resync' : 'infra.certs.actionIssue'))
@@ -640,6 +651,7 @@ function issueCert(cert) {
 }
 
 function startEdit(cert) {
+  if (!canManage.value) return
   const target = requireMutationAgent(cert, t('infra.certs.actionEdit'))
   if (!target) return
   formAgentId.value = target
@@ -648,6 +660,7 @@ function startEdit(cert) {
 }
 
 function startDelete(cert) {
+  if (!canManage.value) return
   if (isSystemRelayCA(cert)) {
     messageStore.error(t('infra.certs.systemRelayCaDeleteBlocked'))
     return
@@ -674,6 +687,7 @@ function requestCloseForm() {
 }
 
 async function confirmDelete() {
+  if (!canManage.value) return
   if (!deletingCert.value) return
   const target = requireMutationAgent(deletingCert.value, t('infra.certs.actionDelete'))
   if (!target) return
@@ -699,10 +713,21 @@ function certKey(cert) {
 
 const pageCertKeys = computed(() => certificates.value.map(certKey))
 const bulk = useBulkSelection(pageCertKeys)
-const canBulk = computed(() => !waiting.value && certificates.value.length > 0)
+const canBulk = computed(() => canManage.value && !waiting.value && certificates.value.length > 0)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
+watch(canManage, allowed => {
+  if (allowed) return
+  closeForm()
+  showCreateAgentPicker.value = false
+  deletingCert.value = null
+  bulkDeleteOpen.value = false
+  bulkMode.value = false
+  bulk.clear()
+})
+
 function toggleBulkMode() {
+  if (!canManage.value) return
   if (bulkMode.value) exitBulkMode()
   else bulkMode.value = true
 }
@@ -771,6 +796,7 @@ watch(deleteTargets, (targets) => {
 })
 
 function bulkTarget(cert) {
+  if (!canManage.value) throw new Error(t('infra.impact.accessLost'))
   const resolved = resolveMutationAgentId(cert, agentFilter.value, { fallbackAgentId: agentId.value })
   if (!resolved.agentId) throw new Error(resolved.error || t('infra.common.missingNodeOwnerShort'))
   return resolved.agentId
@@ -794,6 +820,7 @@ async function executeBulk(certs, task) {
 }
 
 function onBulkAction(actionId) {
+  if (!canManage.value) return
   if (actionId === 'issue' || actionId === 'sync') runBulkIssue(actionId === 'sync')
   else if (actionId === 'delete') openBulkDelete()
 }
@@ -804,6 +831,7 @@ function keepUnprocessed(result) {
 }
 
 async function runBulkIssue(sync) {
+  if (!canManage.value) return
   const targets = sync ? syncTargets.value : issueTargets.value
   if (!targets.length || bulkBusy.value) return
   const result = await executeBulk(targets, (cert) => apiIssueCertificate(bulkTarget(cert), cert.id))
@@ -834,6 +862,7 @@ function closeBulkDelete() {
 }
 
 async function confirmBulkDelete() {
+  if (!canManage.value) return
   const targets = deleteTargets.value
   if (!targets.length || bulkBusy.value) return
   bulkDeleteError.value = ''

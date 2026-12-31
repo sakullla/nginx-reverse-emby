@@ -8,7 +8,7 @@
       :title="t('agents.detail.traffic.quotaExceededBlocked')"
       data-testid="traffic-tab-blocked"
     >
-      <template #actions>
+      <template v-if="canWrite" #actions>
         <BaseButton variant="secondary" size="sm" data-testid="traffic-tab-open-management" @click="openManagement">
           {{ t('agents.detail.traffic.adjustQuota') }}
         </BaseButton>
@@ -75,6 +75,7 @@
     </SectionCard>
 
     <details
+      v-if="canWrite"
       ref="policyRef"
       class="agent-traffic__management"
       :open="managementOpen"
@@ -142,6 +143,7 @@
       :cycle-start-day="traffic.summary.policy?.cycle_start_day ?? traffic.savedPolicy.cycle_start_day"
     />
     <TrafficCalibrateModal
+      v-if="canWrite"
       v-model:visible="calibrateModalVisible"
       :agent-id="agentId"
       :current-used-bytes="quotaUsageBytes(traffic.summary) ?? 0"
@@ -152,6 +154,7 @@
       @confirm="submitCalibration"
     />
     <DeleteConfirmDialog
+      v-if="canWrite"
       :show="confirm.visible"
       :title="confirm.title"
       :message="confirm.message"
@@ -165,7 +168,8 @@
 </template>
 
 <script setup>
-import { nextTick, ref } from 'vue'
+import { nextTick, ref, watch } from 'vue'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import { quotaUsageBytes } from '../../../utils/trafficStats'
 import { useI18n } from '../../../i18n/index.js'
 import BaseButton from '../../base/BaseButton.vue'
@@ -189,6 +193,7 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
+const { canWrite } = useResourceAccess()
 
 const policyRef = ref(null)
 const managementOpen = ref(props.traffic.dirty)
@@ -197,6 +202,13 @@ const calibrateError = ref('')
 const calibrateModalVisible = ref(false)
 const trendModal = ref({ visible: false, scopeType: '', scopeId: '', scopeLabel: '' })
 const confirm = ref({ visible: false, type: '', title: '', message: '', confirmText: '', loading: false })
+
+watch(canWrite, writable => {
+  if (writable) return
+  confirm.value.visible = false
+  calibrateModalVisible.value = false
+  managementOpen.value = false
+})
 
 const CONFIRM_KEYS = {
   'calibrate-zero': ['calibrateZeroTitle', 'calibrateZeroMessage', 'calibrateZeroConfirm'],
@@ -255,6 +267,7 @@ function openTrend(row) {
 }
 
 async function openManagement() {
+  if (!canWrite.value) return
   managementOpen.value = true
   await nextTick()
   policyRef.value?.querySelector('summary')?.focus({ preventScroll: true })

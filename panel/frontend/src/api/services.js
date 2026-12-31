@@ -74,9 +74,21 @@ function rethrowServiceError(error) {
 }
 
 /** GET /services (paged). */
-export async function fetchServicesPage(params = {}) {
+export async function fetchServicesPage(params = {}, { requireComplete = false } = {}) {
   try {
-    const { data } = await api.get('/services', { params: buildServiceListParams(params) })
+    const query = buildServiceListParams(params)
+    const { data } = await api.get('/services', { params: query })
+    // Dependency checks must not inherit the legacy list fallback that
+    // fills in a missing collection or derives its total from this page.
+    if (requireComplete) {
+      const items = data?.services === undefined ? data?.items : data.services
+      const offset = (query.page - 1) * query.page_size
+      if (data?.ok === false || !Array.isArray(items) || !Number.isSafeInteger(data?.total) ||
+        data.total < 0 || (data.page != null && data.page !== query.page) ||
+        items.length !== Math.min(query.page_size, Math.max(0, data.total - offset))) {
+        throw new Error('Incomplete service reference page')
+      }
+    }
     return normalizeServiceListResponse(data)
   } catch (error) {
     return rethrowServiceError(error)

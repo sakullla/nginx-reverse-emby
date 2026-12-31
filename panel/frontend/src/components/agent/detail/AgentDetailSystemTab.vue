@@ -40,7 +40,7 @@
         <section class="agent-system__group" data-testid="detail-system-identity">
           <header class="agent-system__identity-title">
             <h3 class="agent-system__group-title">{{ t('agents.detail.system.identityTitle') }}</h3>
-            <BaseButton variant="ghost" size="sm" data-testid="detail-system-ddns" @click="$emit('ddns')">
+            <BaseButton v-if="canWrite" variant="ghost" size="sm" data-testid="detail-system-ddns" @click="$emit('ddns')">
               <span class="i-ph-globe" aria-hidden="true"></span>
               {{ t('agents.ddns.configButtonTitle') }}
             </BaseButton>
@@ -202,6 +202,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import AgentRevisionStatus from './AgentRevisionStatus.vue'
 import { agentPlatform, agentOperatingSystem } from '../agentPresentation'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -231,6 +232,7 @@ const props = defineProps({
 
 defineEmits(['ddns'])
 const { t, locale } = useI18n()
+const { canWrite } = useResourceAccess()
 
 const showSyncEvents = computed(() => Boolean(props.agent.last_apply_message || props.agent.last_apply_at ||
   (props.agent.last_apply_status && props.agent.last_apply_status !== 'success')))

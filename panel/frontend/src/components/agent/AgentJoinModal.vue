@@ -1,6 +1,6 @@
 <template>
   <BaseModal
-    :model-value="modelValue"
+    :model-value="modelValue && canAdmin"
     :title="t('agents.join.title')"
     :subtitle="joinedNode ? '' : t('agents.join.subtitle')"
     size="lg"
@@ -21,21 +21,23 @@
         tabindex="-1"
         data-testid="agents-join-online-success"
       >
-        <span class="join-outcome__icon i-ph-check-circle-fill" aria-hidden="true"></span>
-        <h4 role="status">{{ t('agents.join.onlineSuccessTitle', { name: joinedNode.name || joinedNode.id }) }}</h4>
-        <code v-if="joinedNode.name && joinedNode.name !== joinedNode.id">{{ joinedNode.id }}</code>
+        <template v-if="!syncDenied">
+          <span class="join-outcome__icon i-ph-check-circle-fill" aria-hidden="true"></span>
+          <h4 role="status">{{ t('agents.join.onlineSuccessTitle', { name: joinedNode.name || joinedNode.id }) }}</h4>
+          <code v-if="joinedNode.name && joinedNode.name !== joinedNode.id">{{ joinedNode.id }}</code>
+        </template>
         <div class="join-sync" :data-state="syncState" role="status" data-testid="agents-join-sync">
           <p>{{ syncLabel }}</p>
           <BaseButton v-if="syncState !== 'synced' && syncState !== 'checking'" size="sm" variant="ghost" :loading="checking" data-testid="agents-join-sync-retry" @click="retry">
             {{ t('common.retry') }}
           </BaseButton>
         </div>
-        <div class="join-outcome__actions">
-          <BaseButton :disabled="['offline', 'blocked'].includes(syncState)" data-testid="agents-join-publish-btn" @click="publishWithJoinedNode">
+        <div v-if="!syncDenied" class="join-outcome__actions">
+          <BaseButton v-if="canWrite" :disabled="['offline', 'blocked'].includes(syncState)" data-testid="agents-join-publish-btn" @click="publishWithJoinedNode">
             <span class="i-ph-plus" aria-hidden="true"></span>
             {{ t('agents.join.publishWithNode') }}
           </BaseButton>
-          <BaseButton variant="secondary" data-testid="agents-join-view-node-btn" @click="viewJoinedNode">
+          <BaseButton v-if="canRead" variant="secondary" data-testid="agents-join-view-node-btn" @click="viewJoinedNode">
             {{ t('agents.join.viewNodeDetail') }}
           </BaseButton>
         </div>
@@ -131,7 +133,7 @@
             <span class="i-ph-caret-down" aria-hidden="true"></span>
           </summary>
           <div class="join-options__body">
-            <label class="join-option">
+            <label v-if="canAll" class="join-option">
               <input
                 class="join-token-card__checkbox"
                 type="checkbox"
@@ -194,6 +196,7 @@ export function powershellRemoteInvoke(url, args) {
 
 <script setup>
 import { computed, inject, nextTick, ref, watch } from 'vue'
+import { useResourceAccess } from '../../context/resourceAccess.js'
 import { useOptionalRouter } from '../../composables/useOptionalRouter'
 import { useI18n } from '../../i18n/index.js'
 import AgentPlatformTabs from './AgentPlatformTabs.vue'
@@ -213,6 +216,7 @@ const emit = defineEmits(['update:modelValue', 'node-joined'])
 const { t, locale } = useI18n()
 
 const router = useOptionalRouter()
+const { canAdmin, canWrite, canRead, canAll } = useResourceAccess()
 
 const selectedPlatform = ref('linux')
 const windowsConfigureFirewall = ref(true)
@@ -234,7 +238,7 @@ const {
   emit('node-joined', node)
 })
 
-const { state: syncState, label: syncLabel, checking, retry } = useJoinProgress(joinedNode, t)
+const { state: syncState, label: syncLabel, checking, denied: syncDenied, retry } = useJoinProgress(joinedNode, t)
 const steps = computed(() => [1, 2, 3].map(number => t(`agents.impact.joinStep${number}`)))
 const currentStep = computed(() => joinedNode.value ? (syncState.value === 'synced' ? 3 : 2) : waiting.value || candidates.value.length ? 1 : 0)
 
@@ -244,7 +248,7 @@ watch([joinedNode, candidates], () => {
 
 watch([selectedPlatform, windowsConfigureFirewall], stop)
 
-watch(() => props.modelValue, (open) => {
+watch(() => props.modelValue && canAdmin.value, (open) => {
   if (open) {
     prepare()
     load(true)
@@ -254,11 +258,16 @@ watch(() => props.modelValue, (open) => {
   }
 }, { immediate: true })
 
+watch(canAll, allowed => {
+  if (!allowed && !useOneTimeToken.value && canAdmin.value && props.modelValue) onOneTimeToggle(true)
+})
+
 function onModalChange(open) {
   emit('update:modelValue', Boolean(open))
 }
 
 async function newEnrollment() {
+  if (!canAdmin.value) return
   const another = Boolean(joinedNode.value)
   prepare()
   const request = load(another || useOneTimeToken.value)
@@ -275,6 +284,7 @@ async function newEnrollment() {
 }
 
 function onOneTimeToggle(checked) {
+  if (!canAdmin.value || (!checked && !canAll.value)) return
   prepare()
   load(checked)
 }
@@ -380,6 +390,7 @@ const currentSteps = computed(() => Array.from(
 ))
 
 function publishWithJoinedNode() {
+  if (!canWrite.value || syncDenied.value) return
   const id = joinedNode.value?.id
   emit('update:modelValue', false)
   if (id && router?.push) {
@@ -388,6 +399,7 @@ function publishWithJoinedNode() {
 }
 
 function viewJoinedNode() {
+  if (!canRead.value || syncDenied.value) return
   const id = joinedNode.value?.id
   emit('update:modelValue', false)
   if (id && router?.push) {

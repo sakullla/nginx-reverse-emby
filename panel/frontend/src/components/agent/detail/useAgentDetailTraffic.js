@@ -2,6 +2,7 @@
 // policy form and the calibrate / cleanup mutations. Created once by the page
 // and shared by the overview and traffic tabs.
 import { computed, ref, watch } from 'vue'
+import { useResourceResult } from '../../../context/resourceAccess.js'
 import {
   useCalibrateTraffic,
   useCleanupTraffic,
@@ -41,10 +42,10 @@ export function normalizeTrafficPolicyForm(policy = {}, trafficStatsInterval = '
 
 export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t }) {
   const scopedAgentId = computed(() => (enabled.value ? agentId.value : null))
-  const policyQuery = useTrafficPolicy(scopedAgentId)
-  const summaryQuery = useTrafficSummary(scopedAgentId)
+  const policyQuery = useResourceResult(useTrafficPolicy(scopedAgentId))
+  const summaryQuery = useResourceResult(useTrafficSummary(scopedAgentId))
   const granularity = ref('day')
-  const trendQuery = useTrafficTrend(scopedAgentId, computed(() => ({ granularity: granularity.value })))
+  const trendQuery = useResourceResult(useTrafficTrend(scopedAgentId, computed(() => ({ granularity: granularity.value }))))
   const updatePolicyMutation = useUpdateTrafficPolicy()
   const calibrateMutation = useCalibrateTraffic()
   const cleanupMutation = useCleanupTraffic()
@@ -73,7 +74,7 @@ export function useAgentDetailTraffic({ agentId, agent, enabled, servicesById, t
 
   // Polls can refresh individual settings. Only update fields the user has
   // not edited, and never carry a draft across nodes.
-  watch(agentId, () => {
+  watch([agentId, policyQuery.denied], () => {
     savedPolicy.value = normalizeTrafficPolicyForm()
     resetPolicy()
   })

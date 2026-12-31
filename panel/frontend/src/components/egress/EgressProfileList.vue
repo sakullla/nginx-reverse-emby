@@ -14,7 +14,7 @@
       :title="row.name"
       :muted="row.disabled"
       data-testid="egress-card"
-      clickable
+      :clickable="canWrite"
       @open="$emit('edit', row.profile)"
     >
       <template #subtitle>
@@ -74,7 +74,7 @@
           size="sm"
         />
       </template>
-      <template #actions>
+      <template v-if="canWrite" #actions>
         <BaseActionMenu
           :items="menuItems"
           :label="t('common.moreActions') + ' · ' + row.name"
@@ -86,6 +86,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess } from '../../context/resourceAccess.js'
 import { computed, ref, useId, watch } from 'vue'
 import { useI18n } from '../../i18n'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
@@ -98,6 +99,7 @@ import LazyServiceRefsBody from '../certs/LazyServiceRefsBody.vue'
 const props = defineProps({ rows: { type: Array, required: true } })
 const emit = defineEmits(['edit', 'delete'])
 const { t } = useI18n()
+const { canWrite } = useResourceAccess()
 const uid = useId()
 const openId = ref(null)
 const fromMenu = ref(false)

@@ -19,6 +19,7 @@ export default {
     impact: {
       count: '{count} 个关联服务',
       unknown: '关联服务未获取',
+      accessLost: '已无法访问该资源，请核对权限后重试。',
       hiddenOwner: '由服务托管 · 无权查看所属服务',
       visible: '仅显示当前账号可见的引用。',
       empty: '未发现可见服务引用',

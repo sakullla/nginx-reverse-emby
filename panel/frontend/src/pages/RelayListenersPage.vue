@@ -4,7 +4,7 @@
     :class="{ 'infra-list-page--bulk-active': bulkBarVisible }"
     :style="bulkBarVisible ? { '--bulk-height': bulkHeight + 'px' } : undefined"
   >
-    <ServiceReturnLink />
+    <ServiceReturnLink v-if="!denied" />
     <NetworkCenterChrome
       domain="relays"
       :title="t('infra.networkCenter.title')"
@@ -20,10 +20,10 @@
       </template>
     </NetworkCenterChrome>
 
-    <OperationStatusList />
+    <OperationStatusList v-if="!denied" />
 
     <InfraListToolbar
-      v-if="hasNodes"
+      v-if="hasNodes && !denied"
       :inert="bulkBusy"
       :search="searchQuery"
       :search-placeholder="t('infra.relay.searchPlaceholder')"
@@ -42,7 +42,7 @@
       @filters-open="filterOptionsWanted = true"
     />
 
-    <div v-if="hasNodes" ref="resultsStart" class="infra-list-page__tools" tabindex="-1">
+    <div v-if="hasNodes && !denied" ref="resultsStart" class="infra-list-page__tools" tabindex="-1">
       <InfraListShortcuts
         v-model:sort="sort"
         prefix="relay"
@@ -63,10 +63,10 @@
       v-if="!hasNodes"
       illustration="nodes"
       :title="t('infra.common.noNodesTitle')"
-      :description="t('infra.relay.noNodesDesc')"
+      :description="canAdmin ? t('infra.relay.noNodesDesc') : ''"
     >
       <template #action>
-        <BaseButton variant="primary" to="/agents">{{ t('infra.common.addNodeCta') }}</BaseButton>
+        <BaseButton v-if="canAdmin" variant="primary" to="/agents">{{ t('infra.common.addNodeCta') }}</BaseButton>
       </template>
     </EmptyState>
 
@@ -97,7 +97,7 @@
       v-else-if="!listeners.length"
       illustration="generic"
       :title="t('infra.relay.emptyTitle')"
-      :description="!canCreate ? t('infra.common.allNodesSelectFirst') : t('infra.relay.emptyHint')"
+      :description="canCreate ? t('infra.relay.emptyHint') : ''"
       data-testid="relay-empty"
     >
       <template v-if="canCreate" #action>
@@ -178,6 +178,7 @@
     />
 
     <BaseModal
+      v-if="canManage"
       :model-value="showAddForm || !!editingListener"
       :title="editingListener ? t('infra.relay.modalEditTitle') : t('infra.relay.modalCreateTitle')"
       :subtitle="formModalSubtitle"
@@ -210,6 +211,7 @@
     />
 
     <ResourceImpactDialog
+      v-if="canManage"
       kind="relay"
       :show="!!deletingListener"
       :items="deletingListener ? [deletingListener] : []"
@@ -224,6 +226,7 @@
       @cancel="deletingListener = null"
     />
     <ResourceImpactDialog
+      v-if="canManage"
       kind="relay"
       :show="!!disablingListener"
       :items="disablingListener ? [disablingListener] : []"
@@ -237,6 +240,7 @@
       @cancel="disablingListener = null"
     />
     <ResourceImpactDialog
+      v-if="canManage"
       kind="relay"
       :show="bulkDeleteOpen"
       :items="selected"
@@ -251,6 +255,7 @@
       @cancel="closeBulkDelete"
     />
     <ResourceImpactDialog
+      v-if="canManage"
       kind="relay"
       :show="bulkSwitch !== null"
       :items="switchTargets"
@@ -285,6 +290,7 @@
 </template>
 
 <script setup>
+import { useResourceAccess, useResourceResult } from '../context/resourceAccess.js'
 import { computed, markRaw, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
@@ -355,7 +361,8 @@ const {
   resolveCreateOwner
 } = useInfraNodeScope({ route, selectedAgentId, extraIds: () => [formAgentId.value] })
 
-const canCreate = computed(() => hasNodes.value)
+const { canRead, canWrite, canAdmin } = useResourceAccess()
+const canCreate = computed(() => canManage.value && hasNodes.value)
 const formAgent = computed(() => agentById(formAgentId.value))
 const formModalSubtitle = computed(() => {
   const name = String(formAgent.value?.name || formAgentId.value || '').trim()
@@ -513,21 +520,23 @@ const tagFacets = useListTagFacets({
 
 const {
   data: listenersPage,
+  denied,
   isLoading,
   isPlaceholderData,
   isError: isListErrorRef,
   error: listErrorRef,
   isFetching: isListFetchingRef,
   refetch: refetchList
-} = useRelayListenersList({
+} = useResourceResult(useRelayListenersList({
   agentFilter,
   page,
   pageSize,
   q: listQ,
   enabledFilter,
   filters: listFilters,
-  enabled: hasNodes
-})
+  enabled: computed(() => hasNodes.value && canRead.value)
+}), canRead)
+const canManage = computed(() => canWrite.value && !denied.value)
 const deleteRelayListener = useDeleteRelayListener(agentId)
 const updateRelayListener = useUpdateRelayListener(agentId)
 const listeners = computed(() => listenersPage.value?.items ?? [])
@@ -536,9 +545,10 @@ const listTotal = computed(() => listenersPage.value?.total ?? 0)
 const waiting = computed(() => Boolean(isLoading.value || isPlaceholderData?.value))
 followTotal(listTotal, computed(() => waiting.value || isListErrorRef?.value || !listenersPage.value || !hasNodes.value))
 
-const isListError = computed(() => isListErrorRef?.value === true)
+const isListError = computed(() => denied.value || isListErrorRef?.value === true)
 const isListFetching = computed(() => isListFetchingRef?.value === true)
 const listErrorMessage = computed(() => {
+  if (denied.value) return t('infra.impact.accessLost')
   const error = listErrorRef?.value
   return String(error?.response?.data?.message || error?.message || '').trim() || t('infra.common.networkRetryHint')
 })
@@ -635,6 +645,7 @@ function requireMutationAgent(resource, actionLabel) {
 }
 
 function startCreate() {
+  if (!canManage.value) return
   const resolved = resolveCreateOwner()
   if (resolved.agentId) {
     formAgentId.value = resolved.agentId
@@ -650,6 +661,7 @@ function startCreate() {
 }
 
 function confirmCreateAgent(agent) {
+  if (!canManage.value) return
   const id = String(agent?.id || agent?.agent_id || '').trim()
   if (!id) {
     messageStore.error(t('infra.common.selectValidNode'))
@@ -662,6 +674,7 @@ function confirmCreateAgent(agent) {
 }
 
 function startEdit(listener) {
+  if (!canManage.value) return
   if (isManagedListener(listener)) return
   const target = requireMutationAgent(listener, t('infra.relay.actionEdit'))
   if (!target) return
@@ -671,6 +684,7 @@ function startEdit(listener) {
 }
 
 function startDelete(listener) {
+  if (!canManage.value) return
   if (isManagedListener(listener) || pendingToggles.value.has(listenerKey(listener))) return
   deletingListener.value = listener
   deleteError.value = ''
@@ -698,6 +712,7 @@ const disablingListener = ref(null)
 const toggleError = ref('')
 
 function toggleListener(listener) {
+  if (!canManage.value) return
   if (bulkMode.value || isManagedListener(listener) || pendingToggles.value.has(listenerKey(listener))) return
   toggleError.value = ''
   if (listener.enabled) disablingListener.value = listener
@@ -705,6 +720,7 @@ function toggleListener(listener) {
 }
 
 async function changeEnabled(listener, enabled) {
+  if (!canManage.value) return
   if (!listener || isManagedListener(listener)) return
   const key = listenerKey(listener)
   if (pendingToggles.value.has(key)) return
@@ -723,6 +739,7 @@ async function changeEnabled(listener, enabled) {
 }
 
 async function confirmDelete() {
+  if (!canManage.value) return
   if (!deletingListener.value || isManagedListener(deletingListener.value) || deleteRelayListener.isPending?.value) return
   const target = requireMutationAgent(deletingListener.value, t('infra.relay.actionDelete'))
   if (!target) return
@@ -753,10 +770,26 @@ const bulkActions = computed(() => [
 const mutableListeners = computed(() => listeners.value.filter(listener => !isManagedListener(listener)))
 const pageListenerKeys = computed(() => mutableListeners.value.map(listenerKey))
 const bulk = useBulkSelection(pageListenerKeys)
-const canBulk = computed(() => pageListenerKeys.value.length > 0)
+const canBulk = computed(() => canManage.value && pageListenerKeys.value.length > 0)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
+watch(canManage, allowed => {
+  if (allowed) return
+  closeForm()
+  showCreateAgentPicker.value = false
+  deletingListener.value = null
+  bulkDeleteOpen.value = false
+  bulkMode.value = false
+  bulk.clear()
+  disablingListener.value = null
+  bulkSwitch.value = null
+})
+watch(denied, blocked => {
+  if (blocked) trendModal.value = { visible: false }
+})
+
 function toggleBulkMode() {
+  if (!canManage.value) return
   if (bulkMode.value) exitBulkMode()
   else bulkMode.value = true
 }
@@ -808,6 +841,7 @@ watch(selected, items => {
 })
 
 function bulkTarget(listener) {
+  if (!canManage.value) throw new Error(t('infra.impact.accessLost'))
   const resolved = resolveMutationAgentId(listener, agentFilter.value, { fallbackAgentId: agentId.value })
   if (!resolved.agentId) throw new Error(resolved.error || t('infra.common.missingNodeOwnerShort'))
   return resolved.agentId
@@ -833,6 +867,7 @@ async function executeBulk(items, task) {
 }
 
 function onBulkAction(actionId) {
+  if (!canManage.value) return
   if (actionId === 'delete') return openBulkDelete()
   if (bulkBusy.value || !selected.value.length) return
   if (actionId === 'enable' || actionId === 'disable') {
@@ -842,6 +877,7 @@ function onBulkAction(actionId) {
 }
 
 async function runBulkToggle() {
+  if (!canManage.value) return
   const enabled = bulkSwitch.value
   const targets = switchTargets.value
   if (!targets.length || bulkBusy.value) return
@@ -879,6 +915,7 @@ function closeBulkDelete() {
 }
 
 async function confirmBulkDelete() {
+  if (!canManage.value) return
   const targets = selected.value
   if (!targets.length || bulkBusy.value) return
   bulkDeleteError.value = ''

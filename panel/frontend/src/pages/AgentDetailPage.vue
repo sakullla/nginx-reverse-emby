@@ -1,5 +1,5 @@
 <template>
-  <ServiceReturnLink :agent-id="returnAgentId" />
+  <ServiceReturnLink v-if="!denied && canRead" :agent-id="returnAgentId" />
   <div v-if="agent" class="agent-detail">
     <AgentDetailHeader
       :agent="agent"
@@ -10,9 +10,9 @@
       :ddns-badge="ddnsBadge"
       :refreshing="refreshing"
       @refresh="refreshDetail"
-      @edit="editingAgent = agent"
-      @ddns="ddnsModalVisible = true"
-      @delete="startDelete(agent)"
+      @edit="canWrite && (editingAgent = agent)"
+      @ddns="canWrite && (ddnsModalVisible = true)"
+      @delete="canWrite && startDelete(agent)"
     />
 
     <OperationStatusList :agent-id="agentId" />
@@ -129,7 +129,7 @@
         :ddns-badge="ddnsBadge"
         :sync-tone="syncStatusTone"
         :sync-label="syncStatusLabel"
-        @ddns="ddnsModalVisible = true"
+        @ddns="canWrite && (ddnsModalVisible = true)"
       />
     </div>
 
@@ -146,17 +146,17 @@
       @cancel="cancelLeave"
     />
 
-    <AgentEditModal :agent="editingAgent" testid-prefix="detail-edit" @close="editingAgent = null" />
+    <AgentEditModal v-if="canWrite" :agent="editingAgent" testid-prefix="detail-edit" @close="editingAgent = null" />
 
     <AgentDdnsModal
-      v-if="ddnsModalVisible"
+      v-if="canWrite && ddnsModalVisible"
       :key="agent.id"
       :agent="agent"
       @close="ddnsModalVisible = false"
     />
 
     <DeleteConfirmDialog
-      :show="!!deletingAgent"
+      :show="canWrite && !!deletingAgent"
       :title="t('agents.detail.deleteTitle')"
       :message="t('agents.page.deleteMessage')"
       :name="deletingAgent?.name"
@@ -178,7 +178,7 @@
     <ErrorState
       data-testid="detail-load-error"
       :title="t('agents.detail.loadErrorTitle')"
-      :message="t('agents.detail.loadErrorMessage')"
+      :message="denied || !canRead ? t('infra.impact.accessLost') : t('agents.detail.loadErrorMessage')"
       :retrying="isAgentsFetching"
       @retry="retryAgents"
     />
@@ -225,6 +225,7 @@ import { useAgentDetailTraffic } from '../components/agent/detail/useAgentDetail
 import { isAgentNeedsUpgrade, localizedDdnsStatusBadge, runningPackageLabel } from '../components/agent/agentUpgrade.js'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
+import { useResourceAccess, useResourceResult } from '../context/resourceAccess.js'
 import { useAgentDetail } from '../components/agent/useAgentDetail'
 import { useAgentResources } from '../components/agent/detail/useAgentResources'
 import { fetchAgentStats, fetchSystemInfo } from '../api'
@@ -234,18 +235,20 @@ const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 const agentId = computed(() => route.params.id)
+const { canRead, canWrite } = useResourceAccess()
 
 // ---- Node record (GET /agents/{id}; never the full node list) ----
 const {
   data: agentData,
+  denied,
   isLoading,
   isError: agentsIsError,
   isFetching: agentsIsFetching,
   refetch: refetchAgents,
-} = useAgentDetail(agentId)
-const isAgentsError = computed(() => Boolean(agentsIsError?.value))
+} = useResourceResult(useAgentDetail(agentId))
+const isAgentsError = computed(() => Boolean(agentsIsError?.value || denied.value || !canRead.value))
 const isAgentsFetching = computed(() => Boolean(agentsIsFetching?.value))
-const agent = computed(() => (agentData.value?.id === agentId.value ? agentData.value : null))
+const agent = computed(() => (canRead.value && agentData.value?.id === agentId.value ? agentData.value : null))
 const agentNeedsUpgrade = computed(() => isAgentNeedsUpgrade(agent.value))
 const upgradeGuideOpen = ref(false)
 
@@ -309,7 +312,8 @@ const displayIPv4 = computed(() => agentAddress(4))
 const displayIPv6 = computed(() => agentAddress(6))
 
 // ---- Related resources ----
-const { resources, retryResource, refreshResources } = useAgentResources(agentId)
+const readableAgentId = computed(() => canRead.value && !denied.value && agentData.value !== null ? agentId.value : '')
+const { resources, retryResource, refreshResources } = useAgentResources(readableAgentId)
 const agentServices = computed(() => [...new Map(resources.value.services.items.map(service => [String(service.id), service])).values()])
 const webServicesCount = computed(() => agentServices.value.filter((service) => service.kind === 'web').length)
 const portServicesCount = computed(() => agentServices.value.filter((service) => service.kind === 'port').length)
@@ -333,7 +337,7 @@ const {
 } = useQuery({
   queryKey: ['agent-stats', agentId],
   queryFn: () => fetchAgentStats(agentId.value),
-  enabled: () => !!agentId.value,
+  enabled: () => !!readableAgentId.value,
   refetchInterval: 10_000,
 })
 const agentStatsRefreshKey = computed(() => agentStatsUpdatedAt.value || 0)
@@ -362,7 +366,7 @@ const { data: systemInfoData, isSuccess: isSystemInfoLoaded } = useQuery({
   queryKey: ['system-info'],
   queryFn: fetchSystemInfo,
 })
-const trafficStatsEnabled = computed(() => isSystemInfoLoaded.value && systemInfoData.value?.traffic_stats_enabled !== false)
+const trafficStatsEnabled = computed(() => !!readableAgentId.value && isSystemInfoLoaded.value && systemInfoData.value?.traffic_stats_enabled !== false)
 const traffic = reactive(useAgentDetailTraffic({
   agentId,
   agent,
@@ -372,7 +376,7 @@ const traffic = reactive(useAgentDetailTraffic({
 }))
 const { confirmOpen: discardPolicy, confirmLeave, cancelLeave } = usePageDraftGuard({
   router,
-  isDirty: () => traffic.dirty,
+  isDirty: () => Boolean(agent.value && canWrite.value && traffic.dirty),
   saving: computed(() => traffic.savingPolicy),
   keepsDraft: (to, from) => to.name === from.name && to.params.id === from.params.id,
 })
@@ -460,10 +464,14 @@ async function refreshDetail() {
 
 const ddnsModalVisible = ref(false)
 
-watch(agentId, () => {
-  editingAgent.value = null
-  ddnsModalVisible.value = false
-  upgradeGuideOpen.value = false
+watch([agentId, () => Boolean(agent.value), canWrite], ([id, visible, writable], [previous]) => {
+  if (id !== previous || !visible) upgradeGuideOpen.value = false
+  if (id !== previous || !visible || !writable) {
+    editingAgent.value = null
+    ddnsModalVisible.value = false
+    deletingAgent.value = null
+    if (traffic.dirty) traffic.resetPolicy()
+  }
 })
 
 </script>

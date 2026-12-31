@@ -78,6 +78,23 @@ describe('service list queries', () => {
     expect(page.items[0]).toMatchObject({ id: 12, kind: 'web', status: 'pending', tags: ['media'] })
   })
 
+  it.each([
+    { ok: true }, { services: [], total: null }, { services: [], total: -1 },
+    { services: [], total: '0' }, { services: [], total: 1 }, { services: {}, total: 0 },
+    { services: [webView], total: 0 }, { services: [], total: 0, ok: false }
+  ])('requires an explicit page and total when checking dependencies: %j', async data => {
+    requests.get.mockResolvedValueOnce({ data })
+    await expect(services.fetchServicesPage({ relayListenerId: '7' }, { requireComplete: true })).rejects.toThrow()
+  })
+
+  it('accepts only an explicit zero for an unused profile and keeps regular legacy listings compatible', async () => {
+    requests.get.mockResolvedValueOnce({ data: { services: [], total: 0 } })
+      .mockResolvedValueOnce({ data: { services: [webView] } })
+    await expect(services.fetchServicesPage({ egressProfileId: 3 }, { requireComplete: true })).resolves.toMatchObject({ total: 0, items: [] })
+    expect(requests.get).toHaveBeenCalledWith('/services', { params: { egress_profile_id: '3', page: 1, page_size: 20 } })
+    await expect(services.fetchServicesPage()).resolves.toMatchObject({ total: 1 })
+  })
+
   it('treats kind "all", the all-agents filter and unknown sort keys as no filter while allowing traffic sort', () => {
     expect(services.buildServiceListParams({ kind: 'all', agentFilter: '__all__', sort: 'bogus' })).toEqual({ page: 1, page_size: 20 })
     expect(services.buildServiceListParams({ sort: 'traffic', page: 1, pageSize: 20 })).toEqual({ sort: 'traffic', page: 1, page_size: 20 })

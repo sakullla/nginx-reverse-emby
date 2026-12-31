@@ -40,6 +40,12 @@ async function chooseRowAction(wrapper, id) {
   await flushPromises()
 }
 
+const currentActor = ref(null)
+vi.mock('../../context/useAccessControl', () => ({
+  useAccessControl: () => ({ actor: currentActor })
+}))
+beforeEach(() => { currentActor.value = null })
+
 const egressState = vi.hoisted(() => ({
   data: null,
   isLoading: null,
@@ -231,7 +237,7 @@ describe('SettingsNetworkEgress', () => {
     // No service request until the references are opened.
     expect(apiMocks.fetchServicesPage).not.toHaveBeenCalled()
     await openServiceRefs(wrapper)
-    expect(apiMocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ egressProfileId: '7', pageSize: 20 }))
+    expect(apiMocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ egressProfileId: '7', pageSize: 20 }), { requireComplete: true })
 
     const refsBlock = wrapper.find('[data-testid="egress-service-refs"]')
     expect(refsBlock.exists()).toBe(true)
@@ -278,6 +284,27 @@ describe('SettingsNetworkEgress list pattern', () => {
     egressState.error = ref(null)
     egressState.isFetching = ref(false)
     apiMocks.fetchAllServices.mockResolvedValue([])
+  })
+
+  it('keeps service inspection for readers but withdraws the editor, row and address when access is lost', async () => {
+    const wrapper = mountEgress()
+    await flushPromises()
+    await chooseRowAction(wrapper, 'edit')
+    expect(wrapper.findComponent(EgressProfileForm).exists()).toBe(true)
+    currentActor.value = { permissions: ['resource.read'] }
+    await flushPromises()
+    expect(wrapper.findComponent(EgressProfileForm).exists()).toBe(false)
+    expect(wrapper.find('.settings-egress__create-btn').exists()).toBe(false)
+    expect(wrapper.find('.base-action-menu__trigger').exists()).toBe(false)
+    serveServicesPage()
+    await wrapper.get('[data-testid="egress-toggle-services"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="egress-service-refs"]').exists()).toBe(true)
+    egressState.error.value = { status: 403 }
+    egressState.isError.value = true
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('socks5://jp:1080')
+    expect(wrapper.get('[data-testid="egress-error"]').text()).toContain('已无法访问')
   })
 
   it('renders compact rows and filters by search and enabled status', async () => {
