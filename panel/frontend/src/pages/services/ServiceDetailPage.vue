@@ -14,8 +14,8 @@
         </RouterLink>
       </template>
 
-      <template v-if="service" #badge>
-        <ServiceStatusBadge :service="service" :show-cutover="activeTab !== 'overview'" data-testid="detail-status" />
+      <template v-if="service && activeTab !== 'overview'" #badge>
+        <ServiceStatusBadge :service="service" data-testid="detail-status" />
       </template>
 
       <template v-if="service" #meta>
@@ -23,18 +23,6 @@
       </template>
 
       <template v-if="service" #actions>
-        <div v-if="service.status !== 'deleting'" class="service-detail-page__enable">
-          <BaseSwitch
-            :id="enableId"
-            :model-value="service.enabled === true"
-            :title="enableLabel"
-            :disabled="patchMutation.isPending.value"
-            :aria-label="t('serviceCenter.actions.toggleEnabled', { name: pageTitle })"
-            data-testid="detail-enable-switch"
-            @update:model-value="handleToggleEnabled"
-          />
-          <label :for="enableId">{{ enableLabel }}</label>
-        </div>
         <BaseButton
           v-if="service.status !== 'deleting' && activeTab !== 'settings'"
           variant="primary"
@@ -89,8 +77,10 @@
     </ErrorState>
 
     <template v-else>
-      <div v-if="service && timeContext.alert_at" class="service-detail-page__alert" data-testid="detail-alert-context">
-        <span>{{ t('serviceCenter.guide.eventTime', { time: formatServiceTimestamp(timeContext.alert_at, locale) }) }}</span>
+      <div v-if="service && timeContext.since" class="service-detail-page__alert" data-testid="detail-alert-context">
+        <span v-if="timeContext.alert_at">{{ t('serviceCenter.guide.eventTime', { time: formatServiceTimestamp(timeContext.alert_at, locale) }) }}</span>
+        <span>{{ formatLogWindow(timeContext, locale) }}</span>
+        <span v-if="timeContext.alert_scope === 'service'" data-testid="detail-alert-scope">{{ t('serviceCenter.guide.chooseLogNode') }}</span>
         <span v-if="service.updated_at">{{ t('serviceCenter.guide.changedAt', { time: formatServiceTimestamp(service.updated_at, locale) }) }}</span>
         <RouterLink :to="{ path: '/logs', query: linkedQuery }">{{ t('serviceCenter.guide.alertLogs') }}</RouterLink>
       </div>
@@ -244,6 +234,7 @@
               ref="healthPanelRef"
               :service="service"
               :agents="agents"
+              :time-context="timeContext"
               :patching-client-check="patchingClientCheck"
               @update-client-check="handleUpdateClientCheck"
             >
@@ -270,6 +261,7 @@
       :service="service"
       :egress-profiles="egressProfiles"
       :focus-field="workbenchFocusField"
+      @created="onCloneCreated"
     />
 
     <ServiceActionPreview ref="actionPreview" />
@@ -297,7 +289,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { fetchAlertChannels } from '../../api/alerts.js'
@@ -305,7 +297,6 @@ import { useAuthState } from '../../context/useAuthState'
 import {
   BaseButton,
   BaseMenu,
-  BaseSwitch,
   BaseTabs,
   ConfirmDialog,
   ErrorState,
@@ -332,6 +323,7 @@ import {
   ServiceResourcesTab,
   ServiceTrafficTab
 } from '../../components/service/detail'
+import { formatLogWindow, logNodeId } from '../../components/logs/logScope.js'
 import { AccessLogsPanel } from '../../components/logs'
 import {
   useCancelServiceCutover,
@@ -342,6 +334,7 @@ import {
   useService,
   useUpdateService
 } from '../../hooks/useServices.js'
+import { serviceListLocation } from '../../components/service/list/useListReturn.js'
 import { serviceTimeContext } from '../../components/service/detail/serviceContext.js'
 import { serviceIssues } from '../../components/service/detail/serviceHealth.js'
 import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../../components/service/serviceAgents.js'
@@ -350,6 +343,7 @@ import { useSystemInfo } from '../../hooks/useSystemInfo.js'
 import { messageStore } from '../../stores/messages.js'
 import { useI18n } from '../../i18n'
 
+import { serviceToggleItem } from '../../components/service/list/useServiceListItem.js'
 import ServiceActionPreview from '../../components/service/editor/ServiceActionPreview.vue'
 import ServiceMonitoring from '../../components/service/detail/ServiceMonitoring.vue'
 import ServiceHistory from '../../components/service/detail/ServiceHistory.vue'
@@ -376,7 +370,7 @@ const router = useRouter()
 // visit always has a safe fallback without sending the user off the panel.
 const previous = window.history.state?.back
 const fromList = typeof previous === 'string' && /^\/services(?:\?|$)/.test(previous)
-const listLocation = fromList ? previous : { name: 'services' }
+const listLocation = computed(() => fromList ? previous : serviceListLocation(router, route) || { name: 'services' })
 
 function returnToList(event) {
   if (!fromList || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button > 0) return
@@ -386,7 +380,12 @@ function returnToList(event) {
 
 const serviceId = computed(() => String(route.params?.id || '').trim())
 
-const timeContext = computed(() => serviceTimeContext(route.query))
+const timeContext = computed(() => {
+  const time = serviceTimeContext(route.query)
+  if (time.alert_scope === 'service') return time
+  const agent = logNodeId(route.query?.agent_id)
+  return agent ? { ...time, agent_id: agent } : time
+})
 const linkedQuery = computed(() => ({ service_id: serviceId.value, ...timeContext.value }))
 
 function readRawTabFromQuery() {
@@ -574,7 +573,7 @@ const alertChannels = computed(() => (
 // Node facts come from the service payload (node names and states) plus one
 // /agents/options?ids lookup for the entry and service node (public host for
 // the connectivity command); no full /agents, /services?all or listener lists.
-const agentLookup = useAgentLookup(computed(() => [service.value?.entry_agent_id, service.value?.service_agent_id]))
+const agentLookup = useAgentLookup(computed(() => [service.value?.entry_agent_id, service.value?.service_agent_id, timeContext.value.agent_id].filter(Boolean)))
 const agents = computed(() => mergeAgentLists(agentsFromServices(service.value), agentLookup.agents.value))
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data.value) ? egressProfilesQuery.data.value : []))
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
@@ -583,7 +582,7 @@ const isNotFound = computed(() => serviceQuery.error.value?.status === 404 || se
 
 const logsAgentId = ref('')
 watch(
-  () => [service.value?.id, service.value?.entry_agent_id],
+  () => [service.value?.id, timeContext.value.alert_scope === 'service' ? '' : timeContext.value.agent_id || service.value?.entry_agent_id],
   ([nextId, nextEntry], [prevId, prevEntry] = []) => {
     if (nextId !== prevId || nextEntry !== prevEntry || !logsAgentId.value) {
       logsAgentId.value = nextEntry ? String(nextEntry) : ''
@@ -595,9 +594,8 @@ watch(
 const pageTitle = computed(() => (
   service.value ? serviceDisplayName(service.value, t) : t('serviceShell.detail.title', { id: serviceId.value })
 ))
-const enableId = useId()
-const enableLabel = computed(() => t(service.value?.enabled === true ? 'serviceCenter.detail.enabledLabel' : 'serviceCenter.detail.disabledLabel'))
 const canRetry = computed(() => serviceCanRetry(service.value))
+defineExpose({ inlineServiceId: computed(() => service.value?.id && !serviceQuery.isError.value ? String(service.value.id) : '') })
 
 // Unified Workbench Drawer (edit & clone)
 const workbenchMounted = ref(false)
@@ -615,6 +613,14 @@ function openEditDrawer(payload = null) {
   workbenchMode.value = 'edit'
   workbenchFocusField.value = typeof payload?.field === 'string' ? payload.field.trim() : ''
   workbenchOpen.value = true
+}
+
+function onCloneCreated({ service: created } = {}) {
+  if (!created?.id) return
+  // Keep the user's original filters. A short-lived publication entry is
+  // shown even when the cloned service is outside the current results.
+  if (fromList) router.back()
+  else router.replace(listLocation.value)
 }
 
 function openCloneDrawer() {
@@ -646,12 +652,12 @@ const moreItems = computed(() => {
     items.push({ id: 'alerts', iconClass: 'i-ph-bell', label: t('serviceCenter.links.viewAlerts') })
   }
   items.push({ id: 'ai', iconClass: 'i-ph-sparkle', label: t('serviceCenter.links.openMcp') })
+  if (service.value?.status !== 'deleting') items.push(serviceToggleItem(service.value, t, patchMutation.isPending.value))
   items.push({
     id: 'delete',
     iconClass: 'i-ph-trash',
     label: t('serviceCenter.actions.delete'),
     danger: true,
-    separatorBefore: true,
     disabled: service.value?.status === 'deleting'
   })
   return items
@@ -664,6 +670,7 @@ function handleMoreSelect(item) {
   else if (id === 'diagnose') runDiagnosticsFromMenu()
   else if (id === 'alerts') router.push({ path: '/notifications', query: linkedQuery.value })
   else if (id === 'ai') router.push({ path: '/settings', query: { tab: 'mcp' } })
+  else if (id === 'toggle-enabled') handleToggleEnabled(!service.value.enabled)
   else if (id === 'delete') openDeleteModal()
 }
 
@@ -827,7 +834,7 @@ async function confirmDelete() {
     closeDeleteModal()
     if (!result?.service || result.service.status !== 'deleting') {
       bypassLeaveGuard = true
-      router.push({ name: 'services' })
+      router.push(listLocation.value)
     }
   } catch (err) {
     deleteError.value = err?.message || t('common.failed')

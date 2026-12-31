@@ -1,3 +1,4 @@
+import { monitoredService } from '../../components/service/list/__fixtures__/monitoredService.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -348,6 +349,14 @@ async function openRowMenu(wrapper, id, label) {
   await settle()
 }
 
+async function confirmDisable() {
+  await settle()
+  expect(document.body.querySelector('[data-testid="service-disable-impact"]')).not.toBeNull()
+  const apply = document.body.querySelector('[data-testid="apply-service-action"]')
+  expect(apply.disabled).toBe(false)
+  apply.click()
+  await settle()
+}
 function listRequests() {
   return mocks.fetchServicesPage.mock.calls.map(([params]) => params).filter((params) => !params.relayListenerIds)
 }
@@ -381,6 +390,63 @@ describe('ServicesListPage', () => {
     expect(row.get('[data-testid="resource-row-select"]').element.checked).toBe(false)
   })
 
+  it('requires a separate confirmation for a single unversioned disable and allows cancellation', async () => {
+    const wrapper = mountPage()
+    await settle()
+    expect(wrapper.find('[data-testid="service-row-1"] [role="switch"]').exists()).toBe(false)
+    await openRowMenu(wrapper, 1, '停用服务')
+    expect(mocks.patchService).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-testid="service-disable-impact"]').textContent).toContain('停用')
+    const cancel = [...document.body.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.includes('取消'))
+    cancel.click()
+    await settle()
+    expect(mocks.patchService).not.toHaveBeenCalled()
+    await openRowMenu(wrapper, 1, '停用服务')
+    await confirmDisable()
+    expect(mocks.patchService).toHaveBeenCalledTimes(1)
+    expect(mocks.patchService).toHaveBeenCalledWith(1, { enabled: false }, expect.any(Object))
+  })
+
+  it('retains relay and egress filters in both list requests until explicitly cleared', async () => {
+    route.query = { relay_listener_id: '10', egress_profile_id: '3', via_agent_id: 'local' }
+    const wrapper = mountPage()
+    await settle()
+    const rows = listRequests()
+    expect(rows.some(row => row.status === 'attention')).toBe(true)
+    expect(rows.every(row => String(row.relayListenerId) === '10' && String(row.egressProfileId) === '3')).toBe(true)
+    expect(wrapper.get('[data-testid="filter-toolbar-chips"]').text()).toContain('中继监听器 #10')
+    expect(wrapper.get('[data-testid="filter-toolbar-chips"]').text()).toContain('出口配置 #3')
+    await wrapper.get('[data-testid="services-summary-reset"]').trigger('click')
+    await settle()
+    expect(route.query).toEqual({})
+    expect(listRequests().at(-1).relayListenerId).toBeUndefined()
+    expect(listRequests().at(-1).egressProfileId).toBeUndefined()
+  })
+
+  it('reconfirms only the two failures after a five-service change', async () => {
+    const items = [1, 2, 3, 4, 5].map(id => ({ ...sampleServices[0], id, name: 'Service ' + id }))
+    mocks.fetchServicesPage.mockResolvedValue({ items, total: 5, page: 1, page_size: 50 })
+    mocks.fetchService.mockImplementation(async id => items[Number(id) - 1])
+    const wrapper = mountPage()
+    await settle()
+    await chooseMore(wrapper, 'bulk')
+    const boxes = wrapper.findAll('[data-testid="resource-row-select"]')
+    for (const box of boxes) await box.setValue(true)
+    mocks.batchServices.mockResolvedValueOnce({
+      items: items.map(({ id }) => id % 2 ? { id, ok: true } : { id, ok: false, error: 'disconnected ' + id }),
+      succeeded: 3, failed: 2
+    }).mockResolvedValueOnce({ items: [{ id: 2, ok: true }, { id: 4, ok: true }], succeeded: 2, failed: 0 })
+    await wrapper.get('[data-bulk-action="disable"]').trigger('click')
+    await confirmDisable()
+    expect(mocks.batchServices).toHaveBeenCalledWith('disable', [1, 2, 3, 4, 5], expect.any(Object))
+    expect(boxes.map(box => box.element.checked)).toEqual([false, true, false, true, false])
+    await wrapper.get('[data-testid="services-batch-retry-failed"]').trigger('click')
+    expect(mocks.batchServices).toHaveBeenCalledTimes(1)
+    await confirmDisable()
+    expect(mocks.batchServices).toHaveBeenLastCalledWith('disable', [2, 4], expect.any(Object))
+    expect(wrapper.find('[data-testid="services-batch-failure-notice"]').exists()).toBe(false)
+  })
+
   it('only retries failed services and preserves unrelated new selections', async () => {
     attentionTotal = 0
     const wrapper = mountPage()
@@ -394,13 +460,13 @@ describe('ServicesListPage', () => {
       succeeded: 1, failed: 1
     })
     await wrapper.get('[data-bulk-action="disable"]').trigger('click')
-    await settle()
+    await confirmDisable()
     await boxes[2].setValue(true)
     await boxes[1].setValue(false)
     expect(wrapper.find('[data-testid="services-batch-retry-failed"]').exists()).toBe(false)
     await boxes[1].setValue(true)
     await wrapper.get('[data-testid="services-batch-retry-failed"]').trigger('click')
-    await settle()
+    await confirmDisable()
     expect(mocks.batchServices).toHaveBeenLastCalledWith('disable', [2], expect.any(Object))
     expect(boxes[2].element.checked).toBe(true)
     expect(boxes[1].element.checked).toBe(false)
@@ -445,13 +511,14 @@ describe('ServicesListPage', () => {
     await wrapper.get('[data-testid="services-attention-filter"]').trigger('click')
     await settle()
     expect(wrapper.get('[data-bulk-action="disable"]').attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-testid="service-row-1"] [role="switch"]').trigger('click')
+    await openRowMenu(wrapper, 1, '停用服务')
+    expect(document.body.querySelector('[data-testid="apply-service-action"]')).toBeNull()
     expect(mocks.patchService).not.toHaveBeenCalled()
     finish({ items: [sampleServices[1]], total: 1, page: 1, page_size: 50 })
     await settle()
     await wrapper.get('[data-testid="services-select-all-checkbox"]').setValue(true)
     await wrapper.get('[data-bulk-action="disable"]').trigger('click')
-    await settle()
+    await confirmDisable()
     expect(mocks.batchServices).toHaveBeenCalledWith('disable', [2], expect.any(Object))
   })
 
@@ -467,7 +534,7 @@ describe('ServicesListPage', () => {
     expect(wrapper.get('[data-testid="service-row-1"]').text()).toContain('Emby Cinema')
   })
 
-  it('renders dense rows in five columns: name and address, status, route, cycle traffic, switch and ⋯ menu', async () => {
+  it('renders dense rows in five columns: name and address, status, route, cycle traffic, inspection and management', async () => {
     const wrapper = mountPage()
     await settle()
 
@@ -475,10 +542,10 @@ describe('ServicesListPage', () => {
     expect(wrapper.find('[data-testid="services-cards-grid"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="services-list-columns"]').element.children).toHaveLength(5)
 
-    expect(wrapper.get('[data-testid="service-row-1"]').text()).toContain('运行中')
-    expect(wrapper.get('[data-testid="service-row-2"]').text()).toContain('待生效')
-    expect(wrapper.get('[data-testid="service-row-3"] [data-testid="service-status-badge"]').text()).toBe('变更未下发')
-    expect(wrapper.get('[data-testid="service-row-4"]').text()).toContain('部分生效')
+    expect(wrapper.get('[data-testid="service-row-1"]').text()).toContain('配置已同步')
+    expect(wrapper.get('[data-testid="service-row-2"]').text()).toContain('等待节点同步')
+    expect(wrapper.get('[data-testid="service-row-3"] [data-testid="service-status-badge"]').text()).toBe('节点需要升级')
+    expect(wrapper.get('[data-testid="service-row-4"]').text()).toContain('HTTPS 证书异常')
     expect(wrapper.get('[data-testid="service-row-5"]').text()).toContain('失败')
 
     const row = wrapper.get('[data-testid="service-row-1"]')
@@ -494,11 +561,10 @@ describe('ServicesListPage', () => {
     expect(row.get('[data-testid="service-row-path"]').text()).toBe('Relay ×1')
     expect(wrapper.get('[data-testid="service-row-2"] [data-testid="service-row-path"]').text()).toBe('Relay ×2')
     expect(wrapper.find('[data-testid="service-row-5"] [data-testid="service-row-path"]').exists()).toBe(false)
-    // Every route names its entry node and states in text how far it is confirmed.
-    const line = (id) => wrapper.get(`[data-testid="service-row-${id}"] [data-testid="service-route-line"]`)
+    // Direct routes show the address without a fictional relay or duplicate error.
     expect(wrapper.get('[data-testid="service-row-4"] [data-testid="service-row-route"]').text()).toContain('Local Master')
-    expect([line(4).attributes('data-state'), line(4).text()]).toEqual(['unknown', '未检测'])
-    expect([line(5).attributes('data-state'), line(5).text()]).toEqual(['failed', '配置下发失败'])
+    expect(wrapper.find('[data-testid="service-row-5"] [data-testid="service-route-line"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="service-row-5"] [data-testid="service-row-status"]').text()).toContain('配置下发失败')
     // Cycle traffic from the list item itself.
     expect(row.get('[data-testid="service-row-traffic"]').text()).toContain('3.00 KiB')
     expect(wrapper.get('[data-testid="service-row-2"] [data-testid="service-row-traffic"]').text()).toContain('无数据')
@@ -506,20 +572,20 @@ describe('ServicesListPage', () => {
     expect(row.find('[data-testid="service-row-cert"]').exists()).toBe(false)
     expect(row.text()).not.toContain('2099-06-01')
     expect(row.text()).not.toContain('—')
-    expect(row.find('[role="switch"]').exists()).toBe(true)
+    expect(row.find('[role="switch"]').exists()).toBe(false)
     // Low-frequency actions live in the ⋯ menu.
     expect(row.find('[data-testid="service-row-edit"]').exists()).toBe(false)
     await row.get('.base-menu__trigger').trigger('click')
     await nextTick()
     const labels = [...document.body.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent.trim())
-    expect(labels).toEqual(expect.arrayContaining(['编辑', '复制服务', '运行诊断', '删除服务']))
+    expect(labels).toEqual(expect.arrayContaining(['编辑', '复制服务', '运行诊断', '停用服务', '删除服务']))
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(row.findAll('[data-testid="service-row-tag"]')).toHaveLength(1)
     expect(row.text()).toContain('+2')
     expect(row.find('[data-testid="service-row-attention"]').exists()).toBe(false)
     const portRow = wrapper.get('[data-testid="service-row-2"]')
     expect(portRow.get('.svc-row__route [data-testid="service-row-waiting"]').text()).toBe('正在等待节点「Edge HK」生效')
-    expect(wrapper.find('[data-testid="service-row-5"] .svc-row__route [data-testid="service-row-attention"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="service-row-5"] [data-testid="service-row-attention"]').exists()).toBe(false)
     expect(portRow.get('[data-testid="service-protocol-badge"]').text()).toBe('TCP')
     expect(portRow.get('[data-testid="service-row-entry"]').text()).toContain('hk.example.com:25565')
     expect(portRow.text()).not.toContain('0.0.0.0')
@@ -614,7 +680,7 @@ describe('ServicesListPage', () => {
       failed: 1
     })
     await wrapper.get('[data-bulk-action="disable"]').trigger('click')
-    await settle()
+    await confirmDisable()
     const notice = wrapper.get('[data-testid="services-batch-failure-notice"]')
     expect(notice.text()).toContain('Minecraft Server')
     expect(notice.text()).toContain('agent disconnected')
@@ -745,7 +811,7 @@ describe('ServicesListPage', () => {
       await wrapper.get('[data-testid="service-row-11"] [data-testid="resource-row-select"]').setValue(true)
       await wrapper.get('[data-testid="service-row-2"] [data-testid="resource-row-select"]').setValue(true)
       await wrapper.get('[data-bulk-action="disable"]').trigger('click')
-      await settle()
+      await confirmDisable()
       expect(mocks.batchServices).toHaveBeenCalledWith('disable', [11, 2], expect.any(Object))
     })
   })
@@ -777,11 +843,11 @@ describe('ServicesListPage', () => {
     await settle()
 
     const row = wrapper.get('[data-testid="service-row-31"]')
-    expect(row.get('[data-testid="service-row-attention"]').classes()).toContain('svc-notice--warning')
-    expect(row.get('[data-testid="service-row-attention"]').text()).toContain('旧入口离线，不影响当前访问')
+    expect(row.get('[data-testid="service-row-status"]').text()).toContain('旧入口离线，不影响当前访问')
+    expect(row.find('[data-testid="service-row-attention"]').exists()).toBe(false)
     // The new route is direct: the old entry is no second node of it.
     expect(row.find('[data-testid="service-row-via-filter"]').exists()).toBe(false)
-    expect(row.get('[data-testid="service-route-line"]').attributes('data-state')).toBe('ok')
+    expect(row.find('[data-testid="service-route-line"]').exists()).toBe(false)
 
     await row.get('[data-testid="service-row-status"]').trigger('click')
     await settle()
@@ -796,7 +862,7 @@ describe('ServicesListPage', () => {
     await settle()
     expect(part('status').textContent).toContain('配置下发失败')
     expect(part('reason').textContent).toBe('bind: address already in use')
-    expect(part('fix')).toBeNull()
+    expect(part('fix').getAttribute('href')).toBe('/agents/edge-1?service_id=32')
     part('retry').click()
     await settle()
     expect(mocks.retryService).toHaveBeenCalledWith(32, expect.any(Object))
@@ -822,7 +888,7 @@ describe('ServicesListPage', () => {
     await settle()
 
     const pill = wrapper.get('[data-testid="services-attention-filter"]')
-    expect(pill.text()).toMatch(/需关注\s*3/)
+    expect(pill.text()).toMatch(/需处理\s*3/)
     expect(pill.attributes('aria-checked')).toBe('false')
 
     await pill.trigger('click')
@@ -865,7 +931,7 @@ describe('ServicesListPage', () => {
     expect(listRequests()[0]).toMatchObject({ kind: 'web', status: 'attention' })
     const checked = () => wrapper.get('.filter-toolbar__segments [aria-checked="true"]').attributes('data-value')
     expect(checked()).toBe('web')
-    expect(wrapper.get('[data-testid="filter-chip-status"]').text()).toContain('需关注')
+    expect(wrapper.get('[data-testid="filter-chip-status"]').text()).toContain('需处理')
 
     await wrapper.get('.filter-toolbar__segments [data-value="port"]').trigger('click')
     await settle()
@@ -906,7 +972,7 @@ describe('ServicesListPage', () => {
     expect(listRequests().at(-1)).toMatchObject({ agentId: 'edge-1' })
     expect(segments().get('[data-value="all"]').text()).toContain('2')
     expect(segments().get('[data-value="port"]').text()).toContain('2')
-    expect(wrapper.get('[data-testid="services-attention-filter"]').text()).toMatch(/需关注\s*1/)
+    expect(wrapper.get('[data-testid="services-attention-filter"]').text()).toMatch(/需处理\s*1/)
     // Every listed row has edge-1 as its entry node.
     const rows = wrapper.findAll('[data-testid^="service-row-"][data-testid$="1"], [data-testid="service-row-2"], [data-testid="service-row-5"]')
     expect(rows.length).toBeGreaterThan(0)
@@ -1096,15 +1162,14 @@ describe('ServicesListPage', () => {
     expect(blockedNotice.text()).toContain('入口节点需升级')
     expect(blockedNotice.get('[data-testid="service-row-attention-action"]').attributes('href')).toBe('/agents/edge-old?service_id=3')
 
-    const certNotice = wrapper.get('[data-testid="service-row-4"] [data-testid="service-row-attention"]')
-    expect(certNotice.text()).toContain('HTTPS 证书异常')
-    expect(certNotice.text()).not.toContain('ACME DNS challenge failed')
-    await certNotice.get('[data-testid="service-row-attention-action"]').trigger('click')
-    await settle()
+    const cert = wrapper.get('[data-testid="service-row-4"]')
+    expect(cert.get('[data-testid="service-row-status"]').text()).toContain('HTTPS 证书异常')
+    expect(cert.text()).not.toContain('ACME DNS challenge failed')
+    expect(cert.find('[data-testid="service-row-attention"]').exists()).toBe(false)
+    await openRowMenu(wrapper, 4, '重试')
     expect(mocks.retryService).toHaveBeenCalledWith(4, expect.any(Object))
 
-    const failedNotice = wrapper.get('[data-testid="service-row-5"] [data-testid="service-row-attention"]')
-    await failedNotice.get('[data-testid="service-row-attention-action"]').trigger('click')
+    await openRowMenu(wrapper, 5, '重试')
     await settle()
     expect(mocks.retryService).toHaveBeenCalledWith(5, expect.any(Object))
 
@@ -1112,8 +1177,9 @@ describe('ServicesListPage', () => {
     expect(cutoverNotice.text()).toContain('并行运行')
     expect(cutoverNotice.get('[data-testid="service-row-attention-action"]').text()).toContain('处理切换')
 
-    const degradedNotice = wrapper.get('[data-testid="service-row-7"] [data-testid="service-row-attention"]')
-    await degradedNotice.get('[data-testid="service-row-attention-action"]').trigger('click')
+    const degraded = wrapper.get('[data-testid="service-row-7"]')
+    expect(degraded.get('[data-testid="service-row-status"]').text()).toContain('部分链路异常')
+    await openRowMenu(wrapper, 7, '运行诊断')
     expect(mocks.routerPush).toHaveBeenCalledWith({
       name: 'service-detail',
       params: { id: '7' },
@@ -1322,10 +1388,10 @@ describe('ServicesListPage', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="services-cards-grid"]').exists()).toBe(true)
     expect(localStorage.getItem('nre_services_view_mode')).toBe('cards')
-    expect(wrapper.get('[data-testid="service-card-1"]').text()).toContain('运行中')
+    expect(wrapper.get('[data-testid="service-card-1"]').text()).toContain('配置已同步')
     expect(wrapper.get('[data-testid="service-card-1"]').text()).toContain('3.00 KiB')
     expect(wrapper.get('[data-testid="service-card-2"] [data-testid="service-card-traffic-nodata"]').text()).toContain('无数据')
-    expect(wrapper.get('[data-testid="service-card-3"]').text()).toContain('变更未下发')
+    expect(wrapper.get('[data-testid="service-card-3"]').text()).toContain('节点需要升级')
 
     await chooseMore(wrapper, 'view-list')
     await nextTick()
@@ -1377,12 +1443,12 @@ describe('ServicesListPage', () => {
       failed: 1
     })
     await wrapper.get('[data-bulk-action="disable"]').trigger('click')
-    await settle()
+    await confirmDisable()
     expect(mocks.batchServices).toHaveBeenCalledWith('disable', [1, 2], expect.any(Object))
     expect(wrapper.findAll('[data-testid="resource-row-select"]').filter((box) => box.element.checked)).toHaveLength(1)
 
     await wrapper.get('[data-bulk-action="disable"]').trigger('click')
-    await settle()
+    await confirmDisable()
     expect(wrapper.find('[data-bulk-action="disable"]').exists()).toBe(false)
 
     await chooseMore(wrapper, 'bulk')
@@ -1553,14 +1619,13 @@ describe('ServicesListPage', () => {
     await row1.get('[data-testid="service-row-copy"]').trigger('click')
     await row1.get('[data-testid="service-row-tag"]').trigger('click')
     await row1.get('[data-testid="service-row-node-filter"]').trigger('click')
-    await row1.get('[data-testid="service-row-toggle"]').trigger('click')
-    await row1.get('[data-testid="service-row-toggle"] [role="switch"]').trigger('click')
+    expect(row1.find('[role="switch"]').exists()).toBe(false)
     await row1.get('.base-menu__trigger').trigger('click')
     await nextTick()
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await nextTick()
-    // Inline notice action button stops propagation and runs its own action without jumping to detail.
-    await wrapper.get('[data-testid="service-row-4"] [data-testid="service-row-attention-action"]').trigger('click')
+    // A menu action stops propagation and runs without navigating to detail.
+    await openRowMenu(wrapper, 4, '重试')
     await settle()
     expect(mocks.retryService).toHaveBeenCalledWith(4, expect.any(Object))
     expect(mocks.routerPush).not.toHaveBeenCalled()
@@ -1674,6 +1739,26 @@ describe('ServicesListPage', () => {
     expect(listRequests().at(-1)).toMatchObject({ sort: '-traffic' })
   })
 
+  it('takes the abnormal target, time, and failed renewal from the row into inspection', async () => {
+    const service = monitoredService({ issuance: { certificate_id: 19 } })
+    mocks.fetchServicesPage.mockResolvedValue({ items: [service], total: 1, page: 1, page_size: 50 })
+    mocks.fetchService.mockResolvedValue(service)
+    const wrapper = mountPage()
+    await settle()
+    const row = wrapper.get('[data-testid="service-row-1"]')
+    expect(row.get('[data-testid="service-row-status"]').text()).toBe('2 个后端，1 个异常')
+    expect(row.get('[data-testid="service-row-backend"]').text()).toContain('second.example.org')
+    await row.get('[data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    const inspect = document.body.querySelector('[data-testid="quick-inspect-body"]')
+    expect(inspect.textContent).toContain('https://second.example.org 返回 HTTP 503')
+    expect(inspect.querySelector('time').dateTime).toBe('2026-12-21T07:15:00Z')
+    expect(inspect.querySelector('[data-testid="quick-inspect-fix"]').textContent).toContain('证书')
+    inspect.querySelector('[data-testid="quick-inspect-logs"]').click()
+    await settle()
+    expect(mocks.routerPush).toHaveBeenCalledWith(expect.objectContaining({ query: expect.objectContaining({ service_id: '1' }) }))
+  })
+
   it('highlights failed and unknown multi-backend summary segments with semantic danger and warning classes', async () => {
     const multiBackendService = {
       ...sampleServices[0],
@@ -1699,11 +1784,12 @@ describe('ServicesListPage', () => {
     await settle()
 
     const rowBackend = wrapper.get('[data-testid="service-row-88"] [data-testid="service-row-backend"]')
-    expect(rowBackend.text()).toContain('异常 2')
-    expect(rowBackend.text()).toContain('未知 1')
-    expect(rowBackend.text()).toContain('正常 1')
-    expect(rowBackend.get('.svc-row__backend--danger').text()).toBe('异常 2')
-    expect(rowBackend.get('.svc-row__backend--warning').text()).toBe('未知 1')
+    expect(rowBackend.text()).toContain('http://10.0.0.1:8096+3')
+    expect(wrapper.get('[data-testid="service-row-88"] [data-testid="service-row-status"]').text()).toBe('4 个后端，2 个异常')
+    const summary = rowBackend.element.parentElement.title
+    expect(summary).toContain('异常 2')
+    expect(summary).toContain('未知 1')
+    expect(summary).toContain('正常 1')
 
     await chooseMore(wrapper, 'view-cards')
     await nextTick()
@@ -1740,7 +1826,7 @@ describe('ServicesListPage', () => {
     await settle()
 
     const rowBackend = wrapper.get('[data-testid="service-row-89"] [data-testid="service-row-backend"]')
-    expect(rowBackend.text()).toContain('10.0.0.11:45023 等 2 个后端')
+    expect(rowBackend.text()).toContain('10.0.0.11:45023+1')
     expect(rowBackend.find('.svc-row__backend--warning').exists()).toBe(false)
 
     await chooseMore(wrapper, 'view-cards')
@@ -2203,7 +2289,7 @@ describe('ServicesListPage', () => {
 
     expect(wrapper.text()).toContain('Publish Service')
     expect(wrapper.get('[data-testid="services-attention-filter"]').text()).toMatch(/Needs attention\s*3/)
-    expect(wrapper.text()).toContain('Changes held')
+    expect(wrapper.text()).toContain('Node upgrade required')
     expect(wrapper.text()).toContain('Other services')
     expect(wrapper.text()).toContain('Waiting for node Edge HK')
     expect(wrapper.text()).toContain('No data')
@@ -2344,7 +2430,8 @@ describe('ServicesListPage', () => {
       const dock = wrapper.get('.quick-inspect-dock[data-testid="service-quick-inspect-drawer"]')
       expect(dock.text()).toContain('Emby Cinema')
       expect(dock.findAll('.quick-inspect__section').map((section) => section.attributes('data-testid')))
-        .toEqual(['quick-inspect-status', 'quick-inspect-topology', 'quick-inspect-actions', 'quick-inspect-meta'])
+        .toEqual(['quick-inspect-status', 'quick-inspect-topology', 'quick-inspect-meta'])
+        expect(dock.get('[data-testid="quick-inspect-status"] [data-testid="quick-inspect-actions"]').exists()).toBe(true)
       expect(wrapper.get('[data-testid="service-row-1"]').classes()).toContain('svc-row--inspected')
 
       // While inspecting on desktop, clicking another row switches inspector in-place without navigating away
@@ -2399,14 +2486,14 @@ describe('ServicesListPage', () => {
     await settle()
     const lines = (root) => root.findAll('[data-testid="service-route-line"]').map((line) => [line.attributes('data-state'), line.text()])
     const row = wrapper.get('[data-testid="service-row-51"]')
-    expect(lines(row)).toEqual([['unknown', '未检测'], ['ok', '连接正常']])
+    expect(lines(row)).toEqual([['unknown', '未检测']])
     expect(row.find('[data-testid="service-row-via-filter"]').exists()).toBe(false)
-    expect(row.get('[data-testid="service-row-route"]').text()).toMatch(/Edge HK\s*未检测\s*Relay ×1\s*连接正常/)
+    expect(row.get('[data-testid="service-row-route"]').text()).toMatch(/Edge HK\s*未检测\s*Relay ×1/)
 
     await row.get('[data-testid="service-row-inspect"]').trigger('click')
     await settle()
     const hops = [...document.body.querySelectorAll('[data-testid="quick-inspect-topology"] [data-hop]')]
-    expect(hops.map((hop) => `${hop.dataset.hop}:${hop.dataset.state}`)).toEqual(['public:unknown', 'relay:unknown', 'backend:ok'])
+    expect(hops.map((hop) => hop.dataset.hop + ':' + hop.dataset.state)).toEqual(['public:unknown', 'relay:unknown', 'backend:unknown'])
     document.body.querySelector('[data-testid="quick-inspect-close"]').click()
     await settle()
 

@@ -56,8 +56,8 @@ function writeConfig(options = {}) {
  */
 export function normalizeServiceMutation(data = {}) {
   const operation = operationFromEnvelope(data)
-  recordAcceptedOperation(operation)
   const service = normalizeServiceView(data?.service)
+  recordAcceptedOperation(operation && service?.id ? { ...operation, service_id: String(service.id) } : operation)
   return {
     service: service || null,
     operation,

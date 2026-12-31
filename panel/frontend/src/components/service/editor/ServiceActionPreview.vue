@@ -8,7 +8,10 @@
     @update:model-value="close(null)"
   >
     <div class="action-review">
-      <div v-if="multiple" class="action-review__progress">
+      <p v-if="action === 'disable'" class="action-review__warning" data-testid="service-disable-impact">
+        {{ t('serviceCenter.actionPreview.disableImpact', { count: rows.length }) }}
+      </p>
+      <div v-if="multiple && !legacy" class="action-review__progress">
         <div class="action-review__total" role="status">
           <span>{{ status }}</span>
           <span>{{ completed }} / {{ rows.length }}</span>
@@ -101,6 +104,7 @@ const action = ref('')
 const loading = ref(false)
 const rows = ref([])
 const onlyErrors = ref(false)
+const legacy = computed(() => rows.value.length > 0 && rows.value.every(row => !row.service.version))
 const multiple = computed(() => rows.value.length > 1)
 const failed = computed(() => rows.value.filter(row => row.error))
 const stale = computed(() => failed.value.some(row => row.stale))
@@ -112,7 +116,7 @@ const visibleRows = computed(() => onlyErrors.value ? failed.value : rows.value)
 const completed = computed(() => rows.value.filter(row => row.error || row.preview).length)
 const nodeCount = computed(() => new Set(rows.value.flatMap(row => row.preview?.impact?.affected_agents || [])).size)
 const interrupted = computed(() => rows.value.filter(row => row.preview?.impact?.connection_impact).length)
-const canApply = computed(() => open.value && !loading.value && rows.value.length > 0 && rows.value.every(row => row.preview?.plan_token))
+const canApply = computed(() => open.value && !loading.value && rows.value.length > 0 && (legacy.value || rows.value.every(row => row.preview?.plan_token)))
 const title = computed(() => {
   if (!action.value) return ''
   const key = `serviceCenter.actionPreview.actions.${action.value}`
@@ -126,6 +130,7 @@ let batch
 
 function confirm() {
   if (!canApply.value) return
+  if (legacy.value) return close('')
   close(batch
     ? Object.fromEntries(rows.value.map(({ service, preview }) => [service.id, preview.plan_token]))
     : rows.value[0].preview.plan_token)
@@ -186,13 +191,13 @@ function review(target, nextAction) {
   batch = Array.isArray(target)
   const all = batch ? target : [target]
   if (!all.length) return Promise.resolve(null)
-  if (!all.some(item => item.version)) return Promise.resolve('')
+  if (nextAction !== 'disable' && !all.some(item => item.version)) return Promise.resolve('')
   action.value = nextAction
   rows.value = all.map(service => ({ service, checking: false, preview: null, error: '' }))
   open.value = true
   loading.value = false
   request = new AbortController()
-  inspect(rows.value)
+  if (!legacy.value) inspect(rows.value)
   return new Promise(done => { resolve = done })
 }
 

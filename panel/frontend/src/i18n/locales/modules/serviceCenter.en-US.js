@@ -2,6 +2,35 @@
 export default {
   serviceCenter: {
     guide: {
+      issuanceTitle: 'Certificate issuance failed',
+      issuanceBody: 'The current certificate still works. Check why the new certificate could not be issued.',
+      issuanceRestricted: 'The current certificate still works. Ask the certificate administrator to check issuance.',
+      serverResponse: 'Backend returned HTTP {code}',
+      backendAlert: '{count} of {total} backends failed',
+      backendWarning: '{count} of {total} backends need review',
+      backendReport: '{target} returned HTTP {code}.',
+      backendThreshold: '{target} returned HTTP {code}. The monitor has not marked the backend as failed.',
+      backendStale: 'Backend check expired',
+      backendStaleBody: 'The previous result is historical. Run another check for the current status.',
+      oldActive: 'New configuration not applied',
+      runningRevision: '{node} is running revision {revision}.',
+      oldEntryStillServing: 'The new entry is not ready. The previous entry is still serving.',
+      lastChecked: 'Checked at {time}',
+      synced: 'Configuration synced',
+      needsSync: 'Waiting for sync',
+      verified: 'Access verified',
+      probeSuccess: 'Connection check passed',
+      monitorSuccess: 'Backend checks passed',
+      currentStatus: 'Current status',
+      currentAndTarget: 'Current {current} · Target {target}',
+      lastAttempt: 'Last attempted r{revision}',
+      reviewSamples: 'The connection succeeded, but the application returned a server error. Review the samples and backend logs.',
+      remainingIssue: 'Still needs attention · {issue}',
+      originalStatus: 'Configuration · {state}',
+      progressAction: 'Progress',
+      resolveAction: 'Resolve',
+      inspectAction: 'Inspect',
+      troubleshootAction: 'Diagnose',
       loopbackLabel: 'Entry node only',
       loopbackHint: 'This port only listens on the loopback interface. Test on the entry node. If it runs in a container, test inside that container.',
       loopbackPort: 'Local port',
@@ -12,7 +41,8 @@ export default {
       noAccess: 'You do not have access to this service. Ask an administrator to review your permissions.',
       eventTime: 'Alert time: {time}',
       changedAt: 'Last changed: {time}',
-      alertLogs: 'View logs around alert',
+      chooseLogNode: 'The original node is unavailable. Choose an accessible node to check this time range.',
+    alertLogs: 'View logs around alert',
       forbiddenAction: 'Your current permissions do not allow this action. Contact an administrator.',
       toggleFacts: 'Toggle backend, entry node and tags for {name}',
       certUnknown: 'Cert unknown',
@@ -144,6 +174,7 @@ export default {
       range: '{proto} Range'
     },
     status: {
+      impaired: 'Runtime issues',
       all: 'All statuses',
       active: 'Active',
       pending: 'Pending',
@@ -195,6 +226,7 @@ export default {
       nodes: 'Nodes'
     },
     actions: {
+      manage: 'Manage service',
       moreFor: 'More actions for {name}',
       quickInspect: 'Quick Inspect',
       quickInspectFor: 'Quick inspect {name}',
@@ -222,6 +254,8 @@ export default {
       toggleEnabled: 'Toggle enabled state for {name}'
     },
     filters: {
+      listenerId: 'Relay listener #{id}',
+      egressId: 'Egress profile #{id}',
       showTags: 'Show {count} more tag | Show {count} more tags',
       hideTags: 'Collapse tags',
       searchPlaceholder: 'Search name, domain or port…',
@@ -248,8 +282,9 @@ export default {
       viaNodeAria: 'Filter by a node on the forwarding path'
     },
     list: {
-      columnService: 'Service',
-      columnRoute: 'Route',
+      returnMissing: 'The service is no longer in these results. Returned to the nearest position.',
+      columnService: 'Service and address',
+      columnRoute: 'Entry and backends',
       otherServices: 'Other services',
       viewAll: 'View all {count}',
       columnActions: 'Actions',
@@ -387,7 +422,9 @@ export default {
       serviceNode: 'Target Node',
       customRelay: 'Relay Chain',
       relayHop: 'Relay Listener',
-      multiHopRelay: '{count}-hop Relay Chain',
+      layer: 'Hop {step}',
+    listener: 'Hop {step}, listener #{id}',
+    multiHopRelay: '{count}-hop Relay Chain',
       backend: 'Backends',
       hiddenFailures: '{count} unhealthy',
       moreBackends: 'Show {count} more',
@@ -411,6 +448,7 @@ export default {
         certError: 'Certificate error',
         certExpired: 'Certificate expired',
         certPending: 'Waiting for certificate',
+        backendWarning: 'Recheck needed',
         backendFailed: 'Backend unhealthy',
         backendsFailed: '{failed} of {count} backends unhealthy',
         backendsUntested: '{open} of {count} backends not checked',
@@ -516,6 +554,7 @@ export default {
       stale: 'Stale',
       empty: 'No checks recorded yet.',
       kinds: {
+        certificate_issuance: 'Certificate issuance',
         apply: 'Config Sync',
         certificate: 'HTTPS Certificate',
         probe: 'Backend Probe',
@@ -766,7 +805,7 @@ export default {
       retryDeployment: 'Retry sync',
       loadMore: 'Load earlier history',
       restoreModalTitle: 'Restore as New Version',
-      restoreWarning: 'A new version will use the selected configuration. Issued certificates and shared resources stay in place. Sent alerts or dropped connections cannot be undone.',
+      restoreWarning: 'This publishes a new version of the selected configuration. Certificates, shared resources, nodes and external DNS stay as they are. Sent notifications and interrupted connections cannot be undone.',
       checkingDependencies: 'Checking dependencies and impact…',
       applyRestore: 'Confirm Restore',
       loadError: 'Unable to load history. Check storage health and retry.',
@@ -860,6 +899,7 @@ export default {
       connectionWarning: 'Active connections may be interrupted.'
     },
     actionPreview: {
+      disableImpact: 'Disabling the selected services ({count}) stops forwarding new traffic. Their settings will be kept.',
       stale: 'A service changed since you opened it. Nothing was submitted. Refresh the service and review the action again.',
       refresh: 'Refresh service data',
       staleRow: 'The service changed. Review its current settings.',

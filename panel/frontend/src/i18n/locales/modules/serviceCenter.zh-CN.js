@@ -2,6 +2,35 @@
 export default {
   serviceCenter: {
     guide: {
+      issuanceTitle: '证书签发失败',
+      issuanceBody: '当前证书仍可用。请处理新证书的签发问题。',
+      issuanceRestricted: '当前证书仍可用。请联系证书管理员核查签发失败原因。',
+      serverResponse: '后端返回 HTTP {code}',
+      backendAlert: '{total} 个后端，{count} 个异常',
+      backendWarning: '{total} 个后端，{count} 个待复查',
+      backendReport: '{target} 返回 HTTP {code}。',
+      backendThreshold: '{target} 返回 HTTP {code}，监测策略尚未判定该后端故障。',
+      backendStale: '后端检查已过期',
+      backendStaleBody: '旧结果仅供参考。请重新检查后再判断当前状态。',
+      oldActive: '新配置未生效',
+      runningRevision: '节点 {node} 当前使用版本 {revision}。',
+      oldEntryStillServing: '新入口尚未生效，旧入口仍在服务。',
+      lastChecked: '检查于 {time}',
+      synced: '配置已同步',
+      needsSync: '等待节点同步',
+      verified: '已验证访问',
+      probeSuccess: '连接检查通过',
+      monitorSuccess: '后端检查通过',
+      currentStatus: '当前状态',
+      currentAndTarget: '当前 {current} · 目标 {target}',
+      lastAttempt: '最近尝试 r{revision}',
+      reviewSamples: '连接已建立，但应用返回了服务器错误。请核对下方请求记录与后端日志。',
+      remainingIssue: '服务仍需处理 · {issue}',
+      originalStatus: '配置状态 · {state}',
+      progressAction: '进度',
+      resolveAction: '处理',
+      inspectAction: '检查',
+      troubleshootAction: '排查',
       loopbackLabel: '仅入口节点',
       loopbackHint: '该端口仅监听回环地址。请在入口节点上测试。如果节点运行在容器内，请在该容器中测试。',
       loopbackPort: '本机监听端口',
@@ -12,7 +41,8 @@ export default {
       noAccess: '无权查看此服务，请联系管理员核对访问权限。',
       eventTime: '告警时间：{time}',
       changedAt: '最近变更：{time}',
-      alertLogs: '查看告警前后日志',
+      chooseLogNode: '原节点不可用，请选择有权查看的节点核对这段时间的日志。',
+    alertLogs: '查看告警前后日志',
       forbiddenAction: '当前权限无法执行此操作，请联系管理员核对授权。',
       toggleFacts: '展开或收起「{name}」的后端、入口节点与标签',
       certUnknown: '证书状态未知',
@@ -144,6 +174,7 @@ export default {
       range: '{proto} 端口段'
     },
     status: {
+      impaired: '运行异常',
       all: '全部状态',
       active: '运行中',
       pending: '待生效',
@@ -153,7 +184,7 @@ export default {
       blocked: '变更未下发',
       deleting: '删除中',
       unknown: '未知',
-      attention: '需关注',
+      attention: '需处理',
       attentionFallback: '服务存在异常，请查看详情排查。'
     },
     path: {
@@ -195,6 +226,7 @@ export default {
       nodes: '节点'
     },
     actions: {
+      manage: '管理服务',
       moreFor: '「{name}」的更多操作',
       quickInspect: '快速预览',
       quickInspectFor: '快速预览「{name}」',
@@ -222,6 +254,8 @@ export default {
       toggleEnabled: '切换服务「{name}」的启用状态'
     },
     filters: {
+      listenerId: '中继监听器 #{id}',
+      egressId: '出口配置 #{id}',
       showTags: '展开其余 {count} 个标签',
       hideTags: '收起标签',
       searchPlaceholder: '搜索名称、域名、端口…',
@@ -248,8 +282,9 @@ export default {
       viaNodeAria: '按转发路径经过的节点筛选'
     },
     list: {
-      columnService: '服务',
-      columnRoute: '线路',
+      returnMissing: '原服务已不在当前结果中，已返回附近位置。',
+      columnService: '服务与访问地址',
+      columnRoute: '入口与后端',
       otherServices: '其他服务',
       viewAll: '查看全部 {count} 个',
       columnActions: '操作',
@@ -387,7 +422,9 @@ export default {
       serviceNode: '服务侧节点',
       customRelay: 'Relay 链路',
       relayHop: 'Relay 监听器',
-      multiHopRelay: '{count} 跳 Relay 链路',
+      layer: '第 {step} 跳',
+    listener: '第 {step} 跳，监听器 #{id}',
+    multiHopRelay: '{count} 跳 Relay 链路',
       backend: '后端目标',
       hiddenFailures: '其中 {count} 个异常',
       moreBackends: '再看 {count} 个后端',
@@ -411,6 +448,7 @@ export default {
         certError: '证书异常',
         certExpired: '证书已过期',
         certPending: '等待证书签发',
+        backendWarning: '等待再次检查',
         backendFailed: '后端异常',
         backendsFailed: '{count} 个后端中 {failed} 个异常',
         backendsUntested: '{count} 个后端中 {open} 个未检测',
@@ -516,6 +554,7 @@ export default {
       stale: '已过期',
       empty: '暂无检查记录。',
       kinds: {
+        certificate_issuance: '证书签发',
         apply: '配置下发',
         certificate: 'HTTPS 证书',
         probe: '后端连通探测',
@@ -766,7 +805,7 @@ export default {
       retryDeployment: '重试下发',
       loadMore: '加载更早记录',
       restoreModalTitle: '恢复为新版本',
-      restoreWarning: '将用选定配置创建新版本，保留已签发的证书和共享资源。已发出的通知或已中断的连接无法撤回。',
+      restoreWarning: '确认后将按所选配置发布新版本。证书材料、共享资源、节点和外部 DNS 不会随之回退。已发出的通知和已中断的连接无法恢复。',
       checkingDependencies: '正在校验依赖与影响范围…',
       applyRestore: '确认恢复',
       loadError: '无法读取变更历史，请确认存储状态后重试。',
@@ -860,6 +899,7 @@ export default {
       connectionWarning: '此变更可能中断当前活跃连接。'
     },
     actionPreview: {
+      disableImpact: '停用后，以下 {count} 个服务将停止转发新请求，配置会保留。',
       stale: '服务版本已更新。本次操作尚未提交，请刷新后重新选择操作并核对影响。',
       refresh: '刷新服务信息',
       staleRow: '服务版本已更新，请重新核对。',

@@ -4,7 +4,7 @@
 export const SAVED_VIEWS_KEY = 'nre_services_saved_views'
 export const SAVED_VIEWS_LIMIT = 20
 /** URL query keys a view stores (page is never stored). */
-export const SAVED_VIEW_QUERY_KEYS = Object.freeze(['kind', 'agent_id', 'via_agent_id', 'status', 'tag', 'q', 'sort', 'page_size'])
+export const SAVED_VIEW_QUERY_KEYS = Object.freeze(['kind', 'agent_id', 'via_agent_id', 'relay_listener_id', 'egress_profile_id', 'status', 'tag', 'q', 'sort', 'page_size'])
 
 function text(value) {
   return value == null ? '' : String(value).trim()

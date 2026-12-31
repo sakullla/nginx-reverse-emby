@@ -12,6 +12,7 @@ import {
   serviceCertificateRoute,
   serviceCycleTraffic,
   serviceDisplayName,
+  serviceHeadline,
   serviceNeedsUpgradeNodes,
   serviceNodesRouteText,
   servicePathBadge,
@@ -67,13 +68,28 @@ export function serviceNoticeRoute(service, action) {
     const targetId = serviceNeedsUpgradeNodes(service)[0]?.agent_id || service.entry_agent_id
     return targetId ? serviceAgentRoute(service, targetId) : '/agents'
   }
+  if (action?.key === 'issuance') {
+    const cert = service.checks?.find(check => check?.kind === 'certificate_issuance' && check.status === 'failed' && !check.stale)
+    return cert?.certificate_id ? serviceCertificateRoute({ ...service, certificate: cert }) : null
+  }
   if (action?.key === 'certificate') return serviceCertificateRoute(service)
   if (action?.key !== 'detail') return null
   return { name: 'service-detail', params: { id: String(service.id) }, ...(action.tab ? { query: { tab: action.tab } } : {}) }
 }
 
+export function serviceToggleItem(service, t, busy = false) {
+  const enabled = service?.enabled === true
+  return {
+    id: 'toggle-enabled',
+    label: t(enabled ? 'serviceCenter.actionPreview.actions.disable' : 'serviceCenter.actionPreview.actions.enable'),
+    iconClass: enabled ? 'i-ph-pause-circle' : 'i-ph-play-circle',
+    danger: enabled, separatorBefore: true, disabled: busy
+  }
+}
+
 export function useServiceListItem(props, emit) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const headline = computed(() => serviceHeadline(props.service, t, locale.value))
   const detailRoute = computed(() => ({ name: 'service-detail', params: { id: String(props.service.id) } }))
   const displayName = computed(() => serviceDisplayName(props.service, t))
   const pathBadge = computed(() => servicePathBadge(props.service, t))
@@ -115,12 +131,12 @@ export function useServiceListItem(props, emit) {
   // Problems shown under the route, each with the step that fixes it, or the
   // node a change is waiting for. `to` is a link; without it the action is
   // emitted (retry, diagnose).
-  const notices = computed(() => [
+  const notices = computed(() => props.service.status === 'disabled' ? [] : [
     attention.value
       ? { id: 'attention', ...attention.value, reason: waiting.value?.reason || attention.value.reason }
       : waiting.value && { id: 'waiting', ...waiting.value },
     { id: 'cert', ...serviceCertificateNotice(props.service, t) }
-  ].filter((notice) => notice?.reason).map((notice) => ({ ...notice, to: serviceNoticeRoute(props.service, notice.action) })))
+  ].filter((notice) => notice?.reason && notice.reason !== headline.value.label).map((notice) => ({ ...notice, to: serviceNoticeRoute(props.service, notice.action) })))
 
   const menuItems = computed(() => {
     const deleting = props.service?.status === 'deleting'
@@ -133,7 +149,10 @@ export function useServiceListItem(props, emit) {
     if (canRetry.value) {
       items.push({ id: 'retry', label: props.retrying ? t('serviceCenter.list.retrying') : t('serviceCenter.actions.retry'), disabled: props.retrying })
     }
-    items.push({ id: 'delete', label: t('serviceCenter.actions.delete'), danger: true, separatorBefore: true })
+    if (!deleting) {
+      items.push(serviceToggleItem(props.service, t, props.toggling))
+      items.push({ id: 'delete', label: t('serviceCenter.actions.delete'), danger: true })
+    }
     return items
   })
 
@@ -171,11 +190,12 @@ export function useServiceListItem(props, emit) {
 
   function handleMenuSelect(item) {
     const id = typeof item === 'string' ? item : item?.id
-    if (id) emit(id, props.service)
+    if (id === 'toggle-enabled') emit(id, props.service, !props.service.enabled)
+    else if (id) emit(id, props.service)
   }
 
   return {
-    t, detailRoute, displayName, pathBadge, backendSegments, backendsSummary, backendTitle, notices, traffic,
+    t, detailRoute, displayName, headline, pathBadge, backendSegments, backendsSummary, backendTitle, notices, traffic,
     showRouteInfo, routeHops, backendHop, trafficTitle, menuItems, handleMenuSelect,
     onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
   }

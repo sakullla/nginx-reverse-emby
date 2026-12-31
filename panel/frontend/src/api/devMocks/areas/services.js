@@ -646,7 +646,7 @@ function present(service) {
   if (service.options?.health_check) {
     const sample = { checked_at: SEED_TIME, last_success: SEED_TIME, changed_at: SEED_TIME, latency_ms: 8, state: 'healthy', status_code: 200 }
     const targets = service.backends.map((_, backend) => {
-      const failed = backend === 1
+      const failed = backend === 1 && !readMockScenario().allHealthy
       const current = failed ? { ...sample, state: 'unhealthy', reason: 'unexpected_status', status_code: 503, started_at: SEED_TIME, last_failure: SEED_TIME } : sample
       return { ...current, backend, isolated: failed && service.options.health_check.isolate, event_id: failed ? 'health-demo-1' : '', timeline: [current] }
     })
@@ -779,6 +779,8 @@ function queryServices(params = {}) {
     if (query.status) {
       if (query.status === SERVICE_ATTENTION_STATUS) {
         if (!serviceNeedsAttention(view)) return false
+      } else if (query.status === 'impaired') {
+        if (!['failed', 'degraded'].includes(view.status)) return false
       } else if (view.status !== query.status) {
         return false
       }
@@ -787,12 +789,13 @@ function queryServices(params = {}) {
     if (q && !serviceMatchesQuery(view, q)) return false
     return true
   }
-  const counts = { all: 0, web: 0, port: 0, attention: 0 }
+  const counts = { all: 0, web: 0, port: 0, attention: 0, impaired: 0 }
   for (const view of views) {
     if (!matches(view, { skipKind: true })) continue
     counts.all += 1
     counts[view.kind] = (counts[view.kind] || 0) + 1
     if (serviceNeedsAttention(view)) counts.attention += 1
+    if (view.status === 'failed' || view.status === 'degraded') counts.impaired += 1
   }
   const trafficEnabled = mockTrafficStatsEnabled()
   const matched = views.filter((view) => matches(view))

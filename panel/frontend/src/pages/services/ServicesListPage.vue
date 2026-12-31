@@ -8,7 +8,7 @@
     @click.capture="keyboardClick = $event.detail === 0"
   >
     <PageHeader :title="t('serviceShell.list.title')" compact>
-      <template v-if="showUpgradeNotice && !trulyEmpty && shortLandscape" #badge>
+      <template v-if="showUpgradeNotice && !trulyEmpty && compactUpgrade" #badge>
         <AgentUpgradeNotice compact v-bind="upgradeNotice" @dismiss="dismissUpgradeNotice" />
       </template>
       <template #actions>
@@ -31,9 +31,10 @@
         </BaseButton>
       </template>
     </PageHeader>
+    <RecentServicePublish :items="items" @open="goToDetail" />
 
     <AgentUpgradeNotice
-      v-if="showUpgradeNotice && !trulyEmpty && !shortLandscape"
+      v-if="showUpgradeNotice && !trulyEmpty && !compactUpgrade"
       v-bind="upgradeNotice"
       @dismiss="dismissUpgradeNotice"
     />
@@ -48,9 +49,6 @@
         :search-label="t('serviceCenter.filters.searchAria')"
         :search-hint="t('serviceCenter.filters.searchAria')"
         search-shortcut="/"
-        :segment="category"
-        :segments="categoryOptions"
-        :segment-label="t('serviceShell.list.kindAria')"
         :filter-title="t('serviceCenter.filters.panelTitle')"
         :filter-count="activeChips.filter(chip => chip.key !== 'sort').length"
         :chips="activeChips"
@@ -60,6 +58,16 @@
         @remove-chip="removeChip"
         @clear-all="clearFilters"
       >
+        <template #leading>
+          <BaseSegmented
+            class="filter-toolbar__segments"
+            :model-value="category"
+            :options="categoryOptions"
+            :aria-label="t('serviceShell.list.kindAria')"
+            size="sm"
+            @update:model-value="setCategory"
+          />
+        </template>
         <template #filters>
           <div class="services-list-page__filter">
             <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.entryNode') }}</span>
@@ -249,10 +257,6 @@
         <div class="services-list-page__empty-actions">
           <BaseButton variant="secondary" size="sm" data-testid="services-empty-clear-btn" @click="clearAllConditions">
             {{ t('serviceCenter.actions.clearFilters') }}
-          </BaseButton>
-          <BaseButton variant="primary" size="sm" data-testid="services-empty-create-btn" @click="openCreateWorkbench()">
-            <span class="services-list-page__plus i-ph-plus-bold" aria-hidden="true"></span>
-            {{ t('serviceShell.list.create') }}
           </BaseButton>
         </div>
       </template>
@@ -515,12 +519,15 @@
       :service="workbenchService"
       :initial-kind="workbenchInitialKind"
       :initial-template="workbenchInitialTemplate"
+      :focus-field="workbenchFocusField"
       :initial-entry-agent-id="workbenchInitialEntryAgentId"
     />
   </div>
 </template>
 
 <script setup>
+import { recentPublish } from '../../components/service/workbench/publishFeedback.js'
+import RecentServicePublish from '../../components/service/workbench/RecentServicePublish.vue'
 import ServiceActionPreview from '../../components/service/editor/ServiceActionPreview.vue'
 import { writeOptions, batchInput, serviceActionInput } from '../../components/service/editor/serviceChanges'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -549,6 +556,7 @@ import ServiceDeleteModal from '../../components/service/list/ServiceDeleteModal
 import ServiceListRow from '../../components/service/list/ServiceListRow.vue'
 import ServiceSavedViews from '../../components/service/list/ServiceSavedViews.vue'
 import { serviceCanDiagnose, serviceDisplayName, servicePageTrafficPeak } from '../../components/service/list/servicePresenter.js'
+import { useListReturn } from '../../components/service/list/useListReturn.js'
 import { viewQueryFromRoute } from '../../components/service/list/savedViews.js'
 import ServiceStarters from '../../components/service/list/ServiceStarters.vue'
 import { useQuery } from '@tanstack/vue-query'
@@ -583,6 +591,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const pageRef = ref(null)
+defineExpose({ inlineServiceId: computed(() => String(recentPublish.value?.id || '')) })
 
 function queryString(key) {
   const raw = route.query?.[key]
@@ -599,6 +608,12 @@ const kind = computed(() => {
 // agent_id (and the legacy agentId) mean the entry node only.
 const agentFilter = computed(() => queryString('agent_id') || queryString('agentId'))
 const viaAgentFilter = computed(() => queryString('via_agent_id'))
+function resourceFilter(key) {
+  const value = queryString(key)
+  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? value : ''
+}
+const relayFilter = computed(() => resourceFilter('relay_listener_id'))
+const egressFilter = computed(() => resourceFilter('egress_profile_id'))
 const statusFilter = computed(() => queryString('status'))
 const tagFilter = computed(() => queryString('tag'))
 const qParam = computed(() => queryString('q'))
@@ -652,6 +667,8 @@ const servicesQuery = useServices({
   kind: computed(() => (kind.value === 'all' ? '' : kind.value)),
   agentId: agentFilter,
   viaAgentId: viaAgentFilter,
+  egressProfileId: egressFilter,
+  relayListenerId: relayFilter,
   status: statusFilter,
   tag: tagFilter,
   q: qParam,
@@ -696,6 +713,8 @@ const attentionQuery = useServices({
   kind: computed(() => (kind.value === 'all' ? '' : kind.value)),
   agentId: agentFilter,
   viaAgentId: viaAgentFilter,
+  egressProfileId: egressFilter,
+  relayListenerId: relayFilter,
   tag: tagFilter,
   status: SERVICE_ATTENTION_STATUS,
   // Failed services first, then partly working ones, then held changes.
@@ -780,11 +799,11 @@ const showUpgradeNotice = computed(() => (
   upgradeCount.value > 0 && dismissedNotice.value !== String(upgradeCount.value)
 ))
 
-const shortLandscape = useMediaQuery('(min-width: 568px) and (max-width: 1023px) and (max-height: 480px)')
+const compactUpgrade = useMediaQuery('(min-width: 768px), (min-width: 568px) and (max-width: 1023px) and (max-height: 480px)')
 const upgradeNotice = computed(() => ({
   count: upgradeCount.value,
   message: t('serviceCenter.list.upgradeNotice', { count: upgradeCount.value }),
-  actionLabel: shortLandscape.value
+  actionLabel: compactUpgrade.value
     ? t('overview.attentionList.items.upgrade.title', { count: upgradeCount.value })
     : t('serviceCenter.needsUpgrade.viewGuide'),
   dismissLabel: t('serviceCenter.list.dismissNotice'),
@@ -967,10 +986,12 @@ const workbenchMode = ref('create')
 const workbenchService = ref(null)
 const workbenchInitialKind = ref('web')
 const workbenchInitialTemplate = ref('')
+const workbenchFocusField = ref('')
 const workbenchInitialEntryAgentId = ref('')
 
-async function openWorkbench({ mode = 'create', service = null, initialKind = '', initialTemplate = '', initialEntryAgentId = '' } = {}) {
+async function openWorkbench({ mode = 'create', field = '', service = null, initialKind = '', initialTemplate = '', initialEntryAgentId = '' } = {}) {
   workbenchMode.value = mode
+  workbenchFocusField.value = field
   workbenchService.value = service
   workbenchInitialKind.value = initialKind || (kind.value === 'all' ? 'web' : kind.value)
   workbenchInitialTemplate.value = initialTemplate || ''
@@ -992,9 +1013,9 @@ function openCreateWorkbench({ kind: targetKind = '', templateId = '' } = {}) {
   })
 }
 
-function openEditWorkbench(service) {
+function openEditWorkbench(service, { field = '' } = {}) {
   if (!service) return
-  openWorkbench({ mode: 'edit', service })
+  openWorkbench({ mode: 'edit', service, field })
 }
 
 function openCloneWorkbench(service) {
@@ -1014,7 +1035,7 @@ watch(items, (nextItems, previousItems) => {
 // Selections belong to the current page of results. A delayed response from
 // an earlier page must never re-select services under a different filter.
 let selectionScope = 0
-watch([page, pageSize, kind, agentFilter, viaAgentFilter, statusFilter, tagFilter, qParam, sortKey], () => {
+watch([page, pageSize, kind, agentFilter, viaAgentFilter, relayFilter, egressFilter, statusFilter, tagFilter, qParam, sortKey], () => {
   selectionScope++
   dockScroll = null
   selectionAnchor = null
@@ -1030,8 +1051,14 @@ watch(pageOutOfRange, (invalid) => {
   if (invalid) setPage(totalPages.value)
 }, { immediate: true, flush: 'post' })
 
+useListReturn({
+  router, route, items, pageRef, viewMode, itemElement, t,
+  ready: computed(() => !isLoading.value && !isError.value && !isRefetching.value &&
+    !resultsChanging.value && !pageOutOfRange.value && !pins.value.pending)
+})
+
 const hasActiveFilters = computed(() => Boolean(
-  agentFilter.value || viaAgentFilter.value || statusFilter.value || tagFilter.value || qParam.value
+  agentFilter.value || viaAgentFilter.value || relayFilter.value || egressFilter.value || statusFilter.value || tagFilter.value || qParam.value
 ))
 
 // The active category already shows its own count.
@@ -1127,7 +1154,7 @@ const categoryOptions = computed(() => {
     count: attentionSelected ? null : Number(counts.value[value]) || 0
   }))
   if (attentionCount.value > 0 || isAttentionActive.value) {
-    options.push({
+    options.splice(1, 0, {
       value: SERVICE_ATTENTION_STATUS,
       label: t('serviceCenter.status.attention'),
       count: attentionCount.value,
@@ -1149,6 +1176,7 @@ const viewOptions = computed(() => [
 const statusOptions = computed(() => [
   { value: '', label: t('serviceCenter.filters.allStatuses') },
   { value: SERVICE_ATTENTION_STATUS, label: t('serviceCenter.status.attention') },
+  { value: 'impaired', label: t('serviceCenter.status.impaired') },
   ...SERVICE_STATUSES.map((value) => ({
     value,
     label: t(`serviceCenter.status.${value}`)
@@ -1170,7 +1198,7 @@ const tagOptions = computed(() => {
 
 const sortableColumns = computed(() => [
   { value: 'name', label: t('serviceCenter.list.columnService') },
-  { value: 'status', label: t('serviceCenter.fields.status') }
+  { value: 'status', label: t('serviceCenter.guide.currentStatus') }
 ])
 const isTrafficSorted = computed(() => sortKey.value === '-traffic' || sortKey.value === 'traffic')
 const trafficSortIcon = computed(() => {
@@ -1212,6 +1240,8 @@ const activeChips = computed(() => {
   if (viaAgentFilter.value) {
     chips.push({ key: 'via_agent_id', label: `${t('serviceCenter.filters.viaNode')}: ${nodeLabel(viaAgentFilter.value)}` })
   }
+  if (relayFilter.value) chips.push({ key: 'relay_listener_id', label: t('serviceCenter.filters.listenerId', { id: relayFilter.value }) })
+  if (egressFilter.value) chips.push({ key: 'egress_profile_id', label: t('serviceCenter.filters.egressId', { id: egressFilter.value }) })
   if (statusFilter.value && category.value !== SERVICE_ATTENTION_STATUS) {
     const key = `serviceCenter.status.${statusFilter.value}`
     const translated = t(key)
@@ -1279,12 +1309,12 @@ function handleSearchInput(value) {
 function clearFilters() {
   searchText.value = ''
   const status = category.value === SERVICE_ATTENTION_STATUS ? SERVICE_ATTENTION_STATUS : ''
-  updateQuery({ agent_id: '', via_agent_id: '', status, tag: '', q: '', sort: '' })
+  updateQuery({ agent_id: '', via_agent_id: '', egress_profile_id: '', relay_listener_id: '', status, tag: '', q: '', sort: '' })
 }
 
 function clearAllConditions() {
   searchText.value = ''
-  updateQuery({ agent_id: '', via_agent_id: '', status: '', tag: '', q: '', kind: '', sort: '' })
+  updateQuery({ agent_id: '', via_agent_id: '', egress_profile_id: '', relay_listener_id: '', status: '', tag: '', q: '', kind: '', sort: '' })
 }
 
 function applySavedView(viewQuery) {
@@ -1700,9 +1730,9 @@ async function confirmDelete() {
 .services-list-page__list-wrap {
   --svc-selection: [check] 1.375rem;
   --svc-gap: var(--space-3-5);
-  --svc-main-cols: minmax(0, 1fr) 6.875rem minmax(0, 1fr);
+  --svc-main-cols: minmax(0, 1.15fr) minmax(8rem, .75fr) minmax(0, 1fr);
   --svc-traffic-col: minmax(6.25rem, auto);
-  --svc-actions-col: 7rem;
+  --svc-actions-col: 6.5rem;
   --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
   position: relative;
   container: svc-list / inline-size;
@@ -1833,7 +1863,7 @@ async function confirmDelete() {
 
 @container svc-list (width >= 77rem) {
   .services-list-page__list {
-    --svc-main-cols: minmax(0, 1.1fr) 7rem minmax(0, 1.3fr);
+    --svc-main-cols: minmax(0, 1.15fr) minmax(9rem, .75fr) minmax(0, 1.1fr);
     --svc-gap: var(--space-5);
     --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
   }
@@ -1845,7 +1875,7 @@ async function confirmDelete() {
 @container svc-list (38rem < width < 60rem) {
   .services-list-page__list {
     --svc-gap: var(--space-2-5);
-    --svc-main-cols: minmax(0, 1.1fr) 6.875rem minmax(0, 1.1fr);
+    --svc-main-cols: minmax(0, 1.05fr) minmax(7.5rem, .72fr) minmax(0, 1fr);
     --svc-traffic-col: minmax(5.5rem, auto);
     --svc-actions-col: 6.5rem;
     --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
@@ -1859,15 +1889,15 @@ async function confirmDelete() {
 @container svc-list (38rem < width < 49rem) {
   .services-list-page__list {
     --svc-gap: var(--space-1-5);
-    --svc-main-cols: minmax(0, 1fr) 6.875rem minmax(0, 1fr);
-    --svc-actions-col: 4.625rem;
+    --svc-main-cols: minmax(0, 1.15fr) minmax(8rem, .75fr) minmax(0, 1fr);
+    --svc-actions-col: 6.5rem;
   }
 }
 
 @container svc-list (60rem <= width < 66rem) {
   .services-list-page__list {
     --svc-gap: var(--space-2-5);
-    --svc-main-cols: minmax(0, 1.2fr) 6.875rem minmax(0, 1.15fr);
+    --svc-main-cols: minmax(0, 1.15fr) minmax(8rem, .77fr) minmax(0, 1fr);
     --svc-traffic-col: 5.625rem;
     --svc-actions-col: 6.5rem;
     --svc-cols: var(--svc-main-cols) var(--svc-traffic-col) var(--svc-actions-col);
@@ -1986,11 +2016,46 @@ async function confirmDelete() {
 
 .services-list-page__toolbar :deep(.filter-toolbar__search) {
   flex: 1 1 10rem;
+  margin-inline-start: auto;
 }
 
 .services-list-page__toolbar :deep(.base-segmented__item) { min-height: 1.75rem; }
 .services-list-page__toolbar :deep(.base-segmented__count) { background: none; color: inherit; font-size: inherit; }
-.services-list-page__toolbar :deep([data-value="attention"]) { color: var(--color-warning-text); }
+.services-list-page__toolbar :deep(.filter-toolbar__tools) { margin-inline-start: 0; }
+.services-list-page__toolbar :deep(.filter-toolbar__segments) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  gap: var(--space-2);
+}
+
+.services-list-page__toolbar :deep(.filter-toolbar__segments .base-segmented__item) {
+  min-height: 2.5rem;
+  padding-inline: var(--space-2);
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: var(--text-sm);
+}
+
+.services-list-page__toolbar :deep(.filter-toolbar__segments .base-segmented__item:first-child) {
+  padding-inline-start: 0;
+}
+
+.services-list-page__toolbar :deep(.filter-toolbar__segments [aria-checked="true"]) {
+  box-shadow: inset 0 -2px var(--color-primary);
+  color: var(--color-primary);
+}
+
+.services-list-page__toolbar :deep(.filter-toolbar__segments .base-segmented__item:focus-visible) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.services-list-page__toolbar :deep([data-value="attention"][aria-checked="false"] .base-segmented__count) {
+  color: var(--color-warning-text);
+}
 
 .services-list-page__view-switch {
   flex-shrink: 0;
@@ -2022,16 +2087,17 @@ async function confirmDelete() {
 }
 
 @container service-tools (min-width: 46.01rem) {
-  .services-list-page__toolbar :deep(.filter-toolbar__bar) { flex-wrap: nowrap; }
-  .services-list-page__toolbar :deep(.filter-toolbar__search) { max-width: none; }
+  .services-list-page__toolbar :deep(.filter-toolbar__bar) { flex-wrap: nowrap; padding-block: var(--space-1); }
+  .services-list-page__toolbar :deep(.filter-toolbar__search) { max-width: 17rem; }
 }
 
 @container service-tools (max-width: 60rem) {
-  .services-list-page__toolbar :deep(.filter-toolbar__segments .base-segmented__item) { padding-inline: var(--space-2); }
+  .services-list-page__toolbar :deep(.filter-toolbar__segments .base-segmented__item) { padding-inline: var(--space-1-5); font-size: var(--text-xs); }
   .services-list-page__toolbar :deep(.filter-toolbar__search-kbd) { display: none; }
+  .services-list-page__toolbar :deep(.filter-toolbar__segments) { gap: var(--space-1); }
 }
 
-/* Phones: search, filters, view switch and more on one line, categories on the next. */
+/* The category buttons lead in both the visual and keyboard order. */
 @container service-tools (max-width: 46rem) {
   .services-list-page__toolbar :deep(.filter-toolbar__bar) {
     display: grid;
@@ -2039,9 +2105,9 @@ async function confirmDelete() {
     align-items: center;
     row-gap: var(--space-2);
   }
-  .services-list-page__toolbar :deep(.filter-toolbar__search) { max-width: none; }
-  .services-list-page__toolbar :deep(.filter-toolbar__tools) { grid-column: 2; grid-row: 1; }
-  .services-list-page__toolbar :deep(.filter-toolbar__segments) { grid-column: 1 / -1; grid-row: 2; }
+  .services-list-page__toolbar :deep(.filter-toolbar__search) { max-width: none; width: 100%; grid-row: 2; }
+  .services-list-page__toolbar :deep(.filter-toolbar__tools) { grid-column: 2; grid-row: 2; }
+  .services-list-page__toolbar :deep(.filter-toolbar__segments) { grid-column: 1 / -1; grid-row: 1; gap: var(--space-1); }
   .services-list-page__toolbar :deep(.base-segmented__item) { flex: 1 0 auto; padding-inline: var(--space-1); gap: var(--space-1); min-height: 1.875rem; }
   .services-list-page__view-switch :deep(.base-segmented__item) { flex: 0 0 auto; padding-inline: var(--space-1-5); }
 }

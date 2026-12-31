@@ -1,6 +1,7 @@
 <template>
   <div class="filter-toolbar" :class="{ 'filter-toolbar--compact': compact }" data-testid="filter-toolbar">
     <div class="filter-toolbar__bar">
+      <slot name="leading" />
       <div v-if="showSearch" class="filter-toolbar__search">
         <span class="filter-toolbar__search-icon i-ph-magnifying-glass" aria-hidden="true"></span>
         <input

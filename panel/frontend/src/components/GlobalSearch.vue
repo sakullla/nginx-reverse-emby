@@ -424,7 +424,7 @@ import { getAgentEndpointLabel, splitDdnsDomains } from '../utils/agentHelpers.j
 import { copyText } from '../utils/clipboard.js'
 import { isKnownStatus, nodeStatusId, statusTone } from '../utils/statusSemantics'
 import { formatServiceProtocol } from '../api/serviceModel'
-import { serviceBackendLabels, serviceListAccess } from './service/list/servicePresenter'
+import { serviceBackendLabels, serviceListAccess, serviceHeadline } from './service/list/servicePresenter'
 import { safeChangeText } from './service/editor/serviceDiff'
 import * as api from '../api'
 import { fetchAlertRules } from '../api/alerts'
@@ -1063,7 +1063,7 @@ function namedStatus(id) {
 
 function itemStatus(item) {
   const status = String(item.status || '').trim().toLowerCase()
-  if (item._type === 'service') return status ? namedStatus(status) : null
+  if (item._type === 'service') return serviceHeadline(item, t, locale.value)
   if (item._type === 'agent') return status ? namedStatus(nodeStatusId(status)) : null
   if (item._type === 'cert') {
     if (!status) return null
@@ -1510,7 +1510,7 @@ function handleKeydown(e) {
       close()
       return
     }
-    if (hasOpenModal()) return
+    if (hasOpenModal() || isEditableTarget(e.target)) return
     e.preventDefault()
     emit('update:open', true)
     return

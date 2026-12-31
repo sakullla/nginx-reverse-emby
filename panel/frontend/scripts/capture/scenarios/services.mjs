@@ -180,6 +180,8 @@ function buildOverviewStates() {
   const node = (extra) => ({ agent_id: 'local', name: '本机 Agent', roles: ['entry'], state: 'applied', online: true, applied_revision: 4, required_revision: 4, ...extra })
   const base = {
     status: 'active', status_reason: '', enabled: true, cutover: null, checks: [], issues: [], nodes: [node()], state: {},
+    // An off-route probe is discarded. Keep the configured target and the test result together.
+    backends: [{ url: 'http://192.168.1.20:8096' }], entry_agent_id: 'local', path: { mode: 'direct', determined: true },
     certificate: { state: 'ready', domain: 'emby.example.com', certificate_id: 1, not_after: inDays(5.5) },
     health: null, options: {}, listen_error: null, performance_hint: null, remediations: [],
     client_check: { confirmed: true, confirmed_at: inDays(-1) }
@@ -221,7 +223,7 @@ function buildOverviewStates() {
       buttons: ['health-sync-progress', certificate],
       service: { ...base, status: 'pending', nodes: [node({ state: 'pending', applied_revision: 3 })] }
     },
-    { name: 'cutover-replace-failed', buttons: ['cutover-retry-btn', diagnose, more], service: cutover({ mode: 'replace' }) },
+    { name: 'cutover-replace-failed', buttons: ['cutover-retry-btn', diagnose, more], service: cutover({ mode: 'replace', old_entry_serving: false }) },
     { name: 'cutover-parallel-failed', buttons: ['cutover-retry-btn', 'cutover-cancel-btn', diagnose, more], service: cutover() },
     { name: 'cutover-parallel-rejected', buttons: ['overview-node-link', 'cutover-retry-btn', 'cutover-cancel-btn', diagnose, more], service: rejected }
   ]
@@ -268,12 +270,12 @@ export const steps = [
           await capture(`service-overview-${name}`)
         }
         // The last state is a failed cutover: its retry is on the page already.
-        expectSame('overview menu', await menuItems(), ['clone', 'ai', 'delete'])
+        expectSame('overview menu', await menuItems(), ['clone', 'ai', 'toggle-enabled', 'delete'])
         await capture('service-overview-menu')
         await page.keyboard.press('Escape')
         await page.locator('[role="tab"]').nth(2).click()
         await page.locator('[data-testid="service-traffic-tab"]').waitFor({ timeout: 5000 })
-        expectSame('traffic menu', await menuItems(), ['clone', 'retry', 'diagnose', 'alerts', 'ai', 'delete'])
+        expectSame('traffic menu', await menuItems(), ['clone', 'retry', 'diagnose', 'alerts', 'ai', 'toggle-enabled', 'delete'])
         await capture('service-activity-menu')
         await page.keyboard.press('Escape')
       } finally {

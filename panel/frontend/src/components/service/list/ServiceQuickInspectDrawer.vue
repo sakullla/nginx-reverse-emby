@@ -21,101 +21,6 @@
 
       <!-- 1. Reason and what to do about it -->
       <section class="quick-inspect__section" data-testid="quick-inspect-status">
-        <div class="quick-inspect__guidance" :data-tone="guidanceTone">
-          <h3 class="quick-inspect__guidance-title">
-            <StatusMark :tone="guidanceTone" />
-            <span>{{ guidance.title }}</span>
-          </h3>
-          <p>{{ failingBackend || guidance.text }}</p>
-          <p v-if="reportedReason" class="quick-inspect__reason" data-testid="quick-inspect-reason">{{ reportedReason }}</p>
-        </div>
-        <p v-if="certNotice" class="quick-inspect__notice" data-testid="quick-inspect-cert-notice">
-          <StatusMark :tone="certNotice.tone" />
-          <span>{{ certNotice.reason }}</span>
-        </p>
-      </section>
-
-      <!-- 2. Complete access route -->
-      <section class="quick-inspect__section" data-testid="quick-inspect-topology">
-        <div class="quick-inspect__section-head">
-          <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.pathTitle') }}</h3>
-          <span v-if="serviceQuery.isFetching.value" class="quick-inspect__muted" role="status">
-            {{ t('serviceCenter.quickInspect.syncingDetails') }}
-          </span>
-        </div>
-        <ServiceTopologyDiagram :service="resolvedService" :agents="resolvedAgents" compact />
-      </section>
-
-      <!-- 3. Actions, the one that settles the problem first -->
-      <section class="quick-inspect__section" data-testid="quick-inspect-actions">
-        <div class="quick-inspect__section-head">
-          <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.actionsTitle') }}</h3>
-          <label v-if="resolvedService.status !== 'deleting'" class="quick-inspect__switch-wrap">
-            <BaseSwitch
-              :model-value="resolvedService.enabled === true"
-              size="sm"
-              :disabled="toggling"
-              :aria-label="t('serviceCenter.actions.toggleEnabled', { name: drawerTitle })"
-              data-testid="quick-inspect-toggle"
-              @update:model-value="$emit('toggle-enabled', resolvedService, $event)"
-            />
-            <span>{{ resolvedService.enabled === true ? t('serviceCenter.detail.enabledLabel') : t('serviceCenter.detail.disabledLabel') }}</span>
-          </label>
-        </div>
-        <div class="quick-inspect__controls">
-          <BaseButton
-            v-for="fix in fixes"
-            :key="fix.key"
-            variant="secondary"
-            size="sm"
-            :to="fix.to"
-            data-testid="quick-inspect-fix"
-            @click="$emit('update:modelValue', false)"
-          >
-            <span class="i-ph-arrow-right" aria-hidden="true"></span>
-            {{ fix.label }}
-          </BaseButton>
-          <BaseButton
-            v-if="canRetry"
-            variant="secondary"
-            size="sm"
-            :loading="retrying"
-            data-testid="quick-inspect-retry"
-            @click="$emit('retry', resolvedService)"
-          >
-            <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
-            {{ t('serviceCenter.actions.retry') }}
-          </BaseButton>
-          <BaseButton
-            v-if="canDiagnose"
-            variant="secondary"
-            size="sm"
-            data-testid="quick-inspect-diagnose"
-            @click="handleDiagnose"
-          >
-            <span class="i-ph-stethoscope" aria-hidden="true"></span>
-            {{ t('serviceCenter.quickInspect.diagnose') }}
-          </BaseButton>
-          <BaseButton
-            v-if="resolvedService.status !== 'deleting'"
-            variant="secondary"
-            size="sm"
-            data-testid="quick-inspect-edit"
-            @click="handleEdit"
-          >
-            <span class="i-ph-pencil-simple" aria-hidden="true"></span>
-            {{ t('serviceCenter.actions.edit') }}
-          </BaseButton>
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            data-testid="quick-inspect-logs"
-            @click="handleOpenLogs"
-          >
-            <span class="i-ph-list-magnifying-glass" aria-hidden="true"></span>
-            {{ t('serviceCenter.links.viewAccessLogs') }}
-          </BaseButton>
-        </div>
         <div class="quick-inspect__access-row" data-testid="quick-inspect-access">
           <CopyField
             v-if="access.copy"
@@ -152,9 +57,99 @@
             <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
           </a>
         </div>
+        <div class="quick-inspect__guidance" :data-tone="guidanceTone">
+          <h3 class="quick-inspect__guidance-title">
+            <StatusMark :tone="guidanceTone" />
+            <span>{{ guidance.label }}</span>
+          </h3>
+          <p>{{ guidance.text }}</p>
+          <time v-if="guidance.checkedAt" :datetime="guidance.checkedAt" data-testid="quick-inspect-checked">
+            {{ t('serviceCenter.guide.lastChecked', { time: formatServiceTimestamp(guidance.checkedAt, locale) }) }}
+          </time>
+          <p v-if="reportedReason" class="quick-inspect__reason" data-testid="quick-inspect-reason">{{ safeChangeText(reportedReason) }}</p>
+        </div>
+        <p v-if="certNotice" class="quick-inspect__notice" data-testid="quick-inspect-cert-notice">
+          <StatusMark :tone="certNotice.tone" />
+          <span>{{ certNotice.reason }}</span>
+        </p>
+        <div class="quick-inspect__actions" data-testid="quick-inspect-actions">
+          <div class="quick-inspect__controls">
+            <BaseButton
+              v-for="(fix, index) in fixes"
+              :key="fix.key"
+              :variant="index ? 'secondary' : 'primary'"
+              size="sm"
+              :to="fix.to"
+              data-testid="quick-inspect-fix"
+              @click="$emit('update:modelValue', false)"
+            >
+              <span class="i-ph-arrow-right" aria-hidden="true"></span>
+              {{ fix.label }}
+            </BaseButton>
+            <BaseButton
+              v-if="canRetry"
+              variant="secondary"
+              size="sm"
+              :loading="retrying"
+              data-testid="quick-inspect-retry"
+              @click="$emit('retry', resolvedService)"
+            >
+              <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+              {{ t('serviceCenter.actions.retry') }}
+            </BaseButton>
+            <BaseButton
+              v-if="canDiagnose"
+              variant="secondary"
+              size="sm"
+              data-testid="quick-inspect-diagnose"
+              @click="handleDiagnose"
+            >
+              <span class="i-ph-stethoscope" aria-hidden="true"></span>
+              {{ t('serviceCenter.quickInspect.diagnose') }}
+            </BaseButton>
+            <BaseButton
+              :variant="backendProblem && !fixes.length ? 'primary' : 'secondary'"
+              size="sm"
+              data-testid="quick-inspect-logs"
+              @click="handleOpenLogs"
+            >
+              <span class="i-ph-list-magnifying-glass" aria-hidden="true"></span>
+              {{ t('serviceCenter.links.viewAccessLogs') }}
+            </BaseButton>
+            <BaseButton
+              v-if="resolvedService.status !== 'deleting'"
+              variant="secondary"
+              size="sm"
+              data-testid="quick-inspect-edit"
+              @click="handleEdit"
+            >
+              <span class="i-ph-pencil-simple" aria-hidden="true"></span>
+              {{ t(backendProblem ? 'serviceCenter.guide.editTarget' : 'serviceCenter.actions.edit') }}
+            </BaseButton>
+          </div>
+          <BaseMenu
+            v-if="resolvedService.status !== 'deleting'"
+            :items="[serviceToggleItem(resolvedService, t, toggling)]"
+            :aria-label="t('serviceCenter.actions.manage')"
+            variant="icon"
+            align="end"
+            @select="$emit('toggle-enabled', resolvedService, !resolvedService.enabled)"
+          />
+        </div>
       </section>
 
-      <!-- 4. Everything else -->
+      <!-- 2. Complete access route -->
+      <section class="quick-inspect__section" data-testid="quick-inspect-topology">
+        <div class="quick-inspect__section-head">
+          <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.pathTitle') }}</h3>
+          <span v-if="serviceQuery.isFetching.value" class="quick-inspect__muted" role="status">
+            {{ t('serviceCenter.quickInspect.syncingDetails') }}
+          </span>
+        </div>
+        <ServiceTopologyDiagram :service="resolvedService" :agents="resolvedAgents" compact />
+      </section>
+
+      <!-- Service details -->
       <section class="quick-inspect__section" data-testid="quick-inspect-meta">
         <h3 class="quick-inspect__heading">{{ t('serviceCenter.quickInspect.metaTitle') }}</h3>
         <dl class="quick-inspect__facts">
@@ -271,7 +266,6 @@
         <p v-if="drawerSubtitle" class="quick-inspect-dock__subtitle" :title="drawerSubtitle">{{ drawerSubtitle }}</p>
       </div>
       <div class="quick-inspect-dock__header-actions">
-        <ServiceStatusBadge v-if="resolvedService" :service="resolvedService" size="sm" :show-cutover="false" />
         <button
           type="button"
           class="quick-inspect-dock__close"
@@ -304,10 +298,6 @@
     data-testid="service-quick-inspect-drawer"
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <template v-if="resolvedService" #header-extra>
-      <ServiceStatusBadge :service="resolvedService" size="sm" :show-cutover="false" />
-    </template>
-
     <ReuseInspectorBody />
 
     <template #footer>
@@ -319,15 +309,14 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { breakableUrl } from '../../../utils/breakableUrl.js'
-import { BaseButton, BaseCallout, BaseDrawer, BaseSwitch, CopyField, SkeletonList, StatusMark } from '../../base'
+import { BaseButton, BaseCallout, BaseDrawer, BaseMenu, CopyField, SkeletonList, StatusMark } from '../../base'
 import CopyButton from '../../common/CopyButton.vue'
-import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import ServiceTopologyDiagram from '../detail/ServiceTopologyDiagram.vue'
 import {
   formatServiceTimestamp,
   safeHttpHref,
   serviceAttentionSummary,
-  serviceBackendFailureText,
+  serviceAgentRoute,
   serviceCanDiagnose,
   serviceCanRetry,
   serviceCertificateDisplay,
@@ -335,12 +324,13 @@ import {
   serviceClientAddress,
   serviceCycleTraffic,
   serviceDisplayName,
-  serviceGuidance,
+  serviceHeadline,
   serviceKindLabel
 } from './servicePresenter.js'
-import { serviceNoticeRoute } from './useServiceListItem.js'
+import { serviceNoticeRoute, serviceToggleItem } from './useServiceListItem.js'
 import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../serviceAgents.js'
 import { hasOpenModal } from '../../../composables/useModalStack.js'
+import { safeChangeText } from '../../../utils/safeChangeText.js'
 import { useService } from '../../../hooks/useServices.js'
 import { formatBytes } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
@@ -543,21 +533,21 @@ const drawerSubtitle = computed(() => {
 
 const guidance = computed(() => (
   resolvedService.value
-    ? serviceGuidance(resolvedService.value, t, locale.value)
+    ? serviceHeadline(resolvedService.value, t, locale.value)
     : { key: 'unknown', tone: 'info', title: '', text: '' }
 ))
 
 // Neither switched off nor "not verified yet" is work in progress.
 const guidanceTone = computed(() => (
-  ['disabled', 'unknown', 'unverified', 'stale'].includes(guidance.value.key) ? 'neutral' : guidance.value.tone
+  ['disabled', 'unknown', 'stale'].includes(guidance.value.key) ? 'neutral' : guidance.value.tone
 ))
-const failingBackend = computed(() => (
-  guidance.value.key === 'backendHealth' ? serviceBackendFailureText(resolvedService.value, t) : ''
-))
+const backendProblem = computed(() => ['backendHealth', 'probe', 'timeout'].includes(guidance.value.key))
 // What the control plane or the node reported for the problem in the headline.
 const reportedReason = computed(() => {
   const service = resolvedService.value
   switch (guidance.value.key) {
+    case 'issuance': return guidance.value.issuance?.certificate_id ? guidance.value.issuance.message : ''
+    case 'probe': return guidance.value.focus?.detail?.startsWith('HTTP ') ? '' : guidance.value.focus?.detail || ''
     case 'certError': return (service.certificate || service.state?.certificate)?.last_error || ''
     case 'applyError': return (service.nodes || []).find((node) => node.state === 'failed')?.message || ''
     case 'cutoverError': return service.cutover?.last_error || ''
@@ -573,10 +563,15 @@ const CUTOVER_GUIDES = ['cutover', 'oldEntryOffline', 'switching', 'waiting', 'c
 const fixes = computed(() => {
   const service = resolvedService.value
   if (!service) return []
-  return [serviceAttentionSummary(service, t)?.action, certNotice.value?.action]
+  const fault = guidance.value.node
+  const targets = fault?.agent_id
+    ? [{ key: 'node', label: fault.name || fault.agent_id, to: serviceAgentRoute(service, fault.agent_id) }]
+    : []
+  const actions = [serviceAttentionSummary(service, t)?.action, certNotice.value?.action]
     .filter((action) => action && (action.key !== 'detail' || CUTOVER_GUIDES.includes(guidance.value.key)))
     .map((action) => ({ ...action, to: serviceNoticeRoute(service, action) }))
     .filter((action) => action.to)
+  return [...targets, ...actions]
 })
 
 const access = computed(() => (
@@ -587,7 +582,7 @@ const access = computed(() => (
 
 const openHref = computed(() => (
   resolvedService.value?.kind === 'web'
-    ? safeHttpHref(resolvedService.value?.entry?.frontend_url)
+    ? safeHttpHref(access.value.copy)
     : ''
 ))
 
@@ -605,7 +600,8 @@ function handleEdit() {
   if (!resolvedService.value) return
   const target = resolvedService.value
   emit('update:modelValue', false)
-  emit('edit', target)
+  if (backendProblem.value) emit('edit', target, { field: 'backends' })
+  else emit('edit', target)
 }
 
 function handleDiagnose() {
@@ -859,9 +855,9 @@ function handleOpenTraffic() {
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   line-height: 1.5;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: normal;
 }
 .quick-inspect__guidance[data-tone="danger"] { background: var(--color-danger-soft); }
@@ -892,7 +888,20 @@ function handleOpenTraffic() {
   color: var(--color-text-primary);
 }
 
+.quick-inspect__actions {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+}
+
+.quick-inspect__guidance time {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .quick-inspect__controls {
+  min-width: 0;
+  flex: 1;
   display: flex;
   gap: var(--space-1-5);
   flex-wrap: wrap;
@@ -911,18 +920,17 @@ function handleOpenTraffic() {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-@container service-inspect (width < 20rem) {
-  .quick-inspect__controls:not(:has(> :nth-child(4))) :deep(.btn > span[aria-hidden]) { display: none; }
+@container service-inspect (width < 24rem) {
+  .quick-inspect__controls:has(> :nth-child(3)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .quick-inspect__controls > :nth-child(odd):last-child { grid-column: 1 / -1; }
 }
 
-.quick-inspect__switch-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
-  cursor: pointer;
+@container service-inspect (width < 20rem) {
+  .quick-inspect__controls:not(:has(> :nth-child(4))) :deep(.btn > span[aria-hidden]) { display: none; }
 }
 
 .quick-inspect__access-row {
@@ -930,10 +938,7 @@ function handleOpenTraffic() {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
@@ -973,7 +978,7 @@ function handleOpenTraffic() {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: normal;
 }
 
@@ -999,7 +1004,7 @@ function handleOpenTraffic() {
 .quick-inspect__facts dd {
   margin: 0;
   color: var(--color-text-primary);
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: normal;
 }
 

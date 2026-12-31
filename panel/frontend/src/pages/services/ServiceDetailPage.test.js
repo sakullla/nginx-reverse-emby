@@ -1,3 +1,4 @@
+import { monitoredService } from '../../components/service/list/__fixtures__/monitoredService.js'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -408,13 +409,11 @@ describe('ServiceDetailPage', () => {
     expect(tabs[3].get('.base-tabs__badge').text()).toBe('1')
 
     expect(wrapper.text()).toContain('Jellyfin Cinema')
-    expect(wrapper.find('[data-testid="detail-status"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="detail-status"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="service-health-strip"] h2').text()).toBeTruthy()
     expect(wrapper.get('[data-testid="detail-entry-copy"]').text()).toContain('https://jf.example.com')
     expect(wrapper.get('[data-testid="detail-open-entry"]').attributes('href')).toBe('https://jf.example.com')
-    const enable = wrapper.get('[data-testid="detail-enable-switch"]')
-    expect(enable.attributes('title')).toBe('已启用')
-    expect(enable.get('[role="switch"]').attributes('aria-checked')).toBe('true')
-    expect(enable.get('[role="switch"]').attributes('aria-label')).toContain('Jellyfin Cinema')
+    expect(wrapper.find('[data-testid="detail-enable-switch"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="detail-edit-btn"]').text()).toContain('编辑配置')
     expect(wrapper.find('[data-testid="detail-more-menu"] .base-menu__trigger').exists()).toBe(true)
 
@@ -570,10 +569,10 @@ describe('ServiceDetailPage', () => {
     expect(alertsCard.get('[data-testid="overview-telegram-link"]').attributes('href')).toBe('/settings?tab=telegram')
   })
 
-  it('leads with the access route, then the conclusion, the latest changes and the configuration', async () => {
+  it('leads with the conclusion, then the access route, the latest changes and the configuration', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    const blocks = ['overview-runtime-card', 'service-health-strip', 'overview-recent-changes', 'overview-config-summary', 'overview-details']
+    const blocks = ['service-health-strip', 'overview-runtime-card', 'overview-recent-changes', 'overview-config-summary', 'overview-details']
     const order = [...wrapper.element.querySelectorAll(blocks.map(id => `[data-testid="${id}"]`).join(','))].map(el => el.dataset.testid)
     expect(order).toEqual(blocks)
   })
@@ -696,7 +695,8 @@ describe('ServiceDetailPage', () => {
     await wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').trigger('click')
     expect(wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="overview-node-local"]').text()).not.toContain('r3 / r3')
-    expect(wrapper.get('[data-testid="diagnostics-tech-details"]').text()).toContain('r3 / r3')
+    expect(wrapper.get('[data-testid="diagnostics-tech-details"]').text()).toContain('当前 未知')
+    expect(wrapper.get('[data-testid="diagnostics-tech-details"]').text()).toContain('最近尝试 r3')
   })
 
   it('shows one prioritized notice at a time: needs upgrade first, deleting with retry, and failure troubleshooting', async () => {
@@ -785,8 +785,8 @@ describe('ServiceDetailPage', () => {
   })
 
   it.each([
-    ['bypassed direct failure', [], '配置已生效', null],
-    ['active relay success', [{ agent_id: 'local', status: 'ok' }], '配置已生效', '正常'],
+    ['bypassed direct failure', [], '配置已同步', null],
+    ['active relay success', [{ agent_id: 'local', status: 'ok' }], '配置已同步', '正常'],
     ['timeout', [{ agent_id: 'local', status: 'failed', message: 'i/o timeout' }], '后端探测超时', '后端探测超时']
   ])('matches the active path in both access and probe summaries for %s', async (_, active, heading, expected) => {
     const checks = [
@@ -898,6 +898,30 @@ describe('ServiceDetailPage', () => {
     expect(mocks.updateService).not.toHaveBeenCalled()
   })
 
+  it('waits for a node before collecting a service-only alert and forwards just the original range', async () => {
+    route.query = { alert_scope: 'service', alert_at: '2026-12-16T08:00:00Z', agent_id: 'not-the-event-node', secret: 'no' }
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="detail-alert-scope"]').text()).toContain('原节点不可用')
+    for (const link of ['[data-testid="detail-alert-context"] a', '[data-testid="overview-logs-link"]']) {
+      const href = wrapper.get(link).attributes('href')
+      const query = new URL(href, 'https://panel.invalid').searchParams
+      expect(Object.fromEntries(query)).toEqual({
+        service_id: '1', alert_at: '2026-12-16T08:00:00.000Z', alert_scope: 'service',
+        since: '2026-12-16T07:45:00.000Z', until: '2026-12-16T08:15:00.000Z'
+      })
+    }
+    await openTab(wrapper, 2)
+    expect(mocks.fetchAgentAccessLogs).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="access-filter-agent"] .base-select__trigger').trigger('click')
+    await nextTick()
+    document.body.querySelector('.base-select__option[data-value="local"]').click()
+    await flushPromises()
+    expect(mocks.fetchAgentAccessLogs).toHaveBeenCalledWith('local', expect.objectContaining({
+      service_id: '1', since: '2026-12-16T07:45:00.000Z', until: '2026-12-16T08:15:00.000Z'
+    }))
+  })
+
   it('combines traffic and logs in one tab and auto-expands troubled diagnostics layers (sync, checks, client check, resources)', async () => {
     const wrapper = mountPage()
     await flushPromises()
@@ -949,7 +973,7 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('转发路径')
     expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('入口切换')
     expect(wrapper.get('[data-testid="overview-node-local"]').text()).not.toContain('r4 / r4')
-    expect(wrapper.get('[data-testid="diagnostics-tech-details"]').text()).toContain('r4 / r4')
+    expect(wrapper.get('[data-testid="diagnostics-tech-details"]').text()).toContain('最近尝试 r4')
     expect(wrapper.get('[data-testid="overview-check-probe"]').text()).not.toContain('reachable')
     expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay 中继')
     expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('旧入口')
@@ -1394,6 +1418,33 @@ describe('ServiceDetailPage', () => {
     expect(traffic.get('[data-testid="service-traffic-range-total"]').text()).toContain('合计 —')
   })
 
+  it('keeps the alert and exact failed renewal reachable without sending the user to the serving certificate', async () => {
+    const view = monitoredService({ threshold: true, issuance: { certificate_id: 19 } })
+    mocks.fetchService.mockResolvedValueOnce(view)
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="health-access-detail"]').text()).toContain('https://second.example.org 返回 HTTP 503')
+    expect(wrapper.get('[data-testid="health-access-detail"]').text()).toContain('尚未判定')
+    const href = wrapper.get('[data-testid="overview-open-issuance"]').attributes('href')
+    expect(new URL(href, 'https://panel.invalid').searchParams.get('search')).toBe('#id=19')
+    await wrapper.get('[data-testid="health-attention-backend-health"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="service-monitoring"] details summary').text()).toContain('second.example.org')
+  })
+
+  it('offers an administrator handoff when the failed issuance is outside the viewer scope', async () => {
+    const view = monitoredService({ issuance: { message: 'private reason', target: 'private.invalid' } })
+    delete view.health
+    delete view.options.health_check
+    mocks.fetchService.mockResolvedValueOnce(view)
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="health-access-detail"]').text()).toContain('证书管理员')
+    expect(wrapper.find('[data-testid="overview-open-issuance"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('private reason')
+    expect(wrapper.text()).not.toContain('private.invalid')
+  })
+
   it('reveals additional targets and opens the affected health report without losing another report', async () => {
     mocks.fetchService.mockResolvedValueOnce({
       ...healthyWebService,
@@ -1413,11 +1464,14 @@ describe('ServiceDetailPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     const list = wrapper.get('[data-testid="topology-backend-node"]')
-    expect(list.text()).not.toContain('nas-3')
-    await list.get('button').trigger('click')
+    expect(list.get('[data-testid="topology-backend-item"]').text()).toContain('nas-3')
+    expect(list.text()).toContain('HTTP 503')
+    expect(list.text()).not.toContain('nas-2')
+    await list.get('.svc-topo__more').trigger('click')
+    expect(list.text()).toContain('nas-2')
+    await list.get('.svc-topo__more').trigger('click')
+    expect(list.text()).not.toContain('nas-2')
     expect(list.text()).toContain('nas-3')
-    await list.get('button').trigger('click')
-    expect(list.text()).not.toContain('nas-3')
 
     const monitoring = wrapper.get('[data-testid="service-monitoring"]')
     const [affected, healthy] = monitoring.findAll('details')
@@ -1426,7 +1480,7 @@ describe('ServiceDetailPage', () => {
     expect(healthy.get('summary').text()).toContain('nas-0')
     healthy.element.open = true
     expect(affected.element.open).toBe(false)
-    expect(wrapper.get('[data-testid="health-access-detail"]').text()).toBe('https://nas-3.example.com 未通过检查：状态码不符 · HTTP 503。')
+    expect(wrapper.get('[data-testid="health-access-detail"]').text()).toBe('https://nas-3.example.com 返回 HTTP 503。')
     expect(wrapper.find('[data-testid="health-edit-backend"]').exists()).toBe(true)
     expect(monitoring.get('[data-testid="monitoring-counts"]').text()).toBe('异常 1 · 正常 3')
     await monitoring.get('[data-testid="monitoring-policy-toggle"]').trigger('click')
@@ -1498,7 +1552,7 @@ describe('ServiceDetailPage', () => {
   const pendingNode = [{ agent_id: 'local', name: 'Local Master', roles: ['entry'], state: 'pending', online: true, applied_revision: 2, required_revision: 3 }]
   const healthPolicy = { options: { health_check: { interval_seconds: 10, path: '/health' } } }
   it.each([
-    ['an unhealthy backend', '后端健康检查异常', ['[data-testid="health-attention-backend-health"] button', '[data-testid="health-edit-backend"]'], {
+    ['an unhealthy backend', '后端返回 HTTP 503', ['[data-testid="health-attention-backend-health"] button', '[data-testid="health-edit-backend"]'], {
       ...healthPolicy,
       health: { healthy: 0, unhealthy: 1, agent_id: 'local', targets: [{ backend: 0, state: 'unhealthy', reason: 'unexpected_status', status_code: 503 }] }
     }],
@@ -1509,8 +1563,8 @@ describe('ServiceDetailPage', () => {
       ...healthPolicy,
       health: { healthy: 0, unhealthy: 0, unknown: 1, agent_id: 'local', targets: [{ backend: 0, state: 'unknown' }] }
     }],
-    ['an unverified service', '配置已生效', ['[data-testid="health-attention-verify"] button'], { client_check: null }],
-    ['a node still syncing', '等待节点生效', ['[data-testid="health-sync-progress"]'], { status: 'pending', nodes: pendingNode }]
+    ['an unverified service', '配置已同步', ['[data-testid="health-attention-verify"] button'], { client_check: null }],
+    ['a node still syncing', '等待节点同步', ['[data-testid="health-sync-progress"]'], { status: 'pending', nodes: pendingNode }]
   ])('offers both fixes for %s with an expiring certificate', async (_, title, selectors, override) => {
     const service = { ...healthyWebService, id: 1, ...override }
     mocks.fetchService.mockResolvedValueOnce(service)
@@ -1539,10 +1593,10 @@ describe('ServiceDetailPage', () => {
 
   const failedEntry = { ...baseWebService.nodes[0], state: 'failed', message: 'bind: address already in use' }
   it.each([
-    ['replace', '入口切换失败', { mode: 'replace' }, {}, false],
+    ['replace', '入口切换失败', { mode: 'replace', old_entry_serving: false }, {}, false],
     ['parallel, old entry stopped', '入口切换失败', { old_entry_serving: false }, {}, false],
-    ['parallel, old entry serving', '入口切换失败', {}, {}, true],
-    ['parallel, new entry rejected', '配置下发失败', {}, { nodes: [failedEntry, baseWebService.nodes[1]] }, true]
+    ['parallel, old entry serving', '新配置未生效', {}, {}, true],
+    ['parallel, new entry rejected', '新配置未生效', {}, { nodes: [failedEntry, baseWebService.nodes[1]] }, true]
   ])('explains a failed cutover and retries it (%s)', async (_, title, cutover, override, cancellable) => {
     mocks.fetchService.mockResolvedValue({
       ...baseWebService,
@@ -1555,7 +1609,7 @@ describe('ServiceDetailPage', () => {
     await flushPromises()
     const strip = wrapper.get('[data-testid="service-health-strip"]')
     expect(strip.get('h2').text()).toBe(title)
-    expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('重试')
+    expect(strip.get('[data-testid="health-access-detail"]').text()).toContain(cancellable ? '旧入口仍在服务' : '重试')
     expect(strip.get('[data-testid="overview-cutover-error"]').text()).toBe('bind: address already in use')
     expect(strip.find('[data-testid="cutover-cancel-btn"]').exists()).toBe(cancellable)
     expect(strip.find('[data-testid="cutover-complete-btn"]').exists()).toBe(false)
@@ -1589,20 +1643,20 @@ describe('ServiceDetailPage', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="overview-alerts-link"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="overview-diagnostics-shortcut"]').exists()).toBe(true)
-    expect(await menuItems(wrapper)).toEqual(['clone', 'retry', 'ai', 'delete'])
+    expect(await menuItems(wrapper)).toEqual(['clone', 'retry', 'ai', 'toggle-enabled', 'delete'])
 
     queryClients.at(-1).setQueryData(['service', '1'], { ...healthyWebService, id: 1, status: 'failed', status_reason: 'bind failed' })
     await flushPromises()
     expect(wrapper.find('[data-testid="overview-retry-btn"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="overview-open-diagnostics"]').exists()).toBe(true)
-    expect(await menuItems(wrapper)).toEqual(['clone', 'ai', 'delete'])
+    expect(await menuItems(wrapper)).toEqual(['clone', 'ai', 'toggle-enabled', 'delete'])
 
     for (const index of [1, 2, 3, 4]) {
       await openTab(wrapper, index)
-      expect(await menuItems(wrapper)).toEqual(['clone', 'retry', 'diagnose', 'alerts', 'ai', 'delete'])
+      expect(await menuItems(wrapper)).toEqual(['clone', 'retry', 'diagnose', 'alerts', 'ai', 'toggle-enabled', 'delete'])
     }
     await openTab(wrapper, 0)
-    expect(await menuItems(wrapper)).toEqual(['clone', 'ai', 'delete'])
+    expect(await menuItems(wrapper)).toEqual(['clone', 'ai', 'toggle-enabled', 'delete'])
   })
 
   it('runs diagnostics from the more menu', async () => {

@@ -32,11 +32,14 @@
             >
               <div class="svc-health__row-main">
                 <div class="svc-health__row-title">
-                  <RouterLink class="svc-health__link" :to="serviceAgentRoute(service, node.agent_id)">
+                  <RouterLink class="svc-health__link" :to="serviceAgentRoute(service, node.agent_id, timeContext)">
                     {{ node.name || findAgentName(node.agent_id, agents) }}
                   </RouterLink>
                   <span v-if="node.roles?.length" class="svc-health__muted">{{ node.roles.map(roleLabel).join(' · ') }}</span>
                 </div>
+                <span v-if="nodeSyncState(node) !== 'applied' && node.required_revision" class="svc-health__muted" data-testid="node-current-revision">
+                  {{ revisions(node) }}
+                </span>
                 <span v-if="nodeListenErrorText(node)" class="svc-health__error">{{ nodeListenErrorText(node) }}</span>
                 <span v-else-if="node.message" class="svc-health__error">{{ safeChangeText(node.message) }}</span>
               </div>
@@ -70,10 +73,16 @@
                 </div>
                 <div class="svc-health__meta">
                   <span v-if="check.agent_id">{{ findAgentName(check.agent_id, agents) }}</span>
-                  <code v-if="check.target && !isRawRevisionTarget(check.target)" class="svc-health__mono">{{ safeChangeText(check.target) }}</code>
-                  <span v-if="check.checked_at">{{ formatServiceTimestamp(check.checked_at, locale) }}</span>
+                  <code v-if="check.target && !isRawRevisionTarget(check.target) && (check.kind !== 'certificate_issuance' || check.certificate_id)" class="svc-health__mono">{{ safeChangeText(check.target) }}</code>
+                  <span v-if="check.checked_at && !String(check.checked_at).startsWith('0001-')">{{ formatServiceTimestamp(check.checked_at, locale) }}</span>
                 </div>
-                <p v-if="visibleCheckMessage(check)" class="svc-health__message">{{ visibleCheckMessage(check) }}</p>
+                <RouterLink
+                  v-if="check.kind === 'certificate_issuance' && check.certificate_id && !check.stale"
+                  class="svc-health__link"
+                  :to="serviceCertificateRoute({ ...service, certificate: check }, timeContext)"
+                  data-testid="diagnostic-issuance"
+                >{{ t('serviceCenter.actions.fixCertificate') }} #{{ check.certificate_id }}</RouterLink>
+                <p v-if="visibleCheckMessage(check) && (check.kind !== 'certificate_issuance' || check.certificate_id)" class="svc-health__message">{{ visibleCheckMessage(check) }}</p>
               </div>
               <div class="svc-health__row-side">
                 <span class="svc-health__status" :data-tone="check.stale ? 'neutral' : serviceCheckTone(check)"><StatusMark :tone="check.stale ? 'neutral' : serviceCheckTone(check)" />{{ checkStatusLabel(check) }}</span>
@@ -83,18 +92,22 @@
           <p v-else class="svc-health__muted">{{ t('serviceCenter.checks.empty') }}</p>
         </section>
 
-        <!-- Collapsible technical details (internal revision rN/rN & raw probe messages) -->
+        <!-- Raw configuration, attempts and diagnostic evidence -->
         <details v-if="nodes.length || rawCheckEntries.length" class="svc-health__tech" data-testid="diagnostics-tech-details">
           <summary class="svc-health__tech-summary">
             {{ t('serviceCenter.diagnostics.techDetailsToggle') }}
           </summary>
           <div class="svc-health__tech-body">
             <div class="svc-health__mono svc-health__muted">
-              {{ t('serviceCenter.overview.revisionLabel', { rev: service.revision || 1 }) }}
+              {{ t('serviceCenter.guide.originalStatus', { state: service.status || '—' }) }}
+              <template v-if="service.revision"> · {{ t('serviceCenter.overview.revisionLabel', { rev: service.revision }) }}</template>
             </div>
             <ul v-if="nodes.length" class="svc-health__tech-list">
               <li v-for="node in nodes" :key="`tech-${node.agent_id}`" class="svc-health__mono">
-                {{ node.name || node.agent_id }}: r{{ node.applied_revision ?? 0 }} / r{{ node.required_revision ?? 0 }} ({{ node.state }})
+                {{ node.name || node.agent_id }} · {{ revisions(node) }} ({{ node.state }})
+                <span v-if="node.applied_revision && node.applied_revision !== node.current_revision">
+                  · {{ t('serviceCenter.guide.lastAttempt', { revision: node.applied_revision }) }}
+                </span>
               </li>
             </ul>
             <ul v-if="rawCheckEntries.length" class="svc-health__tech-list">
@@ -175,6 +188,7 @@ import { useI18n } from '../../../i18n'
 import { formatListenErrorSummary } from '../serviceBackendMessages.js'
 import {
   serviceAgentRoute,
+  serviceCertificateRoute,
   findAgentName,
   formatServiceTimestamp,
   serviceCheckTone
@@ -193,6 +207,7 @@ import {
 const props = defineProps({
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
+  timeContext: { type: Object, default: () => ({}) },
   patchingClientCheck: { type: Boolean, default: false }
 })
 
@@ -206,6 +221,12 @@ const clientCheck = computed(() => props.service?.client_check || props.service?
 const allChecks = computed(() => (Array.isArray(props.service?.checks) ? props.service.checks : []))
 // A client confirmation belongs in its own section. Retain all messages in technical details.
 const checks = computed(() => allChecks.value.filter(check => check.kind !== 'client_check' || !clientCheck.value))
+
+function revisions(node) {
+  const current = Number(node.current_revision) > 0 ? 'r' + node.current_revision : t('serviceCenter.status.unknown')
+  const target = Number(node.required_revision) > 0 ? 'r' + node.required_revision : '—'
+  return t('serviceCenter.guide.currentAndTarget', { current, target })
+}
 
 const appliedNodeCount = computed(() => nodes.value.filter(node => nodeSyncState(node) === 'applied').length)
 
@@ -232,12 +253,13 @@ function isRawProbeToken(message) {
 
 function visibleCheckMessage(check) {
   const msg = String(check?.message || '').trim()
-  if (!msg || isRawProbeToken(msg)) return ''
+  if (!msg || isRawProbeToken(msg) || (check.http_status_code && msg === 'HTTP ' + check.http_status_code)) return ''
   return safeChangeText(msg)
 }
 
 const rawCheckEntries = computed(() => allChecks.value
-  .filter((check) => check?.message || isRawRevisionTarget(check?.target))
+  .filter((check) => (check.kind !== 'certificate_issuance' || check.certificate_id) &&
+    (check?.message || isRawRevisionTarget(check?.target)))
   .map((check) => `${check.kind}${check.agent_id ? `@${check.agent_id}` : ''}: ${[check.target, check.message].filter(Boolean).map(safeChangeText).join(' · ')}`))
 
 const syncAlertText = computed(() => {

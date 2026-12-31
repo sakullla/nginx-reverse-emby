@@ -1,3 +1,4 @@
+import { monitoredService } from './service/list/__fixtures__/monitoredService.js'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
@@ -672,15 +673,15 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     // Service 1: human node pill "dmit-us", no duplicated domain in subtitle, normal status
     expect(items[0].get('[data-testid="gs-node-pill"]').text()).toBe('dmit-us')
     expect(items[0].get('.result-item__backend').text()).toBe('HTTPS → http://127.0.0.1:8317')
-    expect(statusOf(items[0])).toEqual(['dot', '运行中'])
+    expect(statusOf(items[0])).toEqual(['dash', '配置已同步'])
 
     // Service 2: entry -> service node pill "dmit-us → local", warn status dot
     expect(items[1].get('[data-testid="gs-node-pill"]').text()).toBe('dmit-us → local')
-    expect(statusOf(items[1])).toEqual(['triangle', '部分生效'])
+    expect(statusOf(items[1])).toEqual(['triangle', '部分链路异常'])
 
     // Service 3: unknown UUID suppressed cleanly, danger status dot
     expect(items[2].find('[data-testid="gs-node-pill"]').exists()).toBe(false)
-    expect(statusOf(items[2])).toEqual(['square', '失败'])
+    expect(statusOf(items[2])).toEqual(['square', '发布受阻'])
 
     // Agent 1: 2 ddns domains formatted with comma-space + online dot
     expect(items[3].get('.result-item__backend').text()).toBe('*.dmit.953699.xyz, cpa.953699.xyz')
@@ -690,6 +691,22 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     expect(items[4].get('.result-item__backend').text()).toBe('cpa.multi.example.com +2')
     expect(items[4].get('.result-item__backend').attributes('title')).toBe('a.example.com, b.example.com, cpa.multi.example.com')
     expect(statusOf(items[4])).toEqual(['square', '离线'])
+  })
+
+  it('updates search from a failed mirror to a threshold warning and then a confirmed check', async () => {
+    mocks.services = [monitoredService()]
+    const wrapper = mountSearch()
+    const query = async value => {
+      await wrapper.get('input[name="global-search"]').setValue(value)
+      await vi.advanceTimersByTimeAsync(250)
+      await flushPromises()
+      return statusOf(wrapper.get('.result-item'))
+    }
+    expect(await query('mir')).toEqual(['square', '2 个后端，1 个异常'])
+    mocks.services = [monitoredService({ threshold: true })]
+    expect(await query('mirr')).toEqual(['triangle', '2 个后端，1 个待复查'])
+    mocks.services[0].health.targets[1].reason = ''
+    expect(await query('mirror')).toEqual(['dot', '后端检查通过'])
   })
 
   it('uses the shared status meaning and neutral type icons for every resource', async () => {
@@ -713,7 +730,7 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
 
     const items = wrapper.findAll('.result-item')
     expect(items.slice(0, 6).map(statusOf)).toEqual([
-      ['ring', '待生效'], ['triangle', '变更未下发'], ['ring', '删除中'], ['dash', '已停用'],
+      ['ring', '等待节点同步'], ['triangle', '节点需要升级'], ['dash', '删除中'], ['dash', '已停用'],
       // The node keeps serving its previous configuration, so this is not an outage.
       ['triangle', '同步失败'], ['ring', '同步中']
     ])

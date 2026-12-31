@@ -37,7 +37,7 @@
 
           <!-- Entry and service-side nodes -->
           <template v-else-if="stage.id !== 'backend'">
-            <RouterLink v-if="stage.agentId" class="svc-topo__name" :to="serviceAgentRoute(service, stage.agentId)">{{ stage.name }}</RouterLink>
+            <RouterLink v-if="stage.agentId" class="svc-topo__name" :to="serviceAgentRoute(service, stage.agentId, timeContext)">{{ stage.name }}</RouterLink>
             <strong v-else class="svc-topo__name">{{ stage.name }}</strong>
             <div v-if="stage.node" class="svc-topo__facts">
               <StatusPill :status="nodePillStatus(stage.node)" :label="nodeLabel(stage.node)" size="sm" />
@@ -45,10 +45,22 @@
               <RouterLink
                 v-if="stage.node.agent_id !== stage.agentId"
                 class="svc-topo__action"
-                :to="serviceAgentRoute(service, stage.node.agent_id)"
+                :to="serviceAgentRoute(service, stage.node.agent_id, timeContext)"
               >{{ stage.node.name || stage.node.agent_id }}</RouterLink>
             </div>
 
+            <ol v-if="stage.id === 'relay' && relayLayers.length" class="svc-topo__layers" data-testid="topology-layers">
+              <li v-for="layer in relayLayers" :key="layer.step">
+                <span>{{ t('serviceCenter.topology.layer', { step: layer.step }) }}</span>
+                <RouterLink
+                  v-for="id in layer.listeners"
+                  :key="id"
+                  class="svc-topo__action"
+                  :to="{ path: '/relay-listeners', query: { ...timeContext, service_id: String(service.id), search: '#id=' + id } }"
+                  :aria-label="t('serviceCenter.topology.listener', { id, step: layer.step })"
+                >#{{ id }}</RouterLink>
+              </li>
+            </ol>
             <!-- The entry being replaced keeps its own route until the cutover ends. -->
             <div
               v-if="stage.id === 'entry' && retiring"
@@ -67,7 +79,7 @@
                 <span class="svc-topo__role">{{ t('serviceCenter.topology.retiringEntry') }}</span>
                 <span class="svc-topo__proto">{{ t('serviceCenter.topology.parallelBadge') }}</span>
               </div>
-              <RouterLink class="svc-topo__name" :to="serviceAgentRoute(service, retiring.id)">{{ retiringName }}</RouterLink>
+              <RouterLink class="svc-topo__name" :to="serviceAgentRoute(service, retiring.id, timeContext)">{{ retiringName }}</RouterLink>
               <span class="svc-topo__state" :data-tone="retiring.tone"><StatusMark :tone="retiring.tone" />{{ retiring.label }}</span>
             </div>
           </template>
@@ -80,6 +92,7 @@
                 :key="`${item.label}-${item.index}`"
                 class="svc-topo__backend-item"
                 :data-health="item.state"
+                :data-index="item.index"
                 data-testid="topology-backend-item"
               >
                 <code class="svc-topo__address svc-topo__backend" :title="item.label">
@@ -88,26 +101,27 @@
                 <span class="svc-topo__state" :data-tone="backendTone(item)">
                   <StatusMark :tone="backendTone(item)" />
                   <span :class="{ 'svc-topo__backend-flag': item.state === 'unhealthy' }">{{ backendLabel(item) }}</span>
+                  <span v-if="item.isolated">{{ t('serviceCenter.monitoring.isolatedBadge') }}</span>
                 </span>
+                <time v-if="item.checkedAt" class="svc-topo__checked" :datetime="item.checkedAt">
+                  {{ t('serviceCenter.guide.lastChecked', { time: formatServiceTimestamp(item.checkedAt, locale) }) }}
+                </time>
               </li>
             </ul>
             <button
-              v-if="backendEntries.length > 3"
+              v-if="otherBackends > 0"
               type="button"
               class="svc-topo__more"
               :aria-expanded="showAll"
               @click="showAll = !showAll"
             >
               <span :class="showAll ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
-              {{ showAll ? t('serviceCenter.topology.fewerBackends') : t('serviceCenter.topology.moreBackends', { count: backendEntries.length - 3 }) }}
-              <span v-if="!showAll && hiddenFailures" class="svc-topo__failures">
-                {{ t('serviceCenter.topology.hiddenFailures', { count: hiddenFailures }) }}
-              </span>
+              {{ showAll ? t('serviceCenter.topology.fewerBackends') : t('serviceCenter.topology.moreBackends', { count: otherBackends }) }}
             </button>
             <span v-if="!backendEntries.length" class="svc-topo__subtle">
               {{ t(isProxyEntry ? 'serviceCenter.common.proxyEntryNoBackend' : 'serviceCenter.common.noBackend') }}
             </span>
-            <div v-if="hasUnhealthyBackend && !compact" class="svc-topo__facts">
+            <div v-if="attentionCount && !compact" class="svc-topo__facts">
               <button
                 v-if="canDiagnose"
                 type="button"
@@ -117,7 +131,7 @@
               >{{ t('serviceCenter.actions.runDiagnostics') }}</button>
               <RouterLink
                 class="svc-topo__action"
-                :to="{ path: '/logs', query: { service_id: String(service.id) } }"
+                :to="{ path: '/logs', query: { ...timeContext, service_id: String(service.id) } }"
                 data-testid="topology-action-logs"
               >{{ t('serviceCenter.links.viewAccessLogs') }}</RouterLink>
             </div>
@@ -171,6 +185,7 @@ import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { StatusMark, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
+  formatServiceTimestamp,
   isHttpsWebService,
   serviceAgentRoute,
   serviceBackendEntries,
@@ -191,13 +206,14 @@ import { routeEntryNode, routeHasRelay, routeProblemNode, routeRelayNodes, servi
 const props = defineProps({
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
+  timeContext: { type: Object, default: () => ({}) },
   // Always vertical and without actions, for the side panel.
   compact: { type: Boolean, default: false }
 })
 
 defineEmits(['diagnose'])
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const showAll = ref(false)
 watch(() => props.service.id, () => { showAll.value = false })
 
@@ -231,7 +247,7 @@ const publicEntryIcon = computed(() => {
 })
 
 const certDisplay = computed(() => serviceCertificateDisplay(props.service, t))
-const certRoute = computed(() => serviceCertificateRoute(props.service))
+const certRoute = computed(() => serviceCertificateRoute(props.service, props.timeContext))
 const certStateInfo = computed(() => {
   if (!isHttps.value || !certDisplay.value.applicable) return null
   const { state, tone, days } = certDisplay.value
@@ -245,9 +261,14 @@ const certStateInfo = computed(() => {
   return { tone: 'success', pillStatus: 'active', label: t('serviceCenter.topology.certReady'), actionable: false }
 })
 
-const backendEntries = computed(() => serviceBackendEntries(props.service, t))
-const visibleBackends = computed(() => (showAll.value ? backendEntries.value : backendEntries.value.slice(0, 3)))
-const hiddenFailures = computed(() => backendEntries.value.slice(3).filter(item => item.state === 'unhealthy').length)
+// Keep the original backend index for repairs. A collapsed group can hide
+// extra successful/unknown targets, never a failure or a policy warning.
+const priority = item => item.state === 'unhealthy' ? 0 : item.unexpected ? 1 : 2
+const backendEntries = computed(() => serviceBackendEntries(props.service, t).sort((a, b) => priority(a) - priority(b)))
+const attentionCount = computed(() => backendEntries.value.filter(item => priority(item) < 2).length)
+const firstGroup = computed(() => Math.max(3, attentionCount.value))
+const otherBackends = computed(() => backendEntries.value.length - firstGroup.value)
+const visibleBackends = computed(() => showAll.value ? backendEntries.value : backendEntries.value.slice(0, firstGroup.value))
 const isProxyEntry = computed(() => props.service?.kind === 'port' && props.service?.entry?.listen_mode === 'proxy')
 const hasUnhealthyBackend = computed(() => backendEntries.value.some((item) => item.state === 'unhealthy'))
 const canDiagnose = computed(() => serviceCanDiagnose(props.service))
@@ -261,6 +282,16 @@ const entryNode = computed(() => routeEntryNode(props.service))
 // What the relay stage names and whose state it shows, always the same node:
 // the one that needs a look, else the service node. A chain is named by its
 // number of hops, and the node behind the state is linked next to it.
+// An ordered layer can list alternative listeners. Node reports are an
+// unordered set and cannot identify which listener carried the request.
+const relayLayers = computed(() => {
+  const layers = props.service.routing?.relay_layers
+  if (!Array.isArray(layers) || (layers.length < 2 && pathInfo.value.mode !== 'custom')) return []
+  return layers.map((layer, index) => ({
+    step: index + 1,
+    listeners: Array.isArray(layer) ? [...new Set(layer.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))] : []
+  })).filter(layer => layer.listeners.length)
+})
 const relayStage = computed(() => {
   const nodes = routeRelayNodes(props.service)
   const target = nodes.find((node) => node.agent_id === serviceAgentId.value)
@@ -324,18 +355,21 @@ const stages = computed(() => {
     testId: 'topology-backend-node',
     icon: isProxyEntry.value ? 'i-ph-shield-check' : 'i-ph-cube',
     role: t('serviceCenter.topology.backend'),
-    state: hasUnhealthyBackend.value ? 'danger' : 'default'
+    state: hasUnhealthyBackend.value ? 'danger' : attentionCount.value ? 'warning' : 'default'
   })
   return list
 })
 
-function backendTone({ state }) {
+function backendTone({ state, unexpected }) {
+  if (unexpected && state !== 'unhealthy') return 'warning'
   if (state === 'healthy') return 'success'
   return state === 'unhealthy' ? 'danger' : 'neutral'
 }
 
-function backendLabel({ state, detail, source, timeout }) {
-  if (state === 'healthy') return t(source === 'probe' ? 'serviceCenter.topology.backendReachable' : 'serviceCenter.topology.backendHealthy')
+function backendLabel({ state, detail, source, timeout, stale, unexpected }) {
+  if (stale) return t('serviceCenter.guide.backendStale')
+  if (unexpected && state !== 'unhealthy') return [detail, t('serviceCenter.topology.hops.backendWarning')].join(' · ')
+  if (state === 'healthy') return [detail, t(source === 'probe' ? 'serviceCenter.topology.backendReachable' : 'serviceCenter.topology.backendHealthy')].filter(Boolean).join(' · ')
   if (state === 'unhealthy') return detail || t('serviceCenter.topology.backendUnhealthy')
   return detail || t(timeout ? 'serviceCenter.topology.backendTimeout' : 'serviceCenter.topology.backendUnknown')
 }
@@ -459,6 +493,25 @@ a.svc-topo__name:is(:hover, :focus-visible) {
   text-underline-offset: 3px;
 }
 
+.svc-topo__layers {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.svc-topo__layers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.svc-topo__layers a { min-height: 1.75rem; }
+
 /* Status shape with its text. */
 .svc-topo__state {
   display: inline-flex;
@@ -473,6 +526,12 @@ a.svc-topo__name:is(:hover, :focus-visible) {
 }
 .svc-topo__state[data-tone="danger"] { color: var(--color-danger-text); }
 .svc-topo__state :deep(.status-mark) { --status-mark-size: 0.625rem; }
+
+.svc-topo__checked {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
 
 .svc-topo__backends {
   display: grid;

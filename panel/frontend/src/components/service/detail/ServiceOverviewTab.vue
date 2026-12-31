@@ -1,70 +1,9 @@
 <template>
   <div class="svc-overview" data-testid="service-overview-tab">
-    <!-- 1. Access route, with the state of every hop -->
-    <SectionCard
-      :title="t('serviceCenter.overview.runtimeTitle')"
-      heading-tag="h3"
-      class="svc-overview__runtime"
-      data-testid="overview-runtime-card"
-    >
-      <template #actions>
-        <BaseButton variant="ghost" size="sm" :to="{ path: '/logs', query: linkQuery }" data-testid="overview-logs-link">
-          <span class="i-ph-list-bullets" aria-hidden="true"></span>
-          {{ t('serviceCenter.links.viewAccessLogs') }}
-        </BaseButton>
-        <BaseButton variant="ghost" size="sm" :to="{ path: '/notifications', query: linkQuery }" data-testid="overview-alerts-link">
-          <span class="i-ph-bell" aria-hidden="true"></span>
-          {{ t('serviceCenter.links.viewAlerts') }}
-        </BaseButton>
-        <BaseButton
-          v-if="canDiagnose && !diagnoseInConclusion"
-          variant="ghost"
-          size="sm"
-          data-testid="overview-diagnostics-shortcut"
-          @click="$emit('check')"
-        >
-          <span class="i-ph-stethoscope" aria-hidden="true"></span>
-          {{ t('serviceCenter.actions.runDiagnostics') }}
-        </BaseButton>
-      </template>
-
-      <ServiceTopologyDiagram :service="service" :agents="agents" @diagnose="$emit('check')" />
-
-      <details v-if="performanceHint" class="svc-overview__tuning" data-testid="overview-performance-hint">
-        <summary>{{ t('serviceCenter.overview.performanceHintTitle') }}</summary>
-        <p>{{ performanceHintText }}</p>
-        <div v-if="canTuneRelayListener" class="svc-overview__actions">
-          <BaseButton
-            v-if="performanceHint.recommended_mode === 'quic'"
-            variant="secondary"
-            size="sm"
-            :loading="tuningRelay === 'quic'"
-            :disabled="Boolean(tuningRelay)"
-            data-testid="overview-switch-quic-btn"
-            @click="applyRelayTuning({ transport_mode: 'quic' }, 'quic')"
-          >
-            {{ t('serviceCenter.overview.switchToQuic') }}
-          </BaseButton>
-          <BaseButton
-            v-if="performanceHint.recommended_mode === 'quic' || performanceHint.recommended_mode === 'relay_acceleration'"
-            variant="secondary"
-            size="sm"
-            :loading="tuningRelay === 'accel'"
-            :disabled="Boolean(tuningRelay)"
-            data-testid="overview-enable-accel-btn"
-            @click="applyRelayTuning({ relay_acceleration: true }, 'accel')"
-          >
-            {{ t('serviceCenter.overview.enableAccel') }}
-          </BaseButton>
-        </div>
-      </details>
-    </SectionCard>
-
-    <!-- 2. Conclusion: what is wrong, why, and the buttons that fix it -->
+    <!-- Conclusion: what is wrong, why, and the buttons that fix it -->
     <ServiceHealthStrip
       :service="service"
       :guidance="guidance"
-      :detail="backendFailureText"
       :path-healthy="isPathHealthy"
       :traffic-stats-enabled="trafficStatsEnabled"
       @activity="$emit('open-tab', 'activity')"
@@ -85,7 +24,7 @@
         :data-testid="failureVisible ? 'overview-status-banner' : undefined"
       >
         <p v-if="failureVisible && listenErrorText" data-testid="overview-listen-error">{{ listenErrorText }}</p>
-        <p v-if="failureReason" data-testid="overview-failure-reason">{{ failureReason }}</p>
+        <p v-if="failureReason" data-testid="overview-failure-reason">{{ safeChangeText(failureReason) }}</p>
         <CopyField
           v-if="failureVisible && service.listen_error?.command"
           :value="service.listen_error.command"
@@ -104,7 +43,7 @@
         </details>
       </div>
       <p v-if="cutoverVisible && service.cutover.last_error" class="svc-overview__reason" data-testid="overview-cutover-error">
-        {{ service.cutover.last_error }}
+        {{ safeChangeText(service.cutover.last_error) }}
       </p>
       <p v-if="certNotice" class="svc-overview__reason" :data-tone="certNotice.tone" data-testid="overview-cert-notice">
         {{ certNotice.reason }}
@@ -121,6 +60,13 @@
           <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
           {{ t('serviceCenter.healthStrip.syncProgress') }}
         </BaseButton>
+        <BaseButton
+          v-else-if="issuanceRoute"
+          variant="secondary"
+          size="sm"
+          :to="issuanceRoute"
+          data-testid="overview-open-issuance"
+        >{{ t('serviceCenter.actions.fixCertificate') }}</BaseButton>
         <BaseButton
           v-else-if="certIsPrimary"
           variant="secondary"
@@ -160,7 +106,7 @@
             :key="node.agent_id || index"
             variant="secondary"
             size="sm"
-            :to="node.agent_id ? serviceAgentRoute(service, node.agent_id) : '/agents'"
+            :to="node.agent_id ? serviceAgentRoute(service, node.agent_id, timeContext) : '/agents'"
             :data-testid="needsUpgrade ? 'overview-upgrade-link' : 'overview-node-link'"
           >
             <span class="i-ph-hard-drives" aria-hidden="true"></span>
@@ -225,11 +171,11 @@
         >{{ t('serviceCenter.actions.retry') }}</BaseButton>
         <!-- A second notice adds its fix; it never replaces the one of the headline. -->
         <BaseButton
-          v-if="certNotice"
+          v-if="certNotice?.action"
           variant="secondary"
           size="sm"
-          :to="certificateRoute"
-          data-testid="overview-open-certificate"
+          :to="certNotice.issuance ? serviceCertificateRoute({ ...service, certificate: certNotice.issuance }, timeContext) : certificateRoute"
+          :data-testid="certNotice.issuance ? 'overview-open-issuance' : 'overview-open-certificate'"
         >{{ t('serviceCenter.actions.fixCertificate') }}</BaseButton>
         <BaseButton
           v-if="diagnoseInConclusion"
@@ -251,6 +197,66 @@
         >{{ showAllIssues ? t('serviceCenter.overview.fewerIssues') : t('serviceCenter.overview.moreIssues', { count: issues.length - 1 }) }}</BaseButton>
       </div>
     </ServiceHealthStrip>
+
+    <!-- Access route, with the state of every hop -->
+    <SectionCard
+      :title="t('serviceCenter.overview.runtimeTitle')"
+      heading-tag="h3"
+      class="svc-overview__runtime"
+      data-testid="overview-runtime-card"
+    >
+      <template #actions>
+        <BaseButton variant="ghost" size="sm" :to="{ path: '/logs', query: linkQuery }" data-testid="overview-logs-link">
+          <span class="i-ph-list-bullets" aria-hidden="true"></span>
+          {{ t('serviceCenter.links.viewAccessLogs') }}
+        </BaseButton>
+        <BaseButton variant="ghost" size="sm" :to="{ path: '/notifications', query: linkQuery }" data-testid="overview-alerts-link">
+          <span class="i-ph-bell" aria-hidden="true"></span>
+          {{ t('serviceCenter.links.viewAlerts') }}
+        </BaseButton>
+        <BaseButton
+          v-if="canDiagnose && !diagnoseInConclusion"
+          variant="ghost"
+          size="sm"
+          data-testid="overview-diagnostics-shortcut"
+          @click="$emit('check')"
+        >
+          <span class="i-ph-stethoscope" aria-hidden="true"></span>
+          {{ t('serviceCenter.actions.runDiagnostics') }}
+        </BaseButton>
+      </template>
+
+      <ServiceTopologyDiagram :service="service" :agents="agents" :time-context="timeContext" @diagnose="$emit('check')" />
+
+      <details v-if="performanceHint" class="svc-overview__tuning" data-testid="overview-performance-hint">
+        <summary>{{ t('serviceCenter.overview.performanceHintTitle') }}</summary>
+        <p>{{ performanceHintText }}</p>
+        <div v-if="canTuneRelayListener" class="svc-overview__actions">
+          <BaseButton
+            v-if="performanceHint.recommended_mode === 'quic'"
+            variant="secondary"
+            size="sm"
+            :loading="tuningRelay === 'quic'"
+            :disabled="Boolean(tuningRelay)"
+            data-testid="overview-switch-quic-btn"
+            @click="applyRelayTuning({ transport_mode: 'quic' }, 'quic')"
+          >
+            {{ t('serviceCenter.overview.switchToQuic') }}
+          </BaseButton>
+          <BaseButton
+            v-if="performanceHint.recommended_mode === 'quic' || performanceHint.recommended_mode === 'relay_acceleration'"
+            variant="secondary"
+            size="sm"
+            :loading="tuningRelay === 'accel'"
+            :disabled="Boolean(tuningRelay)"
+            data-testid="overview-enable-accel-btn"
+            @click="applyRelayTuning({ relay_acceleration: true }, 'accel')"
+          >
+            {{ t('serviceCenter.overview.enableAccel') }}
+          </BaseButton>
+        </div>
+      </details>
+    </SectionCard>
 
     <!-- 3. Latest changes  4. Configuration at a glance -->
     <div class="svc-overview__columns">
@@ -350,6 +356,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { safeChangeText } from '../../../utils/safeChangeText.js'
 import { RouterLink } from 'vue-router'
 import { BaseButton, CopyField, SectionCard, WorkbenchSection } from '../../base'
 import ServiceConfigSummary from './ServiceConfigSummary.vue'
@@ -364,7 +371,6 @@ import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
 import { formatListenErrorSummary, formatPerformanceHintMessage } from '../serviceBackendMessages.js'
 import {
   serviceAgentRoute,
-  serviceBackendFailureText,
   serviceBackendLatency,
   findAgentName,
   formatServiceTimestamp,
@@ -373,7 +379,7 @@ import {
   serviceCertificateInfo,
   serviceCertificateNotice,
   serviceCertificateRoute,
-  serviceGuidance,
+  serviceHeadline,
   serviceConnectivityCommand,
   serviceNeedsUpgradeNodes,
   serviceRelayListenerIds
@@ -401,7 +407,7 @@ const linkQuery = computed(() => ({ service_id: String(props.service.id), ...pro
 const verifyCommand = computed(() => serviceConnectivityCommand(props.service, props.agents))
 const reachability = computed(() => serviceReachability(props.service, t))
 
-const guidance = computed(() => serviceGuidance(props.service, t, locale.value))
+const guidance = computed(() => serviceHeadline(props.service, t, locale.value))
 const needsUpgrade = computed(() => guidance.value.key === 'upgrade')
 const affectedNodes = computed(() => {
   if (needsUpgrade.value) {
@@ -472,6 +478,7 @@ const diagnoseInConclusion = computed(() => (
 const failureReason = computed(() => {
   const { service } = props
   if (['deleting', 'disabled'].includes(guidance.value.key)) return ''
+  if (guidance.value.issuance?.certificate_id) return guidance.value.issuance.message || ''
   if (showFailureBanner.value) {
     if (!failureVisible.value) return ''
     if (service.status_reason) return service.status_reason
@@ -479,11 +486,6 @@ const failureReason = computed(() => {
   if (service.certificate?.state === 'error' && service.certificate.last_error) return service.certificate.last_error
   const failed = (service.nodes || []).find(node => nodeSyncState(node) === 'failed')
   return failed?.message || formatListenErrorSummary(failed?.listen_error, t) || ''
-})
-
-const backendFailureText = computed(() => {
-  if (guidance.value.key !== 'backendHealth') return ''
-  return serviceBackendFailureText(props.service, t)
 })
 
 const troubleshootingGuide = computed(() => {
@@ -509,6 +511,10 @@ const canTuneRelayListener = computed(() => Boolean(performanceHint.value?.liste
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
 const certIsPrimary = computed(() => ['certError', 'certificate'].includes(guidance.value.key))
 const certificateRoute = computed(() => serviceCertificateRoute(props.service, props.timeContext))
+const issuanceRoute = computed(() => {
+  const certificate = guidance.value.issuance
+  return certificate?.certificate_id ? serviceCertificateRoute({ ...props.service, certificate }, props.timeContext) : null
+})
 // Expired or about to expire while something else (or nothing) is the headline.
 // Either way the conclusion has the certificate link, so the details leave it out.
 const certNotice = computed(() => (certIsPrimary.value ? null : serviceCertificateNotice(props.service, t)))
@@ -549,7 +555,7 @@ const isPathHealthy = computed(() => (
   && issues.value.length === 0
   && (!certInfo.value.applicable || certInfo.value.state === 'ready')
   && !hasUnhealthyNode.value
-  && ['confirmed', 'unverified', 'stale'].includes(guidance.value.key)
+  && guidance.value.tone === 'success'
   && reachability.value?.tone !== 'danger'
 ))
 

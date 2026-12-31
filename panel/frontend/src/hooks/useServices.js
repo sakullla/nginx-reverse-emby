@@ -80,9 +80,14 @@ function upsertServiceInCache(qc, service, { insertIfMissing = false } = {}) {
       continue
     }
     const isFirstPage = params.page == null || Number(params.page) === 1
-    if (insertIfMissing && isFirstPage && matchesBasicListFilters(service, params)) {
+    // The API sorts by ascending ID by default. Do not guess the page for
+    // a partial result or a name, traffic, status or recency sort.
+    const byId = !params.sort || params.sort === 'id' || params.sort === '-id'
+    const descending = params.sort === '-id'
+    const complete = Number(data.total) === data.items.length
+    if (insertIfMissing && isFirstPage && byId && (descending || complete) && matchesBasicListFilters(service, params)) {
       const pageSize = Number(data.page_size) || Number(params.page_size) || 0
-      const merged = [service, ...data.items]
+      const merged = [...data.items, service].sort((a, b) => descending ? b.id - a.id : a.id - b.id)
       const nextItems = pageSize > 0 ? merged.slice(0, pageSize) : merged
       const nextCounts = data.counts && typeof data.counts === 'object'
         ? {
@@ -111,8 +116,9 @@ function upsertServiceInCache(qc, service, { insertIfMissing = false } = {}) {
       const nextList = list.slice()
       nextList[index] = { ...nextList[index], ...service }
       qc.setQueryData(queryKey, nextList)
-    } else if (insertIfMissing && matchesBasicListFilters(service, params)) {
-      qc.setQueryData(queryKey, [service, ...list])
+    } else if (insertIfMissing && (!params.sort || ['id', '-id'].includes(params.sort)) && matchesBasicListFilters(service, params)) {
+      const descending = params.sort === '-id'
+      qc.setQueryData(queryKey, [...list, service].sort((a, b) => descending ? b.id - a.id : a.id - b.id))
     }
   }
 }
@@ -157,10 +163,7 @@ export function useServices(options = {}) {
     : options.refetchInterval
   return useQuery({
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'page', params.value]),
-    queryFn: () => {
-      const value = params.value
-      return api.fetchServicesPage(serviceFetchParams(value))
-    },
+    queryFn: ({ queryKey }) => api.fetchServicesPage(serviceFetchParams(queryKey[2])),
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     placeholderData: (previous) => previous,
     refetchInterval,
@@ -204,7 +207,7 @@ export function useServiceFacets(options = {}) {
   }))
   const query = useQuery({
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'facets', params.value]),
-    queryFn: () => api.fetchServicesPage(serviceFetchParams(params.value)),
+    queryFn: ({ queryKey }) => api.fetchServicesPage(serviceFetchParams(queryKey[2])),
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     placeholderData: (previous) => previous,
     shallow: true
@@ -231,8 +234,8 @@ export function useAllServices(options = {}) {
   }))
   return useQuery({
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'all', params.value]),
-    queryFn: () => {
-      const { page, pageSize, ...value } = serviceFetchParams(params.value)
+    queryFn: ({ queryKey }) => {
+      const { page, pageSize, ...value } = serviceFetchParams(queryKey[2])
       void page
       void pageSize
       return api.fetchAllServices(value)
@@ -259,7 +262,7 @@ export function useService(id, options = {}) {
   })
   return useQuery({
     queryKey: computed(() => [SERVICE_QUERY_KEY, serviceId.value]),
-    queryFn: () => api.fetchService(serviceId.value),
+    queryFn: ({ queryKey }) => api.fetchService(queryKey[1]),
     enabled: computed(() => Boolean(serviceId.value) && (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     refetchInterval: (query) => (serviceIsSettling(query.state.data) ? (options.settlingInterval || SERVICE_SETTLING_REFETCH_MS) : false),
     retry: (count, error) => !(error?.status === 404 || error?.status === 403) && count < 2

@@ -140,6 +140,9 @@
         </ol>
       </div>
 
+      <p v-if="remainingIssue" class="svc-diag__muted" data-testid="diagnostic-remaining">
+        {{ t('serviceCenter.guide.remainingIssue', { issue: remainingIssue }) }}
+      </p>
       <dl v-if="summary" class="svc-diag__stats" data-testid="diagnostic-stats">
         <div v-for="stat in stats" :key="stat.id">
           <dt>{{ stat.label }}</dt>
@@ -367,7 +370,7 @@ import {
 } from '../serviceBackendMessages.js'
 import { serviceIssues } from './serviceHealth.js'
 import { isLoopbackEntry } from '../serviceHosts.js'
-import { findAgentName, formatServiceTimestamp, serviceBackendLatency, serviceCanDiagnose } from '../list/servicePresenter.js'
+import { findAgentName, formatServiceTimestamp, serviceBackendLatency, serviceCanDiagnose, serviceHeadline } from '../list/servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -434,6 +437,10 @@ const pollTaskId = computed(() => diagnosticFinished(initialTask.value) ? '' : i
 const taskQuery = useDiagnosticTask(computed(() => initialTask.value?.agent_id), pollTaskId)
 const task = computed(() => taskQuery.data.value?.task || initialTask.value)
 const finished = computed(() => diagnosticFinished(task.value))
+// A diagnostic task and a policy sample are independent observations.
+watch(finished, (done) => {
+  if (done && initialTask.value) emit('refresh')
+})
 const readFailed = computed(() => Boolean(initialTask.value && !finished.value && taskQuery.isError.value))
 const readStatus = computed(() => Number(taskQuery.error.value?.status || taskQuery.error.value?.response?.status))
 const canRetryRead = computed(() => ![401, 403, 404, 410].includes(readStatus.value))
@@ -454,7 +461,7 @@ function retryRead() {
 const summary = computed(() => task.value?.result?.summary || null)
 const backendSummaries = computed(() => task.value?.result?.backends || [])
 const samples = computed(() => task.value?.result?.samples || [])
-const failedSamples = computed(() => samples.value.filter(sample => !sample.success))
+const failedSamples = computed(() => samples.value.filter(sample => !sample.success || sample.status_code >= 500))
 const shownSamples = computed(() => sampleScope.value === 'failed' ? failedSamples.value : samples.value)
 const sampleOptions = computed(() => [
   { value: 'all', label: t('common.all'), count: samples.value.length },
@@ -492,6 +499,15 @@ const conclusion = computed(() => {
       suggestions: []
     }
   }
+  const response = samples.value.find(sample => sample.status_code >= 500 && sample.status_code <= 599)
+  if (response && !summary.value?.failed && taskState.value !== 'failed') {
+    return {
+      tone: 'warning',
+      headline: t('serviceCenter.guide.serverResponse', { code: response.status_code }),
+      detail: t('serviceCenter.guide.reviewSamples'),
+      suggestions: []
+    }
+  }
   return buildDiagnosticConclusion({
     kind: diagnosticKind.value,
     state: taskState.value,
@@ -506,6 +522,11 @@ const conclusionTone = computed(() => {
   return 'warning'
 })
 
+const remainingIssue = computed(() => {
+  if (conclusionTone.value !== 'success') return ''
+  const state = serviceHeadline(props.service, t, locale.value)
+  return ['warning', 'danger'].includes(state.tone) ? state.label : ''
+})
 const currentIssues = computed(() => serviceIssues(props.service))
 const expandRemediations = computed(() => {
   if (busy.value) return false

@@ -68,25 +68,15 @@
               @select-node="$emit('select-node', $event)"
               @select-via="$emit('select-via', $event)"
             />
-            <span class="svc-row__onward">
-              <span v-if="pathBadge.relay" class="svc-row__path" :class="{ 'svc-row__path--named': hasSecondNode }" data-testid="service-row-path">{{ pathBadge.label }}</span>
-              <ServiceRouteLine :hop="backendHop" />
-            </span>
+            <span v-if="pathBadge.relay" class="svc-row__path" :class="{ 'svc-row__path--named': hasSecondNode }" data-testid="service-row-path">{{ pathBadge.label }}</span>
           </span>
           <span class="svc-row__cell" data-testid="service-row-backend">
             <span class="svc-row__cell-label">{{ t('serviceCenter.fields.backends') }}</span>
             <span class="svc-row__mono">
-              <template v-for="(segment, index) in backendSegments" :key="index">
-                <span v-if="index > 0" class="svc-row__sep" aria-hidden="true"> · </span>
-                <span
-                  :class="segment.tone !== 'neutral' ? `svc-row__backend--${segment.tone}` : undefined"
-                  :data-tone="segment.tone !== 'neutral' ? segment.tone : undefined"
-                >
-                  <span v-if="schemeOf(segment.text)" class="svc-row__scheme">{{ schemeOf(segment.text) }}</span>
-                  <template v-for="(part, idx) in breakableUrl(segment.text.slice(schemeOf(segment.text).length))" :key="idx"><wbr v-if="idx" />{{ part }}</template>
-                </span>
-              </template>
+              <span v-if="schemeOf(backendLabel)" class="svc-row__scheme">{{ schemeOf(backendLabel) }}</span>
+              <template v-for="(part, idx) in breakableUrl(backendLabel.slice(schemeOf(backendLabel).length))" :key="idx"><wbr v-if="idx" />{{ part }}</template>
             </span>
+            <span v-if="otherTargets > 0" class="svc-row__extra" :aria-label="t('serviceCenter.topology.moreBackends', { count: otherTargets })">+{{ otherTargets }}</span>
           </span>
         </div>
         <ServiceNotices :notices="notices" :retrying="retrying" @action="$emit($event, service)" />
@@ -111,7 +101,7 @@
       </span>
     </div>
 
-    <!-- Quick inspect + switch + menu -->
+    <!-- Quick inspection and management -->
     <span class="svc-row__actions" data-testid="resource-row-actions">
       <button
         type="button"
@@ -123,17 +113,8 @@
         data-testid="service-row-inspect"
         @click.stop="$emit('inspect', service)"
       >
-        <span class="i-ph-sidebar-simple" aria-hidden="true"></span>
+        {{ headline.actionLabel }}
       </button>
-      <BaseSwitch
-        v-if="service.status !== 'deleting'"
-        :model-value="service.enabled === true"
-        size="sm"
-        :disabled="toggling"
-        :aria-label="t('serviceCenter.actions.toggleEnabled', { name: displayName })"
-        data-testid="service-row-toggle"
-        @update:model-value="$emit('toggle-enabled', service, $event)"
-      />
       <BaseMenu
         :items="menuItems"
         variant="icon"
@@ -149,9 +130,9 @@
 import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseMenu, BaseSwitch } from '../../base'
+import { BaseMenu } from '../../base'
 import { formatBytes } from '../../../utils/trafficStats.js'
-import ServiceRouteLine from './ServiceRouteLine.vue'
+import { serviceBackendFindings } from './servicePresenter.js'
 import ServiceRouteNodes from './ServiceRouteNodes.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import ServiceEntryAddress from './ServiceEntryAddress.vue'
@@ -166,11 +147,14 @@ const props = defineProps({
 })
 const emit = defineEmits(serviceListItemEvents)
 const {
-  t, detailRoute, displayName, pathBadge, backendSegments, backendTitle, notices, traffic,
-  showRouteInfo, routeHops, backendHop, trafficTitle, menuItems, handleMenuSelect,
+  t, detailRoute, displayName, headline, pathBadge, backendSegments, backendTitle, notices, traffic,
+  showRouteInfo, routeHops, trafficTitle, menuItems, handleMenuSelect,
   onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
 } = useServiceListItem(props, emit)
 
+const findings = computed(() => serviceBackendFindings(props.service, t))
+const backendLabel = computed(() => findings.value.focus?.label || findings.value.entries[0]?.label || backendSegments.value[0]?.text || '')
+const otherTargets = computed(() => findings.value.entries.length - 1)
 const schemeOf = (text) => /^https?:\/\//i.exec(text)?.[0] || ''
 const hasSecondNode = computed(() => Boolean(props.service.service_agent_id) && props.service.service_agent_id !== props.service.entry_agent_id)
 
@@ -197,7 +181,7 @@ const factsLabel = computed(() => {
   align-items: center;
   column-gap: var(--svc-gap);
   box-sizing: border-box;
-  min-height: 3rem;
+  min-height: 3.375rem;
   min-width: 0;
   padding-inline: var(--resource-row-px, var(--space-4));
   border-bottom: 1px solid var(--color-border-subtle);
@@ -329,47 +313,25 @@ const factsLabel = computed(() => {
   font-family: var(--font-mono);
 }
 
-.svc-row__backend--danger {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 0.3125rem;
-  border-radius: var(--radius-xs);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-text);
-  font-weight: var(--font-semibold);
+.svc-row__extra {
+  flex: none;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
-.svc-row__backend--warning {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 0.3125rem;
-  border-radius: var(--radius-xs);
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
-  font-weight: var(--font-semibold);
-}
-
-/* Nodes and backend share a line while they fit. */
 .svc-row__target {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--space-1-5);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.svc-row__node { flex-wrap: wrap; }
-.svc-row__onward {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
+.svc-row__node {
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
 }
 
 .svc-row__path {
-  flex-shrink: 0;
+  flex: none;
   white-space: nowrap;
-}
-
-.svc-row__path {
   display: inline-flex;
   align-items: center;
   height: 1.125rem;
@@ -400,14 +362,16 @@ const factsLabel = computed(() => {
 .svc-row__inspect {
   display: inline-grid;
   place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
+  min-width: 2.75rem;
+  min-height: 2.125rem;
+  padding: 0 var(--space-1-5);
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-secondary);
-  font-size: 1.0625rem;
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
   cursor: pointer;
   transition:
     opacity var(--duration-fast) var(--ease-default),
@@ -451,47 +415,14 @@ const factsLabel = computed(() => {
 }
 
 @container svc-list (width > 38rem) {
-  /* The Relay badge may continue on the line of the backend. */
-  .svc-row__node { display: contents; }
-  .svc-row__mono {
-    display: -webkit-box;
-    white-space: normal;
-    overflow-wrap: break-word;
-    word-break: normal;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-height: 1.3;
-  }
+  .svc-row__mono wbr { display: none; }
+  .svc-row__scheme { color: var(--color-text-tertiary); }
 }
 
-/* Where the panel can dock (see ServicesListPage), the route and each reason
-   take one line at every list width. Rows then keep their height when the
-   panel opens. The title and the panel hold the complete text. */
-@media (min-width: 1200px) and (min-height: 520px) {
-  @container svc-list (width > 38rem) {
-    .svc-row__target { flex-wrap: nowrap; }
-    .svc-row__onward { flex: none; }
-    /* The backend gives way before the node names do. */
-    .svc-row__target > .svc-row__cell:last-child { flex: 0 1000 auto; min-width: 5rem; }
-    .svc-row__mono { display: block; white-space: nowrap; }
-    /* A wbr breaks the line even with nowrap. */
-    .svc-row__mono wbr { display: none; }
-  }
-  @container svc-list (38rem < width < 60rem) {
-    /* The line between two nodes already shows the Relay hop. */
-    .svc-row__path--named { display: none; }
-  }
-  @container svc-list (38rem < width < 49rem) {
-    .svc-row__target { --route-line-width: 1rem; column-gap: var(--space-1); }
-    .svc-row__onward { gap: var(--space-1); }
-    .svc-row__target :deep(.route-nodes__name) { max-width: 6.5rem; }
-    .svc-row__target > .svc-row__cell:last-child { min-width: 2rem; }
-    .svc-row__scheme { display: none; }
-  }
-}
-
-@container svc-list (38rem < width < 49rem) {
-  .svc-row__inspect { display: none; }
+@container svc-list (38rem < width < 60rem) {
+  .svc-row__path--named, .svc-row__scheme { display: none; }
+  .svc-row__target { --route-line-width: 1rem; }
+  .svc-row__node { font-size: var(--text-xs); }
 }
 
 /* On phones the headline carries service state, and the next line pairs the
@@ -499,10 +430,10 @@ const factsLabel = computed(() => {
    reveals entry node, backend, tags and extended addresses. */
 @container svc-list (max-width: 38rem) {
   .svc-row {
-    --svc-mobile: [start] minmax(0, 1fr) [state] auto [actions] auto;
+    --svc-mobile: [start] minmax(0, 1fr) [actions] auto;
     grid-template-columns: var(--svc-mobile);
     column-gap: var(--space-2);
-    padding: var(--space-2) var(--resource-row-px, var(--space-3-5));
+    padding: var(--space-1) var(--resource-row-px, var(--space-3-5));
     font-size: var(--text-sm);
   }
   .svc-row:first-child {
@@ -512,13 +443,13 @@ const factsLabel = computed(() => {
   .svc-row--selectable { grid-template-columns: var(--svc-selection) var(--svc-mobile); }
   .svc-row__main, .svc-row__title-line, .svc-row__route { display: contents; }
   .svc-row__select { grid-column: check; grid-row: 1; }
-  .svc-row__status { grid-column: state; grid-row: 1; max-width: 7.25rem; }
+  .svc-row__status { grid-column: start / actions; grid-row: 2; }
   .svc-row__status :deep(.status-pill__label) { white-space: normal; }
   .svc-row__actions { grid-column: actions; grid-row: 1; gap: var(--space-1); }
-  .svc-row__inspect { width: 2rem; height: 2rem; color: var(--color-text-tertiary); }
-  .svc-row__actions :deep(.base-menu__trigger) { width: 2.125rem; min-height: 2.125rem; }
+  .svc-row__inspect { min-height: 2.5rem; }
+  .svc-row__actions :deep(.base-menu__trigger) { width: 2.5rem; min-height: 2.5rem; }
   .svc-row__name {
-    grid-column: start;
+    grid-column: start / actions;
     grid-row: 1;
     justify-self: start;
     display: flex;
@@ -533,8 +464,9 @@ const factsLabel = computed(() => {
     word-break: normal;
   }
   .svc-row__name wbr { display: inline; }
+  .svc-row__name-text { overflow-wrap: anywhere; }
 
-  .svc-row :deep(.entry-address) { grid-column: start / actions; grid-row: 2; }
+  .svc-row :deep(.entry-address) { grid-column: start / -1; grid-row: 3; min-height: 2.25rem; }
   .svc-row__more {
     grid-column: actions;
     grid-row: 2;
@@ -560,7 +492,7 @@ const factsLabel = computed(() => {
   .svc-row__title-line :deep(.resource-tags) { display: none; }
   .svc-row:has(.svc-row__facts--open) .svc-row__title-line :deep(.resource-tags) {
     grid-column: start / -1;
-    grid-row: 6;
+    grid-row: 7;
     display: flex;
     flex-wrap: wrap;
     margin-left: calc(var(--space-1-5) * -1);
@@ -570,13 +502,12 @@ const factsLabel = computed(() => {
   .svc-row__traffic { display: none; }
   .svc-row__facts--open .svc-row__target {
     grid-column: start / -1;
-    grid-row: 3;
+    grid-row: 5;
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
   }
   .svc-row__facts--open .svc-row__traffic:not(.svc-row__traffic--empty) {
     grid-column: start / -1;
-    grid-row: 5;
+    grid-row: 6;
     display: flex;
   }
   .svc-row__cell {
@@ -592,7 +523,7 @@ const factsLabel = computed(() => {
     flex-shrink: 0;
     color: var(--color-text-tertiary);
   }
-  .svc-row__onward > :deep(.route-line) { display: none; }
+  .svc-row__node { flex-wrap: wrap; }
   .svc-row__mono { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 }
 
@@ -606,8 +537,6 @@ const factsLabel = computed(() => {
   .svc-row { column-gap: var(--space-1); }
   .svc-row__name { font-size: var(--text-sm); }
   .svc-row__actions { gap: var(--space-1); }
-  .svc-row__inspect { display: none; }
-  .svc-row__status { max-width: 6.25rem; }
   .svc-row__more > span:not(:last-child) { display: none; }
   .svc-row :deep(.entry-address) {
     grid-column: 1 / -1;

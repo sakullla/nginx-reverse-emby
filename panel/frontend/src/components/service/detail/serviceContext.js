@@ -11,7 +11,10 @@ export function serviceTimeContext(query = {}) {
   const since = iso(query?.since)
   const until = iso(query?.until)
   const result = alert ? { alert_at: alert } : {}
-  if (since && until && since <= until) return { ...result, since, until }
+  if (query?.alert_scope === 'service' && (alert || (since && until && since < until))) {
+    result.alert_scope = 'service'
+  }
+  if (since && until && since < until) return { ...result, since, until }
   if (alert) {
     const at = Date.parse(alert)
     const span = 15 * 60 * 1000
@@ -29,7 +32,7 @@ export function serviceDetailLocation(id, tab, check) {
 
 export function deliveryServiceLink(id, delivery) {
   const path = '/services/' + encodeURIComponent(id)
-  const context = serviceTimeContext({ alert_at: delivery?.first_seen_at || delivery?.created_at })
+  const context = serviceTimeContext({ alert_at: delivery?.fired_at || delivery?.occurred_at || delivery?.first_seen_at })
   if (!context.alert_at) return path
   return path + '?' + new URLSearchParams({ tab: 'diagnostics', ...context }).toString()
 }

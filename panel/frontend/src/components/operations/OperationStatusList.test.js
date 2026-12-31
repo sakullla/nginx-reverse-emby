@@ -53,6 +53,24 @@ describe('OperationStatusList', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps tracking a pending service while inline progress is visible and immediately shows failures', async () => {
+    recordAcceptedOperation({ operation_id: 'publish', service_id: '11', agent_id: 'edge-one', apply_status: 'pending' })
+    recordAcceptedOperation({ operation_id: 'unrelated', agent_id: 'edge-two', apply_status: 'pending' })
+    const wrapper = mount(OperationStatusList, { props: { inlineServiceId: '11' } })
+    expect(wrapper.text()).not.toContain('edge-one')
+    expect(wrapper.text()).toContain('edge-two')
+    recordAcceptedOperation({ operation_id: 'publish', apply_status: 'applying' })
+    await nextTick()
+    expect(wrapper.text()).not.toContain('edge-one')
+    await wrapper.setProps({ inlineServiceId: '12' })
+    expect(wrapper.text()).toContain('edge-one')
+    await wrapper.setProps({ inlineServiceId: '11' })
+    recordAcceptedOperation({ operation_id: 'publish', apply_status: 'failed', error_message: 'apply failed' })
+    await nextTick()
+    expect(wrapper.text()).toContain('edge-one')
+    wrapper.unmount()
+  })
+
   it('shows at most five operations while global tracking runs in the app shell', async () => {
     for (let index = 1; index <= 6; index += 1) {
       recordAcceptedOperation({

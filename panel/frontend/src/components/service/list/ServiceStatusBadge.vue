@@ -1,7 +1,8 @@
 <template>
   <span class="svc-status" data-testid="service-status-badge">
     <StatusPill
-      :status="status"
+      :status="guidance.tone"
+      :data-config-status="status"
       :label="label"
       :title="reasonTitle"
       :size="size"
@@ -23,7 +24,7 @@
 import { computed } from 'vue'
 import { BaseBadge, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
-import { serviceGuidance } from './servicePresenter.js'
+import { serviceHeadline } from './servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -39,16 +40,13 @@ const { t, locale } = useI18n()
 
 const status = computed(() => String(props.service?.status || 'unknown').toLowerCase())
 
-// The label is the status, as in the filters. The reason, such as an offline
-// node or a needed upgrade, is in the title and next to the badge.
-const label = computed(() => {
-  const key = `serviceCenter.status.${status.value}`
-  const translated = t(key)
-  return translated === key ? status.value : translated
+const guidance = computed(() => serviceHeadline(props.service, t, locale.value))
+const label = computed(() => guidance.value.label)
+const reasonTitle = computed(() => {
+  const key = 'serviceCenter.status.' + status.value
+  const state = t(key) === key ? status.value : t(key)
+  return [guidance.value.text, t('serviceCenter.guide.originalStatus', { state })].filter(Boolean).join(' · ')
 })
-
-const guidance = computed(() => serviceGuidance(props.service, t, locale.value))
-const reasonTitle = computed(() => guidance.value.text)
 
 const showCutoverBadge = computed(() => props.showCutover && Boolean(props.service?.cutover) && status.value !== 'deleting')
 
@@ -69,6 +67,14 @@ const cutoverBadgeLabel = computed(() => {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: var(--space-1-5);
+}
+.svc-status :deep(.status-pill__label) {
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.4;
 }
 </style>

@@ -80,11 +80,11 @@ describe('serviceRouteHops', () => {
     expect(last({ health: { targets: [{ backend: 0, state: 'healthy' }, { backend: 1, state: 'healthy' }] } })).toBe('backend:ok:connected')
   })
 
-  it('does not read a timeout or a server error as a verdict on the backend', () => {
+  it('distinguishes a timeout from an observed HTTP 502 response', () => {
     const last = (patch) => states({ ...direct, checks: [{ ...probe, ...patch }] }).at(-1)
     expect(last({ status: 'failed', message: 'dial tcp: i/o timeout' })).toBe('backend:unknown:timeout')
     expect(last({ status: 'failed', message: 'connection refused' })).toBe('backend:failed:backendFailed')
-    expect(last({ message: 'HTTP 502' })).toBe('backend:unknown:untested')
+    expect(last({ message: 'HTTP 502' })).toBe('backend:failed:backendFailed')
   })
 
   it('leaves the target of a proxy entry open and flags an undecided path', () => {

@@ -7,6 +7,7 @@
 //   waiting   the change is still on its way (sync, certificate, upgrade)
 //   disabled  the service is switched off
 //   unknown   nothing has confirmed or refuted it yet
+import { serviceMonitorTargets } from '../../../api/serviceModel.js'
 import { serviceBackendEntries, serviceBackendLatency, serviceCertificateDisplay, servicePathInfo, serviceRelayListenerIds } from '../list/servicePresenter.js'
 import { nodeSyncState, routeEntryNode, routeMode, routeRelayNodes, serviceNodes } from './serviceHealth.js'
 
@@ -16,6 +17,7 @@ export const ROUTE_TONES = Object.freeze({
   ok: 'success',
   failed: 'danger',
   waiting: 'info',
+  warning: 'warning',
   disabled: 'neutral',
   unknown: 'neutral'
 })
@@ -86,7 +88,7 @@ function relayConfirmed(service) {
   const { health } = service
   const agent = text(health?.agent_id)
   const recent = !agent || agent === text(service.entry_agent_id)
-    ? (health?.targets || []).filter((target) => !target.stale && ['healthy', 'unhealthy'].includes(target.state))
+    ? [...serviceMonitorTargets(service).values()].filter((target) => !target.stale && ['healthy', 'unhealthy'].includes(target.state))
     : []
   if (recent.length) return recent.some((target) => target.state === 'healthy' || target.status_code > 0)
   return clientConfirmed(service)
@@ -107,6 +109,7 @@ function backendHop(service, nodes, entries) {
   if (!count) return hop('unknown', 'noBackend')
   const failed = entries.filter((entry) => entry.state === 'unhealthy').length
   if (failed) return count === 1 ? hop('failed', 'backendFailed') : hop('failed', 'backendsFailed', { failed, count })
+  if (entries.some(entry => entry.unexpected)) return hop('warning', 'backendWarning')
   const open = entries.filter((entry) => entry.state !== 'healthy')
   if (!open.length) return hop('ok', 'connected')
   if (open.every((entry) => entry.timeout)) return hop('unknown', 'timeout')

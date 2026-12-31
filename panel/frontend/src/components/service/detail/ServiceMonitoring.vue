@@ -67,8 +67,8 @@
             <code>{{ serviceBackendLabel(service.backends?.[target.backend], t) || '—' }}</code>
           </span>
           <span class="monitoring__state">
-            <span :data-tone="tone(target)"><StatusMark :tone="tone(target)" />{{ label(target.stale ? 'unknown' : target.state) }}</span>
-            <span v-if="target.isolated" data-tone="warning"><StatusMark tone="warning" />{{ t('serviceCenter.monitoring.isolatedBadge') }}</span>
+            <span :data-tone="tone(target)"><StatusMark :tone="tone(target)" />{{ thresholdWarning(target) ? t('serviceCenter.topology.hops.backendWarning') : label(target.stale ? 'unknown' : target.state) }}</span>
+            <span v-if="!target.stale && target.isolated" data-tone="warning"><StatusMark tone="warning" />{{ t('serviceCenter.monitoring.isolatedBadge') }}</span>
           </span>
           <span class="monitoring__result">
             <span v-if="target.stale || target.reason" :class="{ 'monitoring__error': !target.stale && target.state === 'unhealthy' }">
@@ -114,6 +114,7 @@
 import { computed, ref, useId } from 'vue'
 import { BaseButton, CopyField, SectionCard, StatusMark } from '../../base'
 import { useI18n } from '../../../i18n'
+import { serviceMonitorTargets, unexpectedServerError } from '../../../api/serviceModel.js'
 import { serviceBackendCounts } from './serviceHealth'
 import { safeChangeText } from '../editor/serviceDiff'
 import { formatServiceTimestamp, serviceBackendLabel, serviceNodeName } from '../list/servicePresenter'
@@ -132,22 +133,25 @@ const health = computed(() => props.service.health)
 // Preserve backend IDs and the source order for results of equal urgency.
 function priority(target) {
   if (target.stale) return 1
-  if (target.isolated || target.state === 'unhealthy') return 0
+  if (target.isolated || target.state === 'unhealthy' || unexpectedServerError(target)) return 0
   return target.state === 'healthy' ? 2 : 1
 }
 const targets = computed(() => {
-  const items = health.value?.targets
-  return Array.isArray(items) ? [...items].sort((a, b) => priority(a) - priority(b)) : []
+  return [...serviceMonitorTargets(props.service).values()].sort((a, b) => priority(a) - priority(b))
 })
 // Only the counts that say something: failed, unknown, then healthy.
 const countsText = computed(() => {
   const { healthy, failed, unknown } = serviceBackendCounts(props.service)
+  const warnings = targets.value.filter(thresholdWarning)
+  if (warnings.length) return t('serviceCenter.guide.backendWarning', { count: warnings.length, total: targets.value.length }) +
+    (failed ? ' · ' + t('serviceCenter.guide.failedCount', { count: failed }) : '')
   return [['failedCount', failed], ['unknownCount', unknown], ['healthyCount', healthy]]
     .filter(([, count]) => count > 0)
     .map(([key, count]) => t(`serviceCenter.guide.${key}`, { count }))
     .join(' · ')
 })
-const tone = target => target.stale ? 'neutral' : ({ healthy: 'success', unhealthy: 'danger' })[target.state] || 'neutral'
+const thresholdWarning = target => unexpectedServerError(target) && target.state !== 'unhealthy'
+const tone = target => target.stale ? 'neutral' : thresholdWarning(target) ? 'warning' : ({ healthy: 'success', unhealthy: 'danger' })[target.state] || 'neutral'
 const needsAttention = target => priority(target) < 2
 const hasTime = iso => typeof iso === 'string' && !iso.startsWith('0001-') && Number.isFinite(Date.parse(iso))
 const date = iso => hasTime(iso) ? formatServiceTimestamp(iso, locale.value) : '—'

@@ -43,7 +43,7 @@
       <main id="main-content" ref="mainRef" class="content" tabindex="-1" @scroll.passive="syncContentScrolled">
         <ShellLocation />
         <div class="content__inner">
-          <OperationStatusList v-if="showGlobalOperationList" />
+          <OperationStatusList v-if="showGlobalOperationList" :inline-service-id="currentPage?.inlineServiceId" />
           <RouterView v-slot="{ Component }">
             <component :is="Component" ref="currentPage" />
           </RouterView>

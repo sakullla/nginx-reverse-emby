@@ -1,3 +1,4 @@
+import { monitoredService } from './__fixtures__/monitoredService.js'
 import { describe, expect, it } from 'vitest'
 import {
   computeDeleteImpact,
@@ -16,6 +17,8 @@ import {
   serviceBackendsSummary,
   serviceConnectivityCommand,
   serviceGuidance,
+  serviceHeadline,
+  servicePublicationState,
   serviceWaitingNotice,
   serviceCertificateRoute,
   serviceHasNeedsUpgrade,
@@ -182,6 +185,81 @@ describe('servicePresenter relay listener ownership and delete impact', () => {
 
     expect(impact.cleaned).toHaveLength(0)
     expect(impact.retained.some((item) => item.kind === 'relay_listener' && item.id === '')).toBe(true)
+  })
+})
+
+describe('current service evidence', () => {
+  it('keeps a threshold warning distinct from isolation and an expected 503', () => {
+    const view = monitoredService({ threshold: true })
+    const issue = view.health.targets[1]
+    expect(serviceHeadline(view, t)).toMatchObject({
+      key: 'backendHealth', tone: 'warning', checkedAt: issue.checked_at,
+      focus: { index: 1, unexpected: true, state: 'healthy', detail: 'HTTP 503', isolated: false }
+    })
+    expect(serviceNeedsAttention(view)).toBe(true)
+    expect(servicePublicationState(view, t).ready).toBe(false)
+    for (const patch of [{ reason: '' }, { protocol: '' }, { checked_at: '0001-01-01T00:00:00Z' }, { status_code: 499 }]) {
+      const accepted = { ...view, health: { ...view.health, targets: [view.health.targets[0], { ...issue, ...patch }] } }
+      expect(serviceNeedsAttention(accepted)).toBe(false)
+      expect(serviceHeadline(accepted, t).key).toBe('unverified')
+    }
+    Object.assign(issue, { state: 'unhealthy', isolated: true })
+    expect(serviceHeadline(view, t)).toMatchObject({ tone: 'danger', focus: { index: 1, isolated: true } })
+    for (const status of ['disabled', 'deleting', 'deleted']) {
+      expect(serviceNeedsAttention({ ...view, status })).toBe(false)
+      expect(serviceHeadline({ ...view, status }, t).key).toBe(status === 'disabled' ? 'disabled' : 'deleting')
+    }
+  })
+
+  it('discards unrelated observations and does not restore them through aggregate counts', () => {
+    for (const patch of [{ stale: true }, { protocol: 'tcp' }, { revision: 2 }, { service_id: 5 }]) {
+      const view = monitoredService()
+      Object.assign(view.health.targets[1], patch)
+      expect(serviceHeadline(view, t).key).toBe('backendUnknown')
+      expect(serviceNeedsAttention(view)).toBe(false)
+      expect(serviceBackendEntries(view, t)[1]).toMatchObject({ stale: true, state: 'unknown', detail: '' })
+    }
+    const view = monitoredService()
+    view.health = { agent_id: 'previous', unhealthy: 2 }
+    expect(serviceNeedsAttention(view)).toBe(false)
+    expect(serviceHeadline(view, t).key).toBe('backendUnknown')
+  })
+
+  it('uses only stale probes matching this revision, path, agent, protocol and address to explain expiry', () => {
+    const view = monitoredService()
+    delete view.health
+    delete view.options.health_check
+    const probe = { kind: 'probe', stale: true, status: 'failed', published_revision: 3, mode: 'http',
+      agent_id: 'local', target: view.backends[0].url, http_status_code: 503 }
+    view.checks = [probe]
+    expect(serviceHeadline(view, t)).toMatchObject({ expired: true, tone: 'warning' })
+    for (const patch of [{ mode: 'tcp' }, { published_revision: 2 }, { agent_id: 'other' }, { target: 'https://old.example.org' }]) {
+      for (const stale of [true, false]) {
+        view.checks = [{ ...probe, ...patch, stale }]
+        expect(serviceHeadline(view, t)).toMatchObject({ key: 'unverified', tone: 'neutral' })
+        expect(serviceNeedsAttention(view)).toBe(false)
+      }
+    }
+    view.checks = [{ ...probe, stale: false }]
+    expect(serviceHeadline(view, t).key).toBe('probe')
+    view.path = { mode: 'custom' }
+    expect(serviceHeadline(view, t).key).toBe('unverified')
+    view.checks = [probe]
+    expect(serviceHeadline(view, t).expired).toBeUndefined()
+  })
+
+  it('keeps the live certificate and a separate failed issuance distinct', () => {
+    const view = monitoredService({ issuance: { certificate_id: 19 } })
+    expect(serviceCertificateNotice(view, t)).toMatchObject({ action: { key: 'issuance' } })
+    delete view.health
+    delete view.options.health_check
+    expect(serviceHeadline(view, t)).toMatchObject({ key: 'issuance', issuance: { certificate_id: 19 } })
+    expect(serviceCertificateRoute(view).query.search).toBe('#id=7')
+    view.checks[0].stale = true
+    expect(serviceNeedsAttention(view)).toBe(false)
+    expect(serviceHeadline(view, t).key).toBe('unverified')
+    view.certificate.state = 'error'
+    expect(serviceAttentionSummary(view, t).action.key).toBe('certificate')
   })
 })
 
@@ -551,7 +629,7 @@ describe('servicePresenter dense row helpers', () => {
     })
     // Behind another problem it still shows.
     expect(notice(service(ready(-2), { status: 'blocked' }))).toMatchObject({ tone: 'danger' })
-    expect(notice(service({ state: 'error' }, { status: 'disabled' })).reason).toBe('serviceCenter.guide.certErrorTitle')
+    expect(notice(service({ state: 'error' }, { status: 'disabled' }))).toBeNull()
     expect(notice(service(ready(-2), { status: 'deleting' }))).toBeNull()
   })
 

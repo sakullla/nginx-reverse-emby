@@ -10,10 +10,13 @@
       <div class="svc-strip__head">
         <StatusMark class="svc-strip__mark" :tone="stripTone" />
         <h2 class="svc-strip__title" :data-tone="guidance.tone" :data-testid="pathHealthy ? 'overview-healthy-badge' : undefined">
-          {{ guidance.title }}
+          {{ guidance.label || guidance.title }}
         </h2>
       </div>
       <p class="svc-strip__detail" data-testid="health-access-detail">{{ detail || guidance.text }}</p>
+      <time v-if="guidance.checkedAt" class="svc-strip__label" :datetime="guidance.checkedAt">
+        {{ t('serviceCenter.guide.lastChecked', { time: formatServiceTimestamp(guidance.checkedAt, locale) }) }}
+      </time>
       <slot />
     </div>
 
@@ -55,7 +58,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
-import { resolveServiceTrafficState } from '../list/servicePresenter.js'
+import { formatServiceTimestamp, resolveServiceTrafficState } from '../list/servicePresenter.js'
 import { useTrafficSummary, useTrafficTrend } from '../../../hooks/useTraffic.js'
 import { formatBytes, normalizeTrafficTrendPoints } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
@@ -72,11 +75,11 @@ const props = defineProps({
   trafficStatsEnabled: { type: Boolean, default: true }
 })
 defineEmits(['activity'])
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const sparkGradId = `svc-strip-spark-${useId()}`
 
 const stripTone = computed(() => {
-  if (['disabled', 'unknown'].includes(props.guidance?.key)) return 'neutral'
+  if (props.guidance?.tone === 'neutral' || ['disabled', 'unknown'].includes(props.guidance?.key)) return 'neutral'
   if (props.guidance?.tone === 'danger') return 'danger'
   if (props.guidance?.tone === 'warning') return 'warning'
   if (props.guidance?.tone === 'success' || props.pathHealthy) return 'success'

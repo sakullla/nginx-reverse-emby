@@ -152,6 +152,8 @@ function summarize(query = {}) {
   if (query.kind) parts.push(t(`serviceShell.kinds.${query.kind}`))
   if (query.agent_id) parts.push(`${t('serviceCenter.fields.entryNode')}: ${props.labels[query.agent_id] || query.agent_id}`)
   if (query.via_agent_id) parts.push(`${t('serviceCenter.filters.viaNode')}: ${props.labels[query.via_agent_id] || query.via_agent_id}`)
+  if (query.relay_listener_id) parts.push(t('serviceCenter.filters.listenerId', { id: query.relay_listener_id }))
+  if (query.egress_profile_id) parts.push(t('serviceCenter.filters.egressId', { id: query.egress_profile_id }))
   if (query.status) {
     const key = `serviceCenter.status.${query.status}`
     const label = t(key)

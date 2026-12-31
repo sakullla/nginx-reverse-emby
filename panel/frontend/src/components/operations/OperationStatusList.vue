@@ -42,7 +42,8 @@ import OperationStatus from './OperationStatus.vue'
 const { t } = useI18n()
 
 const props = defineProps({
-  agentId: { type: String, default: '' }
+  agentId: { type: String, default: '' },
+  inlineServiceId: { type: String, default: '' }
 })
 
 const store = useOperationsStore()
@@ -61,6 +62,10 @@ const MAX_REVISION_LOOKUPS = 4
 const REVISION_POLL_MS = 10_000
 
 function isShownOperation(operation) {
+  // OperationTracker keeps polling this revision even when its service page
+  // already reports progress. Failed, degraded and draining operations stay.
+  if (props.inlineServiceId && operation.service_id === props.inlineServiceId &&
+    ['pending', 'applying'].includes(operation.ui_status) && !operation.error_code && !operation.error_message) return false
   if (operation.terminal && !['failed', 'degraded'].includes(operation.ui_status)) return false
   return !(operation.ui_status === 'draining' && operation.completed_at)
 }

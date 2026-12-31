@@ -219,12 +219,37 @@ describe('service mutations', () => {
     expect(api.createService).toHaveBeenCalledWith({ kind: 'web' }, { idempotencyKey: 'k-1' })
     expect(queryClient.getQueryData(['service', '9'])).toEqual(created)
     expect(queryClient.getQueryData(pageKey)).toMatchObject({
-      items: [created, { id: 1, kind: 'web', name: 'Existing' }],
+      items: [{ id: 1, kind: 'web', name: 'Existing' }, created],
       total: 2,
       counts: { all: 2, web: 2, port: 0 }
     })
     expect(invalidatedKeys(invalidate)).toEqual(expect.arrayContaining([['services'], ['service', '9'], ['agents']]))
     expect(messages.success).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('keeps a new service out of unrelated filters, later pages and sorts whose position is unknown', async () => {
+    const created = { id: 9, kind: 'web', entry_agent_id: 'edge', name: 'New Site', status: 'pending' }
+    api.createService.mockResolvedValue({ service: created, operation: null })
+    const { result, queryClient, wrapper } = mountHook(() => useCreateService())
+    const pages = [
+      { tag: 'movies' }, { q: 'photos' }, { status: 'attention' }, { relay_listener_id: '4' },
+      { egress_profile_id: 3 }, { via_agent_id: 'local' }, { agent_id: 'local' },
+      { kind: 'port' }, { page: 2 }, { sort: 'name' }, { sort: '-traffic' }, { sort: 'id', page_size: 1 }
+    ]
+    const key = params => ['services', 'page', params]
+    const all = sort => ['services', 'all', { sort }]
+    for (const sort of [undefined, '-id', 'name']) queryClient.setQueryData(all(sort), [{ id: 2 }])
+    for (const params of [...pages, { sort: '-id' }]) {
+      queryClient.setQueryData(key(params), { items: [{ id: 2 }], total: params.page_size === 1 ? 40 : 1 })
+    }
+    await result.mutateAsync({ input: { kind: 'web' } })
+    expect(queryClient.getQueryData(all())).toEqual([{ id: 2 }, created])
+    expect(queryClient.getQueryData(all('-id'))).toEqual([created, { id: 2 }])
+    expect(queryClient.getQueryData(all('name'))).toEqual([{ id: 2 }])
+    for (const params of pages) expect(queryClient.getQueryData(key(params)).items).toEqual([{ id: 2 }])
+    expect(queryClient.getQueryData(key({ sort: '-id' })).items).toEqual([created, { id: 2 }])
+    expect(queryClient.getQueryData(['service', '9'])).toEqual(created)
     wrapper.unmount()
   })
 

@@ -1,3 +1,6 @@
+import { serviceMonitorExpired, serviceMonitorTargets, serviceProbeReadings, serviceProbeTarget, unexpectedServerError } from '../../../api/serviceModel.js'
+export { probeTimedOut } from '../../../api/serviceModel.js'
+
 // Shared labels for service node state, system checks and client
 // confirmation (overview access summary + diagnostics health panel).
 
@@ -16,7 +19,7 @@ export function nodeSyncState(node) {
   if (node.state === 'blocked' || node.blocked === 'needs_upgrade') return 'blocked'
   if (node.state === 'missing' || node.state === 'failed') return node.state
   if (node.online === false) return 'offline'
-  if (node.state === 'applied' && Number(node.applied_revision ?? 0) < Number(node.required_revision ?? 0)) return 'pending'
+  if (node.state === 'applied' && Number(node.current_revision ?? node.applied_revision ?? 0) < Number(node.required_revision ?? 0)) return 'pending'
   return node.state || 'unknown'
 }
 
@@ -94,7 +97,7 @@ export function checkKindLabel(kind, t) {
 
 export function checkStatusLabel(check = {}, t) {
   const code = Number(check?.http_status_code)
-  if (check?.status === 'http_status' && Number.isInteger(code) && code > 0) {
+  if ((check?.kind === 'probe' || check?.status === 'http_status') && Number.isInteger(code) && code >= 100 && code <= 599) {
     return `HTTP ${code}`
   }
   return translated(t, `serviceCenter.checks.states.${check?.status}`, check?.status || '—')
@@ -106,30 +109,9 @@ export function clientCheckState(clientCheck, t) {
   return { tone: 'success', label: t('serviceCenter.clientCheck.confirmed') }
 }
 
-const PROBE_OK = new Set(['ok', 'connected', 'ready'])
-const PROBE_BAD = new Set(['failed', 'error', 'blocked', 'http_status'])
-
-export function probeTimedOut(check = {}) {
-  return check.status === 'timeout' || /timed?\s*out|deadline exceeded|超时/i.test(check.message || '')
-}
-
-// Ignore a direct probe when the service reaches the app through a relay.
-// Retain the newest check per target, then prioritize actual failures over
-// inconclusive checks and successes across multiple backends.
+// Prefer a real failure over an inconclusive timeout or successful connection.
 export function serviceProbe(service = {}) {
-  const dial = service.path?.mode === 'relay' ? service.service_agent_id : service.entry_agent_id
-  const checks = Array.isArray(service?.checks) ? service.checks : []
-  const probes = new Map()
-  for (const check of checks) {
-    if (check?.kind !== 'probe' || check.stale || (dial && check.agent_id && check.agent_id !== dial)) continue
-    const prior = probes.get(check.target)
-    const time = Date.parse(check.checked_at) || 0
-    if (prior && prior.time > time) continue
-    const timeout = probeTimedOut(check)
-    const failed = !timeout && PROBE_BAD.has(check.status)
-    probes.set(check.target, { check, time, timeout, failed, ok: !timeout && PROBE_OK.has(check.status), agentId: check.agent_id || dial })
-  }
-  return [...probes.values()].sort((a, b) =>
+  return [...serviceProbeReadings(service).values()].sort((a, b) =>
     Number(b.failed) - Number(a.failed) || Number(b.timeout) - Number(a.timeout) || b.time - a.time
   )[0] || null
 }
@@ -141,7 +123,7 @@ export function serviceReachability(service = {}, t) {
   const status = check.status
   let tone = 'neutral'
   if (timeout) tone = 'warning'
-  else if (PROBE_OK.has(status)) tone = 'success'
+  else if (probe.ok) tone = 'success'
   else if (failed) tone = 'danger'
   else if (status === 'pending') tone = 'primary'
   return {
@@ -159,17 +141,19 @@ export function serviceIssues(service = {}) {
   const nodes = new Map()
   for (const [index, node] of (service?.nodes || []).entries()) {
     const state = nodeSyncState(node)
-    const issue = state === 'applied' ? null : {
+    const issue = ['applied', 'unknown'].includes(state) ? null : {
       kind: 'apply', state: state === 'pending' ? 'pending' : 'failed', agent_id: node.agent_id, node_index: index
     }
     nodes.set(node.agent_id, issue)
     if (issue) issues.push(issue)
   }
   const latest = new Map()
-  const dial = service?.path?.mode === 'relay' ? service.service_agent_id : service?.entry_agent_id
+  for (const { check, failed, index } of serviceProbeReadings(service || {}).values()) {
+    if (failed) issues.push({ kind: 'probe', state: 'failed', agent_id: check.agent_id, check_index: index })
+  }
   for (const [index, check] of (service?.checks || []).entries()) {
     if (check.stale || check.kind === 'client_check') continue
-    if (check.kind === 'probe' && dial && check.agent_id && check.agent_id !== dial) continue
+    if (check.kind === 'probe') continue
     const issue = nodes.get(check.agent_id)
     if (check.kind === 'apply' && nodes.has(check.agent_id)) {
       if (issue) issue.check_index = index
@@ -187,8 +171,8 @@ export function serviceIssues(service = {}) {
       agent_id: check.agent_id, check_index: index
     })
   }
-  for (const target of service?.health?.targets || []) {
-    if (target.state === 'healthy' && !target.stale) continue
+  for (const target of serviceMonitorTargets(service).values()) {
+    if (target.state === 'healthy' && !target.stale && !unexpectedServerError(target)) continue
     issues.push({
       kind: 'backend_health', agent_id: service.health.agent_id, backend: target.backend,
       state: target.stale ? 'stale' : target.state === 'unhealthy' ? 'failed' : 'pending'
@@ -200,27 +184,33 @@ export function serviceIssues(service = {}) {
 // A network reply does not establish application health. Count explicit
 // health results separately from failed connections and unverified targets.
 export function serviceBackendCounts(service = {}) {
-  if (service.health) {
+  const backends = service.backends || []
+  const targets = serviceMonitorTargets(service)
+  if (serviceMonitorExpired(service)) return { healthy: 0, failed: 0, unknown: backends.length }
+  // Some older responses include counts for the complete service but only
+  // the affected targets. The aggregate does not identify a missing row.
+  if (service.health && (!backends.length || targets.size < backends.length)) {
     const { healthy = 0, unhealthy = 0, unknown = 0 } = service.health
-    return { healthy, failed: unhealthy, unknown }
+    if (!backends.length || (healthy + unhealthy + unknown === backends.length &&
+      ![...targets.values()].some(target => target.stale))) {
+      return { healthy, failed: unhealthy, unknown }
+    }
   }
-  if (service.options?.health_check) return { healthy: 0, failed: 0, unknown: service.backends?.length || 0 }
-  const dial = service.path?.mode === 'relay' ? service.service_agent_id : service.entry_agent_id
-  const latest = new Map()
-  for (const check of service.checks || []) {
-    if (check.kind !== 'probe' || check.stale || (dial && check.agent_id && check.agent_id !== dial)) continue
-    if ((Date.parse(latest.get(check.target)?.checked_at) || 0) > (Date.parse(check.checked_at) || 0)) continue
-    latest.set(check.target, check)
-  }
+  const monitored = Boolean(service.health || service.options?.health_check)
+  const probes = serviceProbeReadings(service)
   const counts = { healthy: 0, failed: 0, unknown: 0 }
-  for (const backend of service.backends || []) {
-    const host = String(backend.host || '').replace(/^\[|\]$/g, '')
-    const target = backend.url || (host && `${host.includes(':') ? '[' + host + ']' : host}:${backend.port}`)
-    const check = latest.get(target)
-    // A timeout settles nothing, as in serviceBackendEntries.
-    if (probeTimedOut(check)) counts.unknown++
-    else if (check?.healthy === true) counts.healthy++
-    else if (check?.healthy === false || ['failed', 'error'].includes(check?.status)) counts.failed++
+  for (const [index, backend] of backends.entries()) {
+    if (monitored) {
+      const target = targets.get(index)
+      if (!target || target.stale) counts.unknown++
+      else if (target.state === 'unhealthy') counts.failed++
+      else if (target.state === 'healthy') counts.healthy++
+      else counts.unknown++
+      continue
+    }
+    const probe = probes.get(serviceProbeTarget(backend))
+    if (probe?.failed) counts.failed++
+    else if (probe?.ok && probe.check.healthy === true) counts.healthy++
     else counts.unknown++
   }
   return counts

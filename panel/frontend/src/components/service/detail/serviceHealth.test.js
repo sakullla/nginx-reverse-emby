@@ -84,6 +84,12 @@ describe('service evidence', () => {
     expect(query).toEqual({
       alert_at: '2026-12-22T10:00:00.000Z', since: '2026-12-22T09:45:00.000Z', until: '2026-12-22T10:15:00.000Z'
     })
+    expect(serviceTimeContext({ alert_scope: 'service' })).toEqual({})
+    expect(serviceTimeContext({ ...query, alert_scope: 'service', secret: 'no' })).toEqual({ ...query, alert_scope: 'service' })
+    expect(serviceTimeContext({ ...query, alert_scope: 'all' })).toEqual(query)
     expect(deliveryServiceLink(17, {})).toBe('/services/17')
+    expect(deliveryServiceLink(17, { created_at: '2026-12-22T10:00:00Z' })).toBe('/services/17')
+    const link = deliveryServiceLink(17, { occurred_at: '2026-12-21T08:00:00Z', created_at: '2026-12-22T10:00:00Z' })
+    expect(new URL(link, 'https://panel.test').searchParams.get('alert_at')).toBe('2026-12-21T08:00:00.000Z')
   })
 })

@@ -5,6 +5,7 @@ import { setLocale } from '../../../i18n'
 
 vi.mock('vue-router', () => ({
   RouterLink: {
+    name: 'RouterLink',
     props: ['to'],
     template: '<a :href="typeof to === \'string\' ? to : (to?.path || \'\')"><slot /></a>'
   }
@@ -49,12 +50,15 @@ describe('ServiceTopologyDiagram', () => {
     }
     const wrapper = mountDiagram(service)
     const more = wrapper.get('.svc-topo__more')
-    expect(more.text()).toContain('其中 1 个异常')
+    expect(more.text()).toContain('再看 2 个后端')
+    const failure = wrapper.get('[data-testid="topology-backend-item"]')
+    expect(failure.attributes('data-index')).toBe('3')
+    expect(failure.text()).toContain('HTTP 503')
     await more.trigger('click')
     const targets = wrapper.findAll('[data-testid="topology-backend-item"]')
     expect(targets).toHaveLength(5)
-    expect(targets[3].text()).toContain('http://[2001:db8:1:2:3:4:5:4]:8096')
-    expect(targets[3].text()).toContain('HTTP 503')
+    expect(targets[0].text()).toContain('http://[2001:db8:1:2:3:4:5:4]:8096')
+    expect(targets[0].text()).toContain('HTTP 503')
     expect(targets[4].attributes('data-health')).toBe('unknown')
     await wrapper.setProps({ service: { ...service, id: 46, health: null } })
     expect(more.attributes('aria-expanded')).toBe('false')
@@ -177,6 +181,22 @@ describe('ServiceTopologyDiagram', () => {
     expect(shared.text()).not.toContain('服务侧节点')
   })
 
+  it('opens each configured relay listener in layer order while keeping the failing node separate', () => {
+    const wrapper = mountDiagram({
+      ...relay, id: 12, path: { mode: 'custom' },
+      routing: { path_mode: 'custom', relay_layers: [[19, 24, 19], [7]] },
+      nodes: [entry, { ...target, agent_id: 'hop-X', name: 'Faulty node', state: 'offline', online: false }]
+    })
+    const stage = wrapper.get('[data-testid="topology-relay-node"]')
+    expect(stage.get('a').attributes('href')).toBe('/agents/hop-X?service_id=12')
+    const layers = stage.get('[data-testid="topology-layers"]').findAll('li')
+    expect(layers.map(layer => layer.findAll('a').map(a => a.text()))).toEqual([['#19', '#24'], ['#7']])
+    expect(layers[1].get('a').attributes('aria-label')).toContain('第 2 跳')
+    expect(layers[1].getComponent({ name: 'RouterLink' }).props('to')).toEqual({
+      path: '/relay-listeners', query: { service_id: '12', search: '#id=7' }
+    })
+  })
+
   it('names the failing hop of a custom Relay chain', () => {
     const wrapper = mountDiagram({
       ...direct,
@@ -200,10 +220,10 @@ describe('ServiceTopologyDiagram', () => {
     }
     const wrapper = mountDiagram(service)
     const items = wrapper.findAll('[data-testid="topology-backend-item"]')
-    expect(items.map((item) => item.attributes('data-health'))).toEqual(['unhealthy', 'healthy', 'unknown'])
+    expect(items.map((item) => item.attributes('data-health'))).toEqual(['unhealthy', 'unknown', 'unknown'])
     expect(items[0].get('.svc-topo__backend').text()).toBe('http://192.168.10.24:8096')
     expect(items[0].get('.svc-topo__backend-flag').text()).toContain('HTTP 503')
-    expect(items[1].text()).toContain('可连接')
+    expect(items[1].text()).toContain('未检测')
     expect(items[2].text()).toContain('未检测')
     expect(wrapper.find('[data-testid="topology-action-diagnose"]').exists()).toBe(true)
     expect(mountDiagram(service, { compact: true }).find('[data-testid="topology-action-diagnose"]').exists()).toBe(false)

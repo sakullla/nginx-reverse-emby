@@ -221,7 +221,8 @@ export function normalizeServiceListResponse(data = {}) {
       all: Number(counts.all) || 0,
       web: Number(counts.web) || 0,
       port: Number(counts.port) || 0,
-      attention: Number(counts.attention) || 0
+      attention: Number(counts.attention) || 0,
+      ...(counts.impaired != null ? { impaired: Number(counts.impaired) || 0 } : {})
     },
     facets: normalizeServiceFacets(data?.facets)
   }
@@ -412,15 +413,95 @@ export function serviceAgentIds(view = {}) {
   return [...ids]
 }
 
-/** True when a service needs operator attention: failed/degraded/blocked, certificate error, or cutover error. */
+export function serviceIssuanceFailure(view) {
+  return view?.checks?.find(check => check?.kind === 'certificate_issuance' && !check.stale && check.status === 'failed')
+}
+
+// The control plane records both healthy and unhealthy samples while it
+// waits for a threshold. Do not call a server error a failed policy when
+// the policy accepts that response or its threshold has not been met.
+export function unexpectedServerError(target) {
+  return !target?.stale && target?.reason === 'unexpected_status' && target.status_code >= 500 && target.status_code <= 599 &&
+    target.protocol === 'http' && Date.parse(target.checked_at) > 0
+}
+
+export function serviceMonitorExpired(view) {
+  const health = view?.health
+  return Boolean(health?.stale || (health?.agent_id && view.entry_agent_id && health.agent_id !== view.entry_agent_id))
+}
+
+export function serviceMonitorTargets(view) {
+  const targets = new Map()
+  for (const item of view?.health?.targets || []) {
+    const index = Number(item?.backend)
+    if (item?.backend == null || !Number.isInteger(index) || index < 0 ||
+      (view.backends?.length && index >= view.backends.length)) continue
+    const old = serviceMonitorExpired(view) ||
+      (item.service_id && view.id && Number(item.service_id) !== Number(view.id)) ||
+      (item.revision && view.revision && Number(item.revision) !== Number(view.revision)) ||
+      (item.protocol && view.kind && item.protocol !== (view.kind === 'port' ? 'tcp' : 'http'))
+    const target = old ? { backend: index, stale: true, state: 'unknown', reason: 'stale' } : item
+    const previous = targets.get(index)
+    if (!previous || (previous.stale && !target.stale) ||
+      (Boolean(previous.stale) === Boolean(target.stale) && (Date.parse(target.checked_at) || 0) >= (Date.parse(previous.checked_at) || 0))) {
+      targets.set(index, target)
+    }
+  }
+  return targets
+}
+
+export function serviceProbeTarget(backend) {
+  return text(backend?.url) || (backend?.host && backend?.port ? formatServiceHostPort(backend.host, backend.port) : '')
+}
+
+export function probeTimedOut(check = {}) {
+  return check.status === 'timeout' || check.reason_code === 'timeout' || /timed?\s*out|deadline exceeded|超时/i.test(check.message || '')
+}
+
+const PROBE_OK = new Set(['ok', 'connected', 'ready', 'http_status'])
+const PROBE_FAILED = new Set(['failed', 'error', 'blocked', 'network_error'])
+
+// One-off checks describe a connection, never ongoing health. For older
+// responses where stale is missing, reject evidence from a different
+// revision, protocol, target or node before choosing the most recent row.
+export function serviceProbeReadings(view = {}, { latency = false, expired = false } = {}) {
+  const readings = new Map()
+  const mode = view.path?.mode || view.routing?.path_mode
+  if ((!latency && (view.health || view.options?.health_check)) || mode === 'custom' ||
+    (view.kind === 'port' && (view.entry?.protocol === 'udp' || view.entry?.listen_mode === 'proxy'))) return readings
+  const dial = mode === 'relay' ? view.service_agent_id : view.entry_agent_id
+  const configured = view.backends?.length ? new Set(view.backends.map(serviceProbeTarget)) : null
+  for (const [index, check] of (view.checks || []).entries()) {
+    if (check?.kind !== 'probe' || Boolean(check.stale) !== expired) continue
+    if (expired && (!check.published_revision || !check.target)) continue
+    if (dial && check.agent_id && check.agent_id !== dial) continue
+    if (check.mode && view.kind && check.mode !== (view.kind === 'port' ? 'tcp' : 'http')) continue
+    if (check.published_revision && view.revision && Number(check.published_revision) !== Number(view.revision)) continue
+    if (configured && check.target && !configured.has(check.target)) continue
+    const time = Date.parse(check.checked_at) || 0
+    const prior = readings.get(check.target)
+    if (prior && prior.time > time) continue
+    const timeout = probeTimedOut(check)
+    const code = Number(check.http_status_code || /^HTTP ([1-5]\d\d)$/i.exec(check.message)?.[1]) || 0
+    const failed = !timeout && (PROBE_FAILED.has(check.status) || check.healthy === false || (code >= 500 && code <= 599))
+    const ok = !timeout && !failed && (PROBE_OK.has(check.status) || check.healthy === true)
+    readings.set(check.target, { check, time, index, code, timeout, failed, ok, agentId: check.agent_id || dial })
+  }
+  return readings
+}
+
 export function serviceNeedsAttention(view = {}) {
-  const status = text(view?.status).toLowerCase()
-  if (status === 'failed' || status === 'degraded' || status === 'blocked') return true
-  const certState = text(view?.certificate?.state || view?.state?.certificate?.state).toLowerCase()
-  if (certState === 'error') return true
-  const cutoverErr = text(view?.cutover?.last_error || view?.state?.cutover?.last_error)
-  if (cutoverErr) return true
-  return false
+  if (!view) return false
+  const status = text(view.status).toLowerCase()
+  if (['disabled', 'deleting', 'deleted'].includes(status) || view.enabled === false || view.deletion?.pending) return false
+  if (['failed', 'degraded', 'blocked'].includes(status)) return true
+  if (text(view.certificate?.state || view.state?.certificate?.state).toLowerCase() === 'error' ||
+    text(view.cutover?.last_error || view.state?.cutover?.last_error) || serviceIssuanceFailure(view)) return true
+  if (view.health) {
+    if (!view.health.targets?.length) return !serviceMonitorExpired(view) && Number(view.health.unhealthy) > 0
+    return [...serviceMonitorTargets(view).values()].some(target => !target.stale && (target.state === 'unhealthy' || unexpectedServerError(target)))
+  }
+  return [...serviceProbeReadings(view).values()].some(row => row.failed)
 }
 
 /** Format a port protocol string cleanly (tcp -> TCP, udp -> UDP, tcp_udp -> TCP+UDP). */

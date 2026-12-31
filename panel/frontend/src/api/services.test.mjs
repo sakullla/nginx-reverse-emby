@@ -135,6 +135,7 @@ describe('service writes', () => {
     expect(result.operation).toMatchObject({ operation_id: 'op-12', ui_status: 'pending', desired_revision: 9 })
     expect(result.plan).toEqual({ path: { mode: 'direct' } })
     expect(requests.recorded.map((operation) => operation.operation_id)).toEqual(['op-12'])
+    expect(requests.recorded[0].service_id).toBe('12')
   })
 
   it('keeps metadata-only writes without an operation', async () => {

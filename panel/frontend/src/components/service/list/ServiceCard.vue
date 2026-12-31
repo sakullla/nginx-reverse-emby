@@ -46,19 +46,8 @@
           data-testid="service-card-inspect"
           @click.stop="$emit('inspect', service)"
         >
-          <span class="i-ph-sidebar-simple" aria-hidden="true"></span>
+          {{ headline.actionLabel }}
         </button>
-        <span class="svc-card__toggle-slot">
-          <BaseSwitch
-            v-if="service.status !== 'deleting'"
-            :model-value="service.enabled === true"
-            size="sm"
-            :disabled="toggling"
-            :aria-label="t('serviceCenter.actions.toggleEnabled', { name: displayName })"
-            data-testid="service-card-toggle"
-            @update:model-value="$emit('toggle-enabled', service, $event)"
-          />
-        </span>
         <BaseMenu
           :items="menuItems"
           variant="icon"
@@ -125,7 +114,7 @@
 import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseMenu, BaseSwitch } from '../../base'
+import { BaseMenu } from '../../base'
 import ServiceRouteNodes from './ServiceRouteNodes.vue'
 import ServiceTagList from './ServiceTagList.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
@@ -141,7 +130,7 @@ const props = defineProps({
 })
 const emit = defineEmits(serviceListItemEvents)
 const {
-  t, detailRoute, displayName, pathBadge, showRouteInfo, routeHops, backendSegments, backendTitle, notices, traffic, trafficTitle,
+  t, detailRoute, displayName, headline, pathBadge, showRouteInfo, routeHops, backendSegments, backendTitle, notices, traffic, trafficTitle,
   menuItems, handleMenuSelect, onItemClick, onRangeMouseDown, rememberSelectionModifier, toggleCheckbox
 } = useServiceListItem(props, emit)
 const protocol = computed(() => serviceProtocolBadge(props.service, t))
@@ -227,19 +216,19 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
   margin-right: calc(-1 * var(--space-1-5));
 }
 
-.svc-card__toggle-slot { display: flex; }
 .svc-card__inspect {
-  width: 2rem;
-  height: 2rem;
-  min-height: 2rem;
+  min-width: 2.75rem;
+  min-height: 2.25rem;
   border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: transparent;
   display: inline-grid;
   place-items: center;
-  padding: 0;
-  color: var(--color-text-tertiary);
-  font-size: 1rem;
+  padding-inline: var(--space-1-5);
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
   cursor: pointer;
   transition:
     color var(--duration-fast) var(--ease-default),

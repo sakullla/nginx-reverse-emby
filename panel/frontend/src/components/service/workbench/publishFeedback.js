@@ -79,7 +79,7 @@ export function publishProgress(service, t, locale) {
     details.push(certificate.label)
   }
   const targets = serviceBackendEntries(service, t)
-  const checked = targets.filter(row => row.state === 'healthy' && row.source === 'health').length
+  const checked = targets.filter(row => row.state === 'healthy' && row.source === 'health' && !row.unexpected).length
   const failed = targets.filter(row => row.state === 'unhealthy').length
   if (failed) details.push(t('serviceWizard.publication.backendFailed', { count: failed, total: targets.length }))
   else if (checked) details.push(t('serviceWizard.publication.backendPassed', { count: checked, total: targets.length }))

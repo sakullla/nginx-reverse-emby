@@ -19,7 +19,12 @@ function persist() {
 }
 
 function mergeOperation(current, next) {
-  return normalizeOperationStatus({ ...current, ...next, agents: next.agents?.length ? next.agents : current?.agents })
+  const operation = normalizeOperationStatus({ ...current, ...next, agents: next.agents?.length ? next.agents : current?.agents })
+  // Status refreshes only carry revision data. Retain the resource binding
+  // from the service write so its progress can stay next to that service.
+  const service = String(current?.service_id || next?.service_id || '')
+  if (/^[1-9]\d*$/.test(service)) operation.service_id = service
+  return operation
 }
 
 function isCompletedSuccess(operation) {
