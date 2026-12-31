@@ -137,6 +137,7 @@ const confirm = () => {
   box-sizing: border-box;
   top: var(--overlay-top, 0);
   height: var(--overlay-height, 100dvh);
+  transition-property: opacity;
   bottom: auto;
   overscroll-behavior: contain;
   animation: none;

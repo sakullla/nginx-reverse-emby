@@ -15,11 +15,14 @@
 
 <script setup>
 import { serviceTimeContext } from '../service/detail/serviceContext.js'
+import { logNodeId } from '../logs/logScope.js'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '../../i18n'
 import BaseButton from '../base/BaseButton.vue'
 
+// Only a caller that has resolved the linked node and service can supply it.
+const props = defineProps({ agentId: { type: String, default: '' } })
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
@@ -29,7 +32,9 @@ const id = computed(() => {
 })
 const destination = computed(() => {
   const query = serviceTimeContext(route.query)
-  return { name: 'service-detail', params: { id: id.value }, ...(query.since ? { query } : {}) }
+  const agentId = logNodeId(props.agentId)
+  if (agentId && agentId === route.query.agent_id) query.agent_id = agentId
+  return { name: 'service-detail', params: { id: id.value }, ...(query.since || query.agent_id ? { query } : {}) }
 })
 
 // Reuse the original detail entry so its previous list entry retains the
@@ -38,6 +43,13 @@ function returnToService(event) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button > 0) return
   const previous = window.history.state?.back
   if (typeof previous !== 'string' || previous.split(/[?#]/, 1)[0] !== `/services/${id.value}`) return
+  const current = destination.value.query
+  if (current?.since) {
+    const params = new URL(previous, window.location.href).searchParams
+    const previousTime = serviceTimeContext(Object.fromEntries(params))
+    if (current.since !== previousTime.since || current.until !== previousTime.until ||
+        (current.agent_id && current.agent_id !== params.get('agent_id'))) return
+  }
   event.preventDefault()
   router.back()
 }

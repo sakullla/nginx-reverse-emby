@@ -182,6 +182,7 @@ defineExpose({
   position: fixed;
   inset: var(--overlay-top, 0) 0 auto;
   height: var(--overlay-height, 100dvh);
+  transition-property: opacity;
   box-sizing: border-box;
   overscroll-behavior: contain;
   z-index: var(--z-modal-backdrop);

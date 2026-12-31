@@ -66,38 +66,62 @@ describe('BaseDrawer', () => {
     expect(panel.classList.contains('drawer--lg')).toBe(true)
   })
 
-  it('keeps the focused field above the keyboard without moving it on unrelated viewport changes', async () => {
+  it('keeps the focused control and its validation visible as a keyboard opens in stages', async () => {
     const viewport = Object.assign(new EventTarget(), { scale: 1, height: 844, offsetTop: 0 })
     vi.stubGlobal('visualViewport', viewport)
     const wrapper = track(mount(BaseDrawer, {
       attachTo: document.body,
       props: { modelValue: true, title: 'Edit', mobileFull: true },
-      slots: { default: '<input aria-label="Target" />' }
+      slots: {
+        default: `<div>
+          <input aria-label="Target" aria-invalid="true" aria-describedby="target-error" />
+          <p id="target-error" role="alert">Invalid name</p>
+          <footer style="position: sticky; bottom: 0"><button>Save</button></footer>
+        </div>`,
+      },
     }))
     await nextTick()
     const input = document.querySelector('.drawer input')
+    const error = document.querySelector('#target-error')
     const body = document.querySelector('.drawer__body')
+    const footer = body.querySelector('footer')
     const backdrop = document.querySelector('.drawer-backdrop')
+    body.scrollTop = 40
+    vi.spyOn(body, 'getBoundingClientRect').mockImplementation(() => ({ top: 80, bottom: viewport.height - 20 }))
+    vi.spyOn(input, 'getBoundingClientRect').mockImplementation(() => ({
+      top: 450 - body.scrollTop, bottom: 494 - body.scrollTop, left: 50, width: 200,
+    }))
+    vi.spyOn(error, 'getBoundingClientRect').mockImplementation(() => ({ bottom: 520 - body.scrollTop }))
+    vi.spyOn(footer, 'getBoundingClientRect').mockImplementation(() => ({ top: viewport.height - 90 }))
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: () => footer.querySelector('button'),
+    })
     input.focus()
-    input.scrollIntoView = vi.fn()
-    vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({ top: 80, bottom: 350 })
-    vi.spyOn(input, 'getBoundingClientRect').mockReturnValue({ top: 410, bottom: 454 })
-    viewport.height = 430
-    viewport.dispatchEvent(new Event('resize'))
-    await nextTick()
-    expect(backdrop.style.getPropertyValue('--overlay-height')).toBe('430px')
-    expect(input.scrollIntoView).toHaveBeenCalledTimes(1)
-    expect(input.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }))
-    viewport.offsetTop = 30
-    viewport.dispatchEvent(new Event('scroll'))
-    await nextTick()
-    expect(backdrop.style.getPropertyValue('--overlay-top')).toBe('30px')
-    viewport.height = 844
-    viewport.dispatchEvent(new Event('resize'))
-    await nextTick()
-    expect(input.scrollIntoView).toHaveBeenCalledTimes(1)
-    expect(document.activeElement).toBe(input)
-    await wrapper.setProps({ modelValue: false })
+    try {
+      for (const height of [740, 590, 540, 490]) {
+        viewport.height = height
+        viewport.dispatchEvent(new Event('resize'))
+        await nextTick()
+        expect(backdrop.style.getPropertyValue('--overlay-height')).toBe(height + 'px')
+        if (height >= 590) expect(body.scrollTop).toBe(40)
+        expect(error.getBoundingClientRect().bottom).toBeLessThan(footer.getBoundingClientRect().top)
+        expect(input.getBoundingClientRect().top).toBeGreaterThan(body.getBoundingClientRect().top)
+      }
+      body.scrollTop = 22 // Explicit user scroll must survive a pan or keyboard dismissal.
+      viewport.offsetTop = 30
+      viewport.dispatchEvent(new Event('scroll'))
+      await nextTick()
+      expect(backdrop.style.getPropertyValue('--overlay-top')).toBe('30px')
+      viewport.height = 844
+      viewport.dispatchEvent(new Event('resize'))
+      await nextTick()
+      expect(body.scrollTop).toBe(22)
+      expect(document.activeElement).toBe(input)
+      await wrapper.setProps({ modelValue: false })
+    } finally {
+      delete document.elementFromPoint
+    }
   })
 
   it('integrates useModalStack with dynamic z-index and isolates Escape/Tab to ConfirmDialog stacked above BaseDrawer', async () => {
