@@ -57,7 +57,8 @@ const { t } = useI18n()
   overflow-wrap: break-word;
   word-break: normal;
 }
-.relay-facts__item { display: grid; gap: 2px; min-width: 0; }
+.relay-facts__item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
+.relay-facts__item > * { min-width: 0; }
 .relay-facts__item > span:first-child { color: var(--color-text-tertiary); margin-bottom: 2px; }
 .relay-facts__item strong,
 .relay-facts__item code { color: var(--color-text-primary); font-weight: var(--font-medium); }
@@ -66,6 +67,6 @@ const { t } = useI18n()
 .relay-facts a:hover { text-decoration: underline; }
 .relay-facts a > span { vertical-align: middle; }
 @media (max-width: 440px) {
-  .relay-facts { grid-template-columns: 1fr 1fr; }
+  .relay-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

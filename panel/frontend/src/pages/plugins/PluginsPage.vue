@@ -855,11 +855,12 @@ function openDetail(item) {
 .catalog-facts a, .catalog-issue {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   gap: var(--space-1);
   color: var(--color-text-secondary);
   text-decoration: none;
-  overflow-wrap: break-word;
-  word-break: normal;
+  overflow-wrap: anywhere;
 }
 .catalog-issue { color: var(--color-danger-text); white-space: normal; }
 .catalog-facts a:hover, .catalog-issue:hover { color: var(--color-primary); text-decoration: underline; }

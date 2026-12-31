@@ -357,6 +357,7 @@ function copyDetails() {
   font-size: var(--text-xs);
 }
 .delivery-error {
+  min-width: 0;
   border: 1px solid var(--color-danger-border);
   background: var(--color-danger-soft);
   border-radius: var(--radius-md);
@@ -418,11 +419,13 @@ function copyDetails() {
 }
 
 .delivery-fields dt { color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.delivery-fields dd { margin: 0; }
-.delivery-channel { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.delivery-fields dd { margin: 0; min-width: 0; }
+.delivery-channel { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); min-width: 0; }
 .delivery-channel > span:last-child { color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.delivery-services { display: grid; gap: var(--space-2); }
+.delivery-services { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
 .delivery-services a, .delivery-channel button {
+  min-width: 0;
+  max-width: 100%;
   font: inherit;
   color: var(--color-primary);
   cursor: pointer;
@@ -452,5 +455,5 @@ function copyDetails() {
   width: 100%;
 }
 
-.delivery-retry-error { flex-basis: 100%; margin: 0; font-size: var(--text-sm); overflow-wrap: break-word; word-break: normal; }
+.delivery-retry-error { flex-basis: 100%; min-width: 0; max-width: 100%; margin: 0; font-size: var(--text-sm); overflow-wrap: break-word; word-break: normal; }
 </style>

@@ -184,7 +184,7 @@ function onAction(listener, id) {
 }
 
 .relay-list :deep(.resource-row__select) { grid-area: check; }
-.relay-list :deep(.resource-row__main) { grid-area: main; }
+.relay-list :deep(.resource-row__main) { grid-area: main; grid-template-columns: minmax(0, 1fr); }
 .relay-list :deep(.resource-row__title-line) { flex-wrap: nowrap; gap: var(--space-1); }
 .relay-list :deep(.resource-row__meta) { display: contents; }
 .relay-list :deep(.resource-row__actions) { grid-area: actions; }
@@ -232,8 +232,9 @@ function onAction(listener, id) {
   color: var(--color-text-secondary);
 }
 .relay-list :deep(.resource-row__subtitle) { flex-wrap: wrap; }
-.relay-list__node { gap: var(--space-1); min-width: 0; }
+.relay-list__node { gap: var(--space-1); min-width: 0; max-width: 100%; }
 .relay-list__node > span:first-child { flex-shrink: 0; }
+.relay-list__node > :not(:first-child) { min-width: 0; }
 .relay-list__endpoint { grid-area: endpoint; }
 .relay-list__refs { grid-area: refs; }
 
@@ -254,6 +255,7 @@ function onAction(listener, id) {
   word-break: normal;
   cursor: auto;
 }
+.relay-list__facts > * { min-width: 0; max-width: 100%; }
 
 @container relays (max-width: 44rem) {
   .relay-list :deep(.resource-list__header:has(.relay-list__head)) { display: none; }

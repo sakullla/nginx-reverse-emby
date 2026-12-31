@@ -239,6 +239,7 @@ watch(
   container: package-page / inline-size;
   margin: 0 auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
@@ -276,6 +277,7 @@ watch(
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: var(--space-1) var(--space-3);
   font-size: var(--text-sm);
   line-height: 1.55;
@@ -283,6 +285,7 @@ watch(
   overflow-wrap: break-word;
   word-break: normal;
 }
+.marketplace-meta > * { min-width: 0; max-width: 100%; }
 
 .marketplace-meta__version { font: var(--text-sm)/1.4 var(--font-mono); }
 .is-warning { color: var(--color-warning-text); }
@@ -320,6 +323,8 @@ watch(
 
 .marketplace-facts dl {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   margin: 0;
   gap: var(--space-3);
 }
@@ -332,7 +337,7 @@ watch(
 }
 
 .marketplace-facts dt { color: var(--color-text-secondary); }
-.marketplace-facts dd { margin: 0; color: var(--color-text-primary); }
+.marketplace-facts dd { min-width: 0; margin: 0; color: var(--color-text-primary); }
 .marketplace-facts .marketplace-facts__code { font-family: var(--font-mono); font-size: var(--text-xs); }
 .marketplace-facts__copy {
   display: inline-flex;

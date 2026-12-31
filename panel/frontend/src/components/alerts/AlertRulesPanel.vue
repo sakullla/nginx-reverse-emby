@@ -707,6 +707,7 @@ function handleMenuSelect(item, rule) {
 .rule-main {
   grid-area: main;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1-5);
   min-width: 0;
 }
@@ -761,6 +762,7 @@ function handleMenuSelect(item, rule) {
 }
 
 .rule-name {
+  min-width: 0;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   overflow-wrap: break-word;
@@ -804,6 +806,7 @@ function handleMenuSelect(item, rule) {
 .rule-routing {
   grid-area: routing;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   min-width: 0;
 }
@@ -833,6 +836,7 @@ function handleMenuSelect(item, rule) {
 
 .rule-channel-chip {
   min-height: 1.5rem;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -860,6 +864,7 @@ function handleMenuSelect(item, rule) {
 }
 
 .rule-channel-chip__note {
+  min-width: 0;
   overflow-wrap: break-word;
   word-break: normal;
   font-size: 0.6875rem;

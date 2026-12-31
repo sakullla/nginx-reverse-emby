@@ -186,6 +186,7 @@ onBeforeUnmount(() => { sequence++ })
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  min-width: 0;
   min-height: 1.875rem;
   max-width: 100%;
   padding: var(--space-1) var(--space-2);
@@ -194,7 +195,7 @@ onBeforeUnmount(() => { sequence++ })
   background: transparent;
   color: var(--color-primary);
   font: inherit;
-  overflow-wrap: break-word; word-break: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .scope-link:hover, .scope-link[aria-pressed="true"], .scope-remove { background: var(--color-primary-subtle); }
@@ -235,12 +236,14 @@ onBeforeUnmount(() => { sequence++ })
 .scope-item {
   display: flex;
   align-items: center;
+  min-width: 0;
   padding: var(--space-2);
   gap: var(--space-2);
   border-radius: var(--radius-sm);
   cursor: pointer;
   overflow-wrap: break-word; word-break: normal;
 }
+.scope-item > span { min-width: 0; }
 .scope-item:hover { background: var(--color-bg-hover); }
 .scope-item--selected { background: var(--color-primary-subtle); }
 .scope-item input { flex: none; accent-color: var(--color-primary); }

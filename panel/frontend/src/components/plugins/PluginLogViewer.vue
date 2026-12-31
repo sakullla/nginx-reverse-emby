@@ -586,13 +586,14 @@ function displayMessage(value) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  min-width: 0;
   gap: 0.5rem 0.75rem;
   margin: 0;
   color: var(--color-danger-text);
   background: var(--color-danger-soft);
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-3);
-  overflow-wrap: break-word; word-break: normal;
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
 }
 
@@ -701,6 +702,7 @@ function displayMessage(value) {
 }
 
 .plugin-log-list > li > span {
+  min-width: 0;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   line-height: 1.6;

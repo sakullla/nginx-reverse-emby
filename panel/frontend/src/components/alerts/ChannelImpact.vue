@@ -42,5 +42,5 @@ const items = computed(() => dependent.value.length ? dependent.value : listed.v
   color: var(--color-warning-text);
   overflow-wrap: break-word; word-break: normal;
 }
-.channel-impact__names { display: grid; max-height: 8rem; gap: var(--space-1); overflow: auto; color: var(--color-text-primary); }
+.channel-impact__names { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-height: 8rem; gap: var(--space-1); overflow: auto; color: var(--color-text-primary); }
 </style>

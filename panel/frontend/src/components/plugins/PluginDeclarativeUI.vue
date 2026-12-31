@@ -205,13 +205,13 @@ defineExpose({ submit: submitForm })
 </template>
 
 <style scoped>
-.declarative-ui { display: grid; gap: var(--space-5); min-width: 0; }
-.declarative-ui__header { display: grid; gap: var(--space-1); }
+.declarative-ui { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); min-width: 0; }
+.declarative-ui__header { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
 .declarative-ui__header h3, .declarative-ui__header p { margin: 0; }
 .declarative-ui__header h3 { font-size: var(--text-base); }
 .declarative-ui__header p, .declarative-boundary { color: var(--color-text-muted); }
 .declarative-ui__header p, .declarative-boundary { font-size: var(--text-sm); }
-.declarative-ui__body { display: grid; gap: var(--space-4); min-width: 0; }
+.declarative-ui__body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
 .declarative-boundary { margin: 0; font-size: var(--text-xs); }
 .declarative-actions {
   display: flex; align-items: end; flex-wrap: wrap; gap: var(--space-3);

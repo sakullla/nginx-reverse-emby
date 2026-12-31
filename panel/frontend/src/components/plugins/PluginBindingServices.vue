@@ -206,12 +206,12 @@ onBeforeUnmount(cancelPending)
 .plugin-bindings__tools :is(input, button):focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 .plugin-bindings__tools[role="alert"] { font-size: var(--text-sm); color: var(--color-danger-text); }
 .plugin-bindings__list { max-height: 15rem; overflow-y: auto; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); }
-.plugin-bindings__list label { display: flex; align-items: center; gap: var(--space-2-5); padding: var(--space-2) var(--space-3); cursor: pointer; }
+.plugin-bindings__list label { display: flex; align-items: center; min-width: 0; gap: var(--space-2-5); padding: var(--space-2) var(--space-3); cursor: pointer; }
 .plugin-bindings__list label + label { border-top: 1px solid var(--color-border-subtle); }
 .plugin-bindings__list label:hover { background: var(--color-bg-hover); }
 .plugin-bindings__list .is-selected { background: var(--color-primary-100); }
 .plugin-bindings__list input { flex: none; accent-color: var(--color-primary); width: 1rem; height: 1rem; margin: 0; }
-.plugin-bindings__main { display: grid; gap: var(--space-0-5); flex: 1; min-width: 0; overflow-wrap: break-word; word-break: normal; }
+.plugin-bindings__main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-0-5); flex: 1; min-width: 0; overflow-wrap: break-word; word-break: normal; }
 .plugin-bindings__main strong { font-size: var(--text-sm); font-weight: var(--font-medium); }
 .plugin-bindings p, .plugin-bindings__main small { margin: 0; color: var(--color-text-secondary); font-size: var(--text-xs); }
 </style>

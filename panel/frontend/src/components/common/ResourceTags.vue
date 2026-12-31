@@ -98,6 +98,7 @@ function collapse(event) {
 
 .resource-tags--expanded button,
 .resource-tags--card button {
+  max-width: 100%;
   padding: 0 var(--space-1-5);
   font-size: var(--text-xs);
   line-height: 1.5rem;

@@ -167,7 +167,7 @@ const groupedTabs = computed(() => {
   color: var(--color-primary);
 }
 
-.settings-nav__text { overflow-wrap: break-word; word-break: normal; }
+.settings-nav__text { min-width: 0; overflow-wrap: break-word; word-break: normal; }
 
 @media (max-width: 839px) {
   .settings-nav__groups { display: none; }

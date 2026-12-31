@@ -437,6 +437,7 @@ async function submit() {
 
 .repository-form__choice {
   box-sizing: border-box;
+  min-width: 0;
   min-height: 100%;
   padding: var(--space-2-5);
   line-height: 1.5;
@@ -444,6 +445,7 @@ async function submit() {
   border-radius: var(--radius-md);
   overflow-wrap: break-word; word-break: normal;
 }
+.repository-form__choice > :not(input) { min-width: 0; }
 .repository-form__choice:has(:checked) {
   background: var(--color-primary-50);
   border-color: var(--color-primary);
@@ -503,6 +505,7 @@ async function submit() {
 .repository-form__optional { border-top: 1px solid var(--color-border-subtle); }
 .repository-form__optional summary {
   display: flex;
+  min-width: 0;
   min-height: 2.75rem;
   padding-top: var(--space-1);
   align-items: center;
@@ -512,7 +515,7 @@ async function submit() {
   line-height: 1.5;
   cursor: pointer;
   list-style: none;
-  overflow-wrap: break-word; word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 .repository-form__optional summary small { margin-inline-start: auto; max-width: 45%; font-weight: var(--font-normal); }

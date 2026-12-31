@@ -213,6 +213,7 @@ function handleAction(item) {
 .channel-usage {
   grid-area: usage;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
 }

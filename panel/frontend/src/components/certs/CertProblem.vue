@@ -59,14 +59,15 @@ const { t } = useI18n()
 
 .cert-problem__reason {
   min-width: 0;
+  max-width: 100%;
   color: var(--color-danger-text);
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: normal;
 }
 
-.cert-problem__replacement { color: var(--color-text-secondary); }
-.cert-problem__retry { color: var(--color-text-tertiary); }
+.cert-problem__replacement { min-width: 0; max-width: 100%; color: var(--color-text-secondary); }
+.cert-problem__retry { min-width: 0; max-width: 100%; color: var(--color-text-tertiary); }
 
 .cert-problem__actions {
   display: inline-flex;

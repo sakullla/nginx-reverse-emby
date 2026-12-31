@@ -503,6 +503,7 @@ async function handleSubmit() {
 }
 
 .token-row__value {
+  min-width: 0;
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2-5) var(--space-2) var(--space-2-5) var(--space-3-5);

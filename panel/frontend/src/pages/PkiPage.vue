@@ -1508,6 +1508,8 @@ onMounted(loadAll)
 
 .pki-confirm-text {
   align-self: flex-start;
+  box-sizing: border-box;
+  min-width: 0;
   max-width: 100%;
   padding: var(--space-1) var(--space-1-5);
   background: var(--color-bg-subtle);

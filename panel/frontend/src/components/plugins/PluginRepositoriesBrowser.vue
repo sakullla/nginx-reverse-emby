@@ -639,10 +639,10 @@ defineExpose({
   font-size: 1.375rem;
   border-radius: var(--radius-lg);
 }
-.repository-catalog :deep(.resource-row__main) { gap: var(--space-1); }
+.repository-catalog :deep(.resource-row__main) { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
 .repository-catalog :deep(.resource-row__title-line),
 .repository-catalog :deep(.resource-row__badges) { gap: var(--space-1) var(--space-2); flex-wrap: wrap; }
-.repository-catalog :deep(.resource-row__subtitle) { display: grid; gap: var(--space-1); }
+.repository-catalog :deep(.resource-row__subtitle) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
 .repository-catalog :deep(.resource-row__meta) {
   display: flex;
   flex-direction: column;

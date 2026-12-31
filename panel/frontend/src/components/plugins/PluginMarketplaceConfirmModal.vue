@@ -233,6 +233,8 @@ const submitLabel = computed(() => {
 .confirmation section,
 .confirmation__progress {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 0.55rem;
 }
 
@@ -241,8 +243,10 @@ const submitLabel = computed(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: 0.4rem 0.8rem;
 }
+.confirmation__meta > * { min-width: 0; max-width: 100%; }
 
 .confirmation__actions {
   justify-content: flex-end;

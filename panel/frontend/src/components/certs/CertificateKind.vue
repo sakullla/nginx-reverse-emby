@@ -26,11 +26,11 @@ const icon = computed(() => {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
+  max-width: 100%;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   color: var(--color-text-secondary);
-  overflow-wrap: break-word;
-  word-break: normal;
+  overflow-wrap: anywhere;
 }
 .cert-kind > span { flex-shrink: 0; font-size: 1rem; }
 </style>

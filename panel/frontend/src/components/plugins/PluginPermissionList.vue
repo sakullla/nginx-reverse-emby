@@ -28,6 +28,8 @@ const { t } = useI18n()
 <style scoped>
 .permission-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 0.5rem;
   padding: 0;
   margin: 0;
@@ -39,11 +41,14 @@ const { t } = useI18n()
   align-items: baseline;
   flex-wrap: wrap;
   justify-content: space-between;
+  min-width: 0;
   gap: 0.1rem 0.75rem;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   overflow-wrap: break-word; word-break: normal;
 }
+
+.permission-list li > * { min-width: 0; max-width: 100%; }
 
 .permission-list code {
   color: var(--color-text-secondary);

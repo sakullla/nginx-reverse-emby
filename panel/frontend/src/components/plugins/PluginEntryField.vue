@@ -115,6 +115,7 @@ function toggleHTTPS(https) {
 .plugin-entry__address[aria-invalid="true"] { border-color: var(--color-danger); }
 .plugin-entry__hint {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   min-width: 0;
   font-size: var(--text-xs);
@@ -124,11 +125,12 @@ function toggleHTTPS(https) {
 }
 
 .plugin-entry__preview {
+  min-width: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
 }
 .plugin-entry__preview > span { flex: none; font-size: 1rem; color: var(--color-primary); }
-.plugin-entry__preview code { font: inherit; font-family: var(--font-mono); white-space: pre-wrap; }
+.plugin-entry__preview code { min-width: 0; font: inherit; font-family: var(--font-mono); white-space: pre-wrap; }
 </style>

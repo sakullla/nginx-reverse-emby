@@ -401,6 +401,7 @@ function runtimeHighlights(status) {
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  max-width: 100%;
   min-height: 2.25rem;
   padding: 0;
   border: 0;
@@ -416,9 +417,9 @@ function runtimeHighlights(status) {
 .agent-status__caret { flex: none; color: var(--color-text-tertiary); transition: transform var(--duration-fast) var(--ease-default); }
 .agent-status__toggle[aria-expanded="true"] .agent-status__caret { transform: rotate(90deg); }
 .agent-status__name { min-width: 0; overflow-wrap: break-word; word-break: normal; font-size: var(--text-base); font-weight: var(--font-medium); }
-.agent-status__state { white-space: normal; overflow-wrap: break-word; word-break: normal; }
+.agent-status__state { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .agent-status__instance { color: var(--color-text-secondary); }
-.agent-status__instance { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: break-word; word-break: normal; }
+.agent-status__instance { min-width: 0; max-width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: break-word; word-break: normal; }
 .agent-status__actions { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
 
 [data-tone="warning"] { color: var(--color-warning-text); }
@@ -445,9 +446,10 @@ function runtimeHighlights(status) {
   gap: var(--space-3) var(--space-4);
   margin: 0;
 }
+.agent-status__details dl > div { min-width: 0; }
 
 .agent-status__details dt { color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.agent-status__details dd { margin: var(--space-0-5) 0 0; overflow-wrap: break-word; word-break: normal; font-variant-numeric: tabular-nums; }
+.agent-status__details dd { min-width: 0; margin: var(--space-0-5) 0 0; overflow-wrap: break-word; word-break: normal; font-variant-numeric: tabular-nums; }
 .agent-status__details summary { width: fit-content; cursor: pointer; color: var(--color-text-secondary); }
 
 pre {

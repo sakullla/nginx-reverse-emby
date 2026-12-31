@@ -32,7 +32,7 @@ const endpointParts = computed(() => breakableUrl(props.row.endpoint))
 </script>
 
 <style scoped>
-.relay-endpoint { min-width: 0; display: grid; }
+.relay-endpoint { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .relay-endpoint--card {
   padding: var(--space-0-5) 0;
 }
@@ -46,6 +46,7 @@ const endpointParts = computed(() => breakableUrl(props.row.endpoint))
 .relay-endpoint__address { min-height: 1.75rem; }
 .relay-endpoint--card .relay-endpoint__address { justify-content: space-between; }
 .relay-endpoint__address code {
+  min-width: 0;
   color: var(--color-text-primary);
   font: var(--text-sm)/1.5 var(--font-mono);
   font-variant-numeric: tabular-nums;

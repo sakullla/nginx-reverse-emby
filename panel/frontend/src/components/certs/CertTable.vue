@@ -260,8 +260,10 @@ function onMenuSelect(cert, item) {
   word-break: normal;
 }
 .cert-list__origin { grid-area: origin; align-items: flex-start; flex-direction: column; }
+.cert-list__origin > *, .cert-list__sub > *, .cert-list__facts > * { min-width: 0; max-width: 100%; }
 .cert-list__node { gap: var(--space-1); flex-wrap: nowrap; font-weight: var(--font-medium); }
 .cert-list__node > :first-child { flex-shrink: 0; }
+.cert-list__node > :not(:first-child) { min-width: 0; }
 .cert-list__source { color: var(--color-text-tertiary); }
 .cert-list__problem {
   grid-area: problem;

@@ -1029,6 +1029,8 @@ async function handleSubmit() {
 
 .rule-preview {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-1-5);
   padding: var(--space-3) var(--space-3-5);
   background: var(--color-primary-subtle);
@@ -1253,6 +1255,7 @@ async function handleSubmit() {
 
 .channel-option__info {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 
@@ -1307,17 +1310,23 @@ async function handleSubmit() {
 
 .rule-advanced__body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-4);
   margin-top: var(--space-3-5);
 }
 
 .quiet-hours-block {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-3);
 }
 
 .quiet-hours-fields {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-3);
   padding: var(--space-3);
   border-radius: var(--radius-md);

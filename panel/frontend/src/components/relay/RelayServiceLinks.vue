@@ -57,6 +57,7 @@ const ownerName = computed(() => formatServiceDisplayName(props.row.owner, t))
 }
 .relay-services__owner > span { vertical-align: -0.15em; font-size: 1rem; }
 .relay-services__owner {
+  min-width: 0;
   color: var(--color-primary);
   text-decoration: none;
   max-width: 100%;

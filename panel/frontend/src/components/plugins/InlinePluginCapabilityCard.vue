@@ -927,12 +927,16 @@ defineExpose({
 }
 
 .capability-item__name {
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--text-sm, 0.875rem);
   font-weight: 600;
   color: var(--color-text-primary);
 }
 
 .capability-item__version {
+  min-width: 0;
+  max-width: 100%;
   font-family: var(--font-mono);
   font-size: 0.7rem;
   color: var(--color-text-muted);

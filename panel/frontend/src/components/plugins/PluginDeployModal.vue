@@ -880,18 +880,18 @@ async function deploy(payload) {
 </template>
 
 <style scoped>
-.plugin-deployment { display: grid; gap: var(--space-5); min-width: 0; }
-.plugin-face-switch { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; padding: 3px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-bg-subtle); }
+.plugin-deployment { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); min-width: 0; }
+.plugin-face-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem; padding: 3px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-bg-subtle); }
 .plugin-face-switch button { min-height: 2.25rem; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-weight: var(--font-medium); cursor: pointer; }
 .plugin-face-switch__button--active { background: var(--color-segment-active-bg, var(--color-bg-surface)) !important; color: var(--color-text-primary) !important; border-color: var(--color-segment-active-border, var(--color-border-default)) !important; font-weight: var(--font-semibold); box-shadow: none; }
 .plugin-deployment__metadata { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-.plugin-deployment__field { display: grid; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
+.plugin-deployment__field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-deployment__field :deep(.base-select) { width: 100%; }
 .plugin-deployment__declarative :deep(.declarative-actions) { display: none; }
 .plugin-modal-footer { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); }
 .plugin-modal-footer__reason { margin-right: auto; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.4; }
 .plugin-modal-footer__actions { display: flex; align-items: center; gap: var(--space-2); }
-.plugin-deployment__agents, .plugin-deployment__services { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.plugin-deployment__agents, .plugin-deployment__services { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
 .plugin-deployment__label, .plugin-deployment__agents legend, .plugin-deployment__services legend { margin-bottom: var(--space-1); color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
 .plugin-deployment__note { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); overflow-wrap: break-word; word-break: normal; }
 .plugin-deployment__agent { min-width: 0; }

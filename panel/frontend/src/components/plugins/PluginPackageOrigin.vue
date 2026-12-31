@@ -74,6 +74,8 @@ const { t } = useI18n()
   gap: var(--space-1) var(--space-3);
   justify-content: space-between;
 }
+.package-origin dt,
+.package-origin dd { min-width: 0; max-width: 100%; }
 .package-origin dd { margin: 0; color: var(--color-text-primary); }
 .package-origin strong { color: var(--color-text-primary); font-weight: var(--font-medium); }
 .package-origin :deep(.copy-field) { padding-block: var(--space-1-5); }

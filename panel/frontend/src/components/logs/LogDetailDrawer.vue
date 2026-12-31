@@ -410,6 +410,7 @@ watch(
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: var(--space-1-5) var(--space-2);
   padding: var(--space-3) var(--space-3-5);
   border: 1px solid var(--color-border-subtle);
@@ -419,6 +420,7 @@ watch(
   font-size: var(--text-sm);
   overflow-wrap: break-word;
 }
+.log-detail__headline > * { min-width: 0; max-width: 100%; }
 
 .log-detail__pill,
 .log-detail__method,
@@ -464,6 +466,7 @@ watch(
 
 .log-detail__message,
 .log-detail__json {
+  min-width: 0;
   margin: 0;
   font-family: var(--font-mono);
   font-size: 0.8125rem;

@@ -153,14 +153,14 @@ onMounted(() => {
 .repository-detail__url > span { flex: 1 1 0; min-width: 0; user-select: all; }
 .repository-detail__url .btn { padding-inline: var(--space-2); font-size: 1rem; }
 
-.repository-detail dl { display: grid; gap: var(--space-3); margin: 0; }
+.repository-detail dl { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--space-3); margin: 0; }
 .repository-detail dl > div {
   display: grid;
   grid-template-columns: minmax(5rem, 29%) minmax(0, 1fr);
   gap: var(--space-3);
 }
 .repository-detail dt { color: var(--color-text-secondary); }
-.repository-detail dd { margin: 0; }
+.repository-detail dd { min-width: 0; margin: 0; }
 .repository-detail code { font: var(--text-xs) var(--font-mono); user-select: all; }
 
 .repository-technical summary {

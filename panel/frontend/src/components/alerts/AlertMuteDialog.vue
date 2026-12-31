@@ -242,6 +242,7 @@ function submit() {
 .mute-preview {
   display: flex;
   align-items: center;
+  min-width: 0;
   padding: var(--space-3);
   gap: var(--space-3);
   border-radius: var(--radius-md);
@@ -252,6 +253,7 @@ function submit() {
   overflow-wrap: break-word; word-break: normal;
 }
 .mute-preview > span { color: var(--color-primary); font-size: 1.5rem; flex-shrink: 0; }
+.mute-preview > :not(:first-child) { min-width: 0; }
 .mute-preview time {
   display: block;
   font-size: var(--text-base);

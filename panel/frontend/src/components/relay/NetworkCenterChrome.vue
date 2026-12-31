@@ -56,9 +56,13 @@ const tabs = computed(() => [
   align-items: center;
   gap: var(--space-1);
   max-width: 100%;
-  border-bottom: 1px solid var(--color-border-subtle);
+  box-shadow: inset 0 -1px 0 var(--color-border-subtle);
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.network-center__switcher::-webkit-scrollbar {
+  display: none;
 }
 
 .network-center__tab {
@@ -66,10 +70,9 @@ const tabs = computed(() => [
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
+  flex-shrink: 0;
   min-height: 2.25rem;
   padding: 0 var(--space-2-5);
-  margin-bottom: -1px;
-  border-bottom: 2px solid transparent;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
@@ -78,8 +81,7 @@ const tabs = computed(() => [
   white-space: nowrap;
   transition:
     background-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default);
+    color var(--duration-fast) var(--ease-default);
 }
 
 .network-center__tab:hover {
@@ -90,7 +92,16 @@ const tabs = computed(() => [
 .network-center__tab--active {
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  border-bottom-color: var(--color-primary);
+}
+
+.network-center__tab--active::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--color-primary);
+  border-radius: var(--radius-full) var(--radius-full) 0 0;
 }
 
 .network-center__tab--active:hover {

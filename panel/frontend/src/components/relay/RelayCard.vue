@@ -112,6 +112,7 @@ const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.tra
 }
 
 .relay-card__name {
+  min-width: 0;
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
@@ -125,6 +126,7 @@ const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.tra
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
@@ -136,6 +138,7 @@ const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.tra
   overflow-wrap: break-word;
   word-break: normal;
 }
+.relay-card__sub > * { min-width: 0; max-width: 100%; }
 .relay-card__more { min-width: 0; border-top: 1px solid var(--color-border-subtle); padding-top: var(--space-1); }
 
 .relay-card__more summary {

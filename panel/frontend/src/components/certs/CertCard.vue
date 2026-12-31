@@ -198,6 +198,7 @@ const hasDetails = computed(() => Boolean(
   align-items: center;
   gap: 2px var(--space-2);
 }
+.cert-card__meta > * { min-width: 0; max-width: 100%; }
 
 .cert-card__facts {
   display: flex;
@@ -231,12 +232,16 @@ const hasDetails = computed(() => Boolean(
 
 .cert-card__details-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-1-5);
   padding-top: var(--space-2);
 }
 
 .cert-card__timestamps {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 2px;
   font-variant-numeric: tabular-nums;
 }

@@ -203,10 +203,10 @@ function uptime(startedAt) {
   align-items: baseline;
   gap: var(--space-2-5);
   flex-wrap: wrap;
+  min-width: 0;
   margin: 0;
   font-size: var(--text-xl);
-  overflow-wrap: break-word;
-  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 .about-identity p, .about-version, .about-placeholder {
@@ -241,6 +241,8 @@ function uptime(startedAt) {
 }
 
 .project-link {
+  min-width: 0;
+  max-width: 100%;
   gap: var(--space-1-5);
   min-height: 2.5rem;
   padding: 0;
@@ -265,7 +267,7 @@ function uptime(startedAt) {
 
 @container about (max-width: 460px) {
   .project-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-2); }
-  .project-link { text-align: left; overflow-wrap: break-word; word-break: normal; }
+  .project-link { text-align: left; overflow-wrap: anywhere; }
   .about-identity :deep(.btn) { width: 100%; justify-content: center; }
   .about-copy { flex-basis: 9rem; }
   .about-facts { gap: var(--space-4) var(--space-3); }

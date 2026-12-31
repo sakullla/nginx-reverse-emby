@@ -662,6 +662,7 @@ onBeforeUnmount(() => {
 
 .tg-empty {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   justify-items: start;
   min-width: 0;
@@ -706,6 +707,8 @@ onBeforeUnmount(() => {
 
 .tg-delete-dialog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-3);
 }
 
@@ -720,6 +723,8 @@ onBeforeUnmount(() => {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-4);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--space-1);
   font-size: var(--text-xs);
 }

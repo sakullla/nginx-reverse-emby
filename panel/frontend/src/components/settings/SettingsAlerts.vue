@@ -1953,6 +1953,7 @@ onUnmounted(() => {
 .alerts-mute-banner, .alerts-mute-banner__meta, .alerts-mute-banner__actions {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: var(--space-2);
   flex-wrap: wrap;
 }
@@ -1971,7 +1972,7 @@ onUnmounted(() => {
   border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-full);
 }
-.alerts-mute-banner__reason { color: var(--color-text-secondary); overflow-wrap: break-word; word-break: normal; }
+.alerts-mute-banner__reason { min-width: 0; max-width: 100%; color: var(--color-text-secondary); overflow-wrap: break-word; word-break: normal; }
 .alerts-mute-banner__actions { margin-inline-start: auto; }
 .alerts-onboarding p { margin: var(--space-1-5) 0 var(--space-4); color: var(--color-text-muted); font-size: var(--text-sm); }
 

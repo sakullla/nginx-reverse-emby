@@ -139,8 +139,10 @@ async function reviewChanges() {
 
 .package-review__update {
   display: flex;
+  min-width: 0;
   gap: var(--space-1-5);
   color: var(--color-primary);
+  overflow-wrap: anywhere;
 }
 .package-review__update span { flex: none; margin-top: 0.25em; }
 .permission-review {

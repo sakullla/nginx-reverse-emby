@@ -918,8 +918,8 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 </template>
 
 <style scoped>
-.plugin-instance-config { display: grid; gap: var(--space-4); min-width: 0; }
-.plugin-face-switch { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; padding: 3px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-bg-subtle); }
+.plugin-instance-config { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+.plugin-face-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem; padding: 3px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-bg-subtle); }
 .plugin-face-switch button { min-height: 2.25rem; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-weight: var(--font-medium); cursor: pointer; }
 .plugin-face-switch__button--active { background: var(--color-segment-active-bg, var(--color-bg-surface)) !important; color: var(--color-text-primary) !important; border-color: var(--color-segment-active-border, var(--color-border-default)) !important; font-weight: var(--font-semibold); box-shadow: none; }
 .plugin-target-authority {
@@ -927,23 +927,24 @@ async function runDynamicAction({ action, target_id, confirmed }) {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }
-.plugin-execution-targets { display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.plugin-execution-targets { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
 .plugin-execution-targets legend { color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
-.plugin-config-section { display: grid; gap: var(--space-4); min-width: 0; }
-.plugin-publish { display: grid; gap: var(--space-4); min-width: 0; }
+.plugin-config-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+.plugin-publish { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
 .plugin-next-step { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-published-entries { margin: 0; padding: 0; list-style: none; }
 .plugin-published-entry {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  min-width: 0;
   padding-block: var(--space-3);
 }
 .plugin-published-entry + .plugin-published-entry { border-top: 1px solid var(--color-border-subtle); }
-.plugin-published-entry > :first-child { min-width: 0; display: grid; gap: 2px; }
+.plugin-published-entry > :first-child { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .plugin-published-entry strong, .plugin-published-entry small { overflow-wrap: break-word; word-break: normal; }
 .plugin-published-entry small { color: var(--color-text-muted); }
 .plugin-published-entry__actions { display: flex; flex-wrap: wrap; gap: 0.4rem; flex-shrink: 0; }
-.plugin-publish__form { display: grid; gap: var(--space-3); min-width: 0; }
-.plugin-publish__targets { display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0; }
+.plugin-publish__form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; }
+.plugin-publish__targets { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin: 0; padding: 0; border: 0; }
 .plugin-publish__targets legend { margin-bottom: var(--space-1); color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
 .plugin-publish__target {
   display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3);

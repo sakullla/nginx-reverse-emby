@@ -135,12 +135,12 @@
 }
 
 .catalog-version, .catalog-mark, .catalog-update {
+  min-width: 0;
   max-width: 100%;
   height: auto;
   min-height: 1.25rem;
   white-space: normal;
-  overflow-wrap: break-word;
-  word-break: normal;
+  overflow-wrap: anywhere;
 }
 .catalog-facts {
   display: flex;
@@ -155,6 +155,7 @@
   overflow-wrap: break-word;
   word-break: normal;
 }
+.catalog-facts > * { min-width: 0; max-width: 100%; }
 
 .catalog-description {
   color: var(--color-text-secondary);
