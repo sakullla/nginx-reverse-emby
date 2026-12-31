@@ -404,3 +404,115 @@ func TestServiceCenterCommitRechecksConflictsOnFreshFacts(t *testing.T) {
 		t.Fatal("conflicting service was stored")
 	}
 }
+
+func TestServiceCenterReserveServiceIDDoesNotHoldLocksMuDuringAllocate(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	h.svc.allocateID = func(context.Context) (int, error) {
+		once.Do(func() { close(started) })
+		<-release
+		return 100, nil
+	}
+
+	type reservedResult struct {
+		id      int
+		release func()
+		err     error
+	}
+	done := make(chan reservedResult, 1)
+	go func() {
+		id, rel, err := h.svc.reserveServiceID(context.Background())
+		done <- reservedResult{id: id, release: rel, err: err}
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("allocateID never started")
+	}
+
+	// locksMu must NOT be held while allocateID is running, so acquiring a
+	// service mutex completes immediately.
+	lockDone := make(chan bool, 1)
+	go func() {
+		unlock, ok := h.svc.tryLockService(999)
+		if ok {
+			unlock()
+		}
+		lockDone <- ok
+	}()
+	select {
+	case ok := <-lockDone:
+		if !ok {
+			close(release)
+			t.Fatal("tryLockService(999) failed unexpectedly")
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("locksMu was held during allocateID, blocking tryLockService")
+	}
+
+	close(release)
+	first := <-done
+	if first.err != nil || first.id != 100 {
+		t.Fatalf("first reserveServiceID = (%d, %v), want (100, nil)", first.id, first.err)
+	}
+	defer first.release()
+
+	// A second concurrent reservation seeing the same base ID advances to 101.
+	secondID, releaseSecond, err := h.svc.reserveServiceID(context.Background())
+	if err != nil || secondID != 101 {
+		t.Fatalf("second reserveServiceID = (%d, %v), want (101, nil)", secondID, err)
+	}
+	releaseSecond()
+}
+
+func TestServiceCenterFastPathValidatesPlanTokenWithoutExtraLoadFacts(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	input := webInput("edge-a", "", "http://token-fast.example.com", "http://10.0.0.8:8096")
+	input.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+
+	preview, err := h.svc.Preview(context.Background(), nil, input)
+	if err != nil || !preview.Valid || preview.PlanToken == "" {
+		t.Fatalf("preview = %#v err %v", preview, err)
+	}
+
+	// Invalid plan token is rejected on the fast path without storing.
+	h.agents.listCalls.Store(0)
+	if _, err := h.svc.Create(WithServicePlanToken(context.Background(), "stale-token"), input); !errors.Is(err, ErrServicePlanConflict) {
+		t.Fatalf("create with stale plan token = %v, want ErrServicePlanConflict", err)
+	}
+	if len(h.store.services) != 0 {
+		t.Fatal("service stored despite stale plan token")
+	}
+	if got := h.agents.listCalls.Load(); got != 1 {
+		t.Fatalf("fast-path stale token agents.List calls = %d, want 1", got)
+	}
+
+	// Valid plan token succeeds with a single loadFacts.
+	h.agents.listCalls.Store(0)
+	created, err := h.svc.Create(WithServicePlanToken(context.Background(), preview.PlanToken), input)
+	if err != nil {
+		t.Fatalf("create with valid plan token: %v", err)
+	}
+	if got := h.agents.listCalls.Load(); got != 1 {
+		t.Fatalf("fast-path valid token agents.List calls = %d, want 1", got)
+	}
+
+	// Update fast path also validates plan token with 1 loadFacts.
+	updateInput := serviceInputFromService(h.stored(created.Service.ID))
+	updateInput.Backends = []storage.ServiceBackend{{URL: "http://10.0.0.9:8096"}}
+	updatePreview, err := h.svc.Preview(context.Background(), &created.Service.ID, updateInput)
+	if err != nil || !updatePreview.Valid || updatePreview.PlanToken == "" {
+		t.Fatalf("update preview = %#v err %v", updatePreview, err)
+	}
+	h.agents.listCalls.Store(0)
+	if _, err := h.svc.Update(WithServicePlanToken(context.Background(), updatePreview.PlanToken), created.Service.ID, updateInput); err != nil {
+		t.Fatalf("update with valid plan token: %v", err)
+	}
+	if got := h.agents.listCalls.Load(); got != 1 {
+		t.Fatalf("fast-path update with valid token agents.List calls = %d, want 1", got)
+	}
+}

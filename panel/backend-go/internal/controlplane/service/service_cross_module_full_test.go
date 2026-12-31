@@ -249,9 +249,10 @@ func TestServiceCenterUpdateDoesNotResurrectConcurrentlyDeletedService(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The first fact load plans the update from the stored row; the cascade
-	// deletes it before the commit phase reloads facts.
-	cascade := &cascadeStore{GormStore: store, armed: true, deleteAt: 2, id: created.Service.ID}
+	// On the fast path (single loadFacts), ListServices reads the stored row
+	// first; the cascade deletes it during ListEgressProfiles before the commit
+	// transaction runs.
+	cascade := &cascadeStore{GormStore: store, armed: true, deleteAt: 1, id: created.Service.ID}
 	svc.store = cascade
 	stored, _, _ := store.GetService(ctx, created.Service.ID)
 	update := serviceInputFromService(stored)

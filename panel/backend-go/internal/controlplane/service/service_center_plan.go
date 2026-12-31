@@ -245,7 +245,7 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 	if err := servicespec.CheckConflicts(normalized, facts.services, facts.listenerRows); err != nil {
 		return nil, err
 	}
-	if err := s.planCertificate(ctx, &normalized, plan); err != nil {
+	if err := s.planCertificate(ctx, facts, &normalized, plan); err != nil {
 		return nil, err
 	}
 	plan.service = normalized
@@ -1018,9 +1018,13 @@ func (s *ServiceService) ensurePlannedListener(ctx context.Context, plan *servic
 	return &created, nil
 }
 
+type serviceCertificatePlannerWithRows interface {
+	PlanCertificateWithRows(context.Context, string, string, []storage.ManagedCertificateRow) (ServiceCertificatePlan, error)
+}
+
 // planCertificate prepares https: reuse a matching certificate or plan its
 // issuance. Failure is a field error; the entry is never downgraded.
-func (s *ServiceService) planCertificate(ctx context.Context, service *storage.Service, plan *servicePlan) error {
+func (s *ServiceService) planCertificate(ctx context.Context, facts *serviceFacts, service *storage.Service, plan *servicePlan) error {
 	if service.Kind != storage.ServiceKindWeb {
 		return nil
 	}
@@ -1032,7 +1036,12 @@ func (s *ServiceService) planCertificate(ctx context.Context, service *storage.S
 		plan.certificate = &ServiceCertificatePlan{Action: ServiceCertificateIssue, Domain: parsed.Hostname(), State: "pending"}
 		return nil
 	}
-	certificate, err := s.certPlans.PlanCertificate(ctx, service.EntryAgentID, service.Entry.FrontendURL)
+	var certificate ServiceCertificatePlan
+	if withRows, ok := s.certPlans.(serviceCertificatePlannerWithRows); ok && facts != nil && facts.certsLoaded {
+		certificate, err = withRows.PlanCertificateWithRows(ctx, service.EntryAgentID, service.Entry.FrontendURL, facts.certificates)
+	} else {
+		certificate, err = s.certPlans.PlanCertificate(ctx, service.EntryAgentID, service.Entry.FrontendURL)
+	}
 	if err != nil {
 		return &servicespec.ValidationError{Fields: []servicespec.FieldError{{
 			Field:   "entry.frontend_url",
@@ -1054,6 +1063,18 @@ type ruleCertificatePlanner struct {
 }
 
 func (p ruleCertificatePlanner) PlanCertificate(ctx context.Context, agentID, frontendURL string) (ServiceCertificatePlan, error) {
+	scheme, _, ok := parseRuleFrontendTarget(frontendURL)
+	if !ok || scheme != "https" {
+		return ServiceCertificatePlan{}, fmt.Errorf("frontend_url is not https")
+	}
+	rows, err := p.store.ListManagedCertificates(ctx)
+	if err != nil {
+		return ServiceCertificatePlan{}, err
+	}
+	return p.PlanCertificateWithRows(ctx, agentID, frontendURL, rows)
+}
+
+func (p ruleCertificatePlanner) PlanCertificateWithRows(ctx context.Context, agentID, frontendURL string, rows []storage.ManagedCertificateRow) (ServiceCertificatePlan, error) {
 	scheme, host, ok := parseRuleFrontendTarget(frontendURL)
 	if !ok || scheme != "https" {
 		return ServiceCertificatePlan{}, fmt.Errorf("frontend_url is not https")
@@ -1061,10 +1082,6 @@ func (p ruleCertificatePlanner) PlanCertificate(ctx context.Context, agentID, fr
 	scope := "domain"
 	if isIPAddress(host) {
 		scope = "ip"
-	}
-	rows, err := p.store.ListManagedCertificates(ctx)
-	if err != nil {
-		return ServiceCertificatePlan{}, err
 	}
 	if cert, _, found := findBestManagedCertificateForHost(rows, agentID, host, scope); found {
 		return ServiceCertificatePlan{Action: ServiceCertificateReuse, Domain: host, CertificateID: cert.ID, IssuerMode: cert.IssuerMode, State: cert.Status}, nil

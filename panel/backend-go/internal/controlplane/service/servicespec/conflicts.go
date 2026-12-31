@@ -56,7 +56,7 @@ func CheckConflicts(candidate storage.Service, others []storage.Service, listene
 	if err != nil {
 		return fmt.Errorf("compile existing services: %w", err)
 	}
-	owners := entryOwners(remaining)
+	owners := entryOwners(remaining, otherRows)
 	ownerOf := func(agentID string, id int) int {
 		if owner, ok := owners[entryKey(agentID, id)]; ok {
 			return owner
@@ -75,11 +75,13 @@ func CheckConflicts(candidate storage.Service, others []storage.Service, listene
 		}
 	}
 	for _, agentID := range storage.ServiceEntryAgentIDs(candidate) {
-		combined := append(append([]storage.L4RuleRow(nil), otherRows.ForAgent(agentID).L4Rules...), candidateRows.ForAgent(agentID).L4Rules...)
+		otherAgentRows := otherRows.ForAgent(agentID)
+		candidateAgentRows := candidateRows.ForAgent(agentID)
+		combined := append(append([]storage.L4RuleRow(nil), otherAgentRows.L4Rules...), candidateAgentRows.L4Rules...)
 		if err := checkUDPProxyPairs(agentID, combined, ownerOf); err != nil {
 			return err
 		}
-		if err := checkListenerClaims(agentID, candidateRows.ForAgent(agentID), otherRows.ForAgent(agentID), listeners, ownerOf); err != nil {
+		if err := checkListenerClaims(agentID, candidateAgentRows, otherAgentRows, listeners, ownerOf); err != nil {
 			return err
 		}
 	}
@@ -93,7 +95,7 @@ func ValidateUDPProxyPairs(services []storage.Service) error {
 	if err != nil {
 		return err
 	}
-	owners := entryOwners(services)
+	owners := entryOwners(services, rows)
 	ownerOf := func(agentID string, id int) int {
 		if owner, ok := owners[entryKey(agentID, id)]; ok {
 			return owner
@@ -116,18 +118,42 @@ func entryKey(agentID string, id int) string {
 	return agentID + "\x00" + strconv.Itoa(id)
 }
 
-func entryOwners(services []storage.Service) map[string]int {
-	owners := map[string]int{}
+func entryOwners(services []storage.Service, rows storage.ServiceRuntimeRows) map[string]int {
+	owners := make(map[string]int, len(rows.HTTPRules)+len(rows.L4Rules))
 	for _, service := range services {
-		rows, err := storage.CompileServiceRows(service)
-		if err != nil {
+		if service.State.Deletion != nil && service.State.Deletion.Pending {
 			continue
 		}
-		for _, row := range rows.HTTPRules {
-			owners[entryKey(row.AgentID, row.ID)] = service.ID
+		if agentID := strings.TrimSpace(service.EntryAgentID); agentID != "" {
+			if service.ID > 0 {
+				owners[entryKey(agentID, service.ID)] = service.ID
+			}
+			if strings.TrimSpace(service.Kind) == storage.ServiceKindPort &&
+				strings.EqualFold(strings.TrimSpace(service.Entry.Protocol), storage.ServiceProtocolTCPUDP) &&
+				service.State.SecondaryEntryID > 0 {
+				owners[entryKey(agentID, service.State.SecondaryEntryID)] = service.ID
+			}
 		}
-		for _, row := range rows.L4Rules {
-			owners[entryKey(row.AgentID, row.ID)] = service.ID
+		if cutover := service.State.Cutover; cutover != nil && cutover.Previous != nil {
+			prev := cutover.Previous
+			if agentID := strings.TrimSpace(prev.Config.EntryAgentID); agentID != "" {
+				entryID := prev.EntryID
+				if entryID <= 0 {
+					entryID = service.ID
+				}
+				if entryID > 0 {
+					owners[entryKey(agentID, entryID)] = service.ID
+				}
+				kind := strings.TrimSpace(prev.Config.Kind)
+				if kind == "" {
+					kind = strings.TrimSpace(service.Kind)
+				}
+				if kind == storage.ServiceKindPort &&
+					strings.EqualFold(strings.TrimSpace(prev.Config.Entry.Protocol), storage.ServiceProtocolTCPUDP) &&
+					prev.SecondaryEntryID > 0 {
+					owners[entryKey(agentID, prev.SecondaryEntryID)] = service.ID
+				}
+			}
 		}
 	}
 	return owners

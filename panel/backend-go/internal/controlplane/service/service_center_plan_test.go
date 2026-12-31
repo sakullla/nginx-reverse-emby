@@ -391,3 +391,181 @@ func itoa(value int) string {
 	encoded, _ := json.Marshal(value)
 	return string(encoded)
 }
+
+func TestServiceCenterDirectAndCustomHotPathSingleLoadZeroProbes(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.addSharedListener(9, "home", 9443)
+	// Seed probe responses so any accidental remote probe would be immediately visible.
+	h.probes.script["edge-a|http"] = map[string]any{"status": "http_status", "http_status_code": 200}
+	h.probes.script["home|http"] = map[string]any{"status": "http_status", "http_status_code": 200}
+
+	resetCounters := func() {
+		h.probes.calls = nil
+		h.agents.listCalls.Store(0)
+		h.store.listRelaysCalls.Store(0)
+		h.store.listProfilesCalls.Store(0)
+		h.certs.listCalls.Store(0)
+	}
+
+	// 1. Direct path (even with service_agent_id set): 0 probes, 1 loadFacts on Create & Update.
+	direct := webInput("edge-a", "home", "http://direct.example.com", "http://198.51.100.10:8096")
+	direct.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+	resetCounters()
+	createdDirect := h.create(direct)
+	if len(h.probes.calls) != 0 {
+		t.Fatalf("direct create dispatched remote probes: %v", h.probes.calls)
+	}
+	if got := h.agents.listCalls.Load(); got != 1 {
+		t.Fatalf("direct create agents.List calls = %d, want 1", got)
+	}
+	if got := h.store.listRelaysCalls.Load(); got != 1 {
+		t.Fatalf("direct create ListRelayListeners calls = %d, want 1", got)
+	}
+	if got := h.store.listProfilesCalls.Load(); got != 1 {
+		t.Fatalf("direct create ListEgressProfiles calls = %d, want 1", got)
+	}
+	if got := h.certs.listCalls.Load(); got != 1 {
+		t.Fatalf("direct create certs.List calls = %d, want 1", got)
+	}
+
+	directUpdate := serviceInputFromService(h.stored(createdDirect.Service.ID))
+	directUpdate.Backends = []storage.ServiceBackend{{URL: "http://198.51.100.11:8096"}}
+	resetCounters()
+	if _, err := h.svc.Update(context.Background(), createdDirect.Service.ID, directUpdate); err != nil {
+		t.Fatalf("direct update: %v", err)
+	}
+	if len(h.probes.calls) != 0 {
+		t.Fatalf("direct update dispatched remote probes: %v", h.probes.calls)
+	}
+	if got := h.agents.listCalls.Load(); got != 1 {
+		t.Fatalf("direct update agents.List calls = %d, want 1", got)
+	}
+	if got := h.certs.listCalls.Load(); got != 1 {
+		t.Fatalf("direct update certs.List calls = %d, want 1", got)
+	}
+
+	// 2. Custom explicit relay path: 0 probes, 1 loadFacts on Create & Update.
+	custom := webInput("edge-a", "", "http://custom.example.com", "http://198.51.100.20:8096")
+	custom.Routing = storage.ServiceRouting{PathMode: storage.ServicePathCustom, RelayLayers: [][]int{{9}}}
+	resetCounters()
+	createdCustom := h.create(custom)
+	if len(h.probes.calls) != 0 {
+		t.Fatalf("custom create dispatched remote probes: %v", h.probes.calls)
+	}
+	if got := h.agents.listCalls.Load(); got != 1 {
+		t.Fatalf("custom create agents.List calls = %d, want 1", got)
+	}
+	customUpdate := serviceInputFromService(h.stored(createdCustom.Service.ID))
+	customUpdate.Backends = []storage.ServiceBackend{{URL: "http://198.51.100.21:8096"}}
+	resetCounters()
+	if _, err := h.svc.Update(context.Background(), createdCustom.Service.ID, customUpdate); err != nil {
+		t.Fatalf("custom update: %v", err)
+	}
+	if len(h.probes.calls) != 0 {
+		t.Fatalf("custom update dispatched remote probes: %v", h.probes.calls)
+	}
+	if got := h.agents.listCalls.Load(); got != 1 {
+		t.Fatalf("custom update agents.List calls = %d, want 1", got)
+	}
+
+	// 3. Same-node auto path + HTTPS certificate change during commit:
+	// agents.List is called only once (no full reloadFacts), while certs are refreshed.
+	h.committer.onCommit = func([]storage.Service) bool {
+		h.certs.items = append(h.certs.items, ManagedCertificate{
+			ID: 55, Domain: "tls-fast.example.com", Enabled: true, Status: "active",
+			TargetAgentIDs: []string{"edge-a"}, Usage: "https",
+		})
+		return true
+	}
+	defer func() { h.committer.onCommit = nil }()
+	httpsInput := webInput("edge-a", "", "https://tls-fast.example.com", "http://10.0.0.8:8096")
+	httpsInput.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+	resetCounters()
+	createdHTTPS := h.create(httpsInput)
+	if len(h.probes.calls) != 0 {
+		t.Fatalf("https direct create dispatched remote probes: %v", h.probes.calls)
+	}
+	if got := h.agents.listCalls.Load(); got != 1 {
+		t.Fatalf("https direct create agents.List calls = %d, want 1 (must not reload all facts)", got)
+	}
+	if got := h.certs.listCalls.Load(); got != 2 {
+		t.Fatalf("https direct create certs.List calls = %d, want 2 (initial load + cert-only refresh)", got)
+	}
+	if createdHTTPS.Service.Certificate == nil || createdHTTPS.Service.Certificate.CertificateID != 55 || createdHTTPS.Service.Certificate.State != "ready" {
+		t.Fatalf("returned HTTPS view did not reflect refreshed certificate: %#v", createdHTTPS.Service.Certificate)
+	}
+
+	// 4. Explicit path_mode=relay creating a dedicated listener:
+	// 0 probes, 1 loadFacts, and returned view reflects the newly created relay node.
+	h.committer.onCommit = nil
+	relayInput := webInput("edge-a", "home", "http://relay-fast.example.com", "http://10.0.0.9:8096")
+	relayInput.Routing = storage.ServiceRouting{PathMode: storage.ServicePathRelay, RelayListenPort: 9555}
+	resetCounters()
+	createdRelay := h.create(relayInput)
+	if len(h.probes.calls) != 0 {
+		t.Fatalf("relay create dispatched remote probes: %v", h.probes.calls)
+	}
+	if got := h.agents.listCalls.Load(); got != 1 {
+		t.Fatalf("relay create agents.List calls = %d, want 1", got)
+	}
+	if createdRelay.Plan == nil || createdRelay.Plan.Listener == nil || createdRelay.Plan.Listener.Action != ServiceListenerCreate {
+		t.Fatalf("relay create listener plan = %#v", createdRelay.Plan)
+	}
+	foundHomeNode := false
+	for _, node := range createdRelay.Service.Nodes {
+		if node.AgentID == "home" {
+			foundHomeNode = true
+		}
+	}
+	if !foundHomeNode {
+		t.Fatalf("relay create returned view missing newly created relay node home: %#v", createdRelay.Service.Nodes)
+	}
+}
+
+func TestServiceCenterPlanCertificateReusesLoadedFacts(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	certRow := storage.ManagedCertificateRow{
+		ID:             17,
+		Domain:         "reuse.example.com",
+		Scope:          "domain",
+		IssuerMode:     "local_http01",
+		TargetAgentIDs: `["edge-a"]`,
+		Status:         "active",
+		Enabled:        true,
+		Usage:          "https",
+	}
+	h.store.certs = []storage.ManagedCertificateRow{certRow}
+	h.svc.certPlans = ruleCertificatePlanner{store: h.store}
+
+	svc := storage.Service{
+		Kind:         storage.ServiceKindWeb,
+		EntryAgentID: "edge-a",
+		Entry:        storage.ServiceEntryPoint{FrontendURL: "https://reuse.example.com"},
+	}
+
+	// With loaded facts.certificates, planCertificate reuses them without querying the store.
+	facts := &serviceFacts{certificates: []storage.ManagedCertificateRow{certRow}, certsLoaded: true}
+	plan := &servicePlan{}
+	h.store.listManagedCertsCalls.Store(0)
+	if err := h.svc.planCertificate(context.Background(), facts, &svc, plan); err != nil {
+		t.Fatalf("planCertificate with loaded facts: %v", err)
+	}
+	if got := h.store.listManagedCertsCalls.Load(); got != 0 {
+		t.Fatalf("planCertificate queried ListManagedCertificates %d times, want 0", got)
+	}
+	if plan.certificate == nil || plan.certificate.Action != ServiceCertificateReuse || plan.certificate.CertificateID != 17 {
+		t.Fatalf("certificate plan = %#v, want reuse cert #17", plan.certificate)
+	}
+
+	// Without loaded facts.certificates, planCertificate falls back to the store.
+	fallbackPlan := &servicePlan{}
+	if err := h.svc.planCertificate(context.Background(), &serviceFacts{}, &svc, fallbackPlan); err != nil {
+		t.Fatalf("planCertificate fallback: %v", err)
+	}
+	if got := h.store.listManagedCertsCalls.Load(); got != 1 {
+		t.Fatalf("planCertificate fallback queried ListManagedCertificates %d times, want 1", got)
+	}
+	if fallbackPlan.certificate == nil || fallbackPlan.certificate.Action != ServiceCertificateReuse || fallbackPlan.certificate.CertificateID != 17 {
+		t.Fatalf("fallback certificate plan = %#v, want reuse cert #17", fallbackPlan.certificate)
+	}
+}

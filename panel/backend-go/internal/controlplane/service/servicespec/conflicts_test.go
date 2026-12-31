@@ -212,3 +212,56 @@ func TestCheckConflictsTCPUDPBidirectional(t *testing.T) {
 		t.Fatalf("non-overlapping tcp_udp failed conflict check: %v", err)
 	}
 }
+
+func TestEntryOwnersMatchesCompiledRows(t *testing.T) {
+	w := web(1, "edge-a", "https://one.example.com")
+	dual := port(2, "edge-a", storage.ServiceProtocolTCPUDP, "tcp", 7000)
+	dual.State.SecondaryEntryID = 12
+	movingDual := port(3, "edge-b", storage.ServiceProtocolTCPUDP, "tcp", 7100)
+	movingDual.State.SecondaryEntryID = 13
+	prevCfg := port(0, "edge-a", storage.ServiceProtocolTCPUDP, "tcp", 7100)
+	prevCfg.Kind = "" // inherit kind from parent service
+	movingDual.State.Cutover = &storage.ServiceCutover{
+		Mode: storage.ServiceCutoverReplace,
+		Previous: &storage.ServiceCutoverEntry{
+			EntryID:          23,
+			SecondaryEntryID: 33,
+			Config:           prevCfg,
+		},
+	}
+	deleting := web(4, "edge-a", "https://gone.example.com")
+	deleting.State.Deletion = &storage.ServiceDeletion{Pending: true}
+
+	services := []storage.Service{w, dual, movingDual, deleting}
+	rows, err := storage.CompileServicesRows(services)
+	if err != nil {
+		t.Fatalf("CompileServicesRows() error = %v", err)
+	}
+	got := entryOwners(services, rows)
+
+	want := map[string]int{}
+	for _, svc := range services {
+		compiled, err := storage.CompileServiceRows(svc)
+		if err != nil {
+			t.Fatalf("CompileServiceRows(%d) error = %v", svc.ID, err)
+		}
+		for _, row := range compiled.HTTPRules {
+			want[entryKey(row.AgentID, row.ID)] = svc.ID
+		}
+		for _, row := range compiled.L4Rules {
+			want[entryKey(row.AgentID, row.ID)] = svc.ID
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("entryOwners len = %d (%v), want %d (%v)", len(got), got, len(want), want)
+	}
+	for key, owner := range want {
+		if got[key] != owner {
+			t.Fatalf("entryOwners[%q] = %d, want %d", key, got[key], owner)
+		}
+	}
+
+	// Conflict against cutover previous tcp_udp UDP slot reports owning service #3.
+	udpCollision := port(50, "edge-a", "udp", "tcp", 7100)
+	expectConflict(t, CheckConflicts(udpCollision, services, nil), "service #3")
+}

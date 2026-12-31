@@ -257,9 +257,10 @@ type serviceCommit struct {
 }
 
 type serviceCommitResult struct {
-	Operation ServiceOperation
-	Revisions map[string]int64
-	Saved     []storage.Service
+	Operation           ServiceOperation
+	Revisions           map[string]int64
+	Saved               []storage.Service
+	CertificatesChanged bool
 }
 
 type serviceCommitter interface {
@@ -444,12 +445,11 @@ func (s *ServiceService) tryLockService(id int) (func(), bool) {
 // reserveServiceID allocates the ID of a new service and keeps it reserved
 // until the create finished, so concurrent creates never plan the same ID.
 func (s *ServiceService) reserveServiceID(ctx context.Context) (int, func(), error) {
-	s.locksMu.Lock()
-	defer s.locksMu.Unlock()
 	id, err := s.allocateID(ctx)
 	if err != nil {
 		return 0, func() {}, err
 	}
+	s.locksMu.Lock()
 	for {
 		if _, taken := s.reserved[id]; !taken {
 			break
@@ -457,6 +457,7 @@ func (s *ServiceService) reserveServiceID(ctx context.Context) (int, func(), err
 		id++
 	}
 	s.reserved[id] = struct{}{}
+	s.locksMu.Unlock()
 	return id, func() {
 		s.locksMu.Lock()
 		delete(s.reserved, id)
@@ -465,13 +466,6 @@ func (s *ServiceService) reserveServiceID(ctx context.Context) (int, func(), err
 }
 
 func (s *ServiceService) defaultAllocateID(ctx context.Context) (int, error) {
-	if store, ok := s.store.(configIdentityAllocatorStore); ok {
-		allocator, err := newConfigIdentityAllocatorFromStore(ctx, s.cfg, store)
-		if err != nil {
-			return 0, err
-		}
-		return allocator.AllocateServiceID(0), nil
-	}
 	services, err := s.store.ListServices(ctx)
 	if err != nil {
 		return 0, err
@@ -715,6 +709,9 @@ func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (Servic
 	}
 	unlock := s.lockService(id)
 	defer unlock()
+	if !serviceNeedsAsyncPathProbe(input) {
+		return s.createLocked(ctx, id, secondaryID, input)
+	}
 	facts, err := s.loadFacts(ctx)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -727,6 +724,44 @@ func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (Servic
 		return ServiceMutationResult{}, err
 	}
 	return s.persistPlan(ctx, facts, plan, "service.create", input, nil)
+}
+
+func (s *ServiceService) createLocked(ctx context.Context, id, secondaryID int, input ServiceInput) (ServiceMutationResult, error) {
+	committed, err := func() (persistedServiceCommit, error) {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		facts, err := s.loadFacts(ctx)
+		if err != nil {
+			return persistedServiceCommit{}, err
+		}
+		if _, exists := facts.service(id); exists || id <= 0 {
+			return persistedServiceCommit{}, newConflictError("service id %d is not available", id)
+		}
+		plan, err := s.plan(ctx, facts, planRequest{input: input, id: id, secondaryID: secondaryID})
+		if err != nil {
+			return persistedServiceCommit{}, err
+		}
+		plan.recheck = false
+		return s.persistPlanLocked(ctx, facts, plan, "service.create", input, nil, true)
+	}()
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	return s.finalizePersistedPlan(ctx, committed)
+}
+
+// serviceNeedsAsyncPathProbe reports whether planning may dispatch remote
+// cross-node reachability probes (legacy cross-node path_mode=auto). All
+// other paths (direct, custom, relay, same-node) never probe remotely and
+// can load facts once under writeMu.
+func serviceNeedsAsyncPathProbe(input ServiceInput) bool {
+	mode := strings.ToLower(strings.TrimSpace(input.Routing.PathMode))
+	if mode != "" && mode != storage.ServicePathAuto {
+		return false
+	}
+	entryAgent := strings.TrimSpace(input.EntryAgentID)
+	serviceAgent := strings.TrimSpace(input.ServiceAgentID)
+	return serviceAgent != "" && serviceAgent != entryAgent
 }
 
 // Update replaces the service definition. Entry changes on the same node are
@@ -746,6 +781,9 @@ func (s *ServiceService) Update(ctx context.Context, id int, input ServiceInput)
 
 func (s *ServiceService) updateLocked(ctx context.Context, id int, input ServiceInput) (ServiceMutationResult, error) {
 	defer s.invalidate()
+	if !serviceNeedsAsyncPathProbe(input) {
+		return s.updateFastLocked(ctx, id, input)
+	}
 	previous, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -753,24 +791,55 @@ func (s *ServiceService) updateLocked(ctx context.Context, id int, input Service
 	if serviceIsDeleting(previous) {
 		return ServiceMutationResult{}, newConflictError("service %d is being deleted", id)
 	}
-	secondaryID := 0
-	if serviceInputNeedsSecondaryID(input) {
-		if previous.State.SecondaryEntryID > 0 && previous.State.SecondaryEntryID != id {
-			secondaryID = previous.State.SecondaryEntryID
-		} else {
-			var releaseSecondary func()
-			secondaryID, releaseSecondary, err = s.reserveServiceID(ctx)
-			defer releaseSecondary()
-			if err != nil {
-				return ServiceMutationResult{}, err
-			}
-		}
+	secondaryID, releaseSecondary, err := s.reserveUpdateSecondaryID(ctx, id, previous, input)
+	defer releaseSecondary()
+	if err != nil {
+		return ServiceMutationResult{}, err
 	}
 	plan, err := s.plan(ctx, facts, planRequest{input: input, previous: &previous, id: id, secondaryID: secondaryID})
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
 	return s.persistPlan(ctx, facts, plan, "service.update", input, &previous)
+}
+
+func (s *ServiceService) updateFastLocked(ctx context.Context, id int, input ServiceInput) (ServiceMutationResult, error) {
+	committed, err := func() (persistedServiceCommit, error) {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		previous, facts, err := s.loadService(ctx, id)
+		if err != nil {
+			return persistedServiceCommit{}, err
+		}
+		if serviceIsDeleting(previous) {
+			return persistedServiceCommit{}, newConflictError("service %d is being deleted", id)
+		}
+		secondaryID, releaseSecondary, err := s.reserveUpdateSecondaryID(ctx, id, previous, input)
+		defer releaseSecondary()
+		if err != nil {
+			return persistedServiceCommit{}, err
+		}
+		plan, err := s.plan(ctx, facts, planRequest{input: input, previous: &previous, id: id, secondaryID: secondaryID})
+		if err != nil {
+			return persistedServiceCommit{}, err
+		}
+		plan.recheck = false
+		return s.persistPlanLocked(ctx, facts, plan, "service.update", input, &previous, true)
+	}()
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	return s.finalizePersistedPlan(ctx, committed)
+}
+
+func (s *ServiceService) reserveUpdateSecondaryID(ctx context.Context, id int, previous storage.Service, input ServiceInput) (int, func(), error) {
+	if !serviceInputNeedsSecondaryID(input) {
+		return 0, func() {}, nil
+	}
+	if previous.State.SecondaryEntryID > 0 && previous.State.SecondaryEntryID != id {
+		return previous.State.SecondaryEntryID, func() {}, nil
+	}
+	return s.reserveServiceID(ctx)
 }
 
 func serviceInputNeedsSecondaryID(input ServiceInput) bool {
@@ -866,7 +935,7 @@ func (s *ServiceService) patchPlan(ctx context.Context, facts *serviceFacts, pre
 		}
 	}
 	if token, _ := ctx.Value(servicePlanKey{}).(string); preview || token != "" || plan.recheck {
-		if err := s.planCertificate(ctx, &normalized, plan); err != nil {
+		if err := s.planCertificate(ctx, facts, &normalized, plan); err != nil {
 			return nil, err
 		}
 	}
@@ -1042,42 +1111,68 @@ func (s *ServiceService) batchDeleteOrder(ctx context.Context, ids []int) []int 
 	return append(first, rest...)
 }
 
+type persistedServiceCommit struct {
+	metadataResult      *ServiceMutationResult
+	saved               storage.Service
+	facts               *serviceFacts
+	operation           *ServiceOperation
+	plan                *ServicePlan
+	warnings            []string
+	certificatesChanged bool
+}
+
 // persistPlan writes a planned service. Runtime-neutral changes (name, tags,
 // state) are saved directly without a revision; everything else goes
 // through one revision mutation for the affected agents.
 func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, plan *servicePlan, kind string, request any, previous *storage.Service) (ServiceMutationResult, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	committed, err := func() (persistedServiceCommit, error) {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		return s.persistPlanLocked(ctx, facts, plan, kind, request, previous, false)
+	}()
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	return s.finalizePersistedPlan(ctx, committed)
+}
+
+func (s *ServiceService) persistPlanLocked(ctx context.Context, facts *serviceFacts, plan *servicePlan, kind string, request any, previous *storage.Service, factsFreshUnderLock bool) (persistedServiceCommit, error) {
 	defer s.invalidate()
 	if plan.recheck {
 		// Planning ran without the commit lock (probes may take seconds);
 		// references and entry conflicts are checked again on fresh facts.
 		fresh, err := s.loadFacts(ctx)
 		if err != nil {
-			return ServiceMutationResult{}, err
+			return persistedServiceCommit{}, err
 		}
 		if plan.service.Enabled && !serviceHealthSupported(plan.service, fresh) {
-			return ServiceMutationResult{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "options.health_check", Message: "entry agent no longer supports health checks"}}}
+			return persistedServiceCommit{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "options.health_check", Message: "entry agent no longer supports health checks"}}}
 		}
 		if err := servicespec.ValidateReferences(plan.service, servicespec.Catalog{
 			AgentIDs: fresh.agentIDs, RelayListeners: fresh.listenerRows, EgressProfiles: fresh.egressProfiles,
 		}); err != nil {
-			return ServiceMutationResult{}, err
+			return persistedServiceCommit{}, err
 		}
 		if err := servicespec.CheckConflicts(plan.service, fresh.services, fresh.listenerRows); err != nil {
-			return ServiceMutationResult{}, err
+			return persistedServiceCommit{}, err
 		}
 		if err := validatePlannedChange(ctx, plan, facts, fresh); err != nil {
-			return ServiceMutationResult{}, err
+			return persistedServiceCommit{}, err
 		}
 		facts = fresh
+	} else if factsFreshUnderLock {
+		if token, _ := ctx.Value(servicePlanKey{}).(string); token != "" {
+			if err := validatePlannedChange(ctx, plan, facts, facts); err != nil {
+				return persistedServiceCommit{}, err
+			}
+		}
 	} else if err := s.validateServiceAction(ctx, plan, facts); err != nil {
-		return ServiceMutationResult{}, err
+		return persistedServiceCommit{}, err
 	}
 	now := s.timestamp()
 	service := plan.service
 	if _, restoring := ctx.Value(serviceRestoreKey{}).(string); restoring && previous != nil && !serviceRestorableChange(*previous, service) {
-		return ServiceMutationResult{}, newConflictError("no_restorable_changes")
+		return persistedServiceCommit{}, newConflictError("no_restorable_changes")
 	}
 	service.UpdatedAt = now
 	if service.CreatedAt == "" {
@@ -1085,8 +1180,11 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 	}
 	if previous != nil && !plan.force && !plan.listener.needsCreate() && len(serviceChangedTargets(previous, service, facts)) == 0 {
 		result, err := s.saveServiceMetadata(ctx, facts, service, *previous)
+		if err != nil {
+			return persistedServiceCommit{}, err
+		}
 		result.Plan, result.Warnings = plan.public(), plan.warnings
-		return result, err
+		return persistedServiceCommit{metadataResult: &result}, nil
 	}
 	if previous != nil && serviceForwardingChanged(*previous, service) && service.State.ClientCheck != nil && service.State.ClientCheck.Confirmed {
 		// The old client confirmation cannot prove the new configuration. It
@@ -1098,7 +1196,7 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 
 	createdListener, err := s.ensurePlannedListener(ctx, plan, &service)
 	if err != nil {
-		return ServiceMutationResult{}, err
+		return persistedServiceCommit{}, err
 	}
 	targets := serviceChangedTargets(previous, service, facts)
 	if createdListener != nil {
@@ -1130,25 +1228,50 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 			// must not leave it behind.
 			_, _ = s.relays.Delete(withoutMutationIdempotency(ctx), createdListener.AgentID, createdListener.ID)
 		}
-		return ServiceMutationResult{}, err
+		return persistedServiceCommit{}, err
 	}
 	saved := service
 	if len(result.Saved) > 0 {
 		saved = result.Saved[0]
 	}
 	facts.replace(saved)
+	if createdListener != nil {
+		row := relayListenerToRow(*createdListener)
+		if saved.Routing.ManagedListenerID == row.ID && saved.ID > 0 {
+			owner := saved.ID
+			row.ManagedByServiceID = &owner
+		}
+		facts.upsertListener(row)
+	}
 	if previous != nil {
 		s.releaseUnusedManagedListeners(ctx, facts, *previous, saved)
 	}
-	refreshed, err := s.reloadFacts(ctx, facts)
-	if err != nil {
-		return ServiceMutationResult{}, err
-	}
-	if current, ok := refreshed.service(saved.ID); ok {
-		saved = current
-	}
 	operation := result.Operation
-	return ServiceMutationResult{Service: s.present(saved, refreshed), Operation: &operation, Plan: plan.public(), Warnings: plan.warnings}, nil
+	return persistedServiceCommit{
+		saved:               saved,
+		facts:               facts,
+		operation:           &operation,
+		plan:                plan.public(),
+		warnings:            plan.warnings,
+		certificatesChanged: result.CertificatesChanged,
+	}, nil
+}
+
+func (s *ServiceService) finalizePersistedPlan(ctx context.Context, committed persistedServiceCommit) (ServiceMutationResult, error) {
+	if committed.metadataResult != nil {
+		return *committed.metadataResult, nil
+	}
+	if committed.certificatesChanged {
+		if err := s.refreshCertificates(ctx, committed.facts); err != nil {
+			return ServiceMutationResult{}, err
+		}
+	}
+	return ServiceMutationResult{
+		Service:   s.present(committed.saved, committed.facts),
+		Operation: committed.operation,
+		Plan:      committed.plan,
+		Warnings:  committed.warnings,
+	}, nil
 }
 
 // stampServiceRevision records the allocated revision of the entry agent and
@@ -1242,32 +1365,55 @@ func (s *ServiceService) loadFacts(ctx context.Context) (*serviceFacts, error) {
 		facts.agents[id] = agent
 		facts.agentIDs = append(facts.agentIDs, id)
 	}
-	if s.certs != nil {
-		if direct, ok := s.certs.(*certificateService); ok && direct.store != nil {
-			// The rows are all the service center needs; the certificate
-			// service's List would also match every certificate against
-			// every service for its usage column.
-			rows, err := direct.store.ListManagedCertificates(ctx)
-			if err != nil {
-				return nil, err
-			}
-			facts.certificates = rows
-		} else {
-			certs, err := s.certs.List(ctx, "")
-			if err != nil {
-				return nil, err
-			}
-			for _, cert := range certs {
-				facts.certificates = append(facts.certificates, managedCertificateToRow(cert))
-			}
-		}
-		facts.certsLoaded = true
+	if err := s.refreshCertificates(ctx, facts); err != nil {
+		return nil, err
 	}
 	return facts, nil
 }
 
-func (s *ServiceService) reloadFacts(ctx context.Context, _ *serviceFacts) (*serviceFacts, error) {
-	return s.loadFacts(ctx)
+// refreshCertificates reloads only the managed_certificates table into facts
+// without touching agents, services, listeners or egress profiles.
+func (s *ServiceService) refreshCertificates(ctx context.Context, facts *serviceFacts) error {
+	if s.certs == nil || facts == nil {
+		return nil
+	}
+	if direct, ok := s.certs.(*certificateService); ok && direct.store != nil {
+		// The rows are all the service center needs; the certificate
+		// service's List would also match every certificate against
+		// every service for its usage column.
+		rows, err := direct.store.ListManagedCertificates(ctx)
+		if err != nil {
+			return err
+		}
+		facts.certificates = rows
+	} else {
+		certs, err := s.certs.List(ctx, "")
+		if err != nil {
+			return err
+		}
+		rows := make([]storage.ManagedCertificateRow, 0, len(certs))
+		for _, cert := range certs {
+			rows = append(rows, managedCertificateToRow(cert))
+		}
+		facts.certificates = rows
+	}
+	facts.certsLoaded = true
+	facts.certHosts = nil
+	return nil
+}
+
+func (f *serviceFacts) upsertListener(row storage.RelayListenerRow) {
+	for index := range f.listenerRows {
+		if f.listenerRows[index].ID == row.ID {
+			f.listenerRows[index] = row
+			f.listenerByID = nil
+			f.listenerIndexed = 0
+			return
+		}
+	}
+	f.listenerRows = append(f.listenerRows, row)
+	f.listenerByID = nil
+	f.listenerIndexed = 0
 }
 
 func (f *serviceFacts) service(id int) (storage.Service, bool) {
@@ -1520,6 +1666,11 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 	}
 	var saved []storage.Service
 	var revisions map[string]int64
+	var certsChanged bool
+	var (
+		stateTx     *storage.GormStore
+		cachedState any
+	)
 	postCommit := []func(){}
 	action := revision.DependencyActionApply
 	change := serviceChange(ctx, commit.Kind, true)
@@ -1534,7 +1685,19 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 		Request:          commit.Request,
 		Targets:          configMutationTargets(c.cfg, commit.Targets, nil),
 		ResourceState: func(ctx context.Context, tx *storage.GormStore, _ revision.Target) (any, error) {
-			return serviceRuntimeResourceState(ctx, tx)
+			if stateTx != tx {
+				stateTx = tx
+				cachedState = nil
+			}
+			if cachedState != nil {
+				return cachedState, nil
+			}
+			state, err := serviceRuntimeResourceState(ctx, tx)
+			if err != nil {
+				return nil, err
+			}
+			cachedState = state
+			return state, nil
 		},
 		ReplayResourceField: serviceReplayResourceField,
 		ReplayResource: func() any {
@@ -1547,6 +1710,10 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 			}{redactService(saved[0]), saved[0].ConfigVersion}
 		},
 		Mutate: func(ctx context.Context, tx *storage.GormStore, allocated map[string]int64) error {
+			stateTx = tx
+			cachedState = nil
+			certsChanged = false
+			postCommit = postCommit[:0]
 			revisions = allocated
 			for _, agentID := range commit.PolicyAgents {
 				if err := lockRulePolicyCatalogFence(ctx, tx, agentID, true); err != nil {
@@ -1597,10 +1764,11 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 					return err
 				}
 			}
-			actions, err := c.prepareCertificates(ctx, tx, saved)
+			actions, changed, err := c.prepareCertificatesWithStatus(ctx, tx, saved)
 			if err != nil {
 				return err
 			}
+			certsChanged = changed
 			postCommit = append(postCommit, actions...)
 			return nil
 		},
@@ -1616,17 +1784,23 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 	for _, agent := range result.Agents {
 		operation.Agents = append(operation.Agents, ServiceOperationAgent{AgentID: agent.AgentID, DesiredRevision: agent.DesiredRevision})
 	}
-	return serviceCommitResult{Operation: operation, Revisions: revisions, Saved: saved}, nil
+	return serviceCommitResult{Operation: operation, Revisions: revisions, Saved: saved, CertificatesChanged: certsChanged}, nil
 }
 
 // prepareCertificates makes sure every https entry of the written services
 // has a managed certificate targeting its entry agent, as https rules did.
 func (c *revisionServiceCommitter) prepareCertificates(ctx context.Context, tx *storage.GormStore, services []storage.Service) ([]func(), error) {
+	actions, _, err := c.prepareCertificatesWithStatus(ctx, tx, services)
+	return actions, err
+}
+
+func (c *revisionServiceCommitter) prepareCertificatesWithStatus(ctx context.Context, tx *storage.GormStore, services []storage.Service) ([]func(), bool, error) {
 	helper := &ruleService{
 		cfg: c.cfg, store: tx, revisionMutation: true,
 		dnsTokenProviderReady: c.dnsTokenProviderReady, dnsCredential: c.dnsCredential,
 	}
 	actions := []func(){}
+	anyChanged := false
 	for _, service := range services {
 		if service.Kind != storage.ServiceKindWeb || serviceIsDeleting(service) {
 			continue
@@ -1638,24 +1812,25 @@ func (c *revisionServiceCommitter) prepareCertificates(ctx context.Context, tx *
 		rule := HTTPRule{AgentID: service.EntryAgentID, FrontendURL: service.Entry.FrontendURL, Tags: append([]string(nil), service.Tags...)}
 		original, next, changed, err := helper.prepareManagedCertificatesForRuleMutation(ctx, service.EntryAgentID, &rule, nil, false)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if !changed {
 			continue
 		}
+		anyChanged = true
 		issueIDs, err := helper.prepareAutoManagedDNSCertificateIssues(original, next)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := tx.SaveManagedCertificates(ctx, next); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, certID := range issueIDs {
 			certID := certID
 			actions = append(actions, func() { ManagedCertificateDispatcher().Submit(certID) })
 		}
 	}
-	return actions, nil
+	return actions, anyChanged, nil
 }
 
 // serviceRuntimeResourceState is the global runtime projection of all

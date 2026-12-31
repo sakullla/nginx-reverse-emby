@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,7 +192,13 @@ type scStore struct {
 	services  map[int]storage.Service
 	listeners []storage.RelayListenerRow
 	profiles  []storage.EgressProfileRow
+	certs     []storage.ManagedCertificateRow
 	saves     int
+	// read counters
+	listServicesCalls     atomic.Int64
+	listRelaysCalls       atomic.Int64
+	listProfilesCalls     atomic.Int64
+	listManagedCertsCalls atomic.Int64
 	// policy catalog and fence
 	policies map[string][]storage.PluginPolicy
 	fenced   []string
@@ -233,7 +240,8 @@ func (s *scStore) LoadLocalAgentState(context.Context) (storage.LocalAgentStateR
 	return storage.LocalAgentStateRow{}, nil
 }
 func (s *scStore) ListManagedCertificates(context.Context) ([]storage.ManagedCertificateRow, error) {
-	return nil, nil
+	s.listManagedCertsCalls.Add(1)
+	return append([]storage.ManagedCertificateRow(nil), s.certs...), nil
 }
 func (s *scStore) SaveAgent(context.Context, storage.AgentRow) error { return errors.New("unexpected") }
 func (s *scStore) SaveHTTPRules(context.Context, string, []storage.HTTPRuleRow) error {
@@ -261,6 +269,7 @@ func (s *scStore) GetPluginAgentRuntimeStatusFence(_ context.Context, _ string, 
 }
 
 func (s *scStore) ListServices(context.Context) ([]storage.Service, error) {
+	s.listServicesCalls.Add(1)
 	ids := make([]int, 0, len(s.services))
 	for id := range s.services {
 		ids = append(ids, id)
@@ -296,6 +305,7 @@ func (s *scStore) DeleteService(_ context.Context, id int) error {
 }
 
 func (s *scStore) ListRelayListeners(_ context.Context, agentID string) ([]storage.RelayListenerRow, error) {
+	s.listRelaysCalls.Add(1)
 	out := []storage.RelayListenerRow{}
 	for _, row := range s.listeners {
 		if agentID == "" || row.AgentID == agentID {
@@ -306,6 +316,7 @@ func (s *scStore) ListRelayListeners(_ context.Context, agentID string) ([]stora
 }
 
 func (s *scStore) ListEgressProfiles(context.Context) ([]storage.EgressProfileRow, error) {
+	s.listProfilesCalls.Add(1)
 	return append([]storage.EgressProfileRow(nil), s.profiles...), nil
 }
 
@@ -324,7 +335,8 @@ func (s *scStore) SetRelayListenerManagedBy(_ context.Context, listenerID, servi
 }
 
 type scAgents struct {
-	agents map[string]AgentSummary
+	agents    map[string]AgentSummary
+	listCalls atomic.Int64
 }
 
 func (a *scAgents) Get(_ context.Context, id string) (AgentSummary, error) {
@@ -336,6 +348,7 @@ func (a *scAgents) Get(_ context.Context, id string) (AgentSummary, error) {
 }
 
 func (a *scAgents) List(context.Context) ([]AgentSummary, error) {
+	a.listCalls.Add(1)
 	ids := make([]string, 0, len(a.agents))
 	for id := range a.agents {
 		ids = append(ids, id)
@@ -438,12 +451,14 @@ func (h *scHarness) listenerRow(id int) (storage.RelayListenerRow, bool) {
 }
 
 type scCerts struct {
-	items    []ManagedCertificate
-	issued   []int
-	issueErr error
+	items     []ManagedCertificate
+	issued    []int
+	issueErr  error
+	listCalls atomic.Int64
 }
 
 func (c *scCerts) List(context.Context, string) ([]ManagedCertificate, error) {
+	c.listCalls.Add(1)
 	return append([]ManagedCertificate(nil), c.items...), nil
 }
 
@@ -512,6 +527,9 @@ type scCommitter struct {
 	// rejects a write that would push a metric's agent total above the limit.
 	quota      map[string]int64
 	quotaLimit map[string]int64
+	// onCommit runs right before Commit returns and may report whether
+	// managed certificates were changed during the transaction.
+	onCommit func([]storage.Service) bool
 }
 
 func (c *scCommitter) metricTotal(agentID, metric string) int64 {
@@ -587,7 +605,11 @@ func (c *scCommitter) Commit(_ context.Context, commit serviceCommit) (serviceCo
 	for listenerID, serviceID := range commit.ManagedListeners {
 		_ = c.h.store.SetRelayListenerManagedBy(context.Background(), listenerID, serviceID)
 	}
-	return serviceCommitResult{Operation: operation, Revisions: revisions, Saved: saved}, nil
+	certsChanged := false
+	if c.onCommit != nil {
+		certsChanged = c.onCommit(saved)
+	}
+	return serviceCommitResult{Operation: operation, Revisions: revisions, Saved: saved, CertificatesChanged: certsChanged}, nil
 }
 
 func (c *scCommitter) last() serviceCommit {
