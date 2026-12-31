@@ -59,10 +59,10 @@
             >{{ role.label }}</span>
           </template>
           <template #subtitle>
-            <span v-if="serviceEntrySubtitle(service)" class="agent-related__mono" :title="serviceEntrySubtitle(service)">{{ serviceEntrySubtitle(service) }}</span>
+            <span v-if="serviceEntrySubtitle(service)" class="agent-related__mono" :title="serviceEntrySubtitle(service)"><template v-for="(part, idx) in breakableUrl(serviceEntrySubtitle(service))" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             <template v-if="serviceBackend(service)">
               <span class="agent-related__arrow" aria-hidden="true">→</span>
-              <span class="agent-related__mono" :title="serviceBackend(service)">{{ serviceBackend(service) }}</span>
+              <span class="agent-related__mono" :title="serviceBackend(service)"><template v-for="(part, idx) in breakableUrl(serviceBackend(service))" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             </template>
           </template>
           <template v-if="query && listTags(service.tags).length" #meta>
@@ -172,10 +172,10 @@
             <span v-if="listener.managed_by_service_id" class="agent-related__role">{{ t('agents.detail.listener.managedByService') }}</span>
           </template>
           <template #subtitle>
-            <span class="agent-related__mono" :title="listenerListenAddr(listener)">{{ listenerListenAddr(listener) }}</span>
+            <span class="agent-related__mono" :title="listenerListenAddr(listener)"><template v-for="(part, idx) in breakableUrl(listenerListenAddr(listener))" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             <template v-if="listenerPublicAddr(listener)">
               <span class="agent-related__arrow" aria-hidden="true">→</span>
-              <span class="agent-related__mono" :title="listenerPublicAddr(listener)">{{ listenerPublicAddr(listener) }}</span>
+              <span class="agent-related__mono" :title="listenerPublicAddr(listener)"><template v-for="(part, idx) in breakableUrl(listenerPublicAddr(listener))" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             </template>
           </template>
           <template v-if="query && listTags(listener.tags).length" #meta>
@@ -209,6 +209,7 @@
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
+import { breakableUrl } from '../../../utils/breakableUrl.js'
 import AgentResourceNotice from './AgentResourceNotice.vue'
 import { useI18n } from '../../../i18n/index.js'
 import FilterToolbar from '../../base/FilterToolbar.vue'
@@ -350,6 +351,7 @@ function managedLink(path, id) {
   white-space: nowrap;
 }
 .agent-related__mono { font-family: var(--font-mono); }
+.agent-related__mono wbr { display: none; }
 .agent-related__arrow { flex-shrink: 0; color: var(--color-text-muted); }
 .agent-related__empty,
 .agent-related__count {
@@ -409,6 +411,7 @@ function managedLink(path, id) {
     overflow-wrap: break-word; word-break: normal;
   }
   .agent-related__mono { overflow: visible; white-space: normal; overflow-wrap: break-word; word-break: normal; }
+  .agent-related__mono wbr { display: inline; }
   .agent-related__arrow { display: none; }
   .agent-related__mono + .agent-related__arrow + .agent-related__mono::before {
     content: '↳ ';

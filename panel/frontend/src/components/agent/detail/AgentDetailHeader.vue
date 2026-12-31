@@ -22,7 +22,7 @@
         <span v-if="offline" class="agent-detail-header__quiet" data-testid="detail-header-lastseen">{{ lastSeenText }}</span>
         <span v-if="ipv4 || ipv6" class="agent-detail-header__addresses" data-testid="detail-info-ip">
           <span v-if="ipv4" class="agent-detail-header__address" data-testid="detail-header-ipv4">
-            <span data-testid="detail-info-ipv4">{{ ipv4 }}</span>
+            <span class="agent-detail-header__addr-text" data-testid="detail-info-ipv4"><template v-for="(part, idx) in breakableUrl(ipv4)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             <CopyButton
               :value="ipv4"
               :label="t('agents.detail.metrics.copyIpv4')"
@@ -31,7 +31,7 @@
             />
           </span>
           <span v-if="ipv6" class="agent-detail-header__address">
-            <span data-testid="detail-info-ipv6">{{ ipv6 }}</span>
+            <span class="agent-detail-header__addr-text" data-testid="detail-info-ipv6"><template v-for="(part, idx) in breakableUrl(ipv6)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             <CopyButton
               :value="ipv6"
               :label="t('agents.detail.metrics.copyIpv6')"
@@ -41,7 +41,7 @@
           </span>
         </span>
         <span v-else-if="endpoint" class="agent-detail-header__address" :title="endpoint.full" data-testid="detail-header-endpoint">
-          {{ endpoint.primary }}<template v-if="endpoint.extraCount"> +{{ endpoint.extraCount }}</template>
+          <span class="agent-detail-header__addr-text"><template v-for="(part, idx) in breakableUrl(endpoint.primary)" :key="idx"><wbr v-if="idx" />{{ part }}</template><template v-if="endpoint.extraCount"> +{{ endpoint.extraCount }}</template></span>
         </span>
         <button
           v-if="ddnsFailed"
@@ -81,6 +81,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { useI18n } from '../../../i18n/index.js'
 import { canDeleteAgent, getAgentEndpointDisplay, getAgentStatus } from '../../../utils/agentHelpers.js'
 import AgentStatusBadge from '../../AgentStatusBadge.vue'
@@ -189,6 +190,12 @@ function onMenuSelect(item) {
 
 .agent-detail-header__address {
   font-family: var(--font-mono);
+}
+
+.agent-detail-header__addr-text {
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .agent-detail-header__address :deep(.copy-btn) {

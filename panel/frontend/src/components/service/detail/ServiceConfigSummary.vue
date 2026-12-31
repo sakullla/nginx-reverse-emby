@@ -3,7 +3,10 @@
     <dl class="config__facts">
       <div v-for="row in rows" :key="row.id" :data-fact="row.id">
         <dt>{{ row.label }}</dt>
-        <dd :class="{ 'config__mono': row.mono }">{{ row.value }}</dd>
+        <dd :class="{ 'config__mono': row.mono }">
+          <template v-if="row.mono"><template v-for="(part, idx) in breakableUrl(row.value)" :key="idx"><wbr v-if="idx" />{{ part }}</template></template>
+          <template v-else>{{ row.value }}</template>
+        </dd>
       </div>
     </dl>
   </SectionCard>
@@ -13,6 +16,7 @@
 // What is configured, not how it is doing: states belong to the route and the
 // conclusion, ids and links to the details below.
 import { computed } from 'vue'
+import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { SectionCard } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
@@ -66,7 +70,7 @@ const rows = computed(() => {
 
 <style scoped>
 .config { align-content: start; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-.config__facts { display: grid; gap: var(--space-2-5); margin: 0; }
+.config__facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2-5); margin: 0; }
 .config__facts > div {
   display: flex;
   align-items: baseline;

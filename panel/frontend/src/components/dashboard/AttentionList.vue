@@ -286,6 +286,7 @@ function details(item) {
 
 .attention-row__text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   gap: 0.0625rem;
   min-width: 0;

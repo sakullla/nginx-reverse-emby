@@ -401,7 +401,7 @@ function levelTone(value) {
   gap: var(--space-5) var(--space-10);
 }
 
-.agent-system__group { display: grid; align-content: start; gap: var(--space-2); min-width: 0; }
+.agent-system__group { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-2); min-width: 0; }
 .agent-system__identity-title {
   display: flex;
   align-items: center;
@@ -496,7 +496,7 @@ function levelTone(value) {
 @container (max-width: 32rem) {
   .runtime-logs__search { flex-basis: 100%; order: -1; }
   .runtime-logs__select { flex: 1 1 6.5rem; width: auto; }
-  .runtime-logs__row { grid-template-columns: auto 1fr; }
+  .runtime-logs__row { grid-template-columns: auto minmax(0, 1fr); }
   .runtime-logs__msg { grid-column: 1 / -1; }
 }
 </style>

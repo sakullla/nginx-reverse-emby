@@ -338,12 +338,14 @@ function roleLabel(role) {
 
 .svc-resources__body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
 
 .svc-resources__group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
 }
@@ -364,6 +366,7 @@ function roleLabel(role) {
 
 .svc-resources__subblock {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
 }
@@ -403,6 +406,7 @@ function roleLabel(role) {
 
 .svc-resources__list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .svc-resources__row {
@@ -425,6 +429,7 @@ function roleLabel(role) {
 
 .svc-resources__row-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
 }

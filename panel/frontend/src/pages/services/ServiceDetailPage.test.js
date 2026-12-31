@@ -427,7 +427,7 @@ describe('ServiceDetailPage', () => {
     const drawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
     expect(drawer).not.toBeNull()
 
-    // Save shows the short change list, then PATCHes the rename
+    // Regular metadata rename saves directly without a confirmation modal and PATCHes
     const nameInput = drawer.querySelector('[data-testid="editor-service-name-input"] input')
     expect(nameInput).not.toBeNull()
     nameInput.value = 'Jellyfin Drawer Renamed'
@@ -438,13 +438,7 @@ describe('ServiceDetailPage', () => {
     saveBtn.click()
     await flushPromises()
     await nextTick()
-    const drawerConfirmSaveBtn = document.body.querySelector('[data-testid="confirm-save-btn"]')
-    if (drawerConfirmSaveBtn) {
-      expect(document.body.querySelector('[data-testid="confirm-meta-only-note"]')).not.toBeNull()
-      drawerConfirmSaveBtn.click()
-      await flushPromises()
-      await nextTick()
-    }
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
 
     expect(mocks.patchService).toHaveBeenCalledWith(
       1,
@@ -891,14 +885,10 @@ describe('ServiceDetailPage', () => {
     await nameInput.setValue('Jellyfin Renamed')
     await nextTick()
 
-    // Save submits directly (or confirms via modal when present) and PATCHes
+    // Regular metadata rename saves directly without a confirmation modal and PATCHes
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
-    const confirmSaveBtn = document.body.querySelector('[data-testid="confirm-save-btn"]')
-    if (confirmSaveBtn) {
-      confirmSaveBtn.click()
-      await flushPromises()
-    }
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
 
     expect(mocks.patchService).toHaveBeenCalledWith(
       1,
@@ -1799,11 +1789,7 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
-    const confirmSave1 = document.body.querySelector('[data-testid="confirm-save-btn"]')
-    if (confirmSave1) {
-      confirmSave1.click()
-      await flushPromises()
-    }
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
     await nextTick()
     expect(wrapper.text()).toContain('backend validation boom')
 
@@ -1823,11 +1809,7 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
-    const confirmSave2 = document.body.querySelector('[data-testid="confirm-save-btn"]')
-    if (confirmSave2) {
-      confirmSave2.click()
-      await flushPromises()
-    }
+    expect(document.body.querySelector('[data-testid="confirm-save-btn"]')).toBeNull()
     await nextTick()
     expect(wrapper.text()).toContain('service 1 error')
 

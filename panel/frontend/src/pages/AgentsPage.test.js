@@ -4,6 +4,7 @@ import { computed, nextTick, ref, unref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import AgentsPage from './AgentsPage.vue'
 import AgentTable from '../components/AgentTable.vue'
+import AgentMonitorCard from '../components/AgentMonitorCard.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 const createPkiEnrollmentToken = vi.fn()
@@ -1323,6 +1324,47 @@ describe('AgentTable rows', () => {
     expect(card.get('[data-testid="monitor-card-traffic"]').text()).toContain('150.0 GiB')
     expect(card.get('[data-testid="monitor-card-traffic"]').text()).toContain('/ 500.0 GiB')
     expect(card.get('[data-testid="monitor-card-quota-track"] .agent-monitor-card__quota-fill').attributes('style')).toContain('width: 30%')
+  })
+
+  it('injects semantic <wbr> soft breakpoints into long agent names and endpoints in table rows and monitor cards', async () => {
+    const longAgent = {
+      id: 'edge-long-1',
+      name: 'edge.sntp.nosla.953699.xyz',
+      is_local: false,
+      status: 'online',
+      mode: 'pull',
+      agent_url: 'https://edge.sntp.nosla.953699.xyz:8443',
+      version: 'v0.12.3-rc.1',
+      last_seen_at: new Date().toISOString()
+    }
+
+    const tableWrapper = mount(AgentTable, {
+      props: { agents: [longAgent], showActions: false }
+    })
+    const tableRow = tableWrapper.get('[data-testid="agent-row-edge-long-1"]')
+    const tableName = tableRow.get('.agent-table__name')
+    const tableEndpoint = tableRow.get('.agent-table__endpoint')
+    expect(tableName.text()).toBe('edge.sntp.nosla.953699.xyz')
+    expect(tableName.findAll('wbr').length).toBeGreaterThan(0)
+    expect(tableName.element.innerHTML).toContain('953699.xyz')
+    expect(tableEndpoint.findAll('wbr').length).toBeGreaterThan(0)
+
+    const cardWrapper = mount(AgentMonitorCard, {
+      props: { agent: longAgent, showActions: true }
+    })
+    const cardName = cardWrapper.get('[data-testid="monitor-card-name"]')
+    expect(cardName.text()).toBe('edge.sntp.nosla.953699.xyz')
+    expect(cardName.findAll('wbr').length).toBeGreaterThan(0)
+    expect(cardName.element.innerHTML).toContain('953699.xyz')
+
+    // Selectable mode disables actionsEnabled so AgentMonitorCard renders the fallback endpoint span
+    const selectableCardWrapper = mount(AgentMonitorCard, {
+      props: { agent: longAgent, showActions: true, selectable: true }
+    })
+    const selectableName = selectableCardWrapper.get('[data-testid="monitor-card-name"]')
+    const fallbackEndpoint = selectableCardWrapper.get('.agent-monitor-card__endpoint')
+    expect(selectableName.findAll('wbr').length).toBeGreaterThan(0)
+    expect(fallbackEndpoint.findAll('wbr').length).toBeGreaterThan(0)
   })
 })
 

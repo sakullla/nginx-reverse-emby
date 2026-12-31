@@ -347,6 +347,7 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 
 .svc-health__block {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
 }
@@ -365,6 +366,7 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 
 .svc-health__list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -394,6 +396,7 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 
 .svc-health__row-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1 1 auto;
   gap: var(--space-1);
   min-width: 0;
@@ -523,12 +526,14 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 
 .svc-health__tech-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1-5);
   margin-top: var(--space-2);
 }
 
 .svc-health__tech-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   margin: 0;
   padding-left: var(--space-4);

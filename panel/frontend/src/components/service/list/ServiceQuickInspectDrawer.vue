@@ -127,7 +127,10 @@
             data-testid="quick-inspect-copy"
           />
           <template v-else>
-            <span class="quick-inspect__mono">{{ access.display || t('serviceCenter.common.noAddress') }}</span>
+            <span class="quick-inspect__mono">
+              <template v-if="access.display"><template v-for="(part, idx) in breakableUrl(access.display)" :key="idx"><wbr v-if="idx" />{{ part }}</template></template>
+              <template v-else>{{ t('serviceCenter.common.noAddress') }}</template>
+            </span>
             <CopyButton
               v-if="access.ports"
               :value="access.ports"
@@ -315,6 +318,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { BaseButton, BaseCallout, BaseDrawer, BaseSwitch, CopyField, SkeletonList, StatusMark } from '../../base'
 import CopyButton from '../../common/CopyButton.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
@@ -849,6 +853,7 @@ function handleOpenTraffic() {
 
 .quick-inspect__guidance {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: var(--space-3);
   border-radius: var(--radius-lg);
@@ -964,6 +969,7 @@ function handleOpenTraffic() {
 }
 
 .quick-inspect__mono {
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
@@ -973,6 +979,7 @@ function handleOpenTraffic() {
 
 .quick-inspect__facts {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1-5);
   margin: 0;
 }

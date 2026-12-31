@@ -1605,6 +1605,39 @@ describe('ServicesListPage', () => {
     expect(mocks.routerPush).not.toHaveBeenCalled()
   })
 
+  it('injects semantic <wbr> soft breakpoints into URL-like default service names in both list rows and cards', async () => {
+    const urlService = {
+      ...sampleServices[0],
+      id: 99,
+      name: '',
+      entry: { frontend_url: 'https://sntp.nosla.953699.xyz:443' }
+    }
+    mocks.fetchServicesPage.mockResolvedValueOnce({
+      items: [urlService],
+      total: 1,
+      page: 1,
+      page_size: 50,
+      counts: { all: 1, web: 1, port: 0, attention: 0 }
+    })
+
+    const wrapper = mountPage()
+    await settle()
+
+    const rowTitle = wrapper.get('[data-testid="service-row-99"] [data-testid="resource-row-title"]')
+    expect(rowTitle.text()).toBe('https://sntp.nosla.953699.xyz:443')
+    const rowTitleWrap = rowTitle.get('.svc-row__name-text')
+    expect(rowTitleWrap.findAll('wbr').length).toBeGreaterThan(0)
+    expect(rowTitleWrap.element.innerHTML).toContain('xyz:443')
+
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    await nextTick()
+
+    const cardTitle = wrapper.get('[data-testid="service-card-99"] [data-testid="service-card-link"]')
+    expect(cardTitle.text()).toBe('https://sntp.nosla.953699.xyz:443')
+    expect(cardTitle.findAll('wbr').length).toBeGreaterThan(0)
+    expect(cardTitle.element.innerHTML).toContain('xyz:443')
+  })
+
   it('cycles cycle-traffic sorting (-traffic -> traffic -> default id) from header and syncs with the More menu', async () => {
     const wrapper = mountPage()
     await settle()

@@ -18,7 +18,7 @@
               :aria-label="canDeleteAgent(agent) ? t('agents.page.selectNodeAria', { name: displayName }) : t('agents.page.localNodeCannotDelete')"
               @change="$emit('details', agent)"
             />
-            <span class="agent-monitor-card__name" data-testid="monitor-card-name" :title="nameTitle">{{ displayName }}</span>
+            <span class="agent-monitor-card__name" data-testid="monitor-card-name" :title="nameTitle"><template v-for="(part, idx) in breakableUrl(displayName)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
           </label>
           <template v-else>
             <button
@@ -28,7 +28,7 @@
               :aria-label="t('agents.table.viewRowAria', { name: displayName })"
               :title="nameTitle"
               @click="$emit('details', agent)"
-            >{{ displayName }}</button>
+            ><template v-for="(part, idx) in breakableUrl(displayName)" :key="idx"><wbr v-if="idx" />{{ part }}</template></button>
           </template>
         </div>
       </div>
@@ -53,7 +53,7 @@
             wrap
             :label="t('agents.card.address')"
           />
-          <span v-else-if="endpoint.primary !== '—'">{{ endpoint.primary }}</span>
+          <span v-else-if="endpoint.primary !== '—'" class="agent-monitor-card__endpoint"><template v-for="(part, idx) in breakableUrl(endpoint.primary)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
           <span v-if="endpoint.extraCount"> +{{ endpoint.extraCount }}</span>
         </div>
       </div>
@@ -184,6 +184,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { breakableUrl } from '../utils/breakableUrl.js'
 import AgentMetricTile from './AgentMetricTile.vue'
 import AgentPlatformMark from './agent/AgentPlatformMark.vue'
 import AgentRowActions from './agent/AgentRowActions.vue'
@@ -438,6 +439,7 @@ const showFooter = computed(() => Boolean(
 .agent-monitor-card__build {
   grid-column: 2 / -1;
   grid-row: 2;
+  min-width: 0;
 }
 
 .agent-monitor-card__header:has(.agent-monitor-card__selection) .agent-monitor-card__build { grid-column: 1 / -1; }
@@ -450,6 +452,12 @@ const showFooter = computed(() => Boolean(
   gap: var(--space-1);
   min-width: 0;
   color: var(--color-text-secondary);
+}
+
+.agent-monitor-card__endpoint {
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .agent-monitor-card__address :deep(.copy-field__button),
@@ -504,6 +512,7 @@ button.agent-monitor-card__upgrade .i-ph-caret-right { margin-left: auto; flex-s
 
 .agent-monitor-card__footer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   gap: var(--space-1-5);
   margin-top: auto;

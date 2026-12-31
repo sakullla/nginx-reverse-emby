@@ -173,6 +173,7 @@ function handleModalUpdate(nextOpen) {
 
 .svc-delete__list > li {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-0-5);
   padding: var(--space-2) 0;
   color: var(--color-text-primary);

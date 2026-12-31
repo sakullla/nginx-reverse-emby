@@ -31,7 +31,7 @@
           :title="displayName"
           data-testid="service-card-link"
         >
-          {{ displayName }}
+          <template v-for="(part, idx) in breakableUrl(displayName)" :key="idx"><wbr v-if="idx" />{{ part }}</template>
         </RouterLink>
       </div>
 
@@ -304,6 +304,7 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
 
 .svc-card__backend {
   min-width: 0;
+  max-width: 100%;
   overflow-wrap: break-word;
   word-break: normal;
   color: var(--color-text-tertiary);
@@ -390,6 +391,7 @@ const protocol = computed(() => serviceProtocolBadge(props.service, t))
 
 .svc-card__notices {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 .svc-card__notices :deep(.svc-notice) {

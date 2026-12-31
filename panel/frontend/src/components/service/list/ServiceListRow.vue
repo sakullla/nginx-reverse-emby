@@ -28,7 +28,9 @@
     <!-- Name + access address. The copy action stays available on touchscreens. -->
     <div class="svc-row__main">
       <div class="svc-row__title-line">
-        <RouterLink class="svc-row__name" :to="detailRoute" :title="displayName" data-testid="resource-row-title">{{ displayName }}</RouterLink>
+        <RouterLink class="svc-row__name" :to="detailRoute" :title="displayName" data-testid="resource-row-title">
+          <span class="svc-row__name-text"><template v-for="(part, idx) in breakableUrl(displayName)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
+        </RouterLink>
         <ServiceTagList :service="service" @select="$emit('select-tag', $event)" />
       </div>
       <ServiceEntryAddress :service="service" :agents="entryAgents" />
@@ -286,6 +288,13 @@ const factsLabel = computed(() => {
   border-radius: var(--radius-xs);
 }
 
+.svc-row__name wbr { display: none; }
+
+.svc-row__name-text {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .svc-row__name:hover {
   color: var(--color-primary);
   text-decoration: underline;
@@ -514,6 +523,8 @@ const factsLabel = computed(() => {
     justify-self: start;
     display: flex;
     align-items: center;
+    min-width: 0;
+    max-width: 100%;
     min-height: 2.125rem;
     font-size: var(--text-base);
     line-height: 1.25rem;
@@ -521,6 +532,7 @@ const factsLabel = computed(() => {
     overflow-wrap: break-word;
     word-break: normal;
   }
+  .svc-row__name wbr { display: inline; }
 
   .svc-row :deep(.entry-address) { grid-column: start / actions; grid-row: 2; }
   .svc-row__more {

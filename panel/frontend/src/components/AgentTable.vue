@@ -94,11 +94,11 @@
         <span class="agent-table__identity">
           <AgentPlatformMark class="agent-table__platform" :agent="row.agent" />
           <span class="agent-table__name-line">
-            <span class="agent-table__name" :title="row.name">{{ row.name }}</span>
+            <span class="agent-table__name" :title="row.name"><template v-for="(part, idx) in breakableUrl(row.name)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             <span v-if="row.agent.is_local" class="agent-table__local">{{ t('agents.table.localBadge') }}</span>
           </span>
           <span v-if="row.endpoint.primary !== '—' || row.tags.length" class="agent-table__address" :title="row.endpoint.full">
-            <span v-if="row.endpoint.primary !== '—'" class="agent-table__endpoint">{{ row.endpoint.primary }}</span>
+            <span v-if="row.endpoint.primary !== '—'" class="agent-table__endpoint"><template v-for="(part, idx) in breakableUrl(row.endpoint.primary)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             <span v-if="row.endpoint.extraCount" class="agent-table__extra">+{{ row.endpoint.extraCount }}</span>
             <span v-if="row.tags.length" class="agent-table__tags" :title="row.tags.join(', ')">
               <span v-for="tag in row.tags.slice(0, 2)" :key="tag" class="agent-table__tag">{{ tag }}</span>
@@ -120,7 +120,7 @@
           </span>
           <span v-if="row.offline" class="agent-table__note" :title="row.agent.last_seen_at || undefined" data-testid="agent-table-last-seen">{{ row.lastSeen }}</span>
           <span v-else-if="row.syncReason" class="agent-table__note" :title="row.agent.last_apply_message" data-testid="agent-table-sync-reason">{{ row.syncReason }}</span>
-          <span v-else-if="row.showVersion" class="agent-table__version" data-testid="agent-table-version">{{ row.version }}</span>
+          <span v-else-if="row.showVersion" class="agent-table__version" data-testid="agent-table-version"><template v-for="(part, idx) in breakableUrl(row.version)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
         </span>
 
         <!-- Col 3: CPU, memory and disk, one track each so nodes compare downwards -->
@@ -187,6 +187,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { breakableUrl } from '../utils/breakableUrl.js'
 import AgentStatusBadge from './AgentStatusBadge.vue'
 import AgentPlatformMark from './agent/AgentPlatformMark.vue'
 import ListSortButton from './common/ListSortButton.vue'
@@ -407,7 +408,9 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 .agent-table__name-line:last-child { grid-row: 1 / span 2; align-self: center; }
 .agent-table__name-line { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
 .agent-table__name,
-.agent-table__endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-table__endpoint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-table__name wbr,
+.agent-table__endpoint wbr { display: none; }
 .agent-table__name {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -459,7 +462,7 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 }
 
 /* Col 2: Status & Version */
-.agent-table__status { display: grid; gap: 3px; min-width: 0; }
+.agent-table__status { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; }
 .agent-table__status-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); }
 .agent-table__note {
   overflow: hidden;
@@ -486,6 +489,7 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 }
 .agent-table__meter {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   min-width: 0;
   line-height: 1.2;
@@ -537,6 +541,7 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
 /* Col 4: Cycle Traffic */
 .agent-table__traffic {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   min-width: 0;
 }
@@ -620,6 +625,10 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
     overflow-wrap: break-word;
     word-break: normal;
     text-overflow: clip;
+  }
+  .agent-table__name wbr,
+  .agent-table__endpoint wbr {
+    display: inline;
   }
   .agent-table__name { font-size: var(--text-base); }
   .agent-table__content {
