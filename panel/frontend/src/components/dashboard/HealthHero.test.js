@@ -53,9 +53,9 @@ describe('HealthHero', () => {
       ['3 配置已生效', 'neutral'], ['2 待生效', 'info'], ['1 删除中', 'info'], ['1 变更未下发', 'warning'],
       ['1 部分生效', 'warning'], ['2 失败', 'danger'], ['2 已停用', 'neutral']
     ])
-    expect(legend(wrapper, 'nodes')).toEqual([[`20 ${t('agents.status.synced')}`, 'success'], ['5 同步中', 'info'], ['3 同步失败', 'warning'], ['5 离线', 'danger']])
+    expect(legend(wrapper, 'nodes')).toEqual([[`20 ${t('agents.impact.normal')}`, 'neutral'], ['5 同步中', 'info'], ['3 同步失败', 'warning'], ['5 离线', 'danger']])
     expect(legend(wrapper, 'certs')).toEqual([['2 即将过期', 'warning'], ['4 其他（可能含已过期）', 'neutral']])
-    expect(bar(wrapper, 'nodes')).toEqual([['success', 20], ['info', 5], ['warning', 3], ['danger', 5]])
+    expect(bar(wrapper, 'nodes')).toEqual([['neutral', 20], ['info', 5], ['warning', 3], ['danger', 5]])
     expect(bar(wrapper, 'services').reduce((sum, [, count]) => sum + count, 0)).toBe(12)
   })
 

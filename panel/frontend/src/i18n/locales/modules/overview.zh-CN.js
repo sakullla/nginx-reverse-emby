@@ -12,6 +12,7 @@ export default {
     accessError: '无法确认操作权限',
     noAccess: '当前账号没有资源查看权限。',
     evidenceError: '无法读取服务检查结果',
+    evidenceUnavailable: '服务已移除或查看权限有变，请重新核对。',
     evidenceChanged: '服务状态已变化，请刷新概览。',
     totalsError: '无法获取本期用量',
     settingsError: '无法读取流量统计设置',
@@ -87,7 +88,10 @@ export default {
       retry: '重试',
       involves: '涉及 {count} 个服务',
       earliest: '最早 {date}到期',
+      unavailableService: '服务范围有变',
       certsHint: '不含已过期证书',
+      missingCertIds: '{count} 张证书缺少编号',
+      showNext: '再显示 {count} 个',
       undeliveredHint: '查看下发条件与当前版本',
       upgradeHint: '升级后才能接收新配置',
       part: '{count} 个{status}',
@@ -96,7 +100,8 @@ export default {
         services: '查看服务',
         nodes: '查看节点',
         quota: '查看流量额度',
-        certs: '查看证书'
+        certs: '查看证书',
+        allCerts: '全部证书'
       },
       items: {
         services: { title: '{count} 个运行异常' },
@@ -105,7 +110,7 @@ export default {
         blocked: { title: '{count} 个节点的流量被阻断' },
         undelivered: { title: '{count} 个服务的变更未下发', short: '{count} 个服务未下发' },
         sync: { title: '{count} 个节点同步失败', short: '{count} 个节点同步失败' },
-        certs: { title: '{count} 个证书即将过期', short: '{count} 张证书临期' },
+        certs: { title: '{count} 张证书即将过期', short: '{count} 张证书临期' },
         upgrade: { title: '{count} 个节点需要升级', short: '{count} 个节点待升级' }
       }
     },

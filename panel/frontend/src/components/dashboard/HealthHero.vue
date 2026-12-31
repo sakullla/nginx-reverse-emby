@@ -140,9 +140,8 @@ const serviceStat = computed(() => {
 const nodeStat = computed(() => {
   const total = props.nodes?.all
   const stat = composition('nodes', total, [
-    // Same name as in the node list's filter. Not "online": the number above
-    // also counts connected nodes with sync problems.
-    { key: 'synced', status: t('agents.status.synced'), tone: 'success', count: countOf(props.nodes?.online) },
+    // The API includes nodes with no reported revision in this bucket.
+    { key: 'online', status: t('agents.impact.normal'), tone: 'neutral', count: countOf(props.nodes?.online) },
     { key: 'syncing', tone: 'info', count: countOf(props.nodes?.pending) },
     { key: 'sync_failed', tone: 'warning', count: countOf(props.nodes?.failed) },
     { key: 'offline', tone: 'danger', count: countOf(props.nodes?.offline) }

@@ -7,6 +7,7 @@ import { __resetPreferenceCacheForTests } from '../hooks/usePreference'
 import { ONBOARDING_CHECKLIST_KEY, reopenOnboardingChecklist } from '../components/dashboard/onboardingState'
 import { setLocale, t } from '../i18n'
 import { collectLeakedChinese } from '../test/zeroLeak'
+import { fleetCountsQueryOptions } from '../components/dashboard/fleetQueries'
 import { serviceHeadline } from '../components/service/list/servicePresenter'
 
 const FLOW_REQUEST = { page: 1, pageSize: 100, sort: '-traffic' }
@@ -104,7 +105,10 @@ const fetchServicesPage = vi.fn(async () => {
   if (servicesState.isError) throw servicesState.error || new Error('services api down')
   return { items: servicesState.list, total: servicesState.total ?? servicesState.list.length, page: 1, page_size: 20 }
 })
-const fetchService = vi.fn(async id => servicesState.list.find(item => String(item.id) === String(id)) ?? null)
+const fetchService = vi.fn(async id => {
+  if (servicesState.detailError) throw servicesState.detailError
+  return servicesState.list.find(item => String(item.id) === String(id)) ?? null
+})
 
 vi.mock('../hooks/useAttention', () => ({
   useAttention: () => ({
@@ -146,8 +150,11 @@ vi.mock('../components/traffic/DashboardTrafficModule.vue', () => ({
 
 const mountedWrappers = []
 
-async function mountPage() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function createQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } })
+}
+
+async function mountPage(queryClient = createQueryClient()) {
   const wrapper = mount(DashboardPage, {
     attachTo: document.body,
     global: {
@@ -195,6 +202,7 @@ beforeEach(() => {
   servicesState.isLoading = false
   servicesState.isError = false
   servicesState.error = null
+  servicesState.detailError = null
 })
 
 afterEach(() => {
@@ -248,6 +256,117 @@ describe('DashboardPage health overview', () => {
     expect(to('services')).toBe('/services?status=impaired')
     expect(to('undelivered')).toBe('/services?status=blocked')
     expect(wrapper.get('[data-testid="attention-toggle-plan"]').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('loads the reopened checklist when returning to cached counts and active issues', async () => {
+    reopenOnboardingChecklist()
+    const client = createQueryClient()
+    await client.ensureQueryData(fleetCountsQueryOptions())
+    const wrapper = await mountPage(client)
+    expect(wrapper.get('[data-testid="attention-action-services"]').attributes('data-to')).toBe('/services/7')
+    expect(wrapper.get('[data-testid="onboarding-checklist"]').isVisible()).toBe(true)
+    expect(fetchServicesPage).toHaveBeenCalledWith({ page: 1, pageSize: 20 })
+  })
+
+  it('refreshes the same service within one issue group on the overview polling interval', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const observed = code => ({
+        ...servicesState.list[0],
+        backends: [{ url: 'https://backend.example' }],
+        health: { unhealthy: 1, targets: [{ backend: 0, state: 'unhealthy', reason: 'unexpected_status', status_code: code }] }
+      })
+      servicesState.list[0] = observed(503)
+      const wrapper = await mountPage()
+      expect(wrapper.get('[data-testid="attention-evidence"]').text()).toContain('503')
+      servicesState.list[0] = observed(502)
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(fetchService).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await flushPromises()
+      expect(fetchService.mock.calls).toEqual([['7'], ['7']])
+      expect(wrapper.get('[data-testid="attention-evidence"]').text()).toContain('502')
+      expect(wrapper.get('[data-testid="attention-evidence"]').text()).not.toContain('503')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rechecks both sources when the same service ID conflicts with its summary', async () => {
+    fetchService.mockResolvedValueOnce({ ...servicesState.list[0], status: 'active' })
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="attention-evidence"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="dashboard-evidence-error"] button').trigger('click')
+    await flushPromises()
+    expect(attentionState.refetch).toHaveBeenCalledTimes(1)
+    expect(fetchService.mock.calls).toEqual([['7'], ['7']])
+    expect(wrapper.find('[data-testid="dashboard-evidence-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="attention-services"]').text()).toContain(serviceHeadline(servicesState.list[0], t).label)
+  })
+
+  it.each([403, 404])('withdraws the previous service and its evidence on a %i response, then rechecks access', async status => {
+    const wrapper = await mountPage()
+    const row = () => wrapper.get('[data-testid="attention-services"]')
+    expect(row().text()).toContain('Emby')
+    fetchService.mockRejectedValueOnce({ status })
+    await wrapper.get('[data-testid="dashboard-refresh"]').trigger('click')
+    await flushPromises()
+    expect(row().text()).not.toContain('Emby')
+    expect(wrapper.find('[data-to="/services/7"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="attention-evidence"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="attention-action-offline"]').attributes('data-to')).toBe('/agents/a2')
+    await wrapper.get('[data-testid="dashboard-evidence-error"] button').trigger('click')
+    await flushPromises()
+    expect(attentionState.refetch).toHaveBeenCalledTimes(2)
+    expect(row().text()).toContain('Emby')
+    expect(wrapper.get('[data-testid="attention-action-services"]').attributes('data-to')).toBe('/services/7')
+  })
+
+  it('keeps a dated diagnosis during a temporary failure and retries just that service', async () => {
+    const wrapper = await mountPage()
+    servicesState.detailError = { status: 503 }
+    await wrapper.get('[data-testid="dashboard-refresh"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.get('[data-testid="dashboard-evidence-error"]').text()).toContain('刷新失败，显示'))
+    expect(wrapper.get('[data-testid="attention-action-services"]').attributes('data-to')).toBe('/services/7')
+    const requests = fetchService.mock.calls.length
+    servicesState.detailError = null
+    await wrapper.get('[data-testid="dashboard-evidence-error"] button').trigger('click')
+    await flushPromises()
+    expect(fetchService).toHaveBeenCalledTimes(requests + 1)
+    expect(attentionState.refetch).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="dashboard-evidence-error"]').exists()).toBe(false)
+  })
+
+  it('keeps a retired service hidden while permission rechecks fail temporarily', async () => {
+    const client = createQueryClient()
+    const wrapper = await mountPage(client)
+    const row = () => wrapper.get('[data-testid="attention-services"]')
+    await wrapper.get('[data-testid="attention-scope"]').trigger('click')
+    expect(wrapper.get('[data-testid="attention-related"]').text()).toContain('Emby')
+    fetchService.mockRejectedValueOnce({ status: 403 })
+    await wrapper.get('[data-testid="dashboard-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="attention-scope"]').exists()).toBe(false)
+    servicesState.detailError = { status: 503 }
+    await wrapper.get('[data-testid="dashboard-evidence-error"] button').trigger('click')
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(row().text()).not.toContain('Emby')
+    expect(wrapper.find('[data-to="/services/7"]').exists()).toBe(false)
+    servicesState.detailError = null
+    await wrapper.get('[data-testid="dashboard-evidence-error"] button').trigger('click')
+    await flushPromises()
+    expect(row().text()).toContain('Emby')
+  })
+
+  it('keeps an online node with no revisions neutral in the expanded breakdown', async () => {
+    agentsState.list = [{ id: 'new', status: 'online', current_revision: 0, desired_revision: 0 }]
+    setAttention(healthyAttention)
+    const wrapper = await mountPage()
+    await wrapper.get('[data-testid="health-toggle"]').trigger('click')
+    const nodes = wrapper.get('[data-testid="health-stat-nodes"]')
+    expect(nodes.text()).toContain('1 / 1 在线')
+    expect(nodes.text()).toContain('1 未报异常')
+    expect(nodes.text()).not.toContain('已同步')
   })
 
   it('keeps a late diagnosis from attaching to a different incident and hides resolved evidence', async () => {

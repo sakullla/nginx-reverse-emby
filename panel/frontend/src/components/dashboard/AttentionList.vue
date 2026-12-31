@@ -100,18 +100,24 @@
         :data-testid="`attention-group-${group.id}`"
       >
         <li v-for="item in group.items" :key="item.key" :data-testid="`attention-${item.key}`" :data-tone="item.tone">
-          <!-- The collapsed plan retains a direct, counted link to each set. -->
-          <RouterLink
-            v-if="group.id === 'plan' && collapsed"
-            :to="item.to" class="attention-row__link"
-            :data-testid="`attention-action-${item.key}`"
-          >{{ t(`overview.attentionList.items.${item.key}.short`, { count: item.count }) }}</RouterLink>
-          <div v-else class="attention-row" :class="{ 'attention-row--lead': item === lead, 'attention-row--wide': item.allCount }">
+          <template v-if="group.id === 'plan' && collapsed">
+            <button
+              v-if="item.allCertificates || !item.to" type="button"
+              class="attention-row__link" :data-testid="`attention-action-${item.key}`"
+              :aria-controls="`${headingId}-plan`" :aria-expanded="false"
+              @click="openPlan($event)"
+            >{{ item.unavailable ? itemTitle(item) : t(`overview.attentionList.items.${item.key}.short`, { count: item.count }) }}</button>
+            <RouterLink
+              v-else :to="item.to" class="attention-row__link"
+              :data-testid="`attention-action-${item.key}`"
+            >{{ t(`overview.attentionList.items.${item.key}.short`, { count: item.count }) }}</RouterLink>
+          </template>
+          <div v-else class="attention-row" :class="{ 'attention-row--lead': item === lead, 'attention-row--wide': item.allCount || item.allCertificates }">
             <StatusMark :tone="item.key === evidenceKey && headline ? headline.tone : item.tone" />
             <div class="attention-row__text">
               <component
-                :is="item.to && !item.allCount ? RouterLink : 'strong'"
-                :to="item.to && !item.allCount ? item.to : undefined"
+                :is="item.to && !item.allCount && !item.allCertificates ? RouterLink : 'strong'"
+                :to="item.to && !item.allCount && !item.allCertificates ? item.to : undefined"
                 class="attention-row__title tabular-nums"
               >{{ itemTitle(item) }}</component>
               <div v-if="item.parts.length || item.links.length || details(item).length" class="attention-row__detail tabular-nums">
@@ -125,9 +131,9 @@
                 >{{ link.label }}</RouterLink>
                 <template v-if="hiddenCount(item) > 0">
                   <button
-                    v-if="!item.to || item.allCount" type="button" class="attention-row__link"
+                    v-if="!item.to || item.allCount || item.allCertificates" type="button" class="attention-row__link"
                     :data-testid="`attention-expand-${item.key}`" @click="expand(item, $event)"
-                  >{{ t('overview.attentionList.showMore', { count: hiddenCount(item) }) }}</button>
+                  >{{ expandLabel(item) }}</button>
                   <span v-else :data-testid="`attention-more-${item.key}`">{{ t('overview.attentionList.more', { count: hiddenCount(item) }) }}</span>
                 </template>
                 <span v-for="line in details(item)" :key="line">{{ line }}</span>
@@ -206,7 +212,7 @@ const scopeOpen = ref(false)
 const visibleCount = ref(PAGE_SIZE)
 const planOpen = ref(null)
 const collapsed = computed(() => !(planOpen.value ?? !impact.value.length))
-const expanded = ref(new Set())
+const linkLimits = ref({})
 
 function rememberPlanState(group) {
   // A new issue should not remove the focused maintenance shortcut.
@@ -214,6 +220,7 @@ function rememberPlanState(group) {
 }
 
 function itemTitle(item) {
+  if (item.unavailable) return t('overview.attentionList.unavailableService')
   if (item.key === props.evidenceKey && props.headline && item.key !== 'undelivered') return props.headline.label
   return t(`overview.attentionList.items.${item.key}.title`, { count: item.count })
 }
@@ -224,13 +231,28 @@ function actionLabel(item) {
   return t(`overview.attentionList.cta.${item.cta}`)
 }
 
+async function openPlan(event) {
+  const row = event.currentTarget.closest('li')
+  planOpen.value = true
+  await nextTick()
+  row?.querySelector('[data-testid="attention-link"], .btn')?.focus()
+}
+
 function shownLinks(item) {
-  return expanded.value.has(item.key) ? item.links : item.links.slice(0, MAX_LINKS)
+  return item.links.slice(0, linkLimits.value[item.key] || MAX_LINKS)
 }
 
 function hiddenCount(item) {
   if (!item.links.length) return 0
-  return (item.to ? item.count : item.links.length) - shownLinks(item).length
+  const total = item.to && !item.allCertificates ? item.count : item.links.length
+  return Math.max(0, total - shownLinks(item).length)
+}
+
+function expandLabel(item) {
+  const remaining = hiddenCount(item)
+  return remaining > PAGE_SIZE
+    ? t('overview.attentionList.showNext', { count: PAGE_SIZE })
+    : t('overview.attentionList.showMore', { count: remaining })
 }
 
 async function showRelated(event) {
@@ -243,20 +265,25 @@ async function showRelated(event) {
 
 async function expand(item, event) {
   const row = event.currentTarget.closest('li')
-  expanded.value = new Set([...expanded.value, item.key])
+  const start = shownLinks(item).length
+  linkLimits.value[item.key] = start + PAGE_SIZE
   await nextTick()
-  row?.querySelectorAll('[data-testid="attention-link"]')[MAX_LINKS]?.focus()
+  row?.querySelectorAll('[data-testid="attention-link"]')[start]?.focus()
 }
 
 function details(item) {
   const lines = []
-  if (item.key === 'undelivered') lines.push(t('overview.attentionList.undeliveredHint'))
+  if (!item.unavailable && item.key === 'undelivered') lines.push(t('overview.attentionList.undeliveredHint'))
   if (item.key === 'upgrade') lines.push(t('overview.attentionList.upgradeHint'))
   if (item.expiresAt) {
     const date = new Date(item.expiresAt).toLocaleDateString(locale.value, { month: 'short', day: 'numeric' })
     lines.push(t('overview.attentionList.earliest', { date }))
   }
-  if (item.key === 'certs') lines.push(t('overview.attentionList.certsHint'))
+  if (item.key === 'certs') {
+    lines.push(t('overview.attentionList.certsHint'))
+    const missing = item.count - item.links.length
+    if (missing > 0) lines.push(t('overview.attentionList.missingCertIds', { count: missing }))
+  }
   if (item.affected > 0) lines.push(t('overview.attentionList.involves', { count: item.affected }))
   return lines
 }
@@ -299,7 +326,7 @@ function details(item) {
   text-decoration-color: var(--color-border-strong);
   text-underline-offset: 3px;
 }
-.attention-list__alerts, .attention-row__link { display: inline-flex; align-items: center; min-height: 1.625rem; }
+.attention-list__alerts, .attention-row__link { display: inline-flex; align-items: center; min-height: 1.625rem; max-width: 100%; overflow-wrap: anywhere; }
 .attention-list a:not(.btn):hover, .attention-list button:not(.btn):hover, .attention-list__alerts:hover { color: var(--color-primary); text-decoration-color: currentColor; }
 .attention-list__references, .attention-row__detail, .attention-list__rows--compact {
   display: flex;
@@ -314,7 +341,7 @@ function details(item) {
 .attention-list__rows { margin: 0; padding: 0; list-style: none; }
 .attention-list__rows:not(.attention-list__rows--compact) > li + li { border-top: 1px solid var(--color-border-subtle); }
 .attention-list__rows--compact { padding: 0 0 var(--space-4) var(--space-5); }
-.attention-list__rows--compact .attention-row__link { color: var(--color-text-secondary); }
+.attention-list .attention-list__rows--compact .attention-row__link { color: var(--color-text-secondary); }
 .attention-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -352,6 +379,7 @@ function details(item) {
   .attention-row--lead .attention-row__title { font-size: var(--text-lg); }
   .attention-row__action, .attention-callout :deep(.btn) { min-height: 2.75rem; }
   .attention-row__link, .attention-list__alerts { min-height: 2rem; }
+  .attention-row--wide .attention-row__link { padding-block: var(--space-1); }
   .attention-row--wide .attention-row__action { grid-column: 2 / -1; justify-self: start; }
 }
 

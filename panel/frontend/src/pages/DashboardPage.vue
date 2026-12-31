@@ -108,7 +108,7 @@
             <template #evidence-error>
               <div v-if="evidenceError" class="dashboard__notice" role="alert" data-testid="dashboard-evidence-error">
                 {{ evidenceError }}
-                <BaseButton variant="secondary" size="sm" :loading="evidence.isFetching.value" @click="retryEvidence">
+                <BaseButton variant="secondary" size="sm" :loading="evidence.isFetching.value || attentionIsFetching" @click="retryEvidence">
                   {{ t('common.retry') }}
                 </BaseButton>
               </div>
@@ -168,6 +168,7 @@ import { useSystemInfo } from '../hooks/useSystemInfo'
 import { connectedAgentCount } from '../utils/agentHelpers'
 import { useAttention } from '../hooks/useAttention'
 import { useService } from '../hooks/useServices'
+import { serviceReadBlocked } from '../api/serviceModel'
 import { useTrafficAggregate } from '../hooks/useTrafficAggregate'
 import { useAuthState } from '../context/useAuthState'
 import { useAccessControl } from '../context/useAccessControl'
@@ -322,13 +323,13 @@ const nodeNames = computed(() => new Map([
   ...trafficAgents.value.map(agent => [agent.agent_id, agent.name]),
   ...[...offlineAgents.value, ...failedAgents.value, ...upgradeAgents.value].map(node => [node.id, node.name])
 ].filter(([, name]) => name)))
-const attentionItems = computed(() => buildAttentionItems(attention.value, {
+const summaryItems = computed(() => buildAttentionItems(attention.value, {
   offline: fleet.isError.value && attention.value ? null : { count: counts.value?.offline, nodes: offlineAgents.value },
   sync: fleet.isError.value && attention.value ? null : { count: counts.value?.failed, nodes: failedAgents.value },
   upgrade: { count: counts.value?.upgrade, nodes: upgradeAgents.value },
   names: nodeNames.value
 }))
-const guideVisible = computed(() => guideLoaded.value && (!serviceTotal.value || !attentionItems.value.length || onboardingState.value.reopened))
+const guideVisible = computed(() => guideLoaded.value && (!serviceTotal.value || !summaryItems.value.length || onboardingState.value.reopened))
 const sampleEnabled = computed(() => guideActive.value && guideVisible.value && serviceTotal.value > 0)
 const servicesQuery = useQuery({ ...onboardingServicesQueryOptions(), enabled: sampleEnabled })
 const servicesList = computed(() => sampleEnabled.value && !servicesQuery.isError.value ? servicesQuery.data.value?.items || [] : [])
@@ -352,14 +353,26 @@ const quietSummary = computed(() => {
 
 // Load at most one single-service issue even in a large fleet. Reuse
 // the detail cache and pair results by stable ID and group, even mid-refresh.
-const evidenceItem = computed(() => attentionItems.value.find(item =>
-  item.serviceId && item.group === attentionItems.value[0].group
+const evidenceItem = computed(() => summaryItems.value.find(item =>
+  item.serviceId && item.group === summaryItems.value[0].group
 ))
 const evidenceId = computed(() => evidenceItem.value?.serviceId)
 const evidence = useService(evidenceId, { enabled: authed, refetchInterval: 30_000 })
+// useService retires a forbidden or missing object with null. Keep it
+// hidden if the next read fails before access is established again.
+const evidenceUnavailable = computed(() => Boolean(evidenceId.value &&
+  (evidence.data.value === null || serviceReadBlocked(evidence.error.value))))
+// The summary and the service detail are cached separately. On removal or
+// access loss retire the summary's direct links too, including its ID union.
+const attentionItems = computed(() => {
+  if (!evidenceUnavailable.value) return summaryItems.value
+  return summaryItems.value.map(item => item === evidenceItem.value
+    ? { ...item, to: '', links: [], references: null, unavailable: true }
+    : item)
+})
 const matchesEvidence = computed(() => {
   const item = readableSnapshot(evidence)
-  if (!evidenceId.value || String(item?.id) !== String(evidenceId.value) || !serviceNeedsAttention(item)) return false
+  if (evidenceUnavailable.value || !evidenceId.value || String(item?.id) !== String(evidenceId.value) || !serviceNeedsAttention(item)) return false
   const impaired = ['failed', 'degraded'].includes(item.status)
   if (evidenceItem.value.key === 'services') return impaired
   if (evidenceItem.value.key === 'undelivered') return item.status === 'blocked'
@@ -368,13 +381,19 @@ const matchesEvidence = computed(() => {
 const headline = computed(() => matchesEvidence.value ? serviceHeadline(evidence.data.value, t, locale.value) : null)
 const evidenceError = computed(() => {
   if (!evidenceId.value) return ''
+  if (evidenceUnavailable.value) return t('overview.evidenceUnavailable')
   if (evidence.isError.value) return headline.value
     ? t('overview.stale', { time: snapshotTime(evidence.dataUpdatedAt.value, locale.value) })
     : t('overview.evidenceError')
   if (evidence.data.value && !matchesEvidence.value) return t('overview.evidenceChanged')
   return ''
 })
-const retryEvidence = () => evidence.isError.value ? evidence.refetch() : refetchAttention()
+async function retryEvidence() {
+  const options = { cancelRefetch: false }
+  if (evidence.isError.value && !evidenceUnavailable.value) return evidence.refetch(options)
+  // Even a fresh summary can still point at the same stale detail.
+  await Promise.allSettled([evidence.refetch(options), refetchAttention(options)])
+}
 
 // Do not fetch, lay out, or poll a service traffic page until requested.
 const showFlow = ref(false)

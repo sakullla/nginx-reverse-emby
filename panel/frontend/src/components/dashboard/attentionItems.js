@@ -133,6 +133,23 @@ function serviceItems(summary, statuses) {
   return items
 }
 
+// Dashboard expiry windows can vary by certificate lifetime. The
+// certificates page's general expiry filter has a different population.
+function certificateLinks(entries) {
+  const links = new Map()
+  for (const entry of entries) {
+    const id = String(entry?.id ?? '')
+    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)) || links.has(id)) continue
+    const domain = String(entry.domain || '').trim()
+    links.set(id, {
+      key: id,
+      label: domain ? `${domain} · #${id}` : `#${id}`,
+      to: '/certs?search=' + encodeURIComponent('#id=' + id)
+    })
+  }
+  return [...links.values()]
+}
+
 export function buildAttentionItems(attention, fleet = {}) {
   const names = fleet.names || new Map()
   const items = serviceItems(attention?.services, fleet.statuses || new Map())
@@ -162,12 +179,16 @@ export function buildAttentionItems(attention, fleet = {}) {
   const certs = attention?.expiring_certs
   if (countOf(certs?.count)) {
     const entries = Array.isArray(certs.items) ? certs.items : []
+    const links = certificateLinks(entries)
+    const single = certs.count === 1 && links.length === 1
     const dates = entries.map(item => Date.parse(item?.not_after)).filter(Number.isFinite)
     items.push({
       key: 'certs', group: 'plan', tone: 'warning', count: certs.count,
       affected: uniqueAffectedCount(entries.flatMap(item => item?.affected_services || [])),
       expiresAt: dates.length ? Math.min(...dates) : null,
-      to: `${ALL_CERTS_PATH}&expiring=true`, cta: 'certs', parts: [], links: []
+      to: single ? links[0].to : ALL_CERTS_PATH,
+      cta: single ? 'certs' : 'allCerts', parts: [], links,
+      allCertificates: !single
     })
   }
   return sortAttentionItems(items)

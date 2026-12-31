@@ -76,7 +76,7 @@ describe('buildAttentionItems', () => {
     expect(rows.blocked).toMatchObject({ count: 1, to: '/agents/edge-b?tab=traffic', cta: 'quota' })
     expect(rows.sync).toMatchObject({ count: 2, to: '/agents?status=failed' })
     expect(rows.upgrade).toMatchObject({ count: 1, to: '/agents/edge-hk' })
-    expect(rows.certs).toMatchObject({ count: 3, affected: 1, to: '/certs?agentId=__all__&expiring=true', expiresAt: Date.parse('2030-05-11T10:00:00') })
+    expect(rows.certs).toMatchObject({ count: 3, affected: 1, to: '/certs?agentId=__all__', expiresAt: Date.parse('2030-05-11T10:00:00') })
   })
 
   it('names services only when their state is known, and then links a single one directly', () => {
@@ -185,6 +185,55 @@ describe('AttentionList', () => {
     expect(links()).toHaveLength(0)
   })
 
+  it('opens the exact expiring certificate without applying the broader list expiry filter', async () => {
+    const items = buildAttentionItems({ ...busyAttention, expiring_certs: {
+      count: 1, items: [{ id: 17, domain: 'media.example', affected_services: [{ id: 10 }] }]
+    } })
+    const wrapper = mountList({ items })
+    const action = () => wrapper.get('[data-testid="attention-action-certs"]')
+    expect(action().attributes('href')).toBe('/certs?search=%23id%3D17')
+    await wrapper.get('[data-testid="attention-toggle-plan"]').trigger('click')
+    expect(action().attributes('href')).toBe('/certs?search=%23id%3D17')
+    const link = wrapper.get('[data-testid="attention-certs"] [data-testid="attention-link"]')
+    expect(link.text()).toContain('media.example')
+    expect(link.attributes('href')).toBe(action().attributes('href'))
+  })
+
+  it('opens exact certificate links in batches and distinguishes shared domains from the whole inventory', async () => {
+    const certs = Array.from({ length: 18 }, (_, i) => ({ id: i + 1, domain: 'same.example' }))
+    const items = buildAttentionItems({ ...busyAttention, expiring_certs: { count: 18, items: certs } })
+    const wrapper = mountList({ items })
+    const row = () => wrapper.get('[data-testid="attention-certs"]')
+    const links = () => row().findAll('[data-testid="attention-link"]')
+    await row().get('[data-testid="attention-action-certs"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(links()).toHaveLength(3)
+    expect(document.activeElement).toBe(links()[0].element)
+    expect(links()[1].text()).toContain('same.example · #2')
+    expect(row().get('[data-testid="attention-action-certs"]').text()).toBe('全部证书')
+    expect(row().get('[data-testid="attention-action-certs"]').attributes('href')).toBe('/certs?agentId=__all__')
+    await row().get('[data-testid="attention-expand-certs"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(links()).toHaveLength(15)
+    expect(document.activeElement).toBe(links()[3].element)
+    await row().get('[data-testid="attention-expand-certs"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(links().map(link => link.attributes('href'))).toEqual(certs.map(({ id }) => '/certs?search=%23id%3D' + id))
+    expect(document.activeElement).toBe(links()[15].element)
+  })
+
+  it('uses no guessed links for incomplete certificate summaries or malformed IDs', async () => {
+    const items = buildAttentionItems({ expiring_certs: {
+      count: 6, items: [{ id: 11 }, { id: '11' }, {}, { id: '4&secret=bad' }, { id: -1 }, { id: 0 }]
+    } })
+    const wrapper = mountList({ items })
+    const row = wrapper.get('[data-testid="attention-certs"]')
+    expect(row.findAll('[data-testid="attention-link"]').map(link => link.text())).toEqual(['#11'])
+    expect(row.find('[data-testid="attention-expand-certs"]').exists()).toBe(false)
+    expect(row.text()).toContain('5 张证书缺少编号')
+    expect(row.text()).not.toContain('secret')
+  })
+
   it('keeps counted links reachable when maintenance is collapsed, then explains each item', async () => {
     const wrapper = mountList({ items: buildAttentionItems(busyAttention, upgradeFleet) })
     const toggle = wrapper.get('[data-testid="attention-toggle-plan"]')
@@ -210,7 +259,7 @@ describe('AttentionList', () => {
       ['查看流量额度', '/agents/edge-b?tab=traffic'],
       ['查看服务', '/services?status=blocked'],
       ['查看节点', '/agents?status=failed'],
-      ['查看证书', '/certs?agentId=__all__&expiring=true'],
+      ['全部证书', '/certs?agentId=__all__'],
       ['查看节点', '/agents/edge-hk']
     ])
     expect(wrapper.get('[data-testid="attention-action-offline"]').attributes('aria-label')).toBe('查看节点：2 个节点离线')

@@ -12,6 +12,7 @@ export default {
     accessError: 'Could not verify permissions',
     noAccess: 'This account cannot view resources.',
     evidenceError: 'Could not load service checks',
+    evidenceUnavailable: 'The service was removed or access changed. Check again.',
     evidenceChanged: 'The service status changed. Refresh the overview.',
     totalsError: 'Could not load usage for this cycle',
     settingsError: 'Could not load traffic settings',
@@ -87,7 +88,10 @@ export default {
       retry: 'Retry',
       involves: 'Involves {count} service | Involves {count} services',
       earliest: 'First expires {date}',
-      certsHint: 'Excludes expired ones',
+      unavailableService: 'Service access changed',
+      certsHint: 'Excludes expired certificates',
+      missingCertIds: '{count} certificate lacks an ID | {count} certificates lack IDs',
+      showNext: 'Show next {count}',
       undeliveredHint: 'Check deployment requirements and the current version',
       upgradeHint: 'Required to receive new configuration',
       part: '{count} {status}',
@@ -96,7 +100,8 @@ export default {
         services: 'View services',
         nodes: 'View nodes',
         quota: 'View quota',
-        certs: 'View certificates'
+        certs: 'View certificate',
+        allCerts: 'All certificates'
       },
       items: {
         services: { title: '{count} impaired service | {count} impaired services' },
