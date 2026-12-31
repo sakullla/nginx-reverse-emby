@@ -172,7 +172,9 @@ export function serviceEntrySummary(service = {}) {
 export function serviceClientAddress(service = {}, agents = [], t) {
   const entry = service.entry || {}
   if (service.kind !== 'port') {
-    const address = parseWebClientAddress(entry.frontend_url) ? text(entry.frontend_url) : ''
+    const parsed = parseWebClientAddress(entry.frontend_url)
+    const address = parsed ? text(entry.frontend_url) : ''
+    if (parsed && isLoopbackHost(parsed.host)) return { display: address, copy: address, loopback: true }
     return { display: address, copy: address }
   }
   const agent = agents.find((item) => item.id === service.entry_agent_id)
@@ -929,6 +931,7 @@ export function serviceCanDiagnose(service) {
 
 export function serviceConnectivityCommand(service = {}, agents = []) {
   if (service?.kind === 'web') {
+    if (isLoopbackEntry(service)) return ''
     const url = safeHttpHref(service?.entry?.frontend_url)
     return url ? `curl -I ${url}` : ''
   }

@@ -123,7 +123,7 @@
             </span>
             <div v-if="attentionCount && !compact" class="svc-topo__facts">
               <button
-                v-if="canDiagnose"
+                v-if="canWrite && canDiagnose"
                 type="button"
                 class="svc-topo__action"
                 data-testid="topology-action-diagnose"
@@ -184,6 +184,7 @@ import { RouterLink } from 'vue-router'
 import { breakableUrl } from '../../../utils/breakableUrl.js'
 import { StatusMark, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import {
   formatServiceTimestamp,
   isHttpsWebService,
@@ -214,6 +215,7 @@ const props = defineProps({
 defineEmits(['diagnose'])
 
 const { t, locale } = useI18n()
+const { canWrite } = useResourceAccess()
 const showAll = ref(false)
 watch(() => props.service.id, () => { showAll.value = false })
 

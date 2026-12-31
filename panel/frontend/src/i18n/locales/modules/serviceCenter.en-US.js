@@ -32,7 +32,7 @@ export default {
       inspectAction: 'Inspect',
       troubleshootAction: 'Diagnose',
       loopbackLabel: 'Entry node only',
-      loopbackHint: 'This port only listens on the loopback interface. Test on the entry node. If it runs in a container, test inside that container.',
+      loopbackHint: 'This address points to the local machine. Test on the entry node or inside its container.',
       loopbackPort: 'Local port',
       loopbackCheck: 'Local access check',
       healthyCount: '{count} healthy',
@@ -437,6 +437,7 @@ export default {
       backendTimeout: 'Probe timed out',
       hops: {
         confirmed: 'Entry reachable',
+        localUnverified: 'Local access not verified',
         unverified: 'External access not verified',
         stale: 'Verify again',
         connected: 'Connected',

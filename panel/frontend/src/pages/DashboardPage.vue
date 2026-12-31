@@ -42,6 +42,7 @@
         :services-total="serviceTotal"
         :online-agent-count="onlineCount"
         :node-issue="nodeIssue"
+        :can-join="canJoin"
         :issue-node="issueNode"
         :issue-filter="issueFilter"
         :loaded="guideVisible"
@@ -97,6 +98,7 @@
             :nodes-retrying="retryingAgents"
             :no-nodes="nodeTotal === 0 && !agentsErrorMessage"
             :can-write="canWrite"
+            :can-join="canJoin"
             :emphasize="!zeroServices || onboardingState.dismissed"
             :summary="quietSummary.text"
             :summary-to="quietSummary.to"
@@ -201,6 +203,7 @@ const { actor, can, loading: accessLoading, error: accessError, refreshActor } =
 const denied = computed(() => Boolean(actor.value && !can('resource.read')))
 const authed = computed(() => Boolean(hasToken.value && !denied.value))
 const canWrite = computed(() => authed.value && can('resource.write'))
+const canJoin = computed(() => authed.value && can('system.admin'))
 const retryAccess = () => refreshActor({ force: true }).catch(() => undefined)
 
 // Counts and complete sets are from the same server snapshot, never a

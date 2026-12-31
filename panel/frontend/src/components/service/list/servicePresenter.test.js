@@ -469,6 +469,20 @@ describe('servicePresenter dense row helpers', () => {
     })
   })
 
+  it('distinguishes a local Web address from a public site backed by a local application', () => {
+    for (const host of ['localhost', '127.0.0.1', '[::1]', '[::ffff:127.0.0.1]']) {
+      const url = 'http://' + host + ':8096'
+      const service = { kind: 'web', status: 'active', entry: { frontend_url: url } }
+      expect(serviceListAccess(service)).toMatchObject({ loopback: true, display: url, copy: url })
+      expect(serviceConnectivityCommand(service)).toBe('')
+      expect(serviceGuidance(service, t).text).toBe('serviceCenter.guide.loopbackHint')
+      service.entry.frontend_url = 'http://media.example.com'
+      service.backends = [{ url }]
+      expect(serviceClientAddress(service).loopback).toBeFalsy()
+      expect(serviceConnectivityCommand(service)).toContain('media.example.com')
+    }
+  })
+
   it('preserves explicit loopback bindings without directing clients to the node public address', () => {
     const hosts = [{ id: 'edge', public_host: 'edge.example.net' }]
     for (const [listen_host, address] of [

@@ -90,7 +90,7 @@
               {{ fix.label }}
             </BaseButton>
             <BaseButton
-              v-if="canRetry"
+              v-if="canWrite && canRetry"
               variant="secondary"
               size="sm"
               :loading="retrying"
@@ -101,7 +101,7 @@
               {{ t('serviceCenter.actions.retry') }}
             </BaseButton>
             <BaseButton
-              v-if="canDiagnose"
+              v-if="canWrite && canDiagnose"
               variant="secondary"
               size="sm"
               data-testid="quick-inspect-diagnose"
@@ -120,7 +120,7 @@
               {{ t('serviceCenter.links.viewAccessLogs') }}
             </BaseButton>
             <BaseButton
-              v-if="resolvedService.status !== 'deleting'"
+              v-if="canWrite && resolvedService.status !== 'deleting'"
               variant="secondary"
               size="sm"
               data-testid="quick-inspect-edit"
@@ -131,7 +131,7 @@
             </BaseButton>
           </div>
           <BaseMenu
-            v-if="resolvedService.status !== 'deleting'"
+            v-if="canWrite && resolvedService.status !== 'deleting'"
             :items="[serviceToggleItem(resolvedService, t, toggling)]"
             :aria-label="t('serviceCenter.actions.manage')"
             variant="icon"
@@ -338,6 +338,7 @@ import { currentServiceSnapshot, serviceReadBlocked } from '../../../api/service
 import { useService } from '../../../hooks/useServices.js'
 import { formatBytes } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 
 function createTemplatePair() {
   let renderFn = null
@@ -381,6 +382,7 @@ const emit = defineEmits([
 ])
 
 const { t, locale } = useI18n()
+const { canWrite } = useResourceAccess()
 
 function onDockedKeydown(event) {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return

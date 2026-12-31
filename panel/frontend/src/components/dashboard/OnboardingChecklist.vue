@@ -37,9 +37,9 @@
         </span>
         <h2>{{ t(`overview.onboarding.${nodeIssue}Title`) }}</h2>
         <strong v-if="issueNode" class="onboarding__node-name">{{ issueNode.name || issueNode.id }}</strong>
-        <p>{{ t(`overview.onboarding.${nodeIssue}Hint`) }}</p>
+        <p>{{ t(nodeIssue === 'join' && !canJoin ? 'overview.joinRequiresAdmin' : `overview.onboarding.${nodeIssue}Hint`) }}</p>
         <div class="onboarding__actions">
-          <BaseButton :to="nodeTarget" :variant="secondary ? 'secondary' : 'primary'" data-testid="onboarding-add-node">
+          <BaseButton v-if="nodeIssue !== 'join' || canJoin" :to="nodeTarget" :variant="secondary ? 'secondary' : 'primary'" data-testid="onboarding-add-node">
             {{ t(`overview.onboarding.${nodeIssue}Action`) }}
             <span class="i-ph-arrow-right" aria-hidden="true"></span>
           </BaseButton>
@@ -133,7 +133,7 @@
           <span class="i-ph-arrow-right" aria-hidden="true"></span>
         </BaseButton>
       </article>
-      <div class="onboarding__remote">
+      <div v-if="canJoin" class="onboarding__remote">
         <span class="i-ph-hard-drives" aria-hidden="true"></span>
         <span>{{ t('overview.onboarding.remoteHint') }}</span>
         <BaseButton to="/agents" variant="ghost" size="sm" data-testid="dashboard-quick-nodes">
@@ -173,6 +173,7 @@ const props = defineProps({
   issueNode: { type: Object, default: null },
   issueFilter: { type: String, default: '' },
   secondary: Boolean,
+  canJoin: { type: Boolean, default: true },
   refreshing: { type: Boolean, default: false },
   loaded: { type: Boolean, default: false }
 })

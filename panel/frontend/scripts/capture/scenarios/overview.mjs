@@ -24,9 +24,15 @@ export const steps = [
       await open('/', L('概览', 'Overview'))
       await page.locator('[data-testid="attention-list"] [data-tone]').first().waitFor({ timeout: 5000 })
       await page.getByTestId('attention-link').first().waitFor({ timeout: 5000 })
-      await page.getByTestId('traffic-flow-chart').waitFor({ timeout: 15000 })
+      const toggleFlow = page.getByTestId('dashboard-toggle-flow')
+      await toggleFlow.waitFor({ timeout: 5000 })
+      if (await toggleFlow.getAttribute('aria-expanded') !== 'false' || await page.getByTestId('traffic-flow-chart').count()) {
+        throw new Error('The overview must defer traffic topology until requested')
+      }
       await checkFirstScreen(page)
       await capture('dashboard')
+      await toggleFlow.click()
+      await page.getByTestId('traffic-flow-chart').waitFor({ timeout: 15000 })
 
       // Traffic flow: a node with its routes highlighted, then the table.
       const flow = page.getByTestId('traffic-flow')
@@ -75,7 +81,7 @@ export const steps = [
     order: 101,
     async run({ page, L, capture, withMockFlags }) {
       await withMockFlags({ allHealthy: true }, async () => {
-        await page.getByTestId('attention-clear').getByText(L('运行正常', 'All healthy'), { exact: true }).waitFor({ timeout: 15000 })
+        await page.getByTestId('attention-clear').getByText(L('当前未发现需处理的异常', 'No issues reported that need action'), { exact: true }).waitFor({ timeout: 15000 })
         if (await page.getByTestId('attention-list').count()) throw new Error('A healthy overview must not list problems')
         await capture('dashboard-healthy')
       }, { urlPath: '/' })

@@ -3,6 +3,7 @@ import { onCredentialIdentityChange } from '../../../api/authState'
 import { copyText } from '../../../utils/clipboard'
 import { messageStore } from '../../../stores/messages'
 import { serviceDetailLocation } from '../detail/serviceContext.js'
+import { isLoopbackEntry } from '../serviceHosts.js'
 import { parseWebClientAddress } from '../fields/serviceAddress'
 import { serviceBackendEntries, serviceCertificateInfo, serviceClientAddress, servicePublicationState } from '../list/servicePresenter.js'
 
@@ -83,7 +84,9 @@ export function publishProgress(service, t, locale) {
   const failed = targets.filter(row => row.state === 'unhealthy').length
   if (failed) details.push(t('serviceWizard.publication.backendFailed', { count: failed, total: targets.length }))
   else if (checked) details.push(t('serviceWizard.publication.backendPassed', { count: checked, total: targets.length }))
-  if (guide.key === 'stale') details.push(t('serviceWizard.publication.stale'))
+  if (synced && isLoopbackEntry(service)) {
+    details.push(t(guide.key === 'confirmed' ? 'serviceCenter.clientCheck.confirmed' : 'serviceCenter.guide.loopbackHint'))
+  } else if (guide.key === 'stale') details.push(t('serviceWizard.publication.stale'))
   else if (guide.key === 'confirmed') details.push(t('serviceWizard.publication.confirmed'))
   else if (synced) details.push(t('serviceWizard.publication.unverified'))
   return { title, ...(guide.firstSample ? { firstSample: true } : {}), detail: details.join(' · '), pending, issue, finished: !pending && !issue && guide.key !== 'unknown' }

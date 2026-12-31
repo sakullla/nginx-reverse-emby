@@ -107,8 +107,8 @@ describe('LoginPage', () => {
     expect(wrapper.get('.token-help__toggle').attributes('aria-expanded')).toBe('true')
   })
 
-  it('shows the API error message when token verification fails', async () => {
-    verifyToken.mockRejectedValue({ response: { data: { message: '令牌已过期' } } })
+  it.each(['令牌已过期', 'Token expired'])('recognizes the legacy expiration response %s without echoing raw text', async (message) => {
+    verifyToken.mockRejectedValue({ response: { data: { message } } })
     const wrapper = mount(LoginPage)
 
     await wrapper.get('#token-input').setValue('expired-token')
@@ -116,8 +116,10 @@ describe('LoginPage', () => {
     await flushPromises()
 
     expect(push).not.toHaveBeenCalled()
-    expect(wrapper.get('#login-error').text()).toBe('令牌已过期')
-    expect(wrapper.get('#token-input').attributes('aria-invalid')).toBeUndefined()
+    expect(wrapper.get('#login-error').text()).toContain('已过期')
+    expect(wrapper.get('#login-error').text()).toContain('获取新令牌')
+    expect(wrapper.get('#token-input').attributes('aria-invalid')).toBe('true')
+    expect(localStorage.getItem('panel_token')).toBeNull()
   })
 
   it('sets aria-describedby on token input only when an error exists', async () => {

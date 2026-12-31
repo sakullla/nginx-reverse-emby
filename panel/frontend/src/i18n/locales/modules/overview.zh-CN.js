@@ -19,6 +19,7 @@ export default {
     refresh: '刷新概览',
     agentsErrorTitle: '节点列表加载失败',
     agentsErrorFallback: '请检查控制面连接后重试',
+    joinRequiresAdmin: '请联系管理员接入节点。节点可用后，你就可以发布服务。',
     emptyNodesTitle: '还没有节点',
     emptyNodesDesc: '接入一台节点后，即可发布和管理服务。',
     emptyNodesAction: '加入节点',
@@ -245,7 +246,8 @@ export default {
       categoryFallback: '系列',
       emptyServicesTitle: '暂无服务流量数据',
       emptyServicesDesc: '服务产生流量后将在此显示排行',
-      emptyNodesTitle: '暂无节点数据',
+      joinRequiresAdmin: '请联系管理员接入节点。节点可用后，你就可以发布服务。',
+    emptyNodesTitle: '暂无节点数据',
       emptyNodesDesc: '节点上报流量后将在此显示排行',
       breakdown: {
         search: '搜索名称或 ID',

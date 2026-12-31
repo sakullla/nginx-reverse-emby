@@ -232,7 +232,15 @@ function agentOptionsReply(params = {}) {
   return { items: rows.slice(0, size), total: rows.length, page: params.page || 1, page_size: size }
 }
 
+const currentActor = ref(null)
+const resolvingIdentity = ref(false)
+vi.mock('../../context/useAccessControl.js', () => ({
+  useAccessControl: () => ({ actor: currentActor, loading: resolvingIdentity })
+}))
+
 beforeEach(() => {
+  currentActor.value = null
+  resolvingIdentity.value = false
   localStorage.clear()
   sessionStorage.clear()
   resetPickerStack()
@@ -366,6 +374,44 @@ function sharingRequests() {
 }
 
 describe('ServicesListPage', () => {
+  it('waits for initial access without flashing a denial or showing writes and reports a denied read without retrying it', async () => {
+    resolvingIdentity.value = true
+    const wrapper = mountPage()
+    await settle()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="services-create"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="service-row-1"]').exists()).toBe(false)
+    currentActor.value = { permissions: [] }
+    resolvingIdentity.value = false
+    await settle()
+    expect(wrapper.get('[role="alert"]').find('button').exists()).toBe(false)
+    currentActor.value = { permissions: ['resource.read'] }
+    await settle()
+    expect(wrapper.find('[data-testid="service-row-1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="services-create"]').exists()).toBe(false)
+  })
+
+  it('withdraws bulk and write actions on role change but keeps inspection and log navigation', async () => {
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="services-select"]').trigger('click')
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="resource-row-select"]').setValue(true)
+    currentActor.value = { permissions: ['resource.read'] }
+    await settle()
+    for (const name of ['services-create', 'services-select', 'resource-row-select']) {
+      expect(wrapper.find('[data-testid="' + name + '"]').exists()).toBe(false)
+    }
+    const row = wrapper.get('[data-testid="service-row-1"]')
+    await row.get('[data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    expect(document.querySelector('[data-testid="quick-inspect-edit"]')).toBeNull()
+    expect(document.querySelector('[data-testid="quick-inspect-diagnose"]')).toBeNull()
+    document.querySelector('[data-testid="quick-inspect-logs"]').click()
+    await settle()
+    expect(mocks.routerPush).toHaveBeenCalledWith({ path: '/logs', query: { service_id: '1' } })
+    expect(mocks.batchServices).not.toHaveBeenCalled()
+  })
+
   it('expands extra tags for filtering, keeping Escape local to the expanded group or row menu', async () => {
     const wrapper = mountPage()
     await settle()

@@ -70,9 +70,9 @@
       <StatusMark tone="neutral" />
       <div class="attention-row__text">
         <strong>{{ t('overview.emptyNodesTitle') }}</strong>
-        <span>{{ t(canWrite ? 'overview.emptyNodesDesc' : 'overview.readOnly') }}</span>
+        <span>{{ t(canJoin ? 'overview.emptyNodesDesc' : canWrite ? 'overview.joinRequiresAdmin' : 'overview.readOnly') }}</span>
       </div>
-      <BaseButton v-if="canWrite" to="/agents" variant="secondary" size="sm">{{ t('overview.emptyNodesAction') }}</BaseButton>
+      <BaseButton v-if="canJoin" to="/agents" variant="secondary" size="sm">{{ t('overview.emptyNodesAction') }}</BaseButton>
     </div>
 
     <div
@@ -185,6 +185,7 @@ const props = defineProps({
   nodesRetrying: Boolean,
   noNodes: Boolean,
   canWrite: { type: Boolean, default: true },
+  canJoin: { type: Boolean, default: true },
   emphasize: { type: Boolean, default: true },
   summary: { type: String, default: '' },
   summaryTo: { type: String, default: '' },

@@ -32,5 +32,11 @@ export function isLoopbackHost(value) {
 }
 
 export function isLoopbackEntry(service) {
-  return service?.kind === 'port' && isLoopbackHost(service.entry?.listen_host)
+  if (service?.kind === 'port') return isLoopbackHost(service.entry?.listen_host)
+  if (service?.kind !== 'web' || !service.entry?.frontend_url) return false
+  try {
+    return isLoopbackHost(new URL(service.entry.frontend_url).hostname)
+  } catch {
+    return false
+  }
 }

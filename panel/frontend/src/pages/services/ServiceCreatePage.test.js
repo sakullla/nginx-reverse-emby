@@ -129,7 +129,13 @@ async function publish(wrapper) {
   await flushPromises()
 }
 
+const currentActor = ref(null)
+vi.mock('../../context/useAccessControl.js', () => ({
+  useAccessControl: () => ({ actor: currentActor })
+}))
+
 beforeEach(() => {
+  currentActor.value = null
   localStorage.clear()
   messageStore.clearAll()
   resetPickerStack()
@@ -165,6 +171,15 @@ afterEach(() => {
 })
 
 describe('ServiceCreatePage — streamlined one-step publisher', () => {
+  it('keeps a direct publish link readable but never submits a form without write permission', async () => {
+    currentActor.value = { permissions: ['resource.read'] }
+    const { wrapper } = await mountPage('/services/new?kind=port')
+    expect(wrapper.get('[data-testid="publish-readonly"]').text()).toContain('仅可查看')
+    expect(wrapper.find('[data-testid="wizard-submit-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="wizard-back-link"]').exists()).toBe(true)
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+  })
+
   it('focuses first screen on type, compact preset pills, access address, backend, entry node and two-way forwarding mode', async () => {
     const { wrapper } = await mountPage()
     const core = wrapper.get('[data-testid="workbench-core-section"]')

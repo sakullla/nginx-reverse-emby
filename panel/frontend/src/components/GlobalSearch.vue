@@ -423,7 +423,7 @@ import { useOverlayViewport } from '../composables/useOverlayViewport'
 import { getAgentEndpointLabel, splitDdnsDomains } from '../utils/agentHelpers.js'
 import { copyText } from '../utils/clipboard.js'
 import { isKnownStatus, nodeStatusId, statusTone } from '../utils/statusSemantics'
-import { formatServiceProtocol } from '../api/serviceModel'
+import { formatServiceProtocol, serviceReadBlocked } from '../api/serviceModel'
 import { serviceBackendLabels, serviceListAccess, serviceHeadline } from './service/list/servicePresenter'
 import { safeChangeText } from './service/editor/serviceDiff'
 import * as api from '../api'
@@ -431,6 +431,8 @@ import { fetchAlertRules } from '../api/alerts'
 import { fetchPlugins } from '../api/plugins'
 import { formatRuleConditionSummary } from './alerts/alertModel'
 import { useI18n } from '../i18n'
+import { useResourceAccess } from '../context/resourceAccess.js'
+import { useAccessControl } from '../context/useAccessControl.js'
 import { DEFAULT_ACCENT, accents, useOptionalTheme } from '../context/ThemeContext'
 import { normalizePluginAppItems } from './layout/navigation'
 import { presentCertificate } from './certs/certificatePresentation'
@@ -456,8 +458,8 @@ function readRecentSearches() {
     const raw = globalThis.localStorage?.getItem(RECENT_STORAGE_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed
+    if (parsed?.scope !== searchScope.value || !Array.isArray(parsed.items)) return []
+    return parsed.items
       .map((item) => String(item || '').trim())
       .filter((item) => item.length >= 2)
       .slice(0, RECENT_MAX_ITEMS)
@@ -471,7 +473,7 @@ function writeRecentSearches(items) {
     if (!items.length) {
       globalThis.localStorage?.removeItem(RECENT_STORAGE_KEY)
     } else {
-      globalThis.localStorage?.setItem(RECENT_STORAGE_KEY, JSON.stringify(items))
+      globalThis.localStorage?.setItem(RECENT_STORAGE_KEY, JSON.stringify({ scope: searchScope.value, items }))
     }
   } catch {
     // Ignore storage quota or private-mode errors.
@@ -516,7 +518,7 @@ const themeContext = useOptionalTheme()
 const { depth, register, unregister, isTopModal } = useModalStack('global-search')
 const queryClient = inject('VUE_QUERY_CLIENT', null)
 const pluginAppItems = ref([])
-const recentSearches = ref(readRecentSearches())
+const recentSearches = ref([])
 
 function readIsDarkTheme() {
   if (themeContext?.resolvedScheme?.value) return themeContext.resolvedScheme.value === 'dark'
@@ -555,6 +557,27 @@ function applyThemePreset(accentId) {
       // Ignore storage errors.
     }
   }
+}
+
+const { canRead, canWrite, canAdmin } = useResourceAccess()
+const { actor } = useAccessControl()
+// Store one history per browser, tied to the last readable identity and
+// scope. Never use the panel token as an identifier or persist it here.
+const searchScope = computed(() => {
+  const current = actor.value
+  if (!current) return ''
+  return JSON.stringify([
+    current.id, current.username, current.permissions?.includes('*'),
+    [...(current.visible_resource_groups || [])].sort()
+  ])
+})
+
+function availableCommand(command) {
+  if (command.action || command.id === 'settings') return true
+  if (!canRead.value) return false
+  if (command.create === 'agents' || ['pki', 'marketplace', 'plugin-repositories'].includes(command.id)) return canAdmin.value
+  if (command.create || command.to?.startsWith('/services/new') || command.id === 'alertRule') return canWrite.value
+  return true
 }
 
 const quickActions = computed(() => [
@@ -606,7 +629,7 @@ const quickActions = computed(() => [
     desc: t('globalSearch.quickActions.guideDesc'),
     action: 'help'
   }
-])
+].filter(availableCommand))
 
 function resourceIcon(item) {
   if (item._type === 'service') return item.kind === 'port' ? 'relay' : 'egress'
@@ -661,7 +684,7 @@ const quickNavItems = computed(() => [
   { id: 'marketplace', label: t('globalSearch.quickNav.marketplace'), description: t('globalSearch.quickNav.marketplaceDesc'), to: '/plugins/marketplace' },
   { id: 'plugin-repositories', label: t('globalSearch.quickNav.pluginRepositories'), description: t('globalSearch.quickNav.pluginRepositoriesDesc'), to: '/plugins/repositories' },
   { id: 'settings', label: t('globalSearch.quickNav.systemSettings'), description: t('globalSearch.quickNav.systemSettingsDesc'), to: '/settings' }
-])
+].filter(availableCommand))
 
 // Keep command matches local and place them after existing resources so a
 // search for an app can still open the installed service with Enter.
@@ -711,7 +734,7 @@ function navigationMatches(q, commandsOnly = false) {
       description: t('globalSearch.quickActions.themePresetDesc', { name })
     }
   })
-  const commands = [...tasks, ...creation, ...themePresets, ...quickNavItems.value]
+  const commands = [...tasks, ...creation, ...themePresets, ...quickNavItems.value].filter(availableCommand)
   const tokens = q.split(/\s+/).filter(Boolean)
   return commands
     .filter((nav) => {
@@ -750,6 +773,7 @@ const failedResources = ref([])
 const copyShortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '') ? '⌘C' : 'Ctrl C'
 const copiedServiceId = ref(null)
 
+let accessVersion = 0
 let searchCache = null
 let alertRulesCache = null
 let previousActiveElement = null
@@ -907,7 +931,7 @@ function selectScope(scopeId, button) {
 
 function recordRecentSearch(rawTerm) {
   const term = String(rawTerm || '').trim()
-  if (term.length < 2) return
+  if (!canRead.value || term.length < 2) return
   const next = [
     term,
     ...recentSearches.value.filter((item) => item.toLowerCase() !== term.toLowerCase())
@@ -1156,7 +1180,8 @@ async function handleCopyService({ item, copy: address }) {
 }
 
 async function loadPluginApps({ force = false } = {}) {
-  if (typeof api.fetchPluginUIRoutes !== 'function') {
+  const version = accessVersion
+  if (!canRead.value || typeof api.fetchPluginUIRoutes !== 'function') {
     pluginAppItems.value = []
     return []
   }
@@ -1169,6 +1194,7 @@ async function loadPluginApps({ force = false } = {}) {
         retry: false
       })
       : await api.fetchPluginUIRoutes()
+    if (version !== accessVersion) return []
     const normalized = normalizePluginAppItems(routes)
     const prevKey = pluginAppItems.value.map((item) => `${item.key}:${item.label}:${item.href}`).join('|')
     const nextKey = normalized.map((item) => `${item.key}:${item.label}:${item.href}`).join('|')
@@ -1176,16 +1202,41 @@ async function loadPluginApps({ force = false } = {}) {
       pluginAppItems.value = normalized
     }
     return normalized
-  } catch {
+  } catch (err) {
+    if (version === accessVersion && serviceReadBlocked(err)) pluginAppItems.value = []
     return pluginAppItems.value
   }
 }
+
+// A change in resource groups can narrow results without changing the role.
+// Discard pending results and local caches before showing the new scope.
+watch([canRead, searchScope], ([allowed, scope], [, previousScope]) => {
+  accessVersion++
+  searchId.value++
+  clearTimeout(searchDebounceTimer.value)
+  invalidateCache()
+  resetCopyFeedback()
+  pluginAppItems.value = []
+  results.value = []
+  lastMatchedAgents.value = []
+  failedResources.value = []
+  if (previousScope && (previousScope !== scope || !allowed)) {
+    query.value = ''
+    writeRecentSearches([])
+  }
+  recentSearches.value = allowed ? readRecentSearches() : []
+  activeScope.value = 'all'
+  isLoading.value = false
+  if (!props.open || !canRead.value) return
+  void loadPluginApps({ force: true })
+  if (hasQuery.value && !commandsOnly.value) void doSearch(query.value, { force: true })
+})
 
 watch(() => props.open, (isOpen) => {
   if (isOpen) {
     register()
     previousActiveElement = document.activeElement
-    recentSearches.value = readRecentSearches()
+    recentSearches.value = canRead.value ? readRecentSearches() : []
     activeIndex.value = flatEntries.value.length ? 0 : -1
     void loadPluginApps()
     nextTick(() => {
@@ -1215,7 +1266,7 @@ watch(query, (val) => {
   activeScope.value = 'all'
   // A local action can be selected immediately. Never preselect it while
   // waiting for resource results, which have priority for an unmodified Enter.
-  isLoading.value = Boolean(val?.trim()) && !commandsOnly.value
+  isLoading.value = canRead.value && Boolean(val?.trim()) && !commandsOnly.value
   activeIndex.value = !isLoading.value && flatEntries.value.length ? 0 : -1
   if (!isLoading.value) return
   searchDebounceTimer.value = setTimeout(() => {
@@ -1243,7 +1294,9 @@ function refreshSearch() {
 async function loadPlugins({ force = false } = {}) {
   const now = Date.now()
   if (!force && searchCache && (now - searchCache.fetchedAt) < CACHE_TTL_MS) return searchCache.plugins
+  const version = accessVersion
   const plugins = await fetchPlugins()
+  if (version !== accessVersion) return []
   searchCache = { fetchedAt: Date.now(), plugins: Array.isArray(plugins) ? plugins : [] }
   return searchCache.plugins
 }
@@ -1259,7 +1312,9 @@ async function loadAlertRules({ force = false } = {}) {
     }
     return alertRulesCache.rules
   }
+  const version = accessVersion
   const rules = await fetchAlertRules()
+  if (version !== accessVersion) return []
   const list = Array.isArray(rules) ? rules : []
   alertRulesCache = { fetchedAt: Date.now(), rules: list }
   queryClient?.setQueryData?.(['alert-rules'], list)
@@ -1307,7 +1362,7 @@ function matchesAlertRule(rule, q, idQuery) {
 // no per-node requests and no full lists.
 async function doSearch(val, { force = false } = {}) {
   const trimmed = String(val || '').trim()
-  if (!trimmed) {
+  if (!trimmed || !canRead.value || commandsOnly.value) {
     results.value = []
     lastMatchedAgents.value = []
     failedResources.value = []
@@ -1400,6 +1455,7 @@ function openBeginnerGuide() {
 }
 
 function runQuickAction(action) {
+  if (!availableCommand(action)) return
   if (action.action === 'help') {
     openBeginnerGuide()
     return

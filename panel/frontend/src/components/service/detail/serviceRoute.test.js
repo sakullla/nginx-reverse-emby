@@ -22,6 +22,13 @@ const relay = { ...direct, service_agent_id: 'home', path: { mode: 'relay', dete
 const states = (service) => serviceRouteHops(service, t).map((hop) => `${hop.id}:${hop.state}:${hop.label}`)
 
 describe('serviceRouteHops', () => {
+  it('sends a loopback check to the entry machine without treating an origin probe as confirmation', () => {
+    const local = { ...direct, entry: { frontend_url: 'http://127.0.0.1:8096' }, checks: [probe] }
+    expect(states(local)).toEqual(['public:unknown:localUnverified', 'backend:ok:connected'])
+    expect(states({ ...local, client_check: confirmed })[0]).toBe('public:ok:confirmed')
+    expect(states({ ...local, client_check: { ...confirmed, stale: true } })[0]).toBe('public:unknown:stale')
+  })
+
   it('reports nothing as normal without evidence, even when every node applied the configuration', () => {
     expect(states(direct)).toEqual(['public:unknown:unverified', 'backend:unknown:untested'])
     expect(states(relay)).toEqual(['public:unknown:unverified', 'relay:unknown:untested', 'backend:unknown:untested'])

@@ -48,11 +48,31 @@ afterEach(() => {
   clearAuthToken()
   dismissRecentPublish()
   messageStore.clearAll()
+  vi.restoreAllMocks()
   vi.useRealTimers()
   setLocale('zh-CN', { persist: false })
 })
 
 describe('recent publication', () => {
+  it('announces the receipt once when visible and keeps the fallback actions above a scrolled list', async () => {
+    showList([pending])
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    rect.mockReturnValue({ top: 94, height: 80, bottom: 174 })
+    messageStore.success('Other notification')
+    notifyServicePublished({ service: pending, t })
+    await flushPromises()
+    expect(messageStore.state.messages.map(item => item.text)).toEqual(['Other notification'])
+    expect(wrapper.get('[role="status"]').text()).toContain('等待节点同步')
+    copyText.mockResolvedValueOnce({ ok: true })
+    await wrapper.get('[data-testid="recent-publish-copy"]').trigger('click')
+    expect(copyText).toHaveBeenCalledWith(pending.entry.frontend_url)
+    rect.mockReturnValue({ top: -120, height: 80, bottom: -40 })
+    notifyServicePublished({ service: pending, t })
+    await flushPromises()
+    const fallback = messageStore.state.messages.find(item => item.id === recentPublish.value.toastId)
+    expect(fallback.actions.map(item => item.id)).toEqual(['copy-address', 'view-detail'])
+  })
+
   it('tracks only the recent ID outside the current filter and stops fetching after sync', async () => {
     const filtered = [{ id: 100, name: 'Match' }]
     showList(filtered)

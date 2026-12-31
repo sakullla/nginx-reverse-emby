@@ -137,7 +137,11 @@ async function handleLogin() {
   } catch (e) {
     const status = e?.status ?? e?.response?.status
     const code = e?.response?.data?.code || e?.code
-    if (code === 'token_expired' || code === 'expired_token') errorKey.value = 'login.errorExpired'
+    // Older control planes returned a message without a machine-readable error code.
+    const message = e?.response?.data?.message
+    const legacyExpired = !e?.response?.data?.code && (status == null || status === 401) &&
+      (message === '令牌已过期' || message === 'Token expired' || message === 'token expired')
+    if (code === 'token_expired' || code === 'expired_token' || legacyExpired) errorKey.value = 'login.errorExpired'
     else if (status === 401) errorKey.value = 'login.errorInvalid'
     else if (status === 403) errorKey.value = 'login.errorForbidden'
     else if (status === 429) errorKey.value = 'login.errorThrottled'

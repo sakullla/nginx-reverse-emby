@@ -20,6 +20,7 @@ export function useResourceAccess() {
     })
   }
   return {
+    resolving: computed(() => Boolean(loading?.value && !actor?.value)),
     canRead: permission('resource.read'),
     canWrite: permission('resource.write'),
     canAdmin: permission('system.admin'),

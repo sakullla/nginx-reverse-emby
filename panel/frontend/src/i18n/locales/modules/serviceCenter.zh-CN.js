@@ -32,7 +32,7 @@ export default {
       inspectAction: '检查',
       troubleshootAction: '排查',
       loopbackLabel: '仅入口节点',
-      loopbackHint: '该端口仅监听回环地址。请在入口节点上测试。如果节点运行在容器内，请在该容器中测试。',
+      loopbackHint: '这是回环地址，请在入口节点上验证。节点运行在容器内时，请在容器中测试。',
       loopbackPort: '本机监听端口',
       loopbackCheck: '本机访问验证',
       healthyCount: '正常 {count}',
@@ -437,6 +437,7 @@ export default {
       backendTimeout: '探测超时',
       hops: {
         confirmed: '入口可访问',
+        localUnverified: '本机访问待验证',
         unverified: '外部访问待验证',
         stale: '需重新验证',
         connected: '连接正常',

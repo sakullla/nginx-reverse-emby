@@ -82,11 +82,11 @@
           <BaseButton v-else variant="secondary" size="sm" @click="$emit('open-tab', 'diagnostics')">
             {{ t('serviceCenter.detail.tabs.diagnostics') }}
           </BaseButton>
-          <BaseButton v-if="guidance.key === 'backendHealth'" variant="secondary" size="sm" data-testid="health-edit-backend" @click="$emit('edit', { field: 'backends' })">
+          <BaseButton v-if="canWrite && guidance.key === 'backendHealth'" variant="secondary" size="sm" data-testid="health-edit-backend" @click="$emit('edit', { field: 'backends' })">
             {{ t('serviceCenter.guide.editTarget') }}
           </BaseButton>
         </span>
-        <span v-else-if="guidance.key === 'probe'" class="svc-overview__group" data-testid="health-attention-probe">
+        <span v-else-if="canWrite && guidance.key === 'probe'" class="svc-overview__group" data-testid="health-attention-probe">
           <BaseButton variant="secondary" size="sm" @click="$emit('edit', { field: 'backends' })">{{ t('serviceCenter.guide.editTarget') }}</BaseButton>
         </span>
         <span v-else-if="guidance.key === 'unverified'" class="svc-overview__group" data-testid="health-attention-verify">
@@ -114,7 +114,7 @@
           </BaseButton>
         </span>
 
-        <span v-if="cutoverVisible" class="svc-overview__group" data-testid="overview-cutover-banner">
+        <span v-if="canWrite && cutoverVisible" class="svc-overview__group" data-testid="overview-cutover-banner">
           <!-- A retry publishes the new entry again; the old one keeps serving. -->
           <BaseButton
             v-if="retryPlace === 'cutover'"
@@ -365,6 +365,7 @@ import ServiceRecentChanges from './ServiceRecentChanges.vue'
 import ServiceTopologyDiagram from './ServiceTopologyDiagram.vue'
 import { nodeSyncState, serviceReachability } from './serviceHealth.js'
 import { useI18n } from '../../../i18n'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import { updateRelayListener } from '../../../api'
 import { messageStore } from '../../../stores/messages.js'
 import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
@@ -399,6 +400,7 @@ const props = defineProps({
 const emit = defineEmits(['retry', 'complete-cutover', 'cancel-cutover', 'check', 'refresh', 'monitoring', 'open-tab', 'edit', 'show-check'])
 
 const { locale, t } = useI18n()
+const { canWrite } = useResourceAccess()
 
 const showAllIssues = ref(false)
 const tuningRelay = ref('')
@@ -433,7 +435,7 @@ const clientNeedsCheck = computed(() => (
   props.service.client_check?.stale && !['deleting', 'disabled'].includes(guidance.value.key)
 ))
 const canRetry = computed(() => serviceCanRetry(props.service))
-const canDiagnose = computed(() => serviceCanDiagnose(props.service))
+const canDiagnose = computed(() => canWrite.value && serviceCanDiagnose(props.service))
 
 const showFailureBanner = computed(() => (
   !needsUpgrade.value
@@ -460,6 +462,7 @@ const cutoverVisible = computed(() => visibleIssues.value.includes('cutover'))
 // Retry is one operation for the whole service: show it once, where the text
 // asks for it. The page hides its own menu entry meanwhile.
 const retryPlace = computed(() => {
+  if (!canWrite.value) return ''
   if (visibleIssues.value.includes('deleting')) return 'deleting'
   if (cutoverVisible.value && props.service.cutover.last_error) return 'cutover'
   if (canRetry.value && (failureVisible.value || guidance.value.key === 'applyError')) return 'failure'
@@ -507,7 +510,7 @@ const performanceHint = computed(() => {
   return props.service.performance_hint || props.service.path?.performance_hint || null
 })
 const performanceHintText = computed(() => formatPerformanceHintMessage(performanceHint.value, t))
-const canTuneRelayListener = computed(() => Boolean(performanceHint.value?.listener_id && performanceHint.value?.listener_agent_id))
+const canTuneRelayListener = computed(() => canWrite.value && Boolean(performanceHint.value?.listener_id && performanceHint.value?.listener_agent_id))
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
 const certIsPrimary = computed(() => ['certError', 'certificate'].includes(guidance.value.key))
 const certificateRoute = computed(() => serviceCertificateRoute(props.service, props.timeContext))

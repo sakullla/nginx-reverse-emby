@@ -1,6 +1,7 @@
 import { computed } from 'vue'
 import { formatBytes } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import {
   formatShortDate,
   serviceAgentRoute,
@@ -89,6 +90,7 @@ export function serviceToggleItem(service, t, busy = false) {
 
 export function useServiceListItem(props, emit) {
   const { t, locale } = useI18n()
+  const { canWrite } = useResourceAccess()
   const headline = computed(() => serviceHeadline(props.service, t, locale.value))
   const detailRoute = computed(() => ({ name: 'service-detail', params: { id: String(props.service.id) } }))
   const displayName = computed(() => serviceDisplayName(props.service, t))
@@ -136,9 +138,13 @@ export function useServiceListItem(props, emit) {
       ? { id: 'attention', ...attention.value, reason: waiting.value?.reason || attention.value.reason }
       : waiting.value && { id: 'waiting', ...waiting.value },
     { id: 'cert', ...serviceCertificateNotice(props.service, t) }
-  ].filter((notice) => notice?.reason && notice.reason !== headline.value.label).map((notice) => ({ ...notice, to: serviceNoticeRoute(props.service, notice.action) })))
+  ].filter((notice) => notice?.reason && notice.reason !== headline.value.label).map((notice) => {
+    const to = serviceNoticeRoute(props.service, notice.action)
+    return canWrite.value || to ? { ...notice, to } : { ...notice, action: null }
+  }))
 
   const menuItems = computed(() => {
+    if (!canWrite.value) return [{ id: 'inspect', label: t('serviceCenter.actions.quickInspect') }]
     const deleting = props.service?.status === 'deleting'
     const items = [
       { id: 'inspect', label: t('serviceCenter.actions.quickInspect') },
@@ -190,6 +196,7 @@ export function useServiceListItem(props, emit) {
 
   function handleMenuSelect(item) {
     const id = typeof item === 'string' ? item : item?.id
+    if (!canWrite.value && id !== 'inspect') return
     if (id === 'toggle-enabled') emit(id, props.service, !props.service.enabled)
     else if (id) emit(id, props.service)
   }

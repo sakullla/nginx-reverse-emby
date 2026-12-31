@@ -156,7 +156,7 @@
             compare
           />
           <BaseButton
-            v-if="entry.version === history.current_version && ['failed', 'pending', 'degraded'].includes(service.status)"
+            v-if="canWrite && entry.version === history.current_version && ['failed', 'pending', 'degraded'].includes(service.status)"
             variant="secondary"
             size="sm"
             :loading="retrying"
@@ -224,6 +224,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { fetchServiceHistory, restoreService } from '../../../api'
 import { useI18n } from '../../../i18n'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import { BaseButton, BaseCallout, BaseInput, BaseModal, BaseSegmented, CopyField, SectionCard, SkeletonList, StatusMark } from '../../base'
 import { formatServiceTimestamp, serviceNodeName } from '../list/servicePresenter'
 import { historyActionLabel, historyFieldLabel, historySourceLabel, historyStatusLabel, historyStatusTone, historyText } from './historyPresenter.js'
@@ -238,6 +239,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['refresh', 'retry'])
 const { isEnglish: en, t, locale } = useI18n()
+const { canWrite } = useResourceAccess()
 const qc = useQueryClient()
 const history = ref(null)
 const loading = ref(false)

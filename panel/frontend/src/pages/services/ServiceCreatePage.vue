@@ -19,7 +19,10 @@
     </PageHeader>
 
     <SectionCard padding="md" class="service-create-page__card">
+      <p v-if="resolving" role="status">{{ t('common.loading') }}</p>
+      <p v-else-if="!canWrite" role="status" data-testid="publish-readonly">{{ t('overview.readOnly') }}</p>
       <ServiceWorkbenchForm
+        v-else
         ref="formRef"
         :key="sessionKey"
         mode="create"
@@ -61,8 +64,10 @@ import { ServiceWorkbenchForm } from '../../components/service/workbench'
 import { serviceDetailLocation } from '../../components/service/detail/serviceContext.js'
 import { useEgressProfiles } from '../../hooks/useEgressProfiles'
 import { useI18n } from '../../i18n'
+import { useResourceAccess } from '../../context/resourceAccess.js'
 
 const { t } = useI18n()
+const { canWrite, resolving } = useResourceAccess()
 const route = useRoute()
 const router = useRouter()
 

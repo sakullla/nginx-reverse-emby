@@ -54,11 +54,18 @@ export const steps = [
 
       // One service: the same review without the list.
       await open('/services/1', 'Emby 家庭影院')
-      await page.getByTestId('detail-enable-switch').locator('[role="switch"]').or(page.locator('[role="switch"][data-testid="detail-enable-switch"]')).first().click()
+      if (await page.getByTestId('detail-enable-switch').count()) throw new Error('Disabling must stay in the management menu')
+      await page.getByTestId('detail-more-menu').locator('.base-menu__trigger').click()
+      await page.locator('[data-menu-item="toggle-enabled"]').click()
       await page.locator('[data-testid="apply-service-action"]:enabled').waitFor({ timeout: 10000 })
       await capture('service-disable-confirm')
       await page.keyboard.press('Escape')
       await reviewed.waitFor({ state: 'hidden', timeout: 4000 })
+      const enabled = await page.evaluate(async () => {
+        const api = await import('/src/api/index.js')
+        return (await api.fetchService(1)).enabled
+      })
+      if (!enabled) throw new Error('Cancelling the single-service preview disabled the service')
     }
   },
   {

@@ -702,6 +702,7 @@ describe('DashboardPage with zero services', () => {
     [[{ id: 'a', status: 'online', sync_status: 'failed' }, { id: 'b', status: 'online', sync_status: 'failed' }], '检查节点状态', '/agents?status=failed'],
     [[{ id: 'fail', status: 'online', sync_status: 'failed' }], '检查节点状态', '/agents/fail']
   ])('offers the appropriate recovery path for %j', async (nodes, title, target) => {
+    if (!nodes.length) access.permissions.push('system.admin')
     agentsState.list = nodes
     const wrapper = await mountPage()
     expect(wrapper.get('[data-testid="onboarding-step-node"]').text()).toContain(title)
@@ -712,6 +713,18 @@ describe('DashboardPage with zero services', () => {
     expect(wrapper.find('[data-testid="dashboard-empty-add-web"]').exists()).toBe(false)
     await wrapper.get('[data-testid="dashboard-resume"]').trigger('click')
     expect(wrapper.get('[data-testid="onboarding-step-node"]').text()).toContain(title)
+  })
+
+  it('lets a publisher use an existing node but reserves enrollment for an administrator', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="dashboard-quick-nodes"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="onboarding-add-web"]').attributes('data-to')).toContain('/services/new')
+    agentsState.list = []
+    const withoutNodes = await mountPage()
+    expect(withoutNodes.find('[data-testid="onboarding-add-node"]').exists()).toBe(false)
+    expect(withoutNodes.get('[data-testid="onboarding-step-node"]').text()).toContain('联系管理员')
+    await withoutNodes.get('[data-testid="onboarding-dismiss"]').trigger('click')
+    expect(withoutNodes.find('[data-testid="dashboard-empty-nodes"] a').exists()).toBe(false)
   })
 
   it('keeps publishing available if the node awaiting an upgrade is offline', async () => {

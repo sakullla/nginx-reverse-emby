@@ -24,7 +24,7 @@
 
       <template v-if="service" #actions>
         <BaseButton
-          v-if="service.status !== 'deleting' && activeTab !== 'settings'"
+          v-if="canWrite && service.status !== 'deleting' && activeTab !== 'settings'"
           variant="primary"
           size="sm"
           data-testid="detail-edit-btn"
@@ -35,7 +35,7 @@
           <span class="service-detail-page__edit-long">{{ t('serviceCenter.actions.editConfig') }}</span>
           <span class="service-detail-page__edit-short">{{ t('serviceCenter.actions.edit') }}</span>
         </BaseButton>
-        <span data-testid="detail-more-menu">
+        <span v-if="moreItems.length" data-testid="detail-more-menu">
           <BaseMenu
             :items="moreItems"
             variant="icon"
@@ -47,8 +47,9 @@
       </template>
     </PageHeader>
 
+    <p v-if="resolving" role="status">{{ t('common.loading') }}</p>
     <ErrorState
-      v-if="serviceQuery.isError.value"
+      v-else-if="!canRead || serviceQuery.isError.value"
       :title="isNotFound ? t('serviceCenter.detail.notFoundTitle') : t('serviceCenter.detail.loadErrorTitle')"
       :message="isForbidden ? t('serviceCenter.guide.noAccess') : isNotFound ? t('serviceCenter.detail.notFoundDesc') : (serviceQuery.error.value?.message || '')"
       :retry-label="t('serviceCenter.actions.retry')"
@@ -141,7 +142,12 @@
 
           <!-- Settings (?tab=settings): unified ServiceWorkbenchForm + danger zone -->
           <div v-else-if="activeTab === 'settings'" class="service-detail-page__stack service-detail-page__settings">
+            <template v-if="!canWrite">
+              <p role="status" data-testid="detail-readonly">{{ t('overview.readOnly') }}</p>
+              <ServiceConfigSummary :service="service" />
+            </template>
             <ServiceSettingsEditor
+              v-else
               ref="settingsEditorRef"
               mode="edit"
               :service="service"
@@ -153,7 +159,7 @@
               @reset="clearSettingsErrors"
             />
             <SectionCard
-              v-if="service.status !== 'deleting'"
+              v-if="canWrite && service.status !== 'deleting'"
               :title="t('serviceCenter.detail.dangerTitle')"
               :description="t('serviceCenter.detail.dangerDesc')"
               heading-tag="h3"
@@ -256,7 +262,7 @@
 
     <!-- Unified Slide-Over Workbench Drawer for Edit & Clone -->
     <ServiceWorkbenchDrawer
-      v-if="workbenchMounted && !blockedRead"
+      v-if="canWrite && workbenchMounted && !blockedRead"
       v-model="workbenchOpen"
       :mode="workbenchMode"
       :service="service"
@@ -265,9 +271,9 @@
       @created="onCloneCreated"
     />
 
-    <ServiceActionPreview v-if="!blockedRead" ref="actionPreview" />
+    <ServiceActionPreview v-if="canWrite && !blockedRead" ref="actionPreview" />
     <ServiceDeleteModal
-      :services="deleteOpen && !blockedRead ? [deletingService] : null"
+      :services="canWrite && deleteOpen && !blockedRead ? [deletingService] : null"
       :agents="agents"
       :submitting="deleteMutation.isPending.value"
       :error="deleteError"
@@ -345,10 +351,12 @@ import { useEgressProfiles } from '../../hooks/useEgressProfiles.js'
 import { useSystemInfo } from '../../hooks/useSystemInfo.js'
 import { messageStore } from '../../stores/messages.js'
 import { useI18n } from '../../i18n'
+import { useResourceAccess } from '../../context/resourceAccess.js'
 
 import { serviceToggleItem } from '../../components/service/list/useServiceListItem.js'
 import ServiceActionPreview from '../../components/service/editor/ServiceActionPreview.vue'
 import ServiceMonitoring from '../../components/service/detail/ServiceMonitoring.vue'
+import ServiceConfigSummary from '../../components/service/detail/ServiceConfigSummary.vue'
 import ServiceHistory from '../../components/service/detail/ServiceHistory.vue'
 import { writeOptions, serviceActionInput } from '../../components/service/editor/serviceChanges'
 const actionPreview = ref(null)
@@ -366,6 +374,7 @@ const VALID_TABS = Object.keys(TAB_ICONS)
 const LEGACY_TABS = { traffic: 'activity', logs: 'activity', resources: 'diagnostics' }
 
 const { t, locale } = useI18n()
+const { canRead, canWrite, canAdmin, resolving } = useResourceAccess()
 const route = useRoute()
 const router = useRouter()
 
@@ -551,11 +560,11 @@ async function setTab(next) {
 
 // Queries
 const { hasToken } = useAuthState()
-const serviceQuery = useService(serviceId)
+const serviceQuery = useService(serviceId, { enabled: canRead })
 const egressProfilesQuery = useEgressProfiles()
 const systemInfoQuery = useSystemInfo()
 
-const blockedRead = computed(() => serviceReadBlocked(serviceQuery.error.value))
+const blockedRead = computed(() => !canRead.value || serviceReadBlocked(serviceQuery.error.value))
 const service = computed(() => blockedRead.value ? null : serviceQuery.data.value || null)
 const alertChannelsQuery = useQuery({
   queryKey: ['alert-channels', 'service-overview'],
@@ -582,7 +591,7 @@ const agents = computed(() => mergeAgentLists(agentsFromServices(service.value),
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data.value) ? egressProfilesQuery.data.value : []))
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
 const readStatus = computed(() => Number(serviceQuery.error.value?.status ?? serviceQuery.error.value?.response?.status))
-const isForbidden = computed(() => [401, 403].includes(readStatus.value) || serviceQuery.error.value?.forbidden === true)
+const isForbidden = computed(() => !canRead.value || [401, 403].includes(readStatus.value) || serviceQuery.error.value?.forbidden === true)
 const isNotFound = computed(() => readStatus.value === 404 || serviceQuery.error.value?.notFound === true)
 
 const logsAgentId = ref('')
@@ -613,7 +622,7 @@ watch(workbenchOpen, (open) => {
 })
 
 function openEditDrawer(payload = null) {
-  if (!service.value || service.value.status === 'deleting') return
+  if (!canWrite.value || !service.value || service.value.status === 'deleting') return
   workbenchMounted.value = true
   workbenchMode.value = 'edit'
   workbenchFocusField.value = typeof payload?.field === 'string' ? payload.field.trim() : ''
@@ -629,7 +638,7 @@ function onCloneCreated({ service: created } = {}) {
 }
 
 function openCloneDrawer() {
-  if (!service.value || service.value.status === 'deleting') return
+  if (!canWrite.value || !service.value || service.value.status === 'deleting') return
   workbenchMounted.value = true
   workbenchMode.value = 'clone'
   workbenchFocusField.value = ''
@@ -665,11 +674,16 @@ const moreItems = computed(() => {
     danger: true,
     disabled: service.value?.status === 'deleting'
   })
-  return items
+  return items.filter(item => {
+    if (item.id === 'alerts') return true
+    if (item.id === 'ai') return canAdmin.value
+    return canWrite.value
+  })
 })
 
 function handleMoreSelect(item) {
   const id = typeof item === 'string' ? item : item?.id
+  if (!moreItems.value.some(item => item.id === id && !item.disabled)) return
   if (id === 'clone') openCloneDrawer()
   else if (id === 'retry') handleRetry()
   else if (id === 'diagnose') runDiagnosticsFromMenu()
@@ -692,7 +706,7 @@ watch([autoRunDiagnostics, diagnosticsRef], ([requested, panel]) => {
   delete query.run
   delete query.check
   router.replace({ query })
-  panel.runDiagnostics()
+  if (canWrite.value) panel.runDiagnostics()
 }, { flush: 'post' })
 
 // Opening a manual access check must never run a probe or record a result.
@@ -710,6 +724,7 @@ async function showHealthCheck(target) {
 }
 
 async function runDiagnosticsFromMenu() {
+  if (!canWrite.value) return
   if (activeTab.value === 'diagnostics' && diagnosticsRef.value) {
     await diagnosticsRef.value.runDiagnostics()
     return
@@ -734,8 +749,8 @@ const deleteMutation = useDeleteService({ notify: false })
 const savingSettings = ref(false)
 const patchingClientCheck = ref(false)
 const deleteOpen = ref(false)
-watch(blockedRead, blocked => {
-  if (!blocked) return
+watch([blockedRead, canWrite], ([blocked, allowed]) => {
+  if (!blocked && allowed) return
   workbenchOpen.value = false
   workbenchMounted.value = false
   closeDeleteModal()
@@ -745,11 +760,11 @@ watch(blockedRead, blocked => {
 const deleteError = ref('')
 
 async function handleToggleEnabled(enabled) {
-  if (!service.value) return
+  if (!canWrite.value || !service.value) return
   try {
     const target = service.value
     const token = await actionPreview.value.review(target, enabled ? 'enable' : 'disable')
-    if (token === null) return
+    if (!canWrite.value || token === null) return
     await patchMutation.mutateAsync({ id: target.id, patch: { enabled }, ...writeOptions(target, token) })
   } catch (err) {
     messageStore.error(err, t('serviceCenter.detail.loadErrorTitle'))
@@ -757,28 +772,28 @@ async function handleToggleEnabled(enabled) {
 }
 
 async function handleRetry() {
-  if (!service.value) return
+  if (!canWrite.value || !service.value) return
   const target = service.value
   const token = await actionPreview.value.review(target, 'retry')
-  if (token !== null) await retryMutation.mutateAsync(serviceActionInput(target, token))
+  if (canWrite.value && token !== null) await retryMutation.mutateAsync(serviceActionInput(target, token))
 }
 
 async function handleCompleteCutover() {
-  if (!service.value) return
+  if (!canWrite.value || !service.value) return
   const target = service.value
   const token = await actionPreview.value.review(target, 'cutover/complete')
-  if (token !== null) await completeCutoverMutation.mutateAsync(serviceActionInput(target, token))
+  if (canWrite.value && token !== null) await completeCutoverMutation.mutateAsync(serviceActionInput(target, token))
 }
 
 async function handleCancelCutover() {
-  if (!service.value) return
+  if (!canWrite.value || !service.value) return
   const target = service.value
   const token = await actionPreview.value.review(target, 'cutover/cancel')
-  if (token !== null) await cancelCutoverMutation.mutateAsync(serviceActionInput(target, token))
+  if (canWrite.value && token !== null) await cancelCutoverMutation.mutateAsync(serviceActionInput(target, token))
 }
 
 async function handleUpdateClientCheck(clientCheck) {
-  if (!service.value) return
+  if (!canWrite.value || !service.value) return
   patchingClientCheck.value = true
   try {
     await patchMutation.mutateAsync({
@@ -795,7 +810,7 @@ async function handleUpdateClientCheck(clientCheck) {
 }
 
 async function handleSaveSettings(payload) {
-  if (!service.value) return
+  if (!canWrite.value || !service.value) return
   savingSettings.value = true
   clearSettingsErrors()
   try {
@@ -828,6 +843,7 @@ async function handleSaveSettings(payload) {
 }
 
 function openDeleteModal() {
+  if (!canWrite.value) return
   deletingService.value = service.value
   deleteError.value = ''
   deleteOpen.value = true
@@ -839,7 +855,7 @@ function closeDeleteModal() {
 }
 
 async function confirmDelete() {
-  if (!service.value) return
+  if (!canWrite.value || !service.value) return
   deleteError.value = ''
   try {
     const result = await deleteMutation.mutateAsync(serviceActionInput(deletingService.value))

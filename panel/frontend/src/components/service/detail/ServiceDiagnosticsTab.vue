@@ -24,6 +24,7 @@
           data-testid="diagnostic-copy-summary"
         />
         <BaseButton
+          v-if="canWrite"
           variant="primary"
           size="sm"
           :loading="busy"
@@ -203,7 +204,7 @@
             :data-testid="`diagnostic-remediation-btn-${item.id}`"
           />
           <BaseButton
-            v-else
+            v-else-if="canWrite"
             :variant="item.priority === 'primary' ? 'primary' : 'secondary'"
             size="sm"
             :loading="runningRemediationId === item.id"
@@ -364,6 +365,7 @@ import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
 import { safeChangeText } from '../editor/serviceDiff.js'
 import { messageStore } from '../../../stores/messages.js'
 import { useI18n } from '../../../i18n'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import {
   formatListenErrorSummary,
   formatRemediationDescription,
@@ -381,6 +383,7 @@ const props = defineProps({
 const emit = defineEmits(['edit-service', 'refresh'])
 
 const { locale, t } = useI18n()
+const { canWrite } = useResourceAccess()
 
 const diagnoseMutation = useDiagnoseService({ notify: false })
 const retryMutation = useRetryService()
@@ -409,11 +412,12 @@ const portProtocol = computed(() => String(props.service.entry?.protocol || '').
 const isUdpService = computed(() => !isHttp.value && portProtocol.value === 'udp')
 const isTcpUdpService = computed(() => !isHttp.value && portProtocol.value === 'tcp_udp')
 const unavailableReason = computed(() => {
+  if (!canWrite.value) return t('overview.readOnly')
   if (props.service.status === 'deleting' || props.service.deletion?.pending) return t('serviceCenter.diagnostics.deleting')
   if (props.service.enabled === false || props.service.status === 'disabled') return t('serviceCenter.diagnostics.disabled')
   return ''
 })
-const runBlocked = computed(() => forbidden.value || !serviceCanDiagnose(props.service))
+const runBlocked = computed(() => !canWrite.value || forbidden.value || !serviceCanDiagnose(props.service))
 const activeListenError = computed(() => diagnoseListenError.value || props.service.listen_error || null)
 const activeListenErrorText = computed(() => formatListenErrorSummary(activeListenError.value, t))
 // The hint quotes the probe latency; without evidence the generic text remains.
@@ -546,6 +550,9 @@ const currentIssues = computed(() => serviceIssues(props.service))
 const expandRemediations = computed(() => {
   if (busy.value) return false
   if (activeListenError.value) return true
+  // The origin replied over HTTP. An entry firewall command cannot
+  // resolve a 5xx, so keep that optional reference behind its disclosure.
+  if (responseErrors.value.length && remediations.value.every(item => item.id === 'copy_firewall_command')) return false
   if (finished.value) return conclusionTone.value !== 'success'
   return ['failed', 'blocked', 'degraded'].includes(props.service.status)
     || currentIssues.value.some(issue => issue.kind !== 'backend_health' && issue.state === 'failed')
@@ -627,7 +634,7 @@ function remediationDesc(item) {
 }
 
 async function executeRemediation(item) {
-  if (!item || runningRemediationId.value || busy.value || deniedActions.value.includes(item.id)) return
+  if (!canWrite.value || !item || runningRemediationId.value || busy.value || deniedActions.value.includes(item.id)) return
   if (item.action === 'edit_service') {
     emit('edit-service', { field: item.target_field || '' })
     return

@@ -47,8 +47,12 @@ export const steps = [
         await checkHelp('web', 'frontend-host-input', 'app.example.com')
         await submit.click()
         await page.waitForURL(/\/services(?:\?|$)/, { timeout: 10000 })
-        await page.getByTestId('toast-copy-service-address').waitFor({ timeout: 8000 })
-        await page.getByTestId('toast-view-service-detail').waitFor({ timeout: 8000 })
+        await page.getByTestId('recent-publish-open').waitFor({ timeout: 8000 })
+        const copy = page.getByTestId('recent-publish-copy')
+        await copy.waitFor({ timeout: 8000 })
+        if (!/^https?:\/\/app\.example\.com\/?$/.test(await copy.getAttribute('title'))) {
+          throw new Error('Published website has no usable client URL')
+        }
         await capture('guide-website-result')
       }, { urlPath: '/' })
 
@@ -63,8 +67,20 @@ export const steps = [
         await capture('guide-game')
         await submit.click()
         await page.waitForURL(/\/services(?:\?|$)/, { timeout: 10000 })
-        await page.getByTestId('toast-copy-service-address').waitFor({ timeout: 8000 })
-        await page.getByTestId('toast-view-service-detail').waitFor({ timeout: 8000 })
+        const recent = page.getByTestId('recent-service-publish')
+        await recent.getByTestId('recent-publish-open').waitFor({ timeout: 8000 })
+        // A wildcard bind without a known public host does not give players an address.
+        const copy = recent.getByTestId('recent-publish-copy')
+        if (await copy.count()) {
+          const address = await copy.getAttribute('title')
+          if (!address?.endsWith(':25566') || /^(0\.0\.0\.0|\[::\]|127\.0\.0\.1|localhost):/.test(address)) {
+            throw new Error('An unusable game address was offered for copying')
+          }
+        } else {
+          const message = await page.evaluate(async () => (await import('/src/i18n/index.js')).t('serviceWizard.workbench.publishedWithoutAddress'))
+          await recent.getByText(message, { exact: true }).waitFor({ timeout: 5000 })
+          if (await page.getByTestId('toast-copy-service-address').count()) throw new Error('Toast offered an unavailable address')
+        }
         await capture('guide-game-result')
       }, { urlPath: '/' })
     }

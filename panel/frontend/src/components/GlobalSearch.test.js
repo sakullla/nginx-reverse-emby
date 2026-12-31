@@ -10,6 +10,11 @@ import { ThemeProvider } from '../context/ThemeContext'
 import { collectLeakedChinese } from '../test/zeroLeak'
 import { defineComponent, h } from 'vue'
 
+const searchActor = ref(null)
+vi.mock('../context/useAccessControl.js', () => ({
+  useAccessControl: () => ({ actor: searchActor })
+}))
+
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   copyText: vi.fn(),
@@ -114,6 +119,7 @@ const sampleServices = [
 beforeEach(() => {
   vi.useFakeTimers()
   resetModalStack()
+  searchActor.value = null
   localStorage.removeItem('nre_global_search_recent')
   setLocale('zh-CN', { persist: false })
   mocks.push.mockReset()
@@ -467,6 +473,54 @@ describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US ze
 })
 
 describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick actions, recents, shortcut)', () => {
+  it('keeps read-only commands, publication and administrator enrollment separate', async () => {
+    searchActor.value = { permissions: ['resource.read'] }
+    const wrapper = mountSearch()
+    const input = wrapper.get('input[name="global-search"]')
+    expect(wrapper.find('[data-testid="gs-quick-action-publish"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gs-quick-action-node"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gs-quick-action-alertRule"]').exists()).toBe(false)
+    await input.setValue('> 发布服务')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(mocks.push).not.toHaveBeenCalled()
+    await input.setValue('')
+    searchActor.value = { permissions: ['resource.read', 'resource.write'] }
+    await flushPromises()
+    expect(wrapper.find('[data-testid="gs-quick-action-publish"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gs-quick-action-node"]').exists()).toBe(false)
+    await input.setValue('> 接入节点')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('create-resource')).toBeUndefined()
+    searchActor.value = { permissions: ['resource.read', 'system.admin'] }
+    await flushPromises()
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('create-resource')).toEqual([['agents']])
+  })
+
+  it('drops results and cancels in-flight searches when the readable scope is revoked', async () => {
+    searchActor.value = { id: 'reader', permissions: ['resource.read'] }
+    mocks.services = sampleServices
+    const wrapper = mountSearch()
+    const input = wrapper.get('input[name="global-search"]')
+    await input.setValue('emby')
+    await vi.advanceTimersByTimeAsync(260)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Emby 影院')
+    let finish
+    mocks.fetchServicesPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await input.setValue('cinema')
+    await vi.advanceTimersByTimeAsync(260)
+    searchActor.value = { id: 'reader', permissions: [] }
+    await flushPromises()
+    finish({ items: sampleServices })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Emby 影院')
+    await input.setValue('emby')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mocks.fetchServicesPage).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="gs-filter-in-services"]').exists()).toBe(false)
+  })
+
   it('filters local actions immediately, with no resource lookups even when a previous query was pending', async () => {
     const wrapper = mountSearch()
     const input = wrapper.get('input[name="global-search"]')
@@ -849,6 +903,41 @@ describe('GlobalSearch UX upgrades (node badges, highlighting, scopes, quick act
     await wrapper.get('[data-testid="gs-filter-in-services"]').trigger('click')
     expect(mocks.push).toHaveBeenCalledWith({ path: '/services', query: { q: 'emby' } })
     expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
+  })
+
+  it('restores recent queries after identity resolution but never carries them to a different username or group', async () => {
+    const actor = { username: 'viewer', permissions: ['resource.read'], visible_resource_groups: ['home', 'office'] }
+    searchActor.value = actor
+    mocks.services = sampleServices
+    const wrapper = mountSearch()
+    await wrapper.get('input[name="global-search"]').setValue('emby')
+    await vi.advanceTimersByTimeAsync(260)
+    await flushPromises()
+    await wrapper.findAll('.result-item')[0].trigger('click')
+    wrapper.unmount()
+    searchActor.value = null
+    const next = mountSearch()
+    const recent = '[data-testid="global-search-recent-chip"]'
+    expect(next.find(recent).exists()).toBe(false)
+    searchActor.value = { ...actor, visible_resource_groups: ['office', 'home'] }
+    await flushPromises()
+    expect(next.get(recent).text()).toBe('emby')
+    const input = next.get('input[name="global-search"]')
+    await next.get(recent).trigger('click')
+    searchActor.value = { ...actor, username: 'other' }
+    await flushPromises()
+    expect(input.element.value).toBe('')
+    expect(next.find(recent).exists()).toBe(false)
+    await input.setValue('minecraft')
+    await vi.advanceTimersByTimeAsync(260)
+    await flushPromises()
+    await next.findAll('.result-item')[0].trigger('click')
+    await next.setProps({ open: false })
+    await next.setProps({ open: true })
+    expect(next.get(recent).text()).toBe('minecraft')
+    searchActor.value = { ...actor, username: 'other', visible_resource_groups: ['home'] }
+    await flushPromises()
+    expect(next.find(recent).exists()).toBe(false)
   })
 
   it('persists up to 4 recent searches without altering the 14 quick-nav options or ArrowDown+Enter contract', async () => {

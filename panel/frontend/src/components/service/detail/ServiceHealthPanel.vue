@@ -152,7 +152,7 @@
         </div>
 
         <BaseButton
-          v-if="!clientCheck?.confirmed || clientCheck?.stale"
+          v-if="canWrite && (!clientCheck?.confirmed || clientCheck?.stale)"
           variant="secondary"
           size="sm"
           :loading="patchingClientCheck"
@@ -163,7 +163,7 @@
           {{ t('serviceCenter.clientCheck.markConfirmed') }}
         </BaseButton>
         <BaseButton
-          v-else
+          v-else-if="canWrite"
           variant="ghost"
           size="sm"
           :loading="patchingClientCheck"
@@ -185,6 +185,7 @@ import ServiceClientAddress from './ServiceClientAddress.vue'
 import { isLoopbackEntry } from '../serviceHosts.js'
 import { safeChangeText } from '../../../utils/safeChangeText.js'
 import { useI18n } from '../../../i18n'
+import { useResourceAccess } from '../../../context/resourceAccess.js'
 import { formatListenErrorSummary } from '../serviceBackendMessages.js'
 import {
   serviceAgentRoute,
@@ -214,6 +215,7 @@ const props = defineProps({
 defineEmits(['update-client-check'])
 
 const { locale, t } = useI18n()
+const { canWrite } = useResourceAccess()
 
 const nodes = computed(() => (Array.isArray(props.service?.nodes) ? props.service.nodes : []))
 const loopback = computed(() => isLoopbackEntry(props.service))

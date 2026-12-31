@@ -166,6 +166,7 @@ export function pluginDetail(id) {
       runtime_budget: { memory_bytes: 134217728, timeout_ms: 5000 },
       runtime_details: { crash_count: 0, restart_count: 1 }
     }] : [],
+    policy_services: [],
     published_entries: deployed ? [{
       service_id: 12,
       agent_id: 'local',

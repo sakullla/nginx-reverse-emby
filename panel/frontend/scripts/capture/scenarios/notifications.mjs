@@ -179,6 +179,7 @@ function createAlertFixtureDeliveries() {
       affected_services: [
         { id: 2, name: L('Jellyfin 平滑切换', 'Jellyfin Cutover'), kind: 'web', entry_agent_id: 'edge-hk-01' }
       ],
+      occurred_at: '2026-12-22T09:42:10Z',
       created_at: '2026-12-22T09:42:10Z'
     },
     {
@@ -197,6 +198,7 @@ function createAlertFixtureDeliveries() {
         { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
       ],
       error_message: 'POST https://open.feishu.cn/open-apis/bot/v2/hook/... -> HTTP 502 Bad Gateway: upstream gateway timeout after 10000ms (attempt 3/3)',
+      occurred_at: '2026-12-22T09:15:44Z',
       created_at: '2026-12-22T09:15:44Z'
     },
     {
@@ -214,6 +216,7 @@ function createAlertFixtureDeliveries() {
       affected_services: [
         { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'edge-1' }
       ],
+      occurred_at: '2026-12-23T08:05:19Z',
       created_at: '2026-12-23T08:05:19Z'
     },
     {
@@ -232,6 +235,7 @@ function createAlertFixtureDeliveries() {
       affected_services: [
         { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'us-west-02' }
       ],
+      occurred_at: '2026-12-22T07:30:02Z',
       created_at: '2026-12-22T07:30:02Z'
     },
     {
@@ -240,6 +244,7 @@ function createAlertFixtureDeliveries() {
       channel_name: 'Ops Feishu Bot',
       channel_type: 'webhook',
       event_type: 'service.backend_unhealthy',
+      agent_id: 'edge-1',
       target_id: 'service:1',
       severity: 'warning',
       status: 'suppressed',
@@ -249,6 +254,7 @@ function createAlertFixtureDeliveries() {
       affected_services: [
         { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
       ],
+      occurred_at: '2026-12-22T06:45:00Z',
       created_at: '2026-12-22T06:45:00Z'
     }
   ]
@@ -468,6 +474,7 @@ export function handleApi({ route, request, url, pathname, method, state, json }
     if (!ch.enabled) return json(route, { ok: false, message: 'channel is disabled' }, 409)
     const delivery = {
       ...original,
+      retry_of_delivery_id: original.id,
       id: state.nextDeliveryId++,
       status: 'sent',
       attempts: 1,

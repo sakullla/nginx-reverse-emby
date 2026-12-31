@@ -7,6 +7,7 @@
 //   waiting   the change is still on its way (sync, certificate, upgrade)
 //   disabled  the service is switched off
 //   unknown   nothing has confirmed or refuted it yet
+import { isLoopbackEntry } from '../serviceHosts.js'
 import { serviceMonitorTargets } from '../../../api/serviceModel.js'
 import { serviceBackendEntries, serviceBackendLatency, serviceCertificateDisplay, servicePathInfo, serviceRelayListenerIds } from '../list/servicePresenter.js'
 import { nodeSyncState, routeEntryNode, routeMode, routeRelayNodes, serviceNodes } from './serviceHealth.js'
@@ -76,9 +77,10 @@ function publicHop(service, cert, entryNodes) {
   const wait = nodeHop(entryNodes, NODE_WAITS, 'waiting')
   if (wait) return wait
   if (cert.state === 'pending') return hop('waiting', 'certPending')
-  // Only a client outside the network proves that the entry is reachable.
+  // Entry verification belongs to the client, separately from origin probes.
   if (clientConfirmed(service)) return hop('ok', 'confirmed')
-  return hop('unknown', service.client_check?.stale ? 'stale' : 'unverified')
+  if (service.client_check?.stale) return hop('unknown', 'stale')
+  return hop('unknown', isLoopbackEntry(service) ? 'localUnverified' : 'unverified')
 }
 
 // Periodic checks run on the entry node and use the configured route, so any

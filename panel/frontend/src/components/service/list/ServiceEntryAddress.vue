@@ -17,7 +17,7 @@
     </span>
     <div class="entry-address__value">
       <a
-        v-if="isWeb && address.copy"
+        v-if="isWeb && address.copy && !address.loopback"
         class="entry-address__link"
         :href="address.copy"
         target="_blank"

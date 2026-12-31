@@ -1,6 +1,7 @@
 <template>
   <section
     v-if="record"
+    ref="panel"
     class="recent-publish"
     :aria-label="title('recent')"
     data-testid="recent-service-publish"
@@ -147,6 +148,18 @@ const address = computed(() => service.value?.entry
   ? resolvePublishedAddress(service.value, null, record.value.agents)
   : record.value?.address)
 const name = computed(() => service.value?.name || record.value.name || address.value.display || `#${id.value}`)
+// The list and the toast have the same actions. Keep the toast for a
+// scrolled list or another route, where the inline receipt is out of view.
+const panel = ref(null)
+watch([record, panel], ([current, element]) => {
+  if (!current?.toastId || !element) return
+  const { top, bottom, height } = element.getBoundingClientRect()
+  const viewport = window.visualViewport
+  const start = viewport?.offsetTop ?? 0
+  const end = start + (viewport?.height || window.innerHeight)
+  if (height && top >= start && bottom <= end) dismissPublishToast()
+}, { flush: 'post' })
+
 const copyField = ref(null)
 watch(copyField, field => field?.focus(), { flush: 'post' })
 watch([id, restricted, () => address.value?.copy, () => progress.value?.title], ([current, hidden, copy, text], previous) => {

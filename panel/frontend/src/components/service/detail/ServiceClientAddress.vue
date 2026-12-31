@@ -59,7 +59,7 @@ const props = defineProps({
 const { t } = useI18n()
 const protocol = computed(() => serviceProtocolBadge(props.service, t))
 const access = computed(() => serviceClientAddress(props.service, props.agents, t))
-const openHref = computed(() => props.service.kind === 'web' ? access.value.copy : '')
+const openHref = computed(() => props.service.kind === 'web' && !access.value.loopback ? access.value.copy : '')
 </script>
 
 <style scoped>

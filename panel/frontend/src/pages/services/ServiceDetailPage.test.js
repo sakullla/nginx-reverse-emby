@@ -281,7 +281,13 @@ function mountPage() {
   return wrapper
 }
 
+const currentActor = ref(null)
+vi.mock('../../context/useAccessControl.js', () => ({
+  useAccessControl: () => ({ actor: currentActor })
+}))
+
 beforeEach(() => {
+  currentActor.value = null
   setLocale('zh-CN', { persist: false })
   route.params = { id: '1' }
   route.query = {}
@@ -397,6 +403,32 @@ describe('ServiceDetailPage', () => {
     await flushPromises()
     await nextTick()
   }
+
+  it('keeps the service summary on a read-only settings link and closes write actions on downgrade', async () => {
+    route.query = { tab: 'settings' }
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="service-settings-editor"]').exists()).toBe(true)
+    currentActor.value = { permissions: ['resource.read'] }
+    await flushPromises()
+    expect(wrapper.find('[data-testid="overview-config-summary"]').exists()).toBe(true)
+    for (const name of ['service-settings-editor', 'detail-danger-zone', 'detail-edit-btn']) {
+      expect(wrapper.find('[data-testid="' + name + '"]').exists()).toBe(false)
+    }
+    expect(mocks.patchService).not.toHaveBeenCalled()
+    expect(mocks.deleteService).not.toHaveBeenCalled()
+  })
+
+  it('does not dispatch a diagnostic task from a run link after a read-only login', async () => {
+    currentActor.value = { permissions: ['resource.read'] }
+    route.query = { tab: 'diagnostics', run: '1' }
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="service-health-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="diagnostic-run-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="client-check-confirm-btn"]').exists()).toBe(false)
+    expect(mocks.diagnoseService).not.toHaveBeenCalled()
+  })
 
   it('shows five tabs, header actions, opens unified ServiceWorkbenchDrawer on Edit Config and Clone from more menu', async () => {
     const wrapper = mountPage()
@@ -1187,9 +1219,13 @@ describe('ServiceDetailPage', () => {
     if (mixed) samples.push({ attempt: 2, success: false, error: 'connection refused', backend })
     const result = { summary, samples, backends: [{ backend, summary }] }
     route.query = { tab: 'diagnostics', run: '1' }
-    mocks.diagnoseService.mockResolvedValueOnce({ task: { state: 'completed', result } })
+    mocks.diagnoseService.mockResolvedValueOnce({
+      task: { state: 'completed', result },
+      remediations: [{ id: 'copy_firewall_command', action: 'copy_command', command: 'example' }]
+    })
     const wrapper = mountPage()
     await flushPromises()
+    expect(wrapper.get('[data-testid="diagnostics-remediations"]').element.open).toBe(false)
     const stats = wrapper.get('[data-testid="diagnostic-stats"]').text()
     expect(stats).toContain('连接成功')
     expect(stats).toContain('HTTP 5xx')

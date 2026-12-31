@@ -13,7 +13,7 @@
       </template>
       <template #actions>
         <BaseButton
-          v-if="items.length"
+          v-if="canWrite && items.length"
           class="services-list-page__bulk"
           variant="secondary"
           :disabled="batchBusy || resultsChanging"
@@ -25,13 +25,13 @@
           <span :class="bulkMode ? 'i-ph-x' : 'i-ph-checks'" aria-hidden="true"></span>
           <span class="services-list-page__bulk-label">{{ bulkLabel }}</span>
         </BaseButton>
-        <BaseButton v-if="!trulyEmpty" variant="primary" class="services-list-page__create" data-testid="services-create" @click="openCreateWorkbench()">
+        <BaseButton v-if="canWrite && !trulyEmpty" variant="primary" class="services-list-page__create" data-testid="services-create" @click="openCreateWorkbench()">
           <span class="services-list-page__plus i-ph-plus-bold" aria-hidden="true"></span>
           {{ t('serviceShell.list.create') }}
         </BaseButton>
       </template>
     </PageHeader>
-    <RecentServicePublish :items="items" @open="goToDetail" />
+    <RecentServicePublish v-if="canRead" :items="items" @open="goToDetail" />
 
     <AgentUpgradeNotice
       v-if="showUpgradeNotice && !trulyEmpty && !compactUpgrade"
@@ -127,7 +127,7 @@
           <div class="services-list-page__more">
             <ListMoreMenu
               ref="moreMenu"
-              :can-bulk="items.length > 0"
+              :can-bulk="canWrite && items.length > 0"
               :bulk-mode="bulkMode"
               :bulk-disabled="batchBusy"
               :view="viewMode"
@@ -168,7 +168,7 @@
 
     <!-- Batch partial failure details -->
     <BaseCallout
-      v-if="batchFailureNotice"
+      v-if="canWrite && batchFailureNotice"
       ref="batchReport"
       tabindex="-1"
       live
@@ -206,8 +206,10 @@
       </template>
     </BaseCallout>
 
+    <SkeletonList v-if="resolving" :rows="8" />
     <ErrorState
-      v-if="isError"
+      v-else-if="!canRead || isError"
+      :show-retry="canRead && !serviceReadBlocked(servicesQuery.error.value)"
       :title="t('serviceCenter.list.loadErrorTitle')"
       :message="loadErrorMessage"
       @retry="refetch"
@@ -215,6 +217,12 @@
 
     <SkeletonList v-else-if="(isLoading || resultsChanging || pageOutOfRange) && !items.length" :rows="8" />
 
+    <EmptyState
+      v-else-if="trulyEmpty && !canWrite"
+      :title="t('overview.emptyVisible')"
+      :description="t('overview.readOnly')"
+      data-testid="services-empty-readonly"
+    />
     <ErrorState
       v-else-if="trulyEmpty && failedFleetQueries.length"
       :title="t('overview.onboarding.checkTitle')"
@@ -228,11 +236,12 @@
       v-else-if="trulyEmpty && nodeIssue"
       illustration="nodes"
       :title="t('overview.onboarding.' + nodeIssue + 'Title')"
-      :description="t('overview.onboarding.' + nodeIssue + 'Hint')"
+      :description="t(nodeIssue === 'join' && !canAdmin ? 'overview.joinRequiresAdmin' : 'overview.onboarding.' + nodeIssue + 'Hint')"
       data-testid="services-node-required"
     >
       <template #action>
         <BaseButton
+          v-if="nodeIssue !== 'join' || canAdmin"
           :to="{ path: '/agents', query: { from: 'services', ...(nodeIssue === 'offline' ? { status: 'offline' } : {}) } }"
         >
           {{ t('overview.onboarding.' + nodeIssue + 'Action') }}
@@ -503,7 +512,7 @@
       </div>
     </template>
 
-    <ServiceActionPreview ref="actionPreview" />
+    <ServiceActionPreview v-if="canWrite" ref="actionPreview" />
     <ServiceDeleteModal
       :services="deleteTargets"
       :submitting="deleteSubmitting"
@@ -513,7 +522,7 @@
     />
 
     <ServiceWorkbenchDrawer
-      v-if="workbenchMounted"
+      v-if="canWrite && workbenchMounted"
       v-model="workbenchOpen"
       :mode="workbenchMode"
       :service="workbenchService"
@@ -579,6 +588,8 @@ import { hasOpenModal } from '../../composables/useModalStack.js'
 import { SERVICE_ATTENTION_STATUS, SERVICE_STATUSES } from '../../api/serviceModel.js'
 import { messageStore } from '../../stores/messages.js'
 import { useI18n } from '../../i18n'
+import { serviceReadBlocked } from '../../api/serviceModel.js'
+import { useResourceAccess } from '../../context/resourceAccess.js'
 
 const KINDS = ['all', 'web', 'port']
 const VIEW_MODE_KEY = 'nre_services_view_mode'
@@ -588,6 +599,7 @@ const DEFAULT_PAGE_SIZE = 50
 const PAGE_SIZES = [20, 50, 100]
 
 const { t } = useI18n()
+const { canRead, canWrite, canAdmin, resolving } = useResourceAccess()
 const route = useRoute()
 const router = useRouter()
 const pageRef = ref(null)
@@ -666,6 +678,7 @@ function setViewMode(next) {
 // A service may have disappeared or changed while following a related link.
 const refreshOnReturn = returningToServiceList(router, route) ? 'always' : true
 const servicesQuery = useServices({
+  enabled: canRead,
   refetchOnMount: refreshOnReturn,
   kind: computed(() => (kind.value === 'all' ? '' : kind.value)),
   agentId: agentFilter,
@@ -687,14 +700,14 @@ const fleet = useAgentFleet({ withUpgrade: true })
 // Names for the entry/via node chips (the pickers resolve their own).
 const filterNodes = useAgentLookup(computed(() => [agentFilter.value, viaAgentFilter.value]))
 
-const listData = computed(() => servicesQuery.data.value || { items: [], total: 0, page: 1, page_size: DEFAULT_PAGE_SIZE, counts: { all: 0, web: 0, port: 0, attention: 0 } })
+const listData = computed(() => (canRead.value && !serviceReadBlocked(servicesQuery.error.value) && servicesQuery.data.value) || { items: [], total: 0, page: 1, page_size: DEFAULT_PAGE_SIZE, counts: { all: 0, web: 0, port: 0, attention: 0 } })
 // The server page. `items` below is what the list shows: this page with the
 // services that need attention moved, or added, to the top.
 const pageItems = computed(() => listData.value.items || [])
 const total = computed(() => Number(listData.value.total) || 0)
 const counts = computed(() => listData.value.counts || { all: 0, web: 0, port: 0, attention: 0 })
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
-const isLoading = computed(() => servicesQuery.isLoading.value)
+const isLoading = computed(() => resolving.value || servicesQuery.isLoading.value)
 const isRefetching = computed(() => Boolean(servicesQuery.isFetching?.value) && !servicesQuery.isLoading.value)
 const resultsChanging = computed(() => servicesQuery.isPlaceholderData.value)
 
@@ -729,7 +742,7 @@ const attentionQuery = useServices({
 const NO_PINS = Object.freeze({ items: [], total: 0, pending: 0 })
 const pins = computed((previous) => {
   // Previous results stay as they were until the new ones arrive.
-  if (!servicesQuery.data.value) return NO_PINS
+  if (!pageItems.value.length || !canRead.value) return NO_PINS
   if (resultsChanging.value) return previous || NO_PINS
   if (!pinsWanted.value) return NO_PINS
   const { data, isPlaceholderData, isError } = attentionQuery
@@ -769,7 +782,7 @@ const portNodes = useAgentLookup(computed(() => items.value
   .map(item => item.entry_agent_id)))
 const entryAgents = portNodes.agents
 const isError = computed(() => servicesQuery.isError.value)
-const loadErrorMessage = computed(() => servicesQuery.error.value?.message || '')
+const loadErrorMessage = computed(() => !canRead.value ? t('serviceCenter.guide.noAccess') : servicesQuery.error.value?.message || '')
 const refetch = () => servicesQuery.refetch()
 
 const singleNode = computed(() => fleet.singleNode.value === true)
@@ -995,6 +1008,7 @@ const workbenchFocusField = ref('')
 const workbenchInitialEntryAgentId = ref('')
 
 async function openWorkbench({ mode = 'create', field = '', service = null, initialKind = '', initialTemplate = '', initialEntryAgentId = '' } = {}) {
+  if (!canWrite.value) return
   workbenchMode.value = mode
   workbenchFocusField.value = field
   workbenchService.value = service
@@ -1367,7 +1381,7 @@ function goToDetail(service) {
 
 function goToDiagnostics(service) {
   const query = { tab: 'diagnostics' }
-  if (serviceCanDiagnose(service)) query.run = '1'
+  if (canWrite.value && serviceCanDiagnose(service)) query.run = '1'
   router.push({ name: 'service-detail', params: { id: String(service.id) }, query })
 }
 
@@ -1381,11 +1395,12 @@ function goToLogs(service) {
 }
 
 async function handleToggleEnabled(service, enabled) {
+  if (!canWrite.value) return
   if (resultsChanging.value || togglingIds.value.has(service.id) || retryingIds.value.has(service.id)) return
   togglingIds.value.add(service.id)
   try {
     const token = await actionPreview.value.review(service, enabled ? 'enable' : 'disable')
-    if (token === null) return
+    if (!canWrite.value || token === null) return
     await patchMutation.mutateAsync({ id: service.id, patch: { enabled }, ...writeOptions(service, token) })
   } catch {
     // usePatchService already shows the error; the row keeps the server state.
@@ -1395,11 +1410,12 @@ async function handleToggleEnabled(service, enabled) {
 }
 
 async function handleRetryService(service) {
+  if (!canWrite.value) return
   if (!service || resultsChanging.value || retryingIds.value.has(service.id) || togglingIds.value.has(service.id)) return
   retryingIds.value.add(service.id)
   try {
     const token = await actionPreview.value.review(service, 'retry')
-    if (token !== null) await retryMutation.mutateAsync(serviceActionInput(service, token))
+    if (canWrite.value && token !== null) await retryMutation.mutateAsync(serviceActionInput(service, token))
   } catch {
     // useRetryService already shows the error.
   } finally {
@@ -1408,7 +1424,18 @@ async function handleRetryService(service) {
 }
 
 // Bulk selection & actions
+watch(canWrite, allowed => {
+  if (allowed) return
+  selectionScope++
+  exitBulkMode()
+  closeDeleteModal()
+  workbenchOpen.value = false
+  workbenchMounted.value = false
+  workbenchService.value = null
+})
+
 function toggleBulkMode() {
+  if (!canWrite.value) return
   if (batchBusy.value) return
   if (bulkMode.value) exitBulkMode()
   else bulkMode.value = true
@@ -1553,12 +1580,13 @@ function toggleSelectAllPage() {
 }
 
 async function runBatchAction(action, targets = selectedServices.value) {
+  if (!canWrite.value) return
   if (batchBusy.value || resultsChanging.value || !targets.length) return
   const scope = selectionScope
   reviewingBatch.value = true
   try {
     const planTokens = await actionPreview.value.review(targets, action)
-    if (planTokens === null || selectionScope !== scope) return
+    if (!canWrite.value || planTokens === null || selectionScope !== scope) return
     const result = await batchMutation.mutateAsync(batchInput(action, targets, planTokens))
     if (scope === selectionScope) settleBatch(action, targets, result)
   } catch {
@@ -1570,12 +1598,14 @@ async function runBatchAction(action, targets = selectedServices.value) {
 
 // Delete modal
 function openSingleDelete(service) {
+  if (!canWrite.value) return
   if (batchBusy.value || resultsChanging.value) return
   deleteError.value = ''
   deleteTargets.value = [service]
 }
 
 function openBatchDelete(list = selectedServices.value) {
+  if (!canWrite.value) return
   if (batchBusy.value || resultsChanging.value || !list.length) return
   deleteError.value = ''
   deleteTargets.value = list
@@ -1587,6 +1617,7 @@ function closeDeleteModal() {
 }
 
 async function confirmDelete() {
+  if (!canWrite.value) return
   const list = Array.isArray(deleteTargets.value) ? deleteTargets.value : []
   if (!list.length || deleteSubmitting.value) return
   const scope = selectionScope

@@ -19,6 +19,7 @@ export default {
     refresh: 'Refresh overview',
     agentsErrorTitle: 'Failed to load nodes',
     agentsErrorFallback: 'Check your control-plane connection and retry',
+    joinRequiresAdmin: 'Ask an administrator to add a node. Once it is available, you can publish services.',
     emptyNodesTitle: 'No nodes yet',
     emptyNodesDesc: 'Add a node to start publishing and managing services.',
     emptyNodesAction: 'Add Node',
@@ -245,7 +246,8 @@ export default {
       categoryFallback: 'Series',
       emptyServicesTitle: 'No service traffic yet',
       emptyServicesDesc: 'Top services appear here once services generate traffic',
-      emptyNodesTitle: 'No node data yet',
+      joinRequiresAdmin: 'Ask an administrator to add a node. Once it is available, you can publish services.',
+    emptyNodesTitle: 'No node data yet',
       emptyNodesDesc: 'Top nodes appear here once nodes report traffic',
       breakdown: {
         search: 'Search by name or ID',

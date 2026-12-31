@@ -78,11 +78,24 @@ export const steps = [
     async run({ page, L, capture, open }) {
       if (!large) return
       await open('/', L('概览', 'Overview'))
+      const toggle = page.getByTestId('dashboard-toggle-flow')
+      await toggle.waitFor({ timeout: 15000 })
+      if (await toggle.getAttribute('aria-expanded') !== 'false') throw new Error('Large-fleet topology must start closed')
+      await capture('scale-overview')
+    }
+  },
+  {
+    name: 'scale-flow',
+    order: 949.5,
+    async run({ page, L, capture, open }) {
+      if (!large) return
+      await open('/', L('概览', 'Overview'))
+      await page.getByTestId('dashboard-toggle-flow').click()
       await page.getByTestId('traffic-flow-chart').waitFor({ timeout: 20000 })
       const nodes = await page.getByTestId('traffic-flow-node').count()
       const services = await page.getByTestId('traffic-flow-service').count()
       if (nodes > 5 || services > 8) throw new Error(`the traffic flow must fold the fleet, got ${nodes} nodes and ${services} services`)
-      await capture('scale-overview')
+      await capture('scale-flow')
       if (await page.locator('script[src$="/@vite/client"]').count()) {
         // The DEV mocks answer in the page, so measure the same request here,
         // away from the overview to keep its request list clean.
