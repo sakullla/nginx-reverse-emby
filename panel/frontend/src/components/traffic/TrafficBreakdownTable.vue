@@ -309,7 +309,6 @@ function rowPercentWidth(row) {
 .traffic-breakdown__sort button.is-active {
   background: var(--color-bg-surface);
   color: var(--color-primary);
-  box-shadow: var(--shadow-surface);
 }
 .traffic-breakdown__sort button:hover { color: var(--color-primary); }
 .traffic-breakdown__sort button:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
@@ -388,7 +387,8 @@ function rowPercentWidth(row) {
   min-width: 0;
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .traffic-breakdown__name .i-ph-chart-line-up { flex: none; color: var(--color-primary); font-size: 1rem; }
 .traffic-breakdown__value {

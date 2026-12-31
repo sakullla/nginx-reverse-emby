@@ -50,7 +50,7 @@ const icon = computed(() => ({
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
-.node-revision > span { min-width: 0; overflow-wrap: anywhere; }
+.node-revision > span { min-width: 0; overflow-wrap: break-word; word-break: normal; }
 .node-revision > span:last-child { text-align: end; }
 .node-revision[data-tone="success"] { --revision-color: var(--color-success-mark); }
 .node-revision[data-tone="warning"] { --revision-color: var(--color-warning-mark); }

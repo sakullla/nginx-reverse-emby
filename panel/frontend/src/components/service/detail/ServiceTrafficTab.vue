@@ -221,7 +221,8 @@ function retryFailed() {
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-traffic__usage > div {
@@ -282,7 +283,8 @@ function retryFailed() {
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 @container service-traffic (width < 41rem) {

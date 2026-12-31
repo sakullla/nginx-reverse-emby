@@ -850,13 +850,14 @@ function handleOpenTraffic() {
 .quick-inspect__guidance {
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-2-5) var(--space-3);
+  padding: var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .quick-inspect__guidance[data-tone="danger"] { background: var(--color-danger-soft); }
 .quick-inspect__guidance[data-tone="warning"] { background: var(--color-warning-soft); }
@@ -924,9 +925,9 @@ function handleOpenTraffic() {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-2-5);
+  padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
   min-width: 0;
 }
@@ -966,7 +967,8 @@ function handleOpenTraffic() {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .quick-inspect__facts {
@@ -990,7 +992,8 @@ function handleOpenTraffic() {
 .quick-inspect__facts dd {
   margin: 0;
   color: var(--color-text-primary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .quick-inspect__link-btn {
@@ -1021,8 +1024,8 @@ function handleOpenTraffic() {
   align-items: center;
   padding: 0.125rem var(--space-1-5);
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 0.6875rem;

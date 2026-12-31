@@ -281,13 +281,12 @@ const barStyle = (row) => ({ top: `${row.barTop}px`, height: `${Math.max(2, row.
 <style scoped>
 .traffic-flow {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-3-5);
   min-width: 0;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-5);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
   box-sizing: border-box;
   container-type: inline-size;
 }
@@ -447,13 +446,13 @@ a.traffic-flow__name:hover { color: var(--color-primary); text-decoration: under
   fill: var(--color-meter);
   stroke: var(--color-meter);
   stroke-width: 0.75;
-  opacity: 0.3;
+  opacity: 0.24;
   transition: opacity var(--duration-normal) var(--ease-default);
 }
 
 .traffic-flow__ribbon--danger { fill: var(--color-danger-mark); stroke: var(--color-danger-mark); }
-.traffic-flow__chart--active .traffic-flow__ribbon { opacity: 0.1; }
-.traffic-flow__chart--active .traffic-flow__ribbon.is-active { opacity: 0.6; }
+.traffic-flow__chart--active .traffic-flow__ribbon { opacity: 0.08; }
+.traffic-flow__chart--active .traffic-flow__ribbon.is-active { opacity: 0.56; }
 
 /* The inset keeps focus outlines of the first column from being clipped. */
 .traffic-flow__table-wrap { min-width: 0; margin-inline: -4px; padding-inline: 4px; overflow-x: auto; }
@@ -481,7 +480,7 @@ a.traffic-flow__name:hover { color: var(--color-primary); text-decoration: under
 .traffic-flow__table :is(th, td):first-child { padding-inline-start: 0; }
 .traffic-flow__table :is(th, td):last-child { padding-inline-end: 0; }
 .traffic-flow__table .traffic-flow__number { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.traffic-flow__table .traffic-flow__name { margin-inline-end: var(--space-2); overflow-wrap: anywhere; white-space: normal; }
+.traffic-flow__table .traffic-flow__name { margin-inline-end: var(--space-2); overflow-wrap: break-word; word-break: normal; white-space: normal; }
 
 .traffic-flow__notes {
   display: grid;
@@ -500,7 +499,8 @@ a.traffic-flow__name:hover { color: var(--color-primary); text-decoration: under
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
     white-space: normal;
   }
 }

@@ -610,7 +610,8 @@ function resourceKindLabel(kind) {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
@@ -628,9 +629,9 @@ function resourceKindLabel(kind) {
   justify-items: start;
   gap: var(--space-2);
   margin: var(--space-1) 0 0;
-  padding: var(--space-2-5) var(--space-3);
+  padding: var(--space-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   line-height: 1.6;
@@ -694,7 +695,8 @@ function resourceKindLabel(kind) {
   max-width: 100%;
   white-space: normal;
   height: auto;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   text-align: start;
 }
 

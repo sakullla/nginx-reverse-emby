@@ -62,7 +62,7 @@ const currentLabel = computed(() => tabs.find(tab => tab.id === props.modelValue
 .platform-tabs :deep(.base-tabs__tab--active) {
   background: var(--color-bg-surface);
   color: var(--color-primary);
-  box-shadow: 0 0 0 1px var(--color-primary-200), var(--shadow-xs);
+  box-shadow: 0 0 0 1px var(--color-primary-200);
 }
 .platform-tabs :deep(.base-tabs__tab--active::after) { content: none; }
 @container platforms (width < 21rem) {

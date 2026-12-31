@@ -90,7 +90,7 @@ const options = computed(() => [
   background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-segment-active-border);
+  box-shadow: 0 0 0 1px var(--color-segment-active-border);
 }
 .node-states__option:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 0; }
 

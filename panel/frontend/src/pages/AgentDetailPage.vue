@@ -471,7 +471,8 @@ watch(agentId, () => {
 }
 
 .agent-detail__wrap {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 @media (min-width: 1920px) {

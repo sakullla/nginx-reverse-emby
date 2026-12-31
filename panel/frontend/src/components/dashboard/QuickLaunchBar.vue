@@ -63,11 +63,10 @@ const items = [
   display: grid;
   gap: var(--space-3-5);
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-5);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
   overflow: hidden;
   box-sizing: border-box;
   container-type: inline-size;
@@ -126,18 +125,17 @@ const items = [
   padding: var(--space-3-5);
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
   text-decoration: none;
   transition:
     background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+    border-color var(--duration-fast) var(--ease-default);
 }
 
 .quick-launch__card:hover {
-  border-color: var(--color-primary-300);
-  box-shadow: var(--shadow-surface-hover);
+  border-color: var(--color-border-default);
+  background: var(--color-bg-hover);
 }
 
 .quick-launch__card:focus-visible {
@@ -158,7 +156,8 @@ const items = [
   gap: 2px;
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .quick-launch__text strong {

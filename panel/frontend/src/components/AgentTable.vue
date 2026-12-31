@@ -328,6 +328,10 @@ function isSelected(agent) {
 
 .agent-table :deep(.resource-list__header) {
   padding-right: calc(var(--resource-row-px, var(--space-4)) + var(--action));
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
+  color: var(--color-text-tertiary);
+  font-weight: var(--font-medium);
 }
 
 .agent-table__row {
@@ -416,8 +420,8 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   padding: 0 0.375rem;
   height: 1.125rem;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
@@ -442,8 +446,8 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   text-overflow: ellipsis;
   padding: 0 0.375rem;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
   font-size: 0.6875rem;
   line-height: 1.45;
@@ -465,7 +469,8 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   white-space: nowrap;
 }
 .agent-table__version {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--color-text-muted);
@@ -563,7 +568,7 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   white-space: nowrap;
   padding: 0 0.4375rem;
   border-radius: var(--radius-full);
-  border: 1px solid var(--color-danger-border);
+  border: 0;
   background: var(--color-danger-soft);
   color: var(--color-danger-text);
   font-size: 0.6875rem;
@@ -612,7 +617,8 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   .agent-table__name-line { flex-wrap: wrap; row-gap: 3px; }
   .agent-table__name, .agent-table__endpoint {
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
     text-overflow: clip;
   }
   .agent-table__name { font-size: var(--text-base); }

@@ -350,7 +350,8 @@ defineExpose({ open: openPanel, close: () => close(false) })
 .svc-views__feedback,
 .svc-views__error {
   margin: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
@@ -416,7 +417,8 @@ defineExpose({ open: openPanel, close: () => close(false) })
 }
 
 .svc-views__name {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
@@ -486,7 +488,8 @@ defineExpose({ open: openPanel, close: () => close(false) })
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   color: var(--color-text-tertiary);
 }
 

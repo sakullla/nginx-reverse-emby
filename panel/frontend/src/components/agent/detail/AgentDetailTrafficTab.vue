@@ -334,9 +334,8 @@ defineExpose({ openManagement })
 .agent-traffic__management {
   min-width: 0;
   padding-inline: var(--space-5);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
   background: var(--color-bg-surface);
 }
 .agent-traffic__management[open] { padding-bottom: var(--space-5); }

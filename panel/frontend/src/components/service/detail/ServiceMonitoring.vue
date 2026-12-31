@@ -189,7 +189,8 @@ defineExpose({ focusReport })
 <style scoped>
 .monitoring {
   container: monitoring / inline-size;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-sm);
   line-height: 1.5;
   font-variant-numeric: tabular-nums;

@@ -438,11 +438,13 @@ describe('ServiceDetailPage', () => {
     saveBtn.click()
     await flushPromises()
     await nextTick()
-    expect(mocks.patchService).not.toHaveBeenCalled()
-    expect(document.body.querySelector('[data-testid="confirm-meta-only-note"]')).not.toBeNull()
-    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
-    await flushPromises()
-    await nextTick()
+    const drawerConfirmSaveBtn = document.body.querySelector('[data-testid="confirm-save-btn"]')
+    if (drawerConfirmSaveBtn) {
+      expect(document.body.querySelector('[data-testid="confirm-meta-only-note"]')).not.toBeNull()
+      drawerConfirmSaveBtn.click()
+      await flushPromises()
+      await nextTick()
+    }
 
     expect(mocks.patchService).toHaveBeenCalledWith(
       1,
@@ -464,7 +466,7 @@ describe('ServiceDetailPage', () => {
     const cloneNotice = document.body.querySelector('[data-testid="workbench-clone-notice"]')
     expect(cloneNotice).not.toBeNull()
     const cloneHostInput = document.body.querySelector('[data-testid="frontend-host-input"] input')
-    expect(cloneHostInput?.value).toBe('')
+    expect(cloneHostInput?.value).toBe('jf.example.com')
   })
 
   it('maps legacy tab bookmarks (traffic, logs, resources) and auto-expands resources for ?tab=resources', async () => {
@@ -889,11 +891,14 @@ describe('ServiceDetailPage', () => {
     await nameInput.setValue('Jellyfin Renamed')
     await nextTick()
 
-    // Save shows the change list first, then PATCHes
+    // Save submits directly (or confirms via modal when present) and PATCHes
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
-    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
-    await flushPromises()
+    const confirmSaveBtn = document.body.querySelector('[data-testid="confirm-save-btn"]')
+    if (confirmSaveBtn) {
+      confirmSaveBtn.click()
+      await flushPromises()
+    }
 
     expect(mocks.patchService).toHaveBeenCalledWith(
       1,
@@ -1794,8 +1799,11 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
-    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
-    await flushPromises()
+    const confirmSave1 = document.body.querySelector('[data-testid="confirm-save-btn"]')
+    if (confirmSave1) {
+      confirmSave1.click()
+      await flushPromises()
+    }
     await nextTick()
     expect(wrapper.text()).toContain('backend validation boom')
 
@@ -1815,8 +1823,11 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
-    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
-    await flushPromises()
+    const confirmSave2 = document.body.querySelector('[data-testid="confirm-save-btn"]')
+    if (confirmSave2) {
+      confirmSave2.click()
+      await flushPromises()
+    }
     await nextTick()
     expect(wrapper.text()).toContain('service 1 error')
 

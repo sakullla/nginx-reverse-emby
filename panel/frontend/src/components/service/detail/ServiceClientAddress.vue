@@ -64,7 +64,8 @@ const openHref = computed(() => props.service.kind === 'web' ? access.value.copy
 
 <style scoped>
 .service-access {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -84,10 +85,10 @@ const openHref = computed(() => props.service.kind === 'web' ? access.value.copy
   flex-shrink: 0;
   white-space: nowrap;
   padding: 0.125rem var(--space-1-5);
-  font: var(--font-semibold) var(--text-xs)/1.5 var(--font-mono);
-  border-radius: var(--radius-sm);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  font: var(--font-medium) var(--text-xs)/1.4 var(--font-mono);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-sunken);
+  color: var(--color-text-secondary);
 }
 
 .service-access__scope {
@@ -136,7 +137,8 @@ const openHref = computed(() => props.service.kind === 'web' ? access.value.copy
 }
 
 .service-access :deep(.copy-field__value) {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   white-space: normal;
   line-height: 1.5;
 }

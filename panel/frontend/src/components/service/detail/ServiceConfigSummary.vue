@@ -74,6 +74,6 @@ const rows = computed(() => {
   gap: var(--space-4);
 }
 .config__facts dt { flex-shrink: 0; color: var(--color-text-tertiary); }
-.config__facts dd { min-width: 0; margin: 0; text-align: end; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.config__facts dd { min-width: 0; margin: 0; text-align: end; color: var(--color-text-primary); overflow-wrap: break-word; word-break: normal; }
 .config__facts .config__mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 </style>

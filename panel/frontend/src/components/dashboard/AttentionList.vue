@@ -196,9 +196,8 @@ function details(item) {
   min-width: 0;
   box-sizing: border-box;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
 }
 
 .attention-clear {
@@ -290,7 +289,8 @@ function details(item) {
   flex: 1;
   gap: 0.0625rem;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .attention-row__title {

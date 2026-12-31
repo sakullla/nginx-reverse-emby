@@ -179,7 +179,8 @@ function onMenuSelect(item) {
   gap: var(--space-1) var(--space-3-5);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .agent-detail-header__quiet {
@@ -217,7 +218,8 @@ function onMenuSelect(item) {
   color: var(--color-danger-text);
   font: inherit;
   text-align: left;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   cursor: pointer;
 }
 

@@ -95,9 +95,9 @@ function fieldsText({ changed_fields: fields }) {
 }
 .recent__item + .recent__item { border-top: 1px solid var(--color-border-subtle); }
 .recent__item time,
-.recent__actor { color: var(--color-text-tertiary); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.recent__actor { color: var(--color-text-tertiary); font-size: var(--text-xs); overflow-wrap: break-word; word-break: normal; }
 .recent__actor { text-align: end; }
-.recent__what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.recent__what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; overflow-wrap: break-word; word-break: normal; }
 .recent__what strong { font-weight: var(--font-medium); color: var(--color-text-primary); }
 .recent__fields { color: var(--color-text-secondary); }
 

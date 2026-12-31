@@ -197,7 +197,7 @@ const factsLabel = computed(() => {
   box-sizing: border-box;
   min-height: 3rem;
   min-width: 0;
-  padding-inline: var(--resource-row-px, var(--space-4));
+  padding: var(--space-1) var(--resource-row-px, var(--space-4));
   border-bottom: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
   line-height: 1.125rem;
@@ -278,9 +278,9 @@ const factsLabel = computed(() => {
 
 .svc-row__name {
   min-width: 1.5rem;
-  line-height: 1.5rem;
+  line-height: 1.375rem;
   color: var(--color-text-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   text-decoration: none;
   border-radius: var(--radius-xs);
@@ -364,11 +364,11 @@ const factsLabel = computed(() => {
   display: inline-flex;
   align-items: center;
   height: 1.125rem;
-  padding: 0 0.3125rem;
+  padding: 0 0.375rem;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-proto-relay-border);
-  background: var(--color-proto-relay-bg);
-  color: var(--color-proto-relay-text);
+  border: 0;
+  background: var(--color-bg-sunken);
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
@@ -412,7 +412,7 @@ const factsLabel = computed(() => {
 .svc-row__inspect--active {
   color: var(--color-primary);
   background: var(--color-primary-subtle);
-  border-color: var(--color-primary-200);
+  border-color: transparent;
 }
 
 .svc-row__inspect:focus-visible {
@@ -447,7 +447,8 @@ const factsLabel = computed(() => {
   .svc-row__mono {
     display: -webkit-box;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-height: 1.3;
@@ -517,7 +518,8 @@ const factsLabel = computed(() => {
     font-size: var(--text-base);
     line-height: 1.25rem;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
   }
 
   .svc-row :deep(.entry-address) { grid-column: start / actions; grid-row: 2; }
@@ -579,7 +581,7 @@ const factsLabel = computed(() => {
     color: var(--color-text-tertiary);
   }
   .svc-row__onward > :deep(.route-line) { display: none; }
-  .svc-row__mono { white-space: normal; overflow-wrap: anywhere; }
+  .svc-row__mono { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 }
 
 @media (568px <= width < 1024px) and (max-height: 480px) {
@@ -604,22 +606,8 @@ const factsLabel = computed(() => {
 }
 
 @container svc-list (38rem < width < 60rem) {
-  .svc-row__main {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    column-gap: var(--space-1-5);
-    align-items: center;
-  }
-  .svc-row__title-line { grid-column: 2; }
   /* Tags shown on hover never squeeze the name. */
   .svc-row__name { flex-shrink: 0; max-width: 100%; font-size: var(--text-sm); }
-}
-
-@container svc-list (width >= 60rem) {
-  .svc-row__main {
-    --svc-protocol-width: 3.125rem;
-    padding-inline-start: calc(var(--svc-protocol-width) + var(--space-2-5));
-  }
 }
 
 @container svc-list (width > 38rem) {

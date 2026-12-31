@@ -253,7 +253,8 @@ const manualHint = computed(() => {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .upgrade-guide { container: guide / inline-size; gap: var(--space-4); }
 .upgrade-guide :is(h4, p) { margin: 0; }

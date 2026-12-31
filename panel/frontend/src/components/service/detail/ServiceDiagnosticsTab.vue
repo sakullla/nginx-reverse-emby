@@ -729,8 +729,8 @@ defineExpose({ runDiagnostics })
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
@@ -1018,7 +1018,8 @@ defineExpose({ runDiagnostics })
 .svc-diag__mono {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-diag__error-text { margin: 0; color: var(--color-danger-text); }

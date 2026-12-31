@@ -13,7 +13,6 @@
       :title="protocol.label"
       data-testid="service-protocol-badge"
     >
-      <span v-if="icon && !card" class="entry-address__symbol" :class="icon" aria-hidden="true"></span>
       {{ protocolLabel }}
     </span>
     <div class="entry-address__value">
@@ -81,15 +80,6 @@ const addressTitle = computed(() => {
 // The protocol is already visible beside the link. Keep the original URI
 // for opening, copying, keyboard navigation and the accessible name.
 const webLabel = computed(() => address.value.display.replace(/^https?:\/\//i, ''))
-const icons = {
-  https: 'i-ph-globe',
-  http: 'i-ph-globe',
-  tcp: 'i-ph-arrows-left-right',
-  udp: 'i-ph-broadcast',
-  proxy: 'i-ph-path',
-  sni: 'i-ph-git-fork'
-}
-const icon = computed(() => icons[protocol.value.proto])
 </script>
 
 <style scoped>
@@ -117,10 +107,10 @@ const icon = computed(() => icons[protocol.value.proto])
   align-items: center;
   flex-shrink: 0;
   height: 1.125rem;
-  padding: 0 0.3125rem;
-  border: 1px solid var(--color-border-default);
+  padding: 0 0.375rem;
+  border: 0;
   border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-sunken);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
@@ -130,40 +120,33 @@ const icon = computed(() => icons[protocol.value.proto])
   color: var(--color-text-secondary);
 }
 
-.entry-address__symbol { display: none; }
 .entry-address__mode--https {
   background: var(--color-proto-https-bg);
-  border-color: var(--color-proto-https-border);
   color: var(--color-proto-https-text);
 }
 
 .entry-address__mode--http {
   background: var(--color-proto-http-bg);
-  border-color: var(--color-proto-http-border);
   color: var(--color-proto-http-text);
 }
 
 .entry-address__mode--tcp {
   background: var(--color-proto-tcp-bg);
-  border-color: var(--color-proto-tcp-border);
   color: var(--color-proto-tcp-text);
 }
 
 .entry-address__mode--udp {
   background: var(--color-proto-udp-bg);
-  border-color: var(--color-proto-udp-border);
   color: var(--color-proto-udp-text);
 }
 
 .entry-address__mode--sni {
   background: var(--color-proto-sni-bg);
-  border-color: var(--color-proto-sni-border);
   color: var(--color-proto-sni-text);
 }
 
 .entry-address__mode--proxy {
   background: var(--color-proto-proxy-bg);
-  border-color: var(--color-proto-proxy-border);
   color: var(--color-proto-proxy-text);
 }
 
@@ -201,6 +184,8 @@ const icon = computed(() => icons[protocol.value.proto])
   font-family: var(--font-mono);
 }
 
+.entry-address__text wbr { display: none; }
+
 .entry-address :deep(.entry-address__copy) {
   width: 1.5rem;
   height: 1.5rem;
@@ -211,27 +196,22 @@ const icon = computed(() => icons[protocol.value.proto])
   gap: var(--space-1-5);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  padding: var(--space-1-5) var(--space-2);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  min-height: 2rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  min-height: 1.625rem;
   box-sizing: border-box;
-  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
-}
-
-.entry-address--card:hover,
-.entry-address--card:focus-within {
-  border-color: var(--color-border-default);
-  background: var(--color-bg-hover);
 }
 
 .entry-address--card .entry-address__value { flex: 1; }
 .entry-address--card .entry-address__text {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   white-space: normal;
-  color: var(--color-text-primary);
+  color: var(--color-text-secondary);
+  line-height: 1.4;
 }
+.entry-address--card .entry-address__text wbr { display: inline; }
 
 .entry-address--card :deep(.entry-address__copy) {
   width: 1.625rem;
@@ -240,55 +220,19 @@ const icon = computed(() => icons[protocol.value.proto])
   margin-inline-start: auto;
 }
 
-/* Compact lists pair the badge with the name and give the domain a full line. */
+/* Keep common host names, ports and SNI targets readable without orphan breaks. */
 @container svc-list (38rem < width < 60rem) {
-  .entry-address:not(.entry-address--card) { display: contents; }
-  .entry-address__mode { grid-area: 1 / 1; }
-  .entry-address__value { grid-column: 1 / -1; grid-row: 2; }
-  .entry-address__link .i-ph-arrow-square-out { display: none; }
-}
-
-/* Keep common host names, ports and SNI targets readable at narrow widths. */
-@container svc-list (width > 38rem) {
-  .entry-address__text {
+  .entry-address:not(.entry-address--card) .entry-address__text {
     display: -webkit-box;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-height: 1.25;
+    -webkit-line-clamp: 2;
+    line-height: 1.3;
   }
-}
-
-/* Two lines at most where the panel can dock: rows keep their height. */
-@media (min-width: 1200px) and (min-height: 520px) {
-  @container svc-list (width > 38rem) {
-    .entry-address__text { -webkit-line-clamp: 2; }
-  }
-}
-
-/* On larger lists, reserve an aligned protocol column for scanning. */
-@container svc-list (width >= 60rem) {
-  .entry-address__mode {
-    position: absolute;
-    inset-inline-start: 0;
-    top: 0.3125rem;
-    box-sizing: border-box;
-    height: 2.375rem;
-    width: var(--svc-protocol-width);
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 3px;
-    padding: 2px;
-    border: 0;
-    border-radius: var(--radius-md);
-    font-size: 0.625rem;
-    letter-spacing: 0;
-    line-height: 1;
-    text-align: center;
-  }
-  .entry-address__symbol { display: inline-block; font-size: 1rem; flex-shrink: 0; }
+  .entry-address:not(.entry-address--card) .entry-address__text wbr { display: inline; }
+  .entry-address__link .i-ph-arrow-square-out { display: none; }
 }
 
 @container svc-list (max-width: 38rem) {
@@ -301,12 +245,14 @@ const icon = computed(() => icons[protocol.value.proto])
   .entry-address__link { min-height: 2.25rem; }
   .entry-address__text {
     display: -webkit-box;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
     white-space: normal;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 4;
+    -webkit-line-clamp: 3;
     line-height: 1.45;
   }
+  .entry-address__text wbr { display: inline; }
   .entry-address__link .i-ph-arrow-square-out { display: none; }
   .entry-address :deep(.entry-address__copy) {
     height: 2.25rem;

@@ -416,7 +416,8 @@ function backendLabel({ state, detail, source, timeout }) {
   margin: 0;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-topo__proto {
@@ -438,7 +439,8 @@ function backendLabel({ state, detail, source, timeout }) {
   line-height: 1.5;
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-topo__name {
@@ -447,7 +449,8 @@ function backendLabel({ state, detail, source, timeout }) {
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   text-decoration: none;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 a.svc-topo__name:is(:hover, :focus-visible) {
@@ -465,7 +468,8 @@ a.svc-topo__name:is(:hover, :focus-visible) {
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .svc-topo__state[data-tone="danger"] { color: var(--color-danger-text); }
 .svc-topo__state :deep(.status-mark) { --status-mark-size: 0.625rem; }
@@ -508,7 +512,8 @@ a.svc-topo__name:is(:hover, :focus-visible) {
   font-weight: var(--font-medium);
   text-align: start;
   text-decoration: none;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   cursor: pointer;
 }
 

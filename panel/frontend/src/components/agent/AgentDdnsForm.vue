@@ -265,7 +265,8 @@ function familyInterfaceMissing(key) {
   line-height: 1.5;
   font-size: var(--text-sm);
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .agent-ddns-form :is(p, ul) { margin: 0; }
 .agent-ddns-form__status {

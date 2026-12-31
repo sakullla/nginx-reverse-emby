@@ -1,7 +1,7 @@
 <template>
   <ResourceTags
     :tags="serviceDisplayTags(service).all"
-    :limit="card ? 3 : 1"
+    :limit="card ? 2 : 1"
     :card="card"
     :test-prefix="card ? 'service-card' : 'service-row'"
     @select="$emit('select', $event)"

@@ -560,8 +560,8 @@ const relatedCounts = computed(() => [
 }
 .agent-overview__count.has-error { color: var(--color-warning-text); border-color: var(--color-warning-border); }
 .agent-overview__count:hover:not(:disabled) {
-  border-color: var(--color-primary-200);
-  background: var(--color-primary-50);
+  border-color: var(--color-border-default);
+  background: var(--color-bg-hover);
 }
 .agent-overview__count:disabled { cursor: progress; }
 .agent-overview__count:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
@@ -585,7 +585,8 @@ const relatedCounts = computed(() => [
 .agent-overview__count-label {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .agent-overview__count-arrow { grid-area: 1 / 4; color: var(--color-text-tertiary); font-size: var(--text-sm); }
 .agent-overview__count-value {
@@ -634,7 +635,8 @@ const relatedCounts = computed(() => [
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .agent-overview__mono {
@@ -651,8 +653,8 @@ const relatedCounts = computed(() => [
 .agent-overview__tag {
   padding: 0.125rem 0.4375rem;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 0.6875rem;

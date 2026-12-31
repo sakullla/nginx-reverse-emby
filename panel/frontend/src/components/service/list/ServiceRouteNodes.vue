@@ -71,7 +71,8 @@ const targetAction = computed(() => t('serviceCenter.filters.filterViaNode', { n
   line-height: 1.35;
   cursor: pointer;
   color: inherit;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .route-nodes__name:is(:hover, :focus-visible) {
   color: var(--color-primary);

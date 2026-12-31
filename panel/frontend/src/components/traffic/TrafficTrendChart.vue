@@ -657,7 +657,7 @@ const chartOptions = computed(() => {
     },
     grid: {
       borderColor: 'var(--color-border-subtle)',
-      strokeDashArray: 4,
+      strokeDashArray: 3,
       padding: { top: 0, right: 12, left: narrow ? 8 : 5, bottom: narrow ? 10 : 0 },
       xaxis: { lines: { show: false } },
       yaxis: { lines: { show: true } }
@@ -700,7 +700,7 @@ const chartOptions = computed(() => {
 .traffic-trend-chart :deep(.apexcharts-tooltip) {
   border: 1px solid var(--color-border-default) !important;
   border-radius: var(--radius-md) !important;
-  background: var(--color-bg-surface) !important;
+  background: var(--color-bg-surface-raised) !important;
   color: var(--color-text-primary) !important;
   box-shadow: var(--shadow-popover) !important;
 }
@@ -818,7 +818,7 @@ const chartOptions = computed(() => {
 
 @container chart-data (width < 27rem) {
   .traffic-trend-chart__data :is(th, td) { padding: var(--space-2) var(--space-1); }
-  .traffic-trend-chart__data--compact table { table-layout: fixed; white-space: normal; overflow-wrap: anywhere; }
+  .traffic-trend-chart__data--compact table { table-layout: fixed; white-space: normal; overflow-wrap: break-word; word-break: normal; }
   .traffic-trend-chart__data--compact tr > th:first-child { width: 7em; }
 }
 

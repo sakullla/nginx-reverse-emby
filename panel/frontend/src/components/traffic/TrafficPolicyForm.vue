@@ -330,7 +330,8 @@ function updateField(key, value) {
   color: var(--color-danger-text);
   font-size: var(--text-sm);
   margin-right: auto;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 @container (max-width: 38rem) {

@@ -394,7 +394,8 @@ function onSnippetCopied() {
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: var(--space-3);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-sm);
   line-height: 1.5;
 }

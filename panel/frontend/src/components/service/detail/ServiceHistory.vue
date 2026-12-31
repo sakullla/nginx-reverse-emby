@@ -443,7 +443,8 @@ async function apply() {
   font-size: var(--text-sm);
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .service-history { container: history / inline-size; }

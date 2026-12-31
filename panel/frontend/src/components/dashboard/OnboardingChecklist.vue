@@ -323,9 +323,8 @@ function markVerifyDone() {
   min-width: 0;
   padding: var(--guide-pad);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
   overflow: hidden;
   box-sizing: border-box;
   scroll-margin-block: var(--space-4);
@@ -392,7 +391,7 @@ function markVerifyDone() {
 }
 .onboarding__step--done .onboarding__step-text { color: var(--color-text-secondary); }
 
-.onboarding__stage { min-width: 0; overflow-wrap: anywhere; }
+.onboarding__stage { min-width: 0; overflow-wrap: break-word; word-break: normal; }
 .onboarding__stage h2 {
   margin: 0;
   font-size: clamp(var(--text-xl), 2.4cqi, 1.625rem);
@@ -406,7 +405,8 @@ function markVerifyDone() {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.55;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .onboarding__stage p { margin-top: var(--space-1); max-width: 72ch; text-wrap: pretty; }
 .scenario p { text-wrap: balance; }
@@ -436,13 +436,14 @@ function markVerifyDone() {
   padding: var(--space-3) var(--space-3-5);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .onboarding__entry strong { font-weight: var(--font-semibold); }
 .onboarding__entry > span { color: var(--color-text-secondary); }
-.onboarding__entry :deep(.copy-field__value) { white-space: normal; overflow-wrap: anywhere; }
+.onboarding__entry :deep(.copy-field__value) { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 
 .onboarding__choices {
   display: grid;
@@ -462,9 +463,8 @@ function markVerifyDone() {
   padding: 0 var(--scene-pad) var(--space-4);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  box-shadow: var(--shadow-xs);
-  transition: border-color var(--duration-normal) var(--ease-default), box-shadow var(--duration-normal) var(--ease-default);
+  border: 1px solid var(--color-border-subtle);
+  transition: border-color var(--duration-normal) var(--ease-default);
 }
 
 .scenario--web { --scene-tone: var(--color-art-web); }
@@ -472,7 +472,6 @@ function markVerifyDone() {
 
 .scenario:hover, .scenario:focus-within {
   border-color: color-mix(in srgb, var(--scene-tone) 55%, var(--color-bg-surface));
-  box-shadow: var(--shadow-surface-hover);
 }
 
 .scenario__art {

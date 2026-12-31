@@ -432,14 +432,13 @@ function normalizePoints(raw) {
 .dashboard-traffic {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2-5);
+  gap: var(--space-3);
   min-width: 0;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-5);
   container-type: inline-size;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
   box-sizing: border-box;
 }
 
@@ -618,7 +617,6 @@ function normalizePoints(raw) {
   padding: 0.0625rem 0.4375rem;
   border-radius: var(--radius-xs);
   background: var(--color-danger-soft);
-  border: 1px solid var(--color-danger-border);
 }
 
 /* Expand to match the adjacent task list. The fixed basis is independent
@@ -671,8 +669,7 @@ function normalizePoints(raw) {
   width: 1.375rem;
   height: 1.375rem;
   border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-sunken);
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -680,7 +677,6 @@ function normalizePoints(raw) {
 }
 .traffic-ranking__rank--top {
   background: var(--color-button-bg);
-  border-color: transparent;
   color: var(--color-button-ink);
 }
 .traffic-ranking__name {

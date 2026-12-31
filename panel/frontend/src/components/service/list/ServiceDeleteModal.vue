@@ -178,7 +178,8 @@ function handleModalUpdate(nextOpen) {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-delete__list > li + li { border-top: 1px solid var(--color-border-subtle); }

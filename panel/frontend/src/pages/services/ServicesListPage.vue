@@ -1602,7 +1602,8 @@ async function confirmDelete() {
 
 .services-list-page__summary-text {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1747,8 +1748,8 @@ async function confirmDelete() {
   top: calc(-1 * var(--content-inset-top, 0px));
   z-index: 3;
   min-height: 2.125rem;
-  background: var(--color-bg-subtle);
-  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .services-list-page__list :deep(.svc-row) { scroll-margin-block-start: 2.25rem; }
@@ -1762,8 +1763,8 @@ async function confirmDelete() {
   box-sizing: border-box;
   min-width: 0;
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-secondary);
+  font-weight: var(--font-medium);
+  color: var(--color-text-tertiary);
 }
 
 .services-list-page__columns--selectable { grid-template-columns: var(--svc-selection) var(--svc-cols); }
@@ -1894,9 +1895,9 @@ async function confirmDelete() {
 }
 .services-list-page__group h2 {
   margin: 0;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
 }
 .services-list-page__group-all {
   min-height: 1.75rem;

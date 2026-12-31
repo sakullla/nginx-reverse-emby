@@ -390,7 +390,8 @@ function levelTone(value) {
   line-height: 1.65;
   max-height: 12rem;
   overflow-y: auto;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   white-space: pre-wrap;
 }
 
@@ -419,7 +420,8 @@ function levelTone(value) {
   min-height: 1.75rem;
   min-width: 0;
   font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .agent-system__kv-row dt { min-width: 0; color: var(--color-text-tertiary); }
@@ -438,7 +440,8 @@ function levelTone(value) {
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
   list-style: none;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .agent-system__more > summary::-webkit-details-marker { display: none; }
 .agent-system__more[open] > summary span { transform: rotate(180deg); }
@@ -470,7 +473,8 @@ function levelTone(value) {
   align-items: start;
   gap: var(--space-1) var(--space-2);
   line-height: 1.55;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .runtime-logs__row + .runtime-logs__row { border-top: 1px solid var(--color-border-subtle); }
 .runtime-logs__time { color: var(--color-text-secondary); }

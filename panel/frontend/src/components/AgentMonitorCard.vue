@@ -302,17 +302,13 @@ const showFooter = computed(() => Boolean(
   flex-direction: column;
   min-width: 0;
   gap: var(--space-3);
-  padding: var(--space-3-5) var(--space-4);
+  padding: var(--space-4);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default);
 }
 
 @supports (grid-template-rows: subgrid) {
@@ -340,9 +336,7 @@ const showFooter = computed(() => Boolean(
 
 @media (hover: hover) {
   .agent-monitor-card:has(.agent-monitor-card__open:hover) {
-    border-color: var(--color-border-strong);
-    box-shadow: var(--shadow-surface-hover);
-    transform: translateY(-1px);
+    border-color: var(--color-border-default);
   }
   .agent-monitor-card__open:hover { color: var(--color-primary); }
 }
@@ -405,7 +399,8 @@ const showFooter = computed(() => Boolean(
 
 .agent-monitor-card__name {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   color: var(--color-text-primary);
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
@@ -419,8 +414,8 @@ const showFooter = computed(() => Boolean(
   height: 1.125rem;
   padding: 0 0.375rem;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
@@ -436,7 +431,8 @@ const showFooter = computed(() => Boolean(
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: 1.35;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .agent-monitor-card__build {
@@ -629,7 +625,7 @@ button.agent-monitor-card__upgrade .i-ph-caret-right { margin-left: auto; flex-s
   white-space: nowrap;
   padding: 0 0.375rem;
   border-radius: var(--radius-full);
-  border: 1px solid var(--color-danger-border);
+  border: 0;
   background: var(--color-danger-soft);
   color: var(--color-danger-text);
   font-family: var(--font-sans);

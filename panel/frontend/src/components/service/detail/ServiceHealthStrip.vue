@@ -132,12 +132,11 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   align-items: start;
   gap: var(--space-4) var(--space-6);
   min-width: 0;
-  padding: var(--space-4-5, 1.125rem) var(--space-5);
+  padding: var(--space-5);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-left: 3px solid var(--strip-accent);
+  border: 1px solid var(--color-border-subtle);
+  border-left: 2.5px solid var(--strip-accent);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
   box-sizing: border-box;
 }
 
@@ -153,7 +152,8 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1-5);
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-strip__head {
@@ -191,7 +191,7 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   gap: var(--space-1-5) var(--space-3);
   min-width: 0;
   padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid transparent;
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
@@ -200,15 +200,13 @@ const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.
   cursor: pointer;
   transition:
     border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+    background-color var(--duration-fast) var(--ease-default);
 }
 
 .svc-strip__traffic:hover,
 .svc-strip__traffic:focus-visible {
-  border-color: var(--color-primary-300);
+  border-color: var(--color-border-default);
   background: var(--color-bg-hover);
-  box-shadow: var(--shadow-xs);
 }
 
 .svc-strip__traffic:focus-visible {

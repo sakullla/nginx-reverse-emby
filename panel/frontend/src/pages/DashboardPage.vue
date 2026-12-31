@@ -368,7 +368,7 @@ const allClear = computed(() =>
 .dashboard {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-5);
   min-width: 0;
   container-type: inline-size;
 }
@@ -380,13 +380,12 @@ const allClear = computed(() =>
   min-width: var(--control-height-md);
   color: var(--color-text-secondary);
   background: var(--color-bg-surface);
-  border-color: var(--color-border-default);
-  box-shadow: var(--shadow-xs);
+  border-color: var(--color-border-subtle);
 }
 
 .dashboard .dashboard__refresh:hover:not(:disabled) {
   color: var(--color-text-primary);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-default);
   background: var(--color-bg-hover);
 }
 
@@ -406,10 +405,9 @@ const allClear = computed(() =>
   justify-self: start;
   min-height: 2rem;
   padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
@@ -423,7 +421,7 @@ const allClear = computed(() =>
 
 .dashboard__details:hover {
   color: var(--color-text-primary);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-default);
   background: var(--color-bg-hover);
 }
 
@@ -449,7 +447,7 @@ const allClear = computed(() =>
 .dashboard__lead {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-5);
 }
 
 /* Beside the to-do list the numbers form one column, otherwise they use the

@@ -312,7 +312,8 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 .svc-health {
   container: service-health / inline-size;
   padding-block: var(--space-1);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .svc-health :deep(.section-block__body) { gap: 0; }
 .svc-health :deep([data-section-id="sync-checks"]) { border-top: 0; }
@@ -440,13 +441,15 @@ const checkStatusLabel = (check) => statusLabel(check, t)
   margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-health__error {
   color: var(--color-danger-text);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-health__muted {
@@ -458,7 +461,8 @@ const checkStatusLabel = (check) => statusLabel(check, t)
 .svc-health__mono {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-health__client {

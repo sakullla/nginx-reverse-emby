@@ -196,9 +196,8 @@ const stats = computed(() => [
   overflow: hidden;
   list-style: none;
   background: linear-gradient(var(--color-border-subtle) 0 0) padding-box, var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
   box-sizing: border-box;
   /* Hairlines between the cells in any column count. */
   gap: 1px;
@@ -210,10 +209,10 @@ const stats = computed(() => [
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
   width: 100%;
   min-width: 0;
-  padding: var(--space-3-5) var(--space-5);
+  padding: var(--space-4) var(--space-5);
   border: 0;
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -238,7 +237,11 @@ const stats = computed(() => [
   gap: 0 var(--space-2);
 }
 
-.health-stat__label { font-weight: var(--font-semibold); }
+.health-stat__label {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+}
 
 .health-stat__value {
   font-size: var(--text-2xl);
@@ -257,14 +260,14 @@ const stats = computed(() => [
 .health-stat__bar {
   display: flex;
   gap: 2px;
-  height: 8px;
+  height: 6px;
 }
 
 .health-stat__fill {
   flex: 1 1 0;
   /* One failed service among hundreds still shows. */
   min-width: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-full);
 }
 
 .health-stat__fill--success { background: var(--color-success-mark); }

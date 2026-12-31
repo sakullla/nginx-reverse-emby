@@ -332,7 +332,8 @@ function roleLabel(role) {
 .svc-resources {
   container: resources / inline-size;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-resources__body {
@@ -490,7 +491,8 @@ function roleLabel(role) {
 .svc-resources__mono {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-resources__error {

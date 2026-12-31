@@ -325,13 +325,13 @@ function managedLink(path, id) {
   background: var(--color-bg-subtle);
   font-size: 1.125rem;
 }
-.agent-related__row :deep(.resource-row__title) { white-space: normal; overflow-wrap: anywhere; }
+.agent-related__row :deep(.resource-row__title) { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .agent-related__row :deep(.resource-row__title-line) { flex-wrap: wrap; row-gap: 2px; }
 .agent-related__row :deep(.resource-row__badges) {
   gap: var(--space-2);
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 .agent-related__row :deep(.resource-row__subtitle) {
   display: flex;
@@ -406,9 +406,9 @@ function managedLink(path, id) {
     flex-direction: column;
     gap: 2px;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word; word-break: normal;
   }
-  .agent-related__mono { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  .agent-related__mono { overflow: visible; white-space: normal; overflow-wrap: break-word; word-break: normal; }
   .agent-related__arrow { display: none; }
   .agent-related__mono + .agent-related__arrow + .agent-related__mono::before {
     content: '↳ ';

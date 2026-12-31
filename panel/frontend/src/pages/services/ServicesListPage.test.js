@@ -1213,7 +1213,7 @@ describe('ServicesListPage', () => {
     expect(cloneDrawer.textContent).toContain('复制服务')
     expect(cloneDrawer.querySelector('[data-testid="workbench-clone-notice"]')).not.toBeNull()
     expect(cloneDrawer.querySelector('[data-testid="wizard-service-name-input"] input')?.value).toContain('Emby Cinema')
-    expect(cloneDrawer.querySelector('[data-testid="frontend-host-input"] input')?.value).toBe('')
+    expect(cloneDrawer.querySelector('[data-testid="frontend-host-input"] input')?.value).toBe('emby.example.com')
     cloneDrawer.querySelector('.drawer__close').click()
     await settle()
 
@@ -1225,7 +1225,7 @@ describe('ServicesListPage', () => {
     await settle()
     const cardCloneDrawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
     expect(cardCloneDrawer.textContent).toContain('复制服务')
-    expect(cardCloneDrawer.querySelector('[data-testid="port-listen-port-input"] input')?.value).toBe('')
+    expect(cardCloneDrawer.querySelector('[data-testid="port-listen-port-input"] input')?.value).toBe('25566')
   })
 
   it('defaults to 50 per page and keeps 20/50/100', async () => {

@@ -86,7 +86,8 @@ const tx = computed(() => normalizeNullableBytes(props.summary.host_total?.tx_by
   font-weight: var(--font-semibold);
   line-height: 1.3;
   letter-spacing: -0.025em;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .traffic-summary-cards dd.traffic-summary-cards__limit { color: var(--color-text-secondary); }
 .traffic-summary-cards__io { display: grid; gap: var(--space-2); }
