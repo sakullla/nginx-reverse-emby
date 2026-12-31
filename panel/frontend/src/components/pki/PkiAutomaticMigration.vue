@@ -8,7 +8,7 @@
   >
     <template #actions>
       <BaseButton v-if="!migration || loadError" variant="secondary" @click="refresh">{{ t('infra.common.retry') }}</BaseButton>
-      <BaseButton v-else-if="!migration.enabled" :loading="busy" :disabled="busy" @click="enable">
+      <BaseButton v-else-if="!migration.enabled" :loading="busy" :disabled="busy" @click="confirmOpen = true">
         {{ t('infra.pki.autoMigrationEnableBtn') }}
       </BaseButton>
       <PkiStatusBadge
@@ -17,15 +17,33 @@
         :label="migration.mode === 'strict' ? t('infra.pki.autoMigrationStrict') : t('infra.pki.autoMigrationCompat')"
       />
     </template>
-    <div v-if="error || loadError" class="migration-error" role="alert">{{ error || loadError }}</div>
+    <div v-if="loadError || (error && !confirmOpen)" class="migration-error" role="alert">
+      {{ loadError || error }}
+      <span v-if="loadError && migration">{{ t('infra.trustReview.degraded') }}</span>
+    </div>
+    <ConfirmDialog
+      v-model="confirmOpen"
+      data-test="migration-confirm"
+      tone="warning"
+      :loading="busy"
+      :title="t('infra.trustReview.migrationTitle')"
+      :confirm-text="t('infra.pki.autoMigrationEnableBtn')"
+      :error="error"
+      @confirm="enable"
+    >
+      {{ t('infra.trustReview.migrationScope') }}
+      <PkiImpactScope :identities="identities" />
+    </ConfirmDialog>
     <template v-if="migration?.enabled">
       <div class="migration-progress" role="status">
         <strong v-if="!strictActive">{{ phaseLabel(migration.phase) }}</strong>
-        <span>{{ t('infra.pki.autoMigrationReadyCount', { ready: migration.ready, required: migration.required }) }}</span>
+        <span v-if="hasReadiness">{{ t('infra.pki.autoMigrationReadyCount', { ready: migration.ready, required: migration.required }) }}</span>
+        <span v-else>{{ t('infra.trustReview.pending') }}</span>
       </div>
       <div v-if="progress != null" class="migration-meter" aria-hidden="true">
         <span :style="{ width: progress + '%' }" :class="{ 'is-ready': progress === 100 }"></span>
       </div>
+      <p v-if="migration.blockers?.length && !strictActive" class="migration-next">{{ t('infra.trustReview.waiting') }}</p>
       <ul v-if="migration.blockers?.length" class="migration-blockers" :aria-label="t('infra.pki.autoMigrationBlockersAria')">
         <li v-for="(blocker, index) in migration.blockers" :key="index">
           <div>
@@ -33,6 +51,7 @@
               <span class="i-ph-warning-circle-fill" aria-hidden="true"></span>
               {{ agentDisplayName(blocker.agent_id) || kindLabel(blocker.kind) || t('infra.pki.autoMigrationControlPlane') }}
             </strong>
+            <code v-if="blocker.agent_id && agentDisplayName(blocker.agent_id) !== blocker.agent_id" class="migration-detail">{{ blocker.agent_id }}</code>
             <span v-if="blocker.resource" class="migration-detail">{{ blocker.resource }}</span>
           </div>
           <span>{{ reasonLabel(blocker.code) }}</span>
@@ -47,6 +66,8 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import ConfirmDialog from '../base/ConfirmDialog.vue'
+import PkiImpactScope from './PkiImpactScope.vue'
 import BaseButton from '../base/BaseButton.vue'
 import SectionCard from '../base/SectionCard.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
@@ -55,16 +76,22 @@ import { formatPanelDateTime } from '../../utils/panelDateTime.js'
 import { useI18n } from '../../i18n/index.js'
 
 defineProps({
-  agentDisplayName: { type: Function, default: (id) => id }
+  agentDisplayName: { type: Function, default: (id) => id },
+  identities: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['attention'])
 const { t } = useI18n()
 
+const confirmOpen = ref(false)
 const migration = ref(null)
+const hasReadiness = computed(() => {
+  const { ready, required } = migration.value || {}
+  return Number.isSafeInteger(ready) && Number.isSafeInteger(required) && ready >= 0 && ready <= required
+})
 const progress = computed(() => {
   const { ready, required } = migration.value || {}
-  if (!Number.isFinite(ready) || !Number.isFinite(required) || required <= 0) return null
+  if (!hasReadiness.value || required <= 0) return null
   return Math.max(0, Math.min(100, ready / required * 100))
 })
 // Live readiness can return to applying_strict after the irreversible commit.
@@ -130,11 +157,18 @@ async function refresh() {
   const previous = migration.value
   try {
     const { data } = await api.get('/pki/control-migration', { signal: requests.signal })
-    if (!busy.value && migration.value === previous && data?.migration) migration.value = data.migration
+    if (busy.value || migration.value !== previous) return
+    if (!data?.migration) throw new Error('Missing migration status')
+    migration.value = data.migration
+    if (data.migration.enabled) {
+      confirmOpen.value = false
+      error.value = ''
+    }
     loadError.value = ''
   } catch (cause) {
     if (!requests.signal.aborted && (cause.status || cause.response?.status) !== 404) {
       loadError.value = t('infra.pki.autoMigrationRefreshError')
+      if (!busy.value) confirmOpen.value = false
     }
   } finally {
     refreshing = false
@@ -143,12 +177,14 @@ async function refresh() {
 }
 
 async function enable() {
-  if (busy.value || migration.value?.enabled) return
+  if (busy.value || !confirmOpen.value || loadError.value || !migration.value || migration.value.enabled) return
   busy.value = true
   error.value = ''
   try {
     const { data } = await api.post('/pki/control-migration/enable', {}, { signal: requests.signal })
+    if (!data?.migration?.enabled) throw new Error('Missing migration result')
     migration.value = data.migration
+    confirmOpen.value = false
     loadError.value = ''
   } catch (cause) {
     if (!requests.signal.aborted) error.value = cause.response?.data?.message || t('infra.pki.autoMigrationEnableError')
@@ -192,6 +228,12 @@ onUnmounted(() => {
 .migration-progress span {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
+}
+
+.migration-next {
+  margin: var(--space-2) 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
 
 .migration-blockers {

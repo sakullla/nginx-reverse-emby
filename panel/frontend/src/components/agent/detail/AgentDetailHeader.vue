@@ -13,12 +13,14 @@
     <template #badge>
       <span class="agent-detail-header__badges" data-testid="detail-header-badges">
         <AgentStatusBadge :agent="agent" />
-        <span v-if="agent.last_apply_status" class="visually-hidden" data-testid="detail-header-sync">{{ syncLabel }}</span>
+        <span v-if="['pending', 'failed'].includes(getAgentStatus(agent))" class="agent-detail-header__quiet">{{ t('agents.impact.online') }}</span>
+        <span v-if="syncLabel && syncLabel !== '—'" :class="offline || getAgentStatus(agent) === 'online' ? 'agent-detail-header__quiet' : 'visually-hidden'" data-testid="detail-header-sync">{{ syncLabel }}</span>
       </span>
     </template>
 
     <template v-if="hasMeta" #meta>
       <div class="agent-detail-header__meta">
+        <code v-if="agentTitle !== agent.id" class="agent-detail-header__id">{{ agent.id }}</code>
         <span v-if="offline" class="agent-detail-header__quiet" data-testid="detail-header-lastseen">{{ lastSeenText }}</span>
         <span v-if="ipv4 || ipv6" class="agent-detail-header__addresses" data-testid="detail-info-ip">
           <span v-if="ipv4" class="agent-detail-header__address" data-testid="detail-header-ipv4">
@@ -112,7 +114,7 @@ const endpoint = computed(() => {
   const display = getAgentEndpointDisplay(props.agent)
   return display.primary === '—' ? null : display
 })
-const hasMeta = computed(() => Boolean(offline.value || props.ipv4 || props.ipv6 || endpoint.value || ddnsFailed.value))
+const hasMeta = computed(() => Boolean(agentTitle.value !== props.agent.id || offline.value || props.ipv4 || props.ipv6 || endpoint.value || ddnsFailed.value))
 
 const menuItems = computed(() => [
   ...(props.agent.is_local ? [] : [{ id: 'edit', label: t('agents.detail.editAction') }]),
@@ -138,6 +140,13 @@ function onMenuSelect(item) {
 </script>
 
 <style scoped>
+.agent-detail-header__id {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  user-select: all;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
 .agent-detail-header {
   margin-bottom: 0;
   row-gap: var(--space-2);
@@ -161,8 +170,10 @@ function onMenuSelect(item) {
 
 .agent-detail-header__badges {
   display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
   align-items: center;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .agent-detail-header__meta,

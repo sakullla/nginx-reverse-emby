@@ -4,6 +4,7 @@ import { useOptionalRouter } from '../../composables/useOptionalRouter'
 import { parseIdQuery } from '../../hooks/useIdSearch'
 import { useI18n } from '../../i18n'
 import { resolveEgressServiceLinks } from '../relay/serviceReferences'
+import { serviceImpactCount } from '../../utils/agentHelpers'
 import { parseProxyAddress, safeProxyText } from './proxyAddress'
 
 export function egressType(type) {
@@ -53,12 +54,13 @@ export function useEgressList(profiles, loading) {
     return {
       profile,
       type,
-      name: profile.name || t('infra.egress.fallbackName', { id: profile.id }),
+      name: safeProxyText(profile.name) || t('infra.egress.fallbackName', { id: profile.id }),
       description: safeProxyText(profile.description),
       label: t('infra.egress.types.' + (profile.type === 'socks5' ? 'socks5' : type)),
       address: proxy?.address || '',
       authenticated: Boolean(proxy?.authenticated),
       disabled: profile.enabled === false,
+      count: serviceImpactCount(profile),
       services: resolveEgressServiceLinks(profile)
     }
   }))

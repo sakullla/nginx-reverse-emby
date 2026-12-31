@@ -398,7 +398,7 @@ describe('PkiPage behavior boundary', () => {
     expect(wrapper.text()).toContain('本机 Agent')
     expect(wrapper.find('[data-test="identity-row"]').text()).toContain('客户端认证')
     expect(wrapper.find('[data-test="identity-row"]').text()).not.toContain('identity-1')
-    expect(wrapper.find('[data-test="identity-row"]').text()).not.toContain('agent-1')
+    expect(wrapper.find('[data-test="identity-row"] .identity-owner-id').text()).toBe('agent-1')
     expect(wrapper.text()).toContain('即将续签')
 
     await wrapper.find('[data-test="identity-row"]').trigger('click')
@@ -771,6 +771,9 @@ describe('PkiPage behavior boundary', () => {
 
     await openIdentityAction(wrapper, 'force-rotate')
     await flushPromises()
+    const target = findInPage('[data-test="pki-impact-scope"]')
+    expect(target.textContent).toContain('agent-1')
+    expect(target.textContent).not.toContain('agent-2')
     setInputValue('[data-test="action-reason"]', 'renew endpoint credential now')
     setInputValue('[data-test="action-confirmation"]', 'identity-1')
     findInPage('[data-test="action-dialog"] form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -792,6 +795,7 @@ describe('PkiPage behavior boundary', () => {
     await selectSection(wrapper, 'trust')
     await buttonByText(wrapper, '日常 CA 轮转').trigger('click')
     await flushPromises()
+    expect(findInPage('[data-test="pki-impact-scope"]').textContent).toContain('香港边缘节点')
     setInputValue('[data-test="action-reason"]', 'scheduled authority maintenance')
     setInputValue('[data-test="action-confirmation"]', 'ROTATE CA')
     findInPage('[data-test="action-dialog"] form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))

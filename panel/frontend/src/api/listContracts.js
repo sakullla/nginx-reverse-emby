@@ -8,7 +8,7 @@ import { normalizeAgentList } from './serviceReferences.js'
 /** Panel statuses counted by GET /agents (paged) next to `all`. */
 export const AGENT_LIST_STATUSES = Object.freeze(['online', 'offline', 'failed', 'pending', 'upgrade'])
 /** Query parameters that switch GET /agents to the paged contract. */
-export const AGENT_LIST_PARAM_KEYS = Object.freeze(['page', 'page_size', 'q', 'status', 'mode', 'tag', 'sort', 'facets'])
+export const AGENT_LIST_PARAM_KEYS = Object.freeze(['page', 'page_size', 'q', 'status', 'connection', 'sync', 'offline_for', 'upgrade', 'mode', 'tag', 'sort', 'facets'])
 /**
  * Facets the paged lists (/agents, /certificates, /relay-listeners, like
  * /services) can aggregate: facets=tags → { tags: { tag: count } }, counted
@@ -100,8 +100,24 @@ function sortParam(value) {
   return /^-?[a-z_]+$/i.test(raw) ? raw : ''
 }
 
+// The URL's upgrade=1 opens the old upgrade guide. Only the list API
+// receives upgrade as a filter. Keep a deliberate "no" distinct from unset.
+export function agentConditions(params = {}) {
+  const connection = text(params.connection).toLowerCase()
+  const sync = text(params.sync).toLowerCase()
+  const upgrade = text(params.upgrade).toLowerCase()
+  const seconds = Number(params.offlineFor ?? params.offline_for)
+  return {
+    connection: ['online', 'offline'].includes(connection) ? connection : '',
+    sync: ['synced', 'failed', 'pending'].includes(sync) ? sync : '',
+    upgrade: ['1', 'true'].includes(upgrade) ? '1' : ['0', 'false'].includes(upgrade) ? '0' : '',
+    offline_for: Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 9223372036 ? String(seconds) : ''
+  }
+}
+
 /**
- * GET /agents paged-mode params: q, status, mode, tag, sort (field or
+ * GET /agents paged-mode params: q, status, connection, sync, offline_for,
+ * upgrade, mode, tag, sort (field or
  * -field), facets ('tags'), page and page_size (≤100). Always carries page
  * so the backend answers with the paged envelope.
  */
@@ -111,6 +127,9 @@ export function buildAgentListParams(params = {}) {
   if (q) query.q = q
   const status = text(params.status).toLowerCase()
   if (status && status !== 'all') query.status = status
+  for (const [key, value] of Object.entries(agentConditions(params))) {
+    if (value) query[key] = value
+  }
   const mode = text(params.mode)
   if (mode && mode !== 'all') query.mode = mode
   const tag = text(params.tag)

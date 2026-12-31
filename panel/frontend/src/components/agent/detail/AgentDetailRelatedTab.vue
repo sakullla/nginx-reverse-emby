@@ -12,7 +12,7 @@
       <BaseButton size="sm" variant="ghost" @click="search = ''">{{ t('agents.page.clearFilters') }}</BaseButton>
     </p>
     <SectionCard
-      v-if="!query || matchingServices.length || hasNotice('services')"
+      v-if="!query || matchingServices.length || activeRole || hasNotice('services')"
       id="detail-related-services"
       tabindex="-1"
       :title="t('agents.detail.services.title')"
@@ -27,6 +27,19 @@
         </BaseButton>
       </template>
       <AgentResourceNotice kind="services" :state="resourceStates.services" @retry="$emit('retry-resource', $event)" />
+      <template v-if="services.length">
+        <p class="agent-related__scope">{{ t('agents.impact.scope') }}</p>
+        <div class="agent-related__roles" role="group" :aria-label="t('agents.impact.services')">
+          <button
+            v-for="role in roleOptions"
+            :key="role.key"
+            type="button"
+            :aria-pressed="activeRole === role.key"
+            :data-testid="`detail-role-${role.key || 'all'}`"
+            @click="activeRole = role.key"
+          >{{ role.label }} <span>{{ role.count }}</span></button>
+        </div>
+      </template>
       <ResourceList
         v-if="matchingServices.length"
         flush
@@ -51,10 +64,10 @@
               {{ service.kind === 'web' ? t('agents.detail.services.kindWeb') : t('agents.detail.services.kindPort') }}
             </span>
             <span
-              v-for="role in serviceNodeRoles(service, agentId, t)"
+              v-for="role in rolesById.get(service.id)"
               :key="role.key"
               class="agent-related__role"
-              :class="['is-' + role.tone, { 'visually-hidden': role.key === 'entry' }]"
+              :class="'is-' + role.tone"
               :data-testid="`detail-service-role-${role.key}`"
             >{{ role.label }}</span>
           </template>
@@ -85,7 +98,7 @@
           </button>
         </template>
       </ResourceList>
-      <p v-else-if="!hasNotice('services')" class="agent-related__empty" data-testid="detail-services-empty">{{ t('agents.detail.services.empty') }}</p>
+      <p v-else-if="!hasNotice('services')" class="agent-related__empty" data-testid="detail-services-empty">{{ activeRole || query ? t('agents.detail.overview.noMatch') : t('agents.detail.services.empty') }}</p>
     </SectionCard>
 
     <SectionCard
@@ -169,7 +182,7 @@
           <template #leading><span class="i-ph-broadcast-duotone"></span></template>
           <template #badges>
             <span v-if="listenerTransportLabel(listener)" class="agent-related__kind">{{ listenerTransportLabel(listener) }}</span>
-            <span v-if="listener.managed_by_service_id" class="agent-related__role">{{ t('agents.detail.listener.managedByService') }}</span>
+            <span v-if="listener.managed_by_service_id || listener.managed_by_service" class="agent-related__role">{{ t('agents.detail.listener.managedByService') }}</span>
           </template>
           <template #subtitle>
             <span class="agent-related__mono" :title="listenerListenAddr(listener)"><template v-for="(part, idx) in breakableUrl(listenerListenAddr(listener))" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
@@ -253,11 +266,13 @@ function hasNotice(key) {
 }
 const incomplete = computed(() => Object.keys(props.resourceStates).some(hasNotice))
 
+const activeRole = ref('')
+watch(() => props.agentId, () => { activeRole.value = '' })
 const expanded = ref({})
 const search = ref('')
 const canSearch = computed(() => props.services.length + props.certificates.length + props.listeners.length > props.previewLimit)
 const query = computed(() => search.value.trim().toLowerCase())
-watch([query, () => props.agentId], () => { expanded.value = {} })
+watch([query, activeRole, () => props.agentId], () => { expanded.value = {} })
 watch([canSearch, () => props.agentId], ([enabled, id], [, previousId]) => {
   if (!enabled || id !== previousId) search.value = ''
 })
@@ -271,9 +286,29 @@ function matching(items, fields) {
     '#' + item.id, item.name, ...listTags(item.tags), ...fields(item),
   ].some(value => String(value ?? '').toLowerCase().includes(needle)))
 }
-const matchingServices = computed(() => matching(props.services, item => [
-  serviceEntrySubtitle(item), serviceBackend(item), item.kind, ...serviceNodeRoles(item, props.agentId, t).map(role => role.label),
+const listenerIds = computed(() => new Set(props.listeners
+  .filter(listener => String(listener.agent_id) === props.agentId)
+  .map(listener => String(listener.id))))
+const rolesById = computed(() => new Map(props.services.map(service => [service.id, serviceNodeRoles(service, props.agentId, t, listenerIds.value)])))
+const searchedServices = computed(() => matching(props.services, item => [
+  serviceEntrySubtitle(item), serviceBackend(item), item.kind, ...rolesById.value.get(item.id).map(role => role.label),
 ]))
+function matchesRole(service, key) {
+  if (!key) return true
+  return rolesById.value.get(service.id).some(role => key === 'other'
+    ? !['entry', 'relay', 'service'].includes(role.key)
+    : role.key === key)
+}
+const roleOptions = computed(() => [
+  { key: '', label: t('agents.impact.roleAll') },
+  { key: 'entry', label: t('agents.detail.services.roleEntry') },
+  { key: 'relay', label: t('agents.detail.services.roleRelay') },
+  { key: 'service', label: t('agents.detail.services.roleService') },
+  { key: 'other', label: t('agents.impact.other') }
+].map(option => ({
+  ...option, count: searchedServices.value.filter(item => matchesRole(item, option.key)).length
+})))
+const matchingServices = computed(() => searchedServices.value.filter(item => matchesRole(item, activeRole.value)))
 const matchingCertificates = computed(() => matching(props.certificates, item => [item.domain]))
 const matchingListeners = computed(() => matching(props.listeners, item => [
   listenerListenAddr(item), listenerPublicAddr(item), listenerTransportLabel(item),
@@ -320,6 +355,39 @@ function managedLink(path, id) {
   gap: var(--space-4);
 }
 
+.agent-related__scope {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+.agent-related__roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-block: var(--space-3);
+}
+.agent-related__roles button {
+  appearance: none;
+  padding: var(--space-1) var(--space-3);
+  min-height: var(--control-height-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: 0;
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.agent-related__roles button span { font-variant-numeric: tabular-nums; }
+.agent-related__roles button:hover { background: var(--color-bg-hover); }
+.agent-related__roles button[aria-pressed="true"] {
+  color: var(--color-primary);
+  background: var(--color-primary-50);
+  font-weight: var(--font-semibold);
+}
+@media (pointer: coarse) {
+  .agent-related__roles button { min-height: 2.75rem; }
+}
 .agent-related :deep(.section-block__header) { align-items: center; }
 .agent-related__row :deep(.resource-row__leading) {
   color: var(--color-text-secondary);

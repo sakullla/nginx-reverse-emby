@@ -45,6 +45,9 @@
             <strong class="identity-name">{{ row.ownerTitle || row.owner }}</strong>
           </span>
         </template>
+        <template v-if="row.ownerSubtitle" #subtitle>
+          <code class="identity-owner-id">{{ row.ownerSubtitle }}</code>
+        </template>
         <template #meta>
           <span class="identity-purpose">
             <template v-if="row.ownerKind === t('infra.pki.kinds.listener')">{{ row.ownerKind }} · </template>
@@ -59,6 +62,10 @@
               {{ t(row.missing ? 'infra.pki.noCurrentCertificate' : row.canRotate ? 'infra.pki.expiryMissing' : 'infra.pki.identityNoCert') }}
             </template>
             <template v-else>—</template>
+          </span>
+          <span v-if="row.attention || row.rotating" class="identity-next" data-test="identity-next">
+            <span v-if="row.latestError" class="identity-next__error">{{ row.latestError }}</span>
+            <span>{{ row.nextAction !== '—' ? t('infra.trustReview.next', { next: row.nextActionLabel }) : t('infra.trustReview.inspect') }}</span>
           </span>
         </template>
         <template #status>
@@ -302,7 +309,9 @@ function warningLabel(row) {
 
 .identity-catalog__head { width: 100%; }
 .identity-catalog :deep(.resource-row) {
-  grid-template-areas: 'owner purpose state expiry actions';
+  grid-template-areas: 'owner purpose state expiry actions' 'next next next next actions';
+  row-gap: 0;
+  padding-block: var(--space-2-5);
   min-height: 4rem;
 }
 
@@ -310,6 +319,25 @@ function warningLabel(row) {
 .identity-catalog :deep(.resource-row__meta) { display: contents; }
 .identity-catalog :deep(.resource-row__status) { grid-area: state; justify-content: start; }
 .identity-catalog :deep(.resource-row__actions) { grid-area: actions; }
+.identity-owner-id {
+  margin-inline-start: calc(1.125rem + var(--space-2));
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.identity-next {
+  grid-area: next;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin-inline-start: calc(1.125rem + var(--space-2));
+  padding-block-start: var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.identity-next__error { color: var(--color-danger-text); }
 .identity-owner { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .identity-icon { flex-shrink: 0; font-size: 1.125rem; color: var(--color-text-secondary); }
 .identity-name { overflow-wrap: anywhere; font-size: var(--text-base); font-weight: var(--font-semibold); letter-spacing: -0.01em; }
@@ -403,7 +431,8 @@ function warningLabel(row) {
     grid-template-columns: minmax(0, 1fr) minmax(5rem, 40%) auto;
     grid-template-areas:
       'owner state actions'
-      'purpose expiry actions';
+      'purpose expiry actions'
+      'next next next';
     gap: var(--space-1) var(--space-2);
     padding-block: var(--space-3);
   }
@@ -419,10 +448,12 @@ function warningLabel(row) {
     grid-template-areas:
       'owner actions'
       'purpose actions'
-      'state expiry';
+      'state expiry'
+      'next next';
   }
   .identity-catalog :deep(.resource-row__status) { justify-content: flex-start; }
   .identity-expiry { max-width: 10rem; }
+  .identity-next { margin-inline-start: 0; }
   .identity-state { justify-content: flex-start; }
   .identity-expiry, .identity-catalog :deep(.resource-row__status) { padding-top: var(--space-1); }
 }

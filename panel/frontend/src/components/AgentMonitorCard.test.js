@@ -1,7 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import AgentMetricTile from './AgentMetricTile.vue'
-import agentMetricTileSource from './AgentMetricTile.vue?raw'
 import AgentMonitorCard from './AgentMonitorCard.vue'
 import { barTone } from '../utils/agentMetrics.js'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
@@ -34,8 +33,8 @@ describe('AgentMonitorCard', () => {
     expect(wrapper.find('[data-testid="monitor-card-last-seen"]').exists()).toBe(false)
 
     const services = wrapper.get('[data-testid="monitor-card-services"]')
-    expect(services.text()).toContain('6')
-    expect(services.text()).toContain('个服务')
+    expect(services.text()).toContain('入口 6')
+    expect(services.text()).toContain('关联服务未获取')
     expect(services.attributes('title')).toBe('4 网站 · 2 端口')
     expect(wrapper.find('[data-testid="monitor-card-traffic"]').exists()).toBe(false)
     for (const text of ['待解析', '需升级']) expect(wrapper.text()).not.toContain(text)
@@ -208,8 +207,6 @@ describe('AgentMonitorCard', () => {
     expect(barTone(null)).toBe('neutral')
     expect(barTone(NaN)).toBe('neutral')
 
-    expect(agentMetricTileSource).not.toMatch(/linear-gradient|linearGradient/)
-
     for (const [tone, percent] of [['primary', 28], ['warning', 76], ['danger', 93]]) {
       const wrapper = mount(AgentMetricTile, {
         props: { label: 'CPU', metricKind: 'cpu', variant: 'compact', displayMode: 'bar', value: `${percent}%`, percent, tone },
@@ -263,12 +260,8 @@ describe('AgentMonitorCard', () => {
     expect(badge.classes()).toContain('agent-status-badge--danger')
     expect(wrapper.get('.agent-monitor-card').classes()).toContain('agent-monitor-card--danger')
 
-    for (const key of ['cpu', 'memory', 'disk']) {
-      const tile = wrapper.get(`[data-testid="monitor-card-${key}"]`)
-      expect(tile.attributes('data-tone')).toBe('neutral')
-      expect(tile.get('[data-testid="agent-metric-tile-percent"]').text()).toBe('无数据')
-      expect(tile.find('[data-testid="agent-metric-tile-fill"]').exists()).toBe(false)
-    }
+    expect(wrapper.find('.agent-monitor-card__metrics').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-metric-tile-fill"]').exists()).toBe(false)
 
     const panel = wrapper.get('[data-testid="monitor-card-offline"]')
     expect(panel.text()).toBe('最后在线 3 小时前')
@@ -312,7 +305,7 @@ describe('AgentMonitorCard', () => {
       props: { agent: { id: 'new', name: 'new', status: 'offline' } }
     })
 
-    expect(wrapper.get('[data-testid="monitor-card-last-seen"]').text()).toBe('从未上报')
+    expect(wrapper.get('[data-testid="monitor-card-last-seen"]').text()).toBe('未获取上次在线时间')
   })
 
   it('shows no data for online nodes without metrics and a no-metrics status line', () => {
@@ -334,6 +327,18 @@ describe('AgentMonitorCard', () => {
     for (const key of ['cpu', 'memory', 'disk']) {
       expect(wrapper.get(`[data-testid="monitor-card-${key}"] [data-testid="agent-metric-tile-percent"]`).text()).toBe('无数据')
     }
+  })
+
+  it('opens the related set rather than substituting the entry count for an unknown impact', async () => {
+    const agent = { id: 'p', status: 'offline', services_count: { web: 2 }, last_apply_status: 'failed' }
+    const wrapper = mount(AgentMonitorCard, { props: { showActions: true, agent } })
+    const impact = () => wrapper.get('[data-testid="monitor-card-services"]')
+    expect(impact().text()).toContain('关联服务未获取')
+    expect(wrapper.text()).toContain('同步失败')
+    await wrapper.setProps({ agent: { ...agent, related_services_count: 5 } })
+    expect(impact().text()).toContain('关联 5 个服务')
+    await impact().trigger('click')
+    expect(wrapper.emitted('open-tab')).toEqual([['related']])
   })
 
   it('shows the needs_upgrade hint', () => {

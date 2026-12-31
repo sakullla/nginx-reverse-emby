@@ -13,6 +13,8 @@
       >
         <span v-if="svc.kind && !compact" class="service-refs__kind">{{ kindShort(svc.kind) }}</span>
         <span class="service-refs__name">{{ displayName(svc) }}</span>
+        <span v-if="duplicates.has(displayName(svc))" class="service-refs__kind">#{{ svc.id }}</span>
+        <span v-if="svc.hop" class="service-refs__hop">{{ svc.hop }}</span>
       </RouterLink>
       <button
         v-if="overflowCount > 0"
@@ -22,7 +24,7 @@
         :aria-expanded="expanded"
         :title="expanded ? t('infra.common.hideReferences') : overflowTitle"
         data-testid="service-ref-overflow"
-        @click.stop="expanded = !expanded"
+        @click.stop="toggleReferences"
       >
         {{ expanded ? t('infra.common.hideReferences') : t('infra.common.moreServices', { count: overflowCount }) }}
       </button>
@@ -32,7 +34,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
 import { formatServiceDisplayName } from '../relay/serviceReferences.js'
@@ -49,6 +51,24 @@ const { t } = useI18n()
 
 const expanded = ref(false)
 const more = ref(null)
+const duplicates = computed(() => {
+  const seen = new Set()
+  const repeats = new Set()
+  for (const service of props.services) {
+    const name = displayName(service)
+    if (seen.has(name)) repeats.add(name)
+    seen.add(name)
+  }
+  return repeats
+})
+
+async function toggleReferences() {
+  expanded.value = !expanded.value
+  if (!expanded.value) return
+  await nextTick()
+  const next = more.value?.parentElement?.querySelectorAll('.service-refs__chip')[Math.max(1, props.maxVisible)]
+  next?.focus()
+}
 const visibleServices = computed(() => expanded.value ? props.services : props.services.slice(0, Math.max(1, props.maxVisible)))
 const overflowServices = computed(() => props.services.slice(Math.max(1, props.maxVisible)))
 const overflowCount = computed(() => overflowServices.value.length)
@@ -114,7 +134,7 @@ const overflowTitle = computed(() => {
   align-items: center;
   gap: var(--space-1);
   max-width: min(14rem, 100%);
-  min-height: 1.5rem;
+  min-height: 1.875rem;
   color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -146,15 +166,13 @@ const overflowTitle = computed(() => {
 
 .service-refs__name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .service-refs__more {
   display: inline-flex;
   align-items: center;
-  min-height: 1.5rem;
+  min-height: 1.875rem;
   padding: 0 var(--space-1);
   background: transparent;
   border: 0;
@@ -174,5 +192,15 @@ const overflowTitle = computed(() => {
 
 .service-refs--compact .service-refs__chip {
   max-width: min(11rem, 100%);
+}
+.service-refs__hop {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  flex-shrink: 0;
+  max-width: 60%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .service-refs__chip, .service-refs__more { min-height: 2.5rem; }
 }
 </style>

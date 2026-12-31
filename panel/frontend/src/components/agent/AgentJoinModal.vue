@@ -9,6 +9,11 @@
     @update:model-value="onModalChange"
   >
     <div ref="content" class="join-modal" data-testid="agents-join-body">
+      <ol class="join-progress" :data-phase="joinedNode ? 'connected' : waiting ? 'waiting' : 'start'">
+        <li v-for="(step, index) in steps" :key="index" :aria-current="index === currentStep ? 'step' : undefined" :class="{ 'is-complete': index < currentStep }">
+          <span aria-hidden="true">{{ index < currentStep ? '✓' : index + 1 }}</span>{{ step }}
+        </li>
+      </ol>
       <section
         v-if="joinedNode"
         ref="outcome"
@@ -19,8 +24,14 @@
         <span class="join-outcome__icon i-ph-check-circle-fill" aria-hidden="true"></span>
         <h4 role="status">{{ t('agents.join.onlineSuccessTitle', { name: joinedNode.name || joinedNode.id }) }}</h4>
         <code v-if="joinedNode.name && joinedNode.name !== joinedNode.id">{{ joinedNode.id }}</code>
+        <div class="join-sync" :data-state="syncState" role="status" data-testid="agents-join-sync">
+          <p>{{ syncLabel }}</p>
+          <BaseButton v-if="syncState !== 'synced' && syncState !== 'checking'" size="sm" variant="ghost" :loading="checking" data-testid="agents-join-sync-retry" @click="retry">
+            {{ t('common.retry') }}
+          </BaseButton>
+        </div>
         <div class="join-outcome__actions">
-          <BaseButton data-testid="agents-join-publish-btn" @click="publishWithJoinedNode">
+          <BaseButton :disabled="['offline', 'blocked'].includes(syncState)" data-testid="agents-join-publish-btn" @click="publishWithJoinedNode">
             <span class="i-ph-plus" aria-hidden="true"></span>
             {{ t('agents.join.publishWithNode') }}
           </BaseButton>
@@ -187,6 +198,7 @@ import { useOptionalRouter } from '../../composables/useOptionalRouter'
 import { useI18n } from '../../i18n/index.js'
 import AgentPlatformTabs from './AgentPlatformTabs.vue'
 import { useJoinCredentials } from './useJoinCredentials'
+import { useJoinProgress } from './useJoinProgress.js'
 import { useJoinDetection } from './useJoinDetection'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
@@ -221,6 +233,10 @@ const {
   queryClient?.invalidateQueries?.({ queryKey: ['agent-options'] })
   emit('node-joined', node)
 })
+
+const { state: syncState, label: syncLabel, checking, retry } = useJoinProgress(joinedNode, t)
+const steps = computed(() => [1, 2, 3].map(number => t(`agents.impact.joinStep${number}`)))
+const currentStep = computed(() => joinedNode.value ? (syncState.value === 'synced' ? 3 : 2) : waiting.value || candidates.value.length ? 1 : 0)
 
 watch([joinedNode, candidates], () => {
   if (joinedNode.value || candidates.value.length) outcome.value?.focus()
@@ -386,6 +402,49 @@ function onSnippetCopied() {
 </script>
 
 <style scoped>
+.join-progress, .join-progress li, .join-sync {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.join-progress {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--space-2);
+  justify-content: space-between;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+.join-progress li { min-width: 0; overflow-wrap: anywhere; }
+.join-progress li > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.5rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--color-bg-sunken);
+  font-variant-numeric: tabular-nums;
+}
+.join-progress li[aria-current] { color: var(--color-text-primary); font-weight: var(--font-semibold); }
+.join-progress li[aria-current] > span { background: var(--color-primary-50); color: var(--color-primary); }
+.join-progress .is-complete > span { color: var(--color-success-text); background: var(--color-success-soft); }
+.join-sync {
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+}
+.join-sync p { margin: 0; }
+.join-sync[data-state="synced"] { color: var(--color-success-text); }
+.join-sync:is([data-state="blocked"],[data-state="error"],[data-state="failed"],[data-state="offline"]) {
+  color: var(--color-warning-text);
+}
+@container enrollment (width < 24rem) {
+  .join-progress li { flex: 1; flex-direction: column; text-align: center; gap: var(--space-1); font-size: var(--text-xs); }
+}
 .join-modal,
 .join-connection,
 .join-candidates,

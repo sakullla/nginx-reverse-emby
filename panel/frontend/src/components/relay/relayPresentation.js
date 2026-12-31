@@ -1,5 +1,5 @@
 import { listenerEndpoint, normalizeBindHosts } from './endpointState.mjs'
-import { resolveListenerServiceLinks } from './serviceReferences'
+import { isManagedListener, resolveListenerServiceLinks } from './serviceReferences'
 
 function formatTrust(listener, t) {
   if (listener.tls_mode === 'pki_mtls') return 'mTLS'
@@ -14,11 +14,13 @@ export function listenerKey(listener) {
   return `${listener?.agent_id ?? ''}:${listener?.id ?? ''}`
 }
 
-export function relayActions(t) {
+export function relayActions(t, managed = false) {
   return [
     { id: 'traffic', label: t('infra.relay.actionTraffic'), icon: 'i-ph-chart-line' },
-    { id: 'edit', label: t('infra.common.edit'), icon: 'i-ph-pencil-simple' },
-    { id: 'delete', label: t('infra.common.delete'), icon: 'i-ph-trash', tone: 'danger' }
+    ...(managed ? [] : [
+      { id: 'edit', label: t('infra.common.edit'), icon: 'i-ph-pencil-simple' },
+      { id: 'delete', label: t('infra.common.delete'), icon: 'i-ph-trash', tone: 'danger', separatorBefore: true }
+    ])
   ]
 }
 
@@ -50,7 +52,8 @@ export function presentListener(listener, t, links = {}) {
     transport,
     trust,
     options: options.join(' · '),
-    status: t(listener.enabled ? 'infra.common.active' : 'infra.common.inactive'),
+    status: t(listener.enabled ? 'infra.common.enabled' : 'infra.common.disabled'),
+    managed: Boolean(owner) || isManagedListener(listener),
     toggleLabel: t(listener.enabled ? 'infra.relay.toggleDisableAria' : 'infra.relay.toggleEnableAria'),
     certificate: listener.certificate_id
       ? t('infra.relay.certChipLabel', { id: listener.certificate_id })

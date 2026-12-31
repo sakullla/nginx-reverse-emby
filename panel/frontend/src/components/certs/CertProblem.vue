@@ -20,6 +20,13 @@
         data-testid="cert-replace"
         @click.stop="$emit('replace')"
       >{{ t('infra.certs.actionReplace') }}</button>
+      <button
+        v-if="row.checkValidation && !readonly"
+        type="button"
+        class="cert-problem__action"
+        data-testid="cert-check-validation"
+        @click.stop="$emit('replace')"
+      >{{ t('infra.impact.config') }}</button>
       <CopyButton
         v-if="row.reason"
         class="cert-problem__copy"

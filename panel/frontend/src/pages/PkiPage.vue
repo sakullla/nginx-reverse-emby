@@ -2,7 +2,7 @@
   <div class="pki-page">
     <CertificateCenterChrome
       domain="internal"
-      :title="t('infra.pki.title')"
+      :title="t('infra.certCenter.eyebrow')"
     >
       <template #actions>
         <PkiStatusBadge
@@ -170,6 +170,7 @@
           <PkiAutomaticMigration
             ref="migrationRef"
             :agent-display-name="agentDisplayName"
+            :identities="identityRows"
             @attention="migrationAttention = $event"
           />
           <BaseCallout
@@ -216,6 +217,7 @@
             :has-archive="Boolean(exportArchive)"
             :archive-size="exportArchive?.size"
             :trust-domain="overview.pki_domain_id"
+            :identities="identityRows"
             @discard="discardArchive"
             @export="exportBackup"
             @import="importBackup"
@@ -277,6 +279,7 @@
               {{ t('infra.pki.actionAffects', { count: overview.identity_count ?? identities.length }) }}
             </strong>
             <p>{{ t('infra.pki.' + pendingAction.impact) }}</p>
+            <PkiImpactScope :identities="pendingAction.targetID === 'domain' ? identityRows : pendingAction.scope" />
           </div>
         </div>
         <div class="pki-field">
@@ -364,6 +367,7 @@ import { useI18n } from '../i18n'
 import PkiAttentionPanel from '../components/pki/PkiAttentionPanel.vue'
 import PkiAuditPanel from '../components/pki/PkiAuditPanel.vue'
 import PkiAuthorityPanel from '../components/pki/PkiAuthorityPanel.vue'
+import PkiImpactScope from '../components/pki/PkiImpactScope.vue'
 import PkiAutomaticMigration from '../components/pki/PkiAutomaticMigration.vue'
 import PkiBackupContext from '../components/pki/PkiBackupContext.vue'
 import PkiBackupPanel from '../components/pki/PkiBackupPanel.vue'
@@ -885,6 +889,7 @@ const identityRows = computed(() => identities.value.map(identity => {
   return {
     id: identity.id,
     agentId: identity.agent_id,
+    listenerId: identity.listener_id,
     isListener: Boolean(identity.listener_id || identity.kind === 'listener'),
     hasAlert,
     expiry,
@@ -1165,6 +1170,7 @@ function openIdentityAction(kind, identity) {
         impact: 'revokeImpact',
         submitLabel: t('infra.pki.identityRevokeBtn'),
         targetID: identity.id,
+        scope: [identity],
         targetLabel: identity.ownerTitle || identity.id,
         confirmText: identity.id,
         nonceAction: PKI_CONFIRMATION_ACTION.revoke,
@@ -1176,6 +1182,7 @@ function openIdentityAction(kind, identity) {
         impact: 'rotateImpact',
         submitLabel: t('infra.pki.identityRotateBtn'),
         targetID: identity.id,
+        scope: [identity],
         targetLabel: identity.ownerTitle || identity.id,
         confirmText: identity.id,
         nonceAction: PKI_CONFIRMATION_ACTION.forceRotate,

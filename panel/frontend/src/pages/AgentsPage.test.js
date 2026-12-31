@@ -46,6 +46,10 @@ function fakeAgentsPage(options = {}) {
       pageSize: Number(unref(options.pageSize)) || 20,
       q: String(unref(options.q) || '').toLowerCase(),
       status: unref(options.status) || '',
+      connection: unref(options.connection),
+      sync: unref(options.sync),
+      upgrade: unref(options.upgrade),
+      offlineFor: unref(options.offlineFor),
       mode: unref(options.mode) || '',
       tag: unref(options.tag) || '',
       sort: unref(options.sort) || '',
@@ -346,10 +350,44 @@ describe('AgentsPage list UX', () => {
     await flushPromises()
     expect(pageCalls.at(-1)).toMatchObject({ status: '', sort: 'status', page: 1 })
     const counts = wrapper.findAll('[data-testid^="agents-status-"]').map((item) => item.text())
-    expect(counts).toEqual(['全部4', '已同步1', '离线1', '同步失败1', '同步中1', '需升级1'])
+    expect(counts).toEqual(['全部4', '未报异常1', '离线1', '同步失败1', '同步中1', '需升级1'])
     expect(wrapper.findAll('.node-states')).toHaveLength(1)
     expect(wrapper.find('.agent-upgrade-notice').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('4 个节点 · 1 已同步')
+    expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('4 个节点 · 3 已连接')
+    wrapper.unmount()
+  })
+
+  it('combines the independent connection, age, sync, upgrade and tag filters and clears them from the URL', async () => {
+    routeQuery = { tag: 'west', connection: 'offline', offline_for: '86400', needs_upgrade: '1', view: 'list' }
+    agentsData.value = [{ id: 'edge', name: 'Office', tags: ['west'], status: 'offline' }]
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentEditModal: true, teleport: true } }
+    })
+    await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
+    await wrapper.get('[data-field-key="sync"] button[data-value="failed"]').trigger('click')
+    expect(pageCalls.at(-1)).toMatchObject({ tag: 'west', status: '', connection: 'offline', offlineFor: '86400', sync: 'failed', upgrade: '1', page: 1 })
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: expect.objectContaining({ needs_upgrade: '1', sync: 'failed', offline_for: '86400' }) })
+    await wrapper.get('[data-field-key="connection"] button[data-value="online"]').trigger('click')
+    expect(pageCalls.at(-1)).toMatchObject({ connection: 'online', offlineFor: '', sync: 'failed', upgrade: '1' })
+    await wrapper.get('[data-testid="filter-toolbar-clear"]').trigger('click')
+    expect(pageCalls.at(-1)).toMatchObject({ tag: '', connection: '', offlineFor: '', sync: '', upgrade: '' })
+    expect(routerReplace.mock.calls.at(-1)[0].query).not.toHaveProperty('needs_upgrade')
+    wrapper.unmount()
+  })
+
+  it('opens the correct row by stable ID even for duplicate names and missing impact data', async () => {
+    agentsData.value = [
+      { id: 'a', name: 'Office', related_services_count: 0 },
+      { id: 'b', name: 'Office', services_count: { web: 1 } }
+    ]
+    const wrapper = mount(AgentsPage, { global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentEditModal: true } } })
+    const related = id => wrapper.get(`[data-testid="agent-row-${id}"] [data-testid="agent-table-services"]`)
+    expect(related('a').text()).toContain('0')
+    expect(related('b').text()).toContain('未获取')
+    await related('b').trigger('click')
+    expect(routerPush).toHaveBeenLastCalledWith({ path: '/agents/b', query: { tab: 'related' } })
+    await related('a').trigger('click')
+    expect(routerPush).toHaveBeenLastCalledWith({ path: '/agents/a', query: { tab: 'related' } })
     wrapper.unmount()
   })
 
@@ -941,7 +979,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     await flushPromises()
 
     const subtitle = wrapper.get('[data-testid="agents-subtitle"]').text()
-    expect(subtitle).toContain('2 个节点 · 2 已同步')
+    expect(subtitle).toContain('2 个节点 · 2 已连接')
     expect(wrapper.find('[data-testid="monitor-card-needs-upgrade"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="agents-upgrade-guide-btn"]').exists()).toBe(false)
 
@@ -1049,13 +1087,14 @@ describe('AgentTable rows', () => {
     return mount(AgentTable, { props: { agents: [{ id: 'edge-1', name: 'edge-1', status: 'online', ...agent }] } })
   }
 
-  it('shows the last activity only for offline nodes', () => {
+  it('shows heartbeat age and rejects future or missing evidence', () => {
     const lastSeen = new Date(Date.now() - 3 * 3600 * 1000).toISOString()
-    expect(mountTable({ last_seen_at: lastSeen }).find('[data-testid="agent-table-last-seen"]').exists()).toBe(false)
+    expect(mountTable({ last_seen_at: lastSeen }).get('[data-testid="agent-table-heartbeat"]').text()).toBe('3 小时前')
+    expect(mountTable({ status: 'offline', last_seen_at: new Date(Date.now() + 100000).toISOString() }).text()).toContain('未获取上次在线时间')
     const offlineRow = mountTable({ status: 'offline', last_seen_at: lastSeen })
-    expect(offlineRow.get('[data-testid="agent-table-last-seen"]').text()).toBe('最后在线 3 小时前')
+    expect(offlineRow.get('[data-testid="agent-table-last-seen"]').text()).toBe('3 小时前')
     expect(offlineRow.get('.agent-status-badge').classes()).toContain('agent-status-badge--danger')
-    expect(mountTable({ status: 'offline' }).get('[data-testid="agent-table-last-seen"]').text()).toBe('从未上报')
+    expect(mountTable({ status: 'offline' }).get('[data-testid="agent-table-last-seen"]').text()).toBe('未获取上次在线时间')
   })
 
   it('shows a failed sync as a warning with the first line of its message', () => {
@@ -1080,13 +1119,14 @@ describe('AgentTable rows', () => {
 
     // Offline nodes may still carry their last readings.
     const offline = mountTable({ status: 'offline', metrics: { cpu_usage_percent: 12, memory_usage_percent: 30, disk_usage_percent: 40 } })
-    expect(offline.get('[data-testid="agent-table-resources"]').text().match(/无数据/g)).toHaveLength(3)
+    expect(offline.find('[data-testid="agent-table-resources"]').exists()).toBe(false)
     expect(offline.find('.agent-table__meter-track').exists()).toBe(false)
   })
 
   it('shows the service total and keeps the split for screen readers and the tooltip', () => {
-    const cell = mountTable({ services_count: { web: 5, port: 2 } }).get('[data-testid="agent-table-services"]')
-    expect(cell.get('[aria-hidden="true"]').text()).toMatch(/^7/)
+    const cell = mountTable({ related_services_count: 8, services_count: { web: 5, port: 2 } }).get('[data-testid="agent-table-services"]')
+    expect(cell.get('[aria-hidden="true"]').text()).toContain('8')
+    expect(cell.text()).toContain('入口 7')
     expect(cell.attributes('title')).toBe('5 网站 · 2 端口')
     expect(cell.get('.visually-hidden').text()).toBe('5 网站 · 2 端口')
   })

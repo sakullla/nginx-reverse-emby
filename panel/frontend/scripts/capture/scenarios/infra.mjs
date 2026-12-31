@@ -427,6 +427,7 @@ export const steps = [
 
       await rowAction(page, page.locator('[data-testid="cert-row"]').first(), 'delete', capture, 'certs-row-menu')
       await page.locator('.delete-dialog').waitFor()
+      await page.locator('[data-testid="impact-review"]').waitFor()
       await capture('certs-delete')
       await closeDeleteDialog(page)
 
@@ -455,6 +456,10 @@ export const steps = [
       await enableMigration.waitFor()
       await capture('pki-trust')
       await enableMigration.click()
+      const review = page.locator('[data-test="migration-confirm"]')
+      await review.locator('[data-test="pki-impact-scope"]').getByText('edge-hk', { exact: false }).first().waitFor()
+      await capture('pki-migration-confirm')
+      await review.locator('[data-test="confirm-dialog-confirm"]').click()
       await page.getByText(L('正在验证链路', 'Verifying Links'), { exact: true }).waitFor()
       await page.locator('[data-test="authority-row"] summary').first().click()
       await capture('pki-automatic-migration')
@@ -528,8 +533,10 @@ export const steps = [
       await capture('relays-traffic')
       await closeDialog()
 
-      await rowAction(page, page.locator('[data-testid="relay-row"]').first(), 'delete', capture)
+      const editable = page.locator('[data-testid="relay-row"]').filter({ has: page.locator('[data-testid="relay-row-toggle"]') }).first()
+      await rowAction(page, editable, 'delete', capture)
       await page.locator('.delete-dialog').waitFor()
+      await page.locator('[data-testid="impact-review"]').waitFor()
       await capture('relays-delete')
       await closeDeleteDialog(page)
 
@@ -570,6 +577,7 @@ export const steps = [
 
       await rowAction(page, page.locator('[data-testid="egress-card"]').first(), 'delete', capture)
       await page.locator('.delete-dialog').waitFor()
+      await page.locator('[data-testid="impact-review"]').waitFor()
       await capture('egress-delete')
       await closeDeleteDialog(page)
 

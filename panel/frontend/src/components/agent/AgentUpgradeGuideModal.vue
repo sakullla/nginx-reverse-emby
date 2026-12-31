@@ -39,6 +39,10 @@
             <div class="upgrade-guide__node-main">
               <span class="upgrade-guide__node-name">{{ item.name || item.id }}</span>
               <span class="upgrade-guide__node-meta">
+                <code v-if="item.id !== item.name">{{ item.id }} · </code>
+                {{ serviceImpactCount(item) === null ? t('agents.impact.unknownCount') : t('agents.impact.nodeCount', { count: serviceImpactCount(item) }) }}
+              </span>
+              <span class="upgrade-guide__node-meta">
                 {{ agentVersionLabel(item, t) || '—' }}
                 <template v-if="agentPlatform(item)"> · {{ agentPlatform(item) }}</template>
                 <span v-if="item.desired_version" class="upgrade-guide__locked">
@@ -144,6 +148,7 @@ import CopyField from '../base/CopyField.vue'
 import { DOC_LINKS } from '../../constants/docLinks'
 import AgentPlatformMark from './AgentPlatformMark.vue'
 import AgentPlatformTabs from './AgentPlatformTabs.vue'
+import { serviceImpactCount } from '../../utils/agentHelpers.js'
 import { agentPlatform, agentVersionLabel, agentOperatingSystem } from './agentPresentation'
 
 const props = defineProps({

@@ -66,6 +66,7 @@
             <AgentBadge :item="row.cert" plain />
           </span>
           <span class="cert-list__sub">
+            <span>#{{ row.cert.id }}</span>
             <CertificateKind :row="row" data-testid="cert-row-kind" />
             <span v-if="row.sourceText" class="cert-list__source" data-testid="cert-row-source">{{ row.sourceText }}</span>
           </span>
@@ -79,11 +80,9 @@
           @retry="$emit('issue', row.cert)"
           @replace="$emit('edit', row.cert)"
         />
-        <div class="cert-list__services" :class="{ 'is-empty': !row.services.length }">
-          <ServiceRefLinks v-if="row.services.length" :services="row.services" :max-visible="2" compact />
-          <template v-else>
-            <span class="cert-list__muted">{{ row.showUsage ? t('infra.certs.noLinkedServices') : '—' }}</span>
-          </template>
+        <div class="cert-list__services" :class="{ 'is-empty': !row.showUsage }">
+          <CertificateReferences v-if="row.showUsage" :cert="row.cert" />
+          <span v-else class="cert-list__muted">—</span>
         </div>
         <div
           v-show="expanded.has(itemKey(row.cert))"
@@ -136,7 +135,7 @@ import CertificateKind from './CertificateKind.vue'
 import CertProblem from './CertProblem.vue'
 import CertStatus from './CertStatus.vue'
 import RowDetailsToggle from './RowDetailsToggle.vue'
-import ServiceRefLinks from './ServiceRefLinks.vue'
+import CertificateReferences from './CertificateReferences.vue'
 import { presentCertificate } from './certificatePresentation'
 
 const props = defineProps({
@@ -307,10 +306,6 @@ function onMenuSelect(cert, item) {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 0 var(--space-4);
-}
-
-@media (hover: hover) {
-  .cert-list :deep(.resource-row:not(:hover, :focus-within) :is(.cert-list__copy, .cert-problem__copy)) { opacity: 0; }
 }
 
 @media (pointer: coarse) {

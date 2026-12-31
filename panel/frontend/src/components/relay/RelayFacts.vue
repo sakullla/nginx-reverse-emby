@@ -15,7 +15,7 @@
       <strong>{{ row.trust }}</strong>
       <RouterLink
         v-if="row.listener.certificate_id"
-        :to="{ path: '/certs', query: { search: '#id=' + row.listener.certificate_id } }"
+        :to="{ path: '/certs', query: { search: '#id=' + row.listener.certificate_id, agentId: row.listener.agent_id } }"
         @click.stop
       >{{ row.certificate }} <span class="i-ph-arrow-up-right" aria-hidden="true"></span></RouterLink>
       <RouterLink v-else-if="row.listener.tls_mode === 'pki_mtls'" to="/pki" @click.stop>{{ row.certificate }}</RouterLink>

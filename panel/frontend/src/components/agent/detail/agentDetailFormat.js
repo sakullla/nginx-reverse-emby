@@ -52,14 +52,18 @@ export function serviceStatus(service) {
 }
 
 // Roles this node plays for a service.
-export function serviceNodeRoles(service, agentId, t) {
+export function serviceNodeRoles(service, agentId, t, listenerIds) {
   const id = String(agentId || '')
   const roles = new Set()
   if (String(service?.entry_agent_id || '') === id) roles.add('entry')
   if (String(service?.service_agent_id || '') === id) roles.add('service')
-  const nodeEntry = (service?.nodes || []).find((node) => String(node?.agent_id || '') === id)
-  for (const role of nodeEntry?.roles || []) {
-    roles.add(String(role))
+  for (const node of service?.nodes || []) {
+    if (String(node?.agent_id || '') !== id) continue
+    for (const role of node.roles || []) roles.add(String(role))
+  }
+  if (String(service?.cutover?.from_agent_id || '') === id) roles.add('retiring')
+  if (listenerIds?.size && service.routing?.relay_layers?.some(layer => Array.isArray(layer) && layer.some(listener => listenerIds.has(String(listener))))) {
+    roles.add('relay')
   }
   const result = []
   if (roles.has('entry')) {
@@ -77,6 +81,7 @@ export function serviceNodeRoles(service, agentId, t) {
   if (roles.has('deleting') && serviceStatus(service) !== 'deleting') {
     result.push({ key: 'deleting', label: t('agents.detail.services.roleDeleting'), tone: 'info' })
   }
+  if (!result.length) result.push({ key: 'other', label: t('agents.impact.other'), tone: 'neutral' })
   return result
 }
 

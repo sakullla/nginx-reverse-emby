@@ -73,8 +73,27 @@ export function useJoinDetection(onJoined) {
     }
 
     try {
-      const result = await fetchAgentOptions({ page: 1, pageSize: 200, sort: '-last_seen_at' })
+      let result = await fetchAgentOptions({ page: 1, pageSize: 200, sort: '-last_seen_at' })
       if (id !== session) return
+      // With a large fleet a newly enrolled node can already be outside
+      // the first page. Resolve just the new IDs, never one fetch per row.
+      if (result?.total > result?.items?.length) {
+        const current = await baselineIds()
+        if (id !== session) return
+        if (!current) {
+          stop()
+          issue.value = 'unavailable'
+          return
+        }
+        const ids = [...current].filter(key => !previous.has(key) && !dismissed.has(key))
+        if (ids.length > 200) {
+          stop()
+          issue.value = 'unavailable'
+          return
+        }
+        result = ids.length ? await fetchAgentOptions({ ids, pageSize: 200 }) : { items: [] }
+        if (id !== session) return
+      }
       issue.value = ''
       const matches = (result?.items || []).filter(item =>
         item?.id && !previous.has(String(item.id)) && !dismissed.has(String(item.id)) &&

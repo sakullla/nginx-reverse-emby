@@ -36,6 +36,14 @@ export function getAgentTotalServiceCount(agent) {
   return getAgentWebServiceCount(agent) + getAgentPortServiceCount(agent)
 }
 
+export function entryServiceCount(agent) {
+  if (agent?.entry_count_unknown) return null
+  if (agent?.services_count || agent?.http_rules_count != null || agent?.l4_rules_count != null) {
+    return getAgentTotalServiceCount(agent)
+  }
+  return Number.isSafeInteger(agent?.services_total) ? agent.services_total : null
+}
+
 const DDNS_STATUS_TONE = Object.freeze({
   ok: 'success',
   error: 'danger',

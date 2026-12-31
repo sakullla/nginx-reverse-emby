@@ -45,6 +45,7 @@
       v-model:view="view"
       v-model:search-query="searchQuery"
       v-model:status-filter="statusFilter"
+      v-model:conditions="conditions"
       v-model:mode-filter="modeFilter"
       v-model:tag-filter="tagFilter"
       v-model:sort-field="sortField"
@@ -60,7 +61,7 @@
       @refresh="refreshAgents"
     />
 
-    <div v-if="statusFilter === 'upgrade' && upgradeCount" class="agents-page__upgrade" data-testid="agents-upgrade-hint">
+    <div v-if="(statusFilter === 'upgrade' || conditions.upgrade === '1') && upgradeCount" class="agents-page__upgrade" data-testid="agents-upgrade-hint">
       <p>{{ t('agents.upgrade.filterHint') }}</p>
       <BaseButton variant="secondary" size="sm" data-testid="agents-upgrade-guide-btn" @click="upgradeGuideOpen = true">
         <span class="i-ph-arrow-circle-up" aria-hidden="true"></span>
@@ -114,6 +115,7 @@
       @select="onSelectAgent"
       @select-all="bulk.toggleAll()"
       @click="openNode"
+      @related="openNode($event, 'related')"
       @upgrade="showAgentUpgrade"
       @rename="startEdit"
       @delete="startDelete"
@@ -132,6 +134,7 @@
         v-for="agent in pagedAgents"
         :key="agent.id"
         :agent="agent"
+        :show-id="duplicateNames.has(agent.name)"
         show-actions
         :live="monitorStreamActive"
         :traffic-summary="trafficStatsEnabled ? trafficSummaries[String(agent.id)] || null : null"
@@ -215,7 +218,11 @@
       :error="deleteError"
       @confirm="confirmDelete"
       @cancel="cancelDelete"
-    />
+    >
+      <template #details>
+        <AgentRemovalScope v-if="deletingAgent" :agents="[deletingAgent]" @open="reviewRemoval" />
+      </template>
+    </DeleteConfirmDialog>
 
     <DeleteConfirmDialog
       :show="bulkDeleteOpen"
@@ -227,7 +234,11 @@
       :error="bulkDeleteError"
       @confirm="confirmBulkDelete"
       @cancel="closeBulkDelete"
-    />
+    >
+      <template #details>
+        <AgentRemovalScope :agents="selectedAgentsList()" @open="reviewRemoval" />
+      </template>
+    </DeleteConfirmDialog>
   </div>
 </template>
 
@@ -236,7 +247,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '../i18n/index.js'
 import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
-import { canDeleteAgent } from '../utils/agentHelpers.js'
+import { canDeleteAgent, connectedAgentCount, duplicateAgentNames } from '../utils/agentHelpers.js'
 import { useAgentsPage } from '../hooks/useAgentsPage'
 import { tagFilterOptions } from '../hooks/useListTagFacets'
 import { tagFacetEntries } from '../api/listContracts.js'
@@ -245,6 +256,7 @@ import { useOptionalSystemInfo } from '../hooks/useSystemInfo'
 import { useTrafficSummaries } from '../hooks/useTrafficSummaries'
 import { mergeAgentsWithMonitor } from '../utils/agentMonitor.js'
 import { useAgentFilters } from '../hooks/useAgentFilters'
+import AgentRemovalScope from '../components/agent/AgentRemovalScope.vue'
 import AgentFilterBar from '../components/AgentFilterBar.vue'
 import AgentMonitorCard from '../components/AgentMonitorCard.vue'
 import AgentTable from '../components/AgentTable.vue'
@@ -277,6 +289,7 @@ const {
   view,
   page,
   statusFilter,
+  conditions,
   modeFilter,
   tagFilter,
   sortField,
@@ -289,12 +302,19 @@ const {
 
 const AGENT_PAGE_SIZE = 20
 const filterBar = ref(null)
+const combinedConditions = {
+  connection: computed(() => conditions.value.connection),
+  offlineFor: computed(() => conditions.value.offline_for),
+  sync: computed(() => conditions.value.sync),
+  upgrade: computed(() => conditions.value.upgrade)
+}
 
 const { data, isLoading, isError, isFetching, isPlaceholderData, refetch } = useAgentsPage({
   page,
   pageSize: AGENT_PAGE_SIZE,
   q: computed(() => listParams.value.q),
   status: computed(() => listParams.value.status),
+  ...combinedConditions,
   mode: computed(() => listParams.value.mode),
   tag: computed(() => listParams.value.tag),
   sort: computed(() => listParams.value.sort),
@@ -320,6 +340,7 @@ const { summaries: trafficSummaries } = useTrafficSummaries(visibleAgentIds, {
 const pagedAgents = computed(() => mergeAgentsWithMonitor(pageItems.value, monitorAgents.value, {
   active: monitorStreamActive.value,
 }))
+const duplicateNames = computed(() => duplicateAgentNames(pagedAgents.value))
 const filteredTotal = computed(() => Number(data.value?.total) || 0)
 const counts = computed(() => data.value?.counts || {})
 const changingPage = computed(() => Boolean(isPlaceholderData?.value || searchQuery.value.trim() !== listParams.value.q))
@@ -352,6 +373,13 @@ const upgradeGuideOpen = ref(false)
 const upgradeTarget = ref(null)
 const showUpgradeList = computed(() => upgradeGuideOpen.value && !upgradeTarget.value)
 
+function reviewRemoval(agent) {
+  if (deleting.value || bulkBusy.value) return
+  cancelDelete()
+  closeBulkDelete()
+  openNode(agent, 'related')
+}
+
 function showAgentUpgrade(agent) {
   upgradeTarget.value = agent
   upgradeGuideOpen.value = true
@@ -369,6 +397,7 @@ const {
   page: 1,
   pageSize: 100,
   status: 'upgrade',
+  ...combinedConditions,
   q: computed(() => listParams.value.q),
   mode: modeFilter,
   tag: tagFilter,
@@ -527,13 +556,11 @@ async function executeBulk(items, task) {
   try {
     return await runBulk([...byId.keys()], (id) => task(byId.get(id)), {
       onProgress: (progress) => { bulkProgress.value = progress },
-      onSettled: () => {
-        refreshAgents()
-      },
     })
   } finally {
     bulkBusy.value = false
     bulkProgress.value = null
+    refreshAgents()
   }
 }
 
@@ -566,7 +593,11 @@ async function confirmBulkDelete() {
   bulk.setSelection(result.failed)
   const summary = summarizeBulk(result, t('agents.page.bulkDeleteAction'))
   if (result.failed.length) {
-    bulkDeleteError.value = summary
+    bulkDeleteError.value = [
+      summary,
+      result.succeeded.length && t('agents.impact.doneNodes', { names: result.succeeded.join(', ') }),
+      t('agents.impact.retryNodes', { names: result.failed.join(', ') })
+    ].filter(Boolean).join('\n')
     return
   }
   exitBulkMode()
@@ -576,9 +607,9 @@ async function confirmBulkDelete() {
 // ---- Result summary for screen readers (server counts) ----
 const subtitleText = computed(() => {
   const params = {
-    total: Number(counts.value.all) || 0,
+    total: counts.value.all ?? t('agents.impact.unknown'),
     shown: filteredTotal.value,
-    online: Number(counts.value.online) || 0,
+    online: connectedAgentCount(counts.value) ?? t('agents.impact.unknown'),
   }
   return hasActiveFilters.value
     ? t('agents.page.subtitleFiltered', params)

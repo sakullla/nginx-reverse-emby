@@ -55,7 +55,8 @@ let mockCertIdCounter = 10
 
 // Certificates list the web services served under their domain.
 function withUsedByServices(cert) {
-  return { ...cert, used_by_services: cert.usage === 'relay_ca' || cert.usage === 'relay_tunnel' ? [] : mockServicesUsingDomain(cert.domain) }
+  const services = cert.usage === 'relay_ca' || cert.usage === 'relay_tunnel' ? [] : mockServicesUsingDomain(cert.domain)
+  return { ...cert, used_by_services: services, related_services_count: services.length }
 }
 
 function hasMockCertificateTag(certificate, tag) {
@@ -225,9 +226,10 @@ export async function fetchCertificatesPage(params = {}) {
   await sleep()
   const agentId = resolveMockListAgentId(params)
   const expiring = expiringWithin(params.expiringWithinDays ?? params.expiring_within_days)
+  const referenced = params.referenced == null || params.referenced === '' ? null : String(params.referenced) === 'true'
   return paginateMockItems(listMockCertificates(agentId), {
     ...params,
-    filter: expiring || undefined,
+    filter: item => (!expiring || expiring(item)) && (referenced === null || (item.related_services_count > 0) === referenced),
     sortAccessors: CERT_SORT_ACCESSORS
   })
 }

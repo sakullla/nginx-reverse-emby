@@ -68,6 +68,9 @@ export function normalizeAgentSummary(agent) {
   const configBlocked = text(agent.config_blocked)
   return {
     ...agent,
+    // Legacy consumers still expect numeric aliases. The node UI needs
+    // to distinguish a missing (possibly restricted) count from zero.
+    ...(!raw && agent.http_rules_count == null && agent.l4_rules_count == null ? { entry_count_unknown: true } : {}),
     services_count: servicesCount,
     services_total: servicesCount.web + servicesCount.port,
     config_blocked: configBlocked,

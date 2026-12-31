@@ -25,6 +25,15 @@ describe('service references across modules', () => {
     })
   })
 
+  it('retains the distinction between hidden and explicitly empty service counts', () => {
+    const hidden = refs.normalizeAgentSummary({ id: 'a' })
+    const empty = refs.normalizeAgentSummary({ id: 'b', services_count: { web: 0, port: 0 }, related_services_count: 0 })
+    expect(hidden.entry_count_unknown).toBe(true)
+    expect(hidden.related_services_count).toBeUndefined()
+    expect(empty.entry_count_unknown).toBeFalsy()
+    expect(empty.related_services_count).toBe(0)
+  })
+
   it('reads resource_in_use rejections with hidden services', () => {
     const error = new Error('in use')
     error.response = { data: { code: 'resource_in_use', message: 'listener is used', services: [{ id: 3, name: 'A', kind: 'port', entry_agent_id: 'x' }], hidden_services_count: 1 } }

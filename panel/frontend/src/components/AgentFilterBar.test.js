@@ -100,11 +100,11 @@ describe('AgentFilterBar', () => {
   it('names and colours the counts like the node statuses', async () => {
     const w = mountBar()
     const tones = () => Object.fromEntries(w.findAll('[data-testid^="agents-status-"]').map((item) => [item.get('.node-states__label').text(), item.attributes('data-tone')]))
-    expect(tones()).toEqual({ 全部: undefined, 已同步: undefined, 离线: 'danger', 同步失败: 'warning', 同步中: undefined, 需升级: 'warning' })
+    expect(tones()).toEqual({ 全部: undefined, 未报异常: undefined, 离线: 'danger', 同步失败: 'warning', 同步中: undefined, 需升级: 'warning' })
     await w.setProps({ counts: { all: 4, online: 4, offline: 0, failed: 0, pending: 0, upgrade: 0 } })
     expect(Object.values(tones()).every((tone) => tone === undefined)).toBe(true)
     // The online facet leaves out nodes that are syncing or failed to sync.
-    expect(w.get('[data-testid="agents-status-online"]').attributes('title')).toBe('在线且已同步')
+    expect(w.get('[data-testid="agents-status-online"]').attributes('title')).toContain('已同步请用筛选')
   })
 
   it('shows active filters as removable chips and clears them all', async () => {

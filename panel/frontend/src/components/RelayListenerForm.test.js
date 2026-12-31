@@ -74,6 +74,7 @@ async function submit(wrapper) {
 function baseInitialData(overrides = {}) {
   return {
     id: 7,
+    related_services_count: 0,
     name: 'relay-existing',
     bind_hosts: ['0.0.0.0'],
     listen_port: 7443,
@@ -145,6 +146,10 @@ describe('RelayListenerForm transport behavior', () => {
     await toggle.trigger('click')
     await submit(wrapper)
 
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="alertdialog"]').textContent).toContain('quic')
+    document.querySelector('.delete-dialog__btn--confirm').click()
+    await flushPromises()
     expect(mocks.updateMutateAsync.mock.calls[0][0]).toMatchObject({
       relay_acceleration: false,
       transport_mode: 'quic',
@@ -261,6 +266,9 @@ describe('RelayListenerForm transport behavior', () => {
     await wrapper.get('#relay-endpoint').setValue('')
     await wrapper.get('#relay-port').setValue(8443)
     await submit(wrapper)
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
+    document.querySelector('.delete-dialog__btn--confirm').click()
+    await flushPromises()
     expect(mocks.updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       public_host: '203.0.113.5', public_port: 8443, listen_port: 8443
     }))

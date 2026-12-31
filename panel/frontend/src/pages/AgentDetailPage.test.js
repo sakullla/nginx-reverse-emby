@@ -505,6 +505,27 @@ describe('AgentDetailPage', () => {
     }))
   })
 
+  it('returns to the source service with time and only a corroborated node ID', async () => {
+    routeQuery = { tab: 'related', service_id: '12', agent_id: 'edge-1', alert_at: '2026-12-30T05:00:00Z', arbitrary: 'drop-me' }
+    mockServices = [{ id: 12, entry_agent_id: 'edge-2', service_agent_id: 'edge-1', name: 'Shared' }]
+    const wrapper = await mountPage()
+    const link = wrapper.findComponent({ name: 'ServiceReturnLink' })
+    expect(link.props('agentId')).toBe('edge-1')
+    expect(link.findComponent({ name: 'BaseButton' }).props('to')).toEqual({
+      name: 'service-detail',
+      params: { id: '12' },
+      query: {
+        agent_id: 'edge-1',
+        alert_at: '2026-12-30T05:00:00.000Z',
+        since: '2026-12-30T04:45:00.000Z',
+        until: '2026-12-30T05:15:00.000Z'
+      }
+    })
+    routeQuery = { service_id: '99', agent_id: 'edge-1' }
+    const unrelated = await mountPage()
+    expect(unrelated.findComponent({ name: 'ServiceReturnLink' }).props('agentId')).toBe('')
+  })
+
   it('renders services on this node (entry and service-side) in the related tab', async () => {
     mockServices = [
       {
@@ -661,6 +682,27 @@ describe('AgentDetailPage', () => {
     expect(byName('Relay Hop Only').text()).toContain('中转')
     expect(byName('Cutover Away').find('[data-testid="detail-service-role-retiring"]').exists()).toBe(true)
     expect(byName('Cutover Away').text()).toContain('切换中')
+  })
+
+  it('switches role lists without double-counting a service used at both the entry and a relay hop', async () => {
+    mockServices = [
+      { id: 1, name: 'Dual', kind: 'web', entry_agent_id: 'edge-1', nodes: [{ agent_id: 'edge-1', roles: ['entry'] }, { agent_id: 'edge-1', roles: ['relay'] }] },
+      { id: 2, name: 'Entry', kind: 'port', entry_agent_id: 'edge-1', nodes: [] },
+      { id: 3, name: 'Old node', kind: 'port', entry_agent_id: 'edge-2', nodes: [{ agent_id: 'edge-1', roles: ['retiring'] }] }
+    ]
+    const wrapper = await mountPage()
+    await openTab(wrapper, 'related')
+    const shown = () => rows(wrapper, 'detail-services-list').map(row => row.attributes('data-testid'))
+    const role = key => wrapper.get(`[data-testid="detail-role-${key}"]`)
+    expect(shown()).toHaveLength(3)
+    await role('relay').trigger('click')
+    expect(shown()).toEqual(['detail-service-row-1'])
+    await role('entry').trigger('click')
+    expect(shown()).toEqual(['detail-service-row-1', 'detail-service-row-2'])
+    await role('other').trigger('click')
+    expect(shown()).toEqual(['detail-service-row-3'])
+    await role('all').trigger('click')
+    expect(shown()).toHaveLength(3)
   })
 
   it('does not duplicate the Deleting badge when a service already has deleting status', async () => {
@@ -990,14 +1032,14 @@ describe('AgentDetailPage', () => {
     // Section links plus direct clickable related resource counts.
     expect(overview.findAll('button').map((button) => button.attributes('data-testid')))
       .toEqual([
-        'detail-overview-open-system',
-        'detail-overview-open-traffic',
-        'detail-overview-calibrate',
         'detail-overview-open-related',
         'detail-count-services',
         'detail-count-certificates',
         'detail-count-listeners',
         'detail-overview-system-link',
+        'detail-overview-open-system',
+        'detail-overview-open-traffic',
+        'detail-overview-calibrate',
       ])
     expect(overview.get('[data-testid="detail-count-services"] .agent-overview__count-icon').attributes('data-resource')).toBe('services')
     expect(overview.get('[data-testid="detail-count-certificates"] .agent-overview__count-icon').attributes('data-resource')).toBe('certificates')
@@ -1572,13 +1614,13 @@ describe('AgentDetailPage', () => {
     expect(wrapper.find('[data-testid="detail-info-ip"]').exists()).toBe(false)
   })
 
-  it('shows 从未上报 when the node has never reported', async () => {
+  it('shows an unknown time when no heartbeat was returned', async () => {
     agentRecord.status = 'offline'
     delete agentRecord.last_seen_at
     const wrapper = await mountPage()
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="detail-header-lastseen"]').text()).toBe('从未上报')
+    expect(wrapper.find('[data-testid="detail-header-lastseen"]').text()).toBe('未获取上次在线时间')
   })
 
   it('shows 暂无监控数据 for an online node without metrics and the tiles once metrics exist', async () => {

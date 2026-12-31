@@ -7,7 +7,7 @@
     <ServiceReturnLink />
     <NetworkCenterChrome
       domain="relays"
-      :title="t('infra.relay.title')"
+      :title="t('infra.networkCenter.title')"
     >
       <template #actions>
         <ResourceListActions
@@ -209,38 +209,61 @@
       @cancel="formGuard.cancelLeave()"
     />
 
-    <DeleteConfirmDialog
+    <ResourceImpactDialog
+      kind="relay"
       :show="!!deletingListener"
+      :items="deletingListener ? [deletingListener] : []"
       :title="t('infra.relay.deleteTitle')"
       :message="t('infra.relay.deleteMessage')"
       :confirm-text="t('infra.common.confirmDelete')"
       :loading="deleteRelayListener.isPending?.value"
       :error="deleteError"
+      require-unused
+      irreversible
       @confirm="confirmDelete"
       @cancel="deletingListener = null"
-    >
-      <template #details>
-        <LazyServiceRefs v-if="deletingListener && !deleteItem.services.length" :relay-listener-id="deletingListener.id" />
-      </template>
-      <template #default>
-        {{ t('infra.relay.deleteMessage') }}
-        <ResourceDeletePreview v-if="deleteItem" :items="[deleteItem]" />
-      </template>
-    </DeleteConfirmDialog>
-
-    <DeleteConfirmDialog
+    />
+    <ResourceImpactDialog
+      kind="relay"
+      :show="!!disablingListener"
+      :items="disablingListener ? [disablingListener] : []"
+      :title="t('infra.impact.confirmDisable')"
+      :message="t('infra.impact.disable')"
+      :confirm-text="t('infra.impact.confirmDisable')"
+      :loading="!!disablingListener && pendingToggles.has(listenerKey(disablingListener))"
+      :error="toggleError"
+      require-unused
+      @confirm="changeEnabled(disablingListener, false)"
+      @cancel="disablingListener = null"
+    />
+    <ResourceImpactDialog
+      kind="relay"
       :show="bulkDeleteOpen"
+      :items="selected"
       :title="t('infra.relay.bulkDeleteTitle')"
-      :message="t('infra.relay.bulkDeleteMessage', { count: bulk.selectedCount.value })"
-      :confirm-text="t('infra.common.confirmDelete')"
+      :message="t('infra.relay.bulkDeleteMessage', { count: selected.length })"
+      :confirm-text="t(bulkDeleteError ? 'infra.impact.retryFailed' : 'infra.common.confirmDelete')"
       :loading="bulkBusy"
       :error="bulkDeleteError"
+      require-unused
+      irreversible
       @confirm="confirmBulkDelete"
       @cancel="closeBulkDelete"
-    >
-      {{ t('infra.relay.bulkDeleteMessage', { count: selected.length }) }}
-      <ResourceDeletePreview :items="selected.map(deletePreview)" />
-    </DeleteConfirmDialog>
+    />
+    <ResourceImpactDialog
+      kind="relay"
+      :show="bulkSwitch !== null"
+      :items="switchTargets"
+      :title="t(bulkSwitch ? 'infra.relay.bulkEnable' : 'infra.relay.bulkDisable')"
+      :message="t('infra.impact.selected', { count: switchTargets.length }) + (bulkSwitch ? '' : ' · ' + t('infra.impact.disable'))"
+      :notice="skippedNotice"
+      :confirm-text="t(toggleError ? 'infra.impact.retryFailed' : 'infra.impact.confirmChanges')"
+      :loading="bulkBusy"
+      :error="toggleError"
+      :require-unused="bulkSwitch === false"
+      @confirm="runBulkToggle"
+      @cancel="bulkSwitch = null"
+    />
 
     <TrafficTrendModal
       v-model:visible="trendModal.visible"
@@ -275,11 +298,9 @@ import { tagFilterOptions, useListTagFacets } from '../hooks/useListTagFacets'
 import { useCertificateOptionById } from '../hooks/useCertificateOptions'
 import CertificatePicker from '../components/pickers/CertificatePicker.vue'
 import * as api from '../api'
-import ResourceDeletePreview from '../components/common/ResourceDeletePreview.vue'
-import { listenerEndpoint } from '../components/relay/endpointState.mjs'
+import ResourceImpactDialog from '../components/certs/ResourceImpactDialog.vue'
 import { useTrafficSummaryForResources } from '../hooks/useTrafficSummaryForResources'
 import RelayListenerForm from '../components/RelayListenerForm.vue'
-import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
@@ -291,7 +312,6 @@ import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
 import { listenerKey } from '../components/relay/relayPresentation'
-import LazyServiceRefs from '../components/certs/LazyServiceRefs.vue'
 import RelayCard from '../components/relay/RelayCard.vue'
 import ResourceListActions from '../components/common/ResourceListActions.vue'
 import InfraListToolbar from '../components/certs/InfraListToolbar.vue'
@@ -310,7 +330,7 @@ import OperationStatusList from '../components/operations/OperationStatusList.vu
 import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
 import { resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
 import { messageStore } from '../stores/messages'
-import { formatResourceInUseError, resolveListenerServiceLinks } from '../components/relay/serviceReferences.js'
+import { formatResourceInUseError, isManagedListener } from '../components/relay/serviceReferences.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -642,6 +662,7 @@ function confirmCreateAgent(agent) {
 }
 
 function startEdit(listener) {
+  if (isManagedListener(listener)) return
   const target = requireMutationAgent(listener, t('infra.relay.actionEdit'))
   if (!target) return
   formAgentId.value = target
@@ -649,19 +670,8 @@ function startEdit(listener) {
   editingListener.value = listener
 }
 
-const deleteItem = computed(() => deletingListener.value && deletePreview(deletingListener.value))
-
-function deletePreview(listener) {
-  return {
-    key: listenerKey(listener),
-    name: listener.name || '#' + listener.id,
-    detail: listenerEndpoint(listener),
-    owner: listener.agent_name || agentById(listener.agent_id)?.name || listener.agent_id || listAgent.value?.name,
-    services: resolveListenerServiceLinks(listener).referencedBy
-  }
-}
-
 function startDelete(listener) {
+  if (isManagedListener(listener) || pendingToggles.value.has(listenerKey(listener))) return
   deletingListener.value = listener
   deleteError.value = ''
 }
@@ -684,23 +694,36 @@ function requestCloseForm() {
 
 const pendingToggles = ref(new Set())
 
-async function toggleListener(listener) {
+const disablingListener = ref(null)
+const toggleError = ref('')
+
+function toggleListener(listener) {
+  if (bulkMode.value || isManagedListener(listener) || pendingToggles.value.has(listenerKey(listener))) return
+  toggleError.value = ''
+  if (listener.enabled) disablingListener.value = listener
+  else changeEnabled(listener, true)
+}
+
+async function changeEnabled(listener, enabled) {
+  if (!listener || isManagedListener(listener)) return
   const key = listenerKey(listener)
-  if (bulkMode.value || pendingToggles.value.has(key)) return
+  if (pendingToggles.value.has(key)) return
   const target = requireMutationAgent(listener, t('infra.relay.actionToggle'))
   if (!target) return
   pendingToggles.value.add(key)
+  toggleError.value = ''
   try {
-    await updateRelayListener.mutateAsync({ id: listener.id, enabled: !listener.enabled, agentId: target })
-  } catch {
-    // The mutation hook reports the failure. Keep the last confirmed switch state.
+    await updateRelayListener.mutateAsync({ id: listener.id, enabled, agentId: target })
+    if (!enabled) disablingListener.value = null
+  } catch (error) {
+    if (!enabled) toggleError.value = formatResourceInUseError(error, t('infra.common.saveFailed'), t)
   } finally {
     pendingToggles.value.delete(key)
   }
 }
 
 async function confirmDelete() {
-  if (!deletingListener.value) return
+  if (!deletingListener.value || isManagedListener(deletingListener.value) || deleteRelayListener.isPending?.value) return
   const target = requireMutationAgent(deletingListener.value, t('infra.relay.actionDelete'))
   if (!target) return
   try {
@@ -718,17 +741,19 @@ const bulkBar = ref(null)
 const { height: bulkHeight } = useElementSize(bulkBar, { width: 0, height: 100 }, { box: 'border-box' })
 const bulkBusy = ref(false)
 const bulkProgress = ref(null)
+const bulkSwitch = ref(null)
 const bulkDeleteOpen = ref(false)
 const bulkDeleteError = ref('')
 const bulkActions = computed(() => [
-  { id: 'enable', label: t('infra.relay.bulkEnable'), variant: 'secondary' },
-  { id: 'disable', label: t('infra.relay.bulkDisable'), variant: 'secondary' },
+  { id: 'enable', label: t('infra.relay.bulkEnable'), variant: 'secondary', disabled: !selected.value.some(item => !item.enabled) },
+  { id: 'disable', label: t('infra.relay.bulkDisable'), variant: 'secondary', disabled: !selected.value.some(item => item.enabled) },
   { id: 'delete', label: t('infra.relay.bulkDelete'), variant: 'danger-soft' }
 ])
 
-const pageListenerKeys = computed(() => listeners.value.map(listenerKey))
+const mutableListeners = computed(() => listeners.value.filter(listener => !isManagedListener(listener)))
+const pageListenerKeys = computed(() => mutableListeners.value.map(listenerKey))
 const bulk = useBulkSelection(pageListenerKeys)
-const canBulk = computed(() => listeners.value.length > 0)
+const canBulk = computed(() => pageListenerKeys.value.length > 0)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
 function toggleBulkMode() {
@@ -739,18 +764,20 @@ function toggleBulkMode() {
 function exitBulkMode() {
   if (bulkBusy.value) return
   bulkMode.value = false
+  bulkSwitch.value = null
   bulkDeleteOpen.value = false
   bulkDeleteError.value = ''
   bulk.clear()
 }
 
 function onSelectListener(listener) {
-  if (!bulkMode.value || bulkBusy.value || waiting.value) return
+  if (!bulkMode.value || bulkBusy.value || waiting.value || isManagedListener(listener)) return
   bulk.toggle(listenerKey(listener))
 }
 
 watch([agentFilter, searchQuery, enabledStatusValue, ownershipValue, syncValue, tagsValue, certificateIdValue, sort, page], () => {
   bulk.clear()
+  bulkSwitch.value = null
   if (!bulkBusy.value) bulkDeleteOpen.value = false
   bulkDeleteError.value = ''
 })
@@ -766,10 +793,18 @@ watch(canBulk, (available) => {
   if (!available && bulkMode.value && !bulkBusy.value) exitBulkMode()
 })
 
-const selected = computed(() => listeners.value.filter(listener => bulk.isSelected(listenerKey(listener))))
+const selected = computed(() => mutableListeners.value.filter(listener => bulk.isSelected(listenerKey(listener))))
+const switchTargets = computed(() => bulkSwitch.value === null ? [] : selected.value.filter(listener => Boolean(listener.enabled) !== bulkSwitch.value))
+const skippedNotice = computed(() => {
+  const count = selected.value.length - switchTargets.value.length
+  return count > 0 ? t('infra.impact.skipped', { count }) : ''
+})
 
 watch(selected, items => {
-  if (!items.length && !bulkBusy.value) closeBulkDelete()
+  if (!items.length && !bulkBusy.value) {
+    bulkSwitch.value = null
+    closeBulkDelete()
+  }
 })
 
 function bulkTarget(listener) {
@@ -798,22 +833,37 @@ async function executeBulk(items, task) {
 }
 
 function onBulkAction(actionId) {
-  if (actionId === 'enable') runBulkToggle(true)
-  else if (actionId === 'disable') runBulkToggle(false)
-  else if (actionId === 'delete') openBulkDelete()
+  if (actionId === 'delete') return openBulkDelete()
+  if (bulkBusy.value || !selected.value.length) return
+  if (actionId === 'enable' || actionId === 'disable') {
+    toggleError.value = ''
+    bulkSwitch.value = actionId === 'enable'
+  }
 }
 
-async function runBulkToggle(enabled) {
-  const targets = selected.value
+async function runBulkToggle() {
+  const enabled = bulkSwitch.value
+  const targets = switchTargets.value
   if (!targets.length || bulkBusy.value) return
+  toggleError.value = ''
   const result = await executeBulk(targets, (listener) => api.updateRelayListener(bulkTarget(listener), listener.id, { enabled }))
   bulk.setSelection(result.failed)
   const summary = summarizeBulk(result, enabled ? t('infra.relay.bulkEnable') : t('infra.relay.bulkDisable'))
   if (result.failed.length) {
+    toggleError.value = failureDetail(summary, result)
     messageStore.error(summary, enabled ? t('infra.relay.bulkEnablePartialTitle') : t('infra.relay.bulkDisablePartialTitle'))
   } else {
+    bulkSwitch.value = null
     messageStore.success(summary)
   }
+}
+
+function failureDetail(summary, result) {
+  return [
+    summary,
+    result.succeeded.length && t('infra.impact.done', { names: result.succeeded.join(', ') }),
+    t('infra.impact.failed', { names: result.failed.join(', ') })
+  ].filter(Boolean).join('\n')
 }
 
 function openBulkDelete() {
@@ -836,7 +886,7 @@ async function confirmBulkDelete() {
   bulk.setSelection(result.failed)
   const summary = summarizeBulk(result, t('infra.relay.bulkDelete'))
   if (result.failed.length) {
-    bulkDeleteError.value = summary
+    bulkDeleteError.value = failureDetail(summary, result)
     return
   }
   bulkDeleteOpen.value = false

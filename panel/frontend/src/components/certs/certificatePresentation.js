@@ -82,7 +82,11 @@ export function presentCertificate(cert, t, now = Date.now()) {
   const expiry = certExpiryInfo(cert.not_after, now)
   const services = resolveCertificateServiceLinks(cert)
   const usageText = usageLabel(cert, t)
-  const sourceText = sourceLabel(cert, t)
+  const validation = cert.certificate_type === 'acme'
+    ? { local_http01: 'http', master_cf_dns: 'dns' }[cert.issuer_mode] : undefined
+  const validationText = cert.certificate_type === 'acme'
+    ? t(`infra.impact.${validation || 'missingIssuer'}`) : ''
+  const sourceText = [sourceLabel(cert, t), validationText].filter(Boolean).join(' · ')
   const meta = [usageText, sourceText]
   if (cert.self_signed && cert.certificate_type !== 'internal_ca') meta.push(t('infra.certs.selfSignedBadge'))
   const isRelay = isSystemRelayCA(cert) || cert.usage === 'relay_tunnel' || cert.usage === 'relay_ca'
@@ -129,6 +133,7 @@ export function presentCertificate(cert, t, now = Date.now()) {
     services,
     showUsage: services.length > 0 || !['relay_ca', 'relay_tunnel'].includes(cert.usage),
     canRetry: canIssue && failed,
+    checkValidation: failed && cert.certificate_type === 'acme' && canDelete,
     canDelete,
     actions
   }

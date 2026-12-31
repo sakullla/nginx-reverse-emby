@@ -28,13 +28,37 @@ describe('automatic PKI migration', () => {
       }
     })
     const panel = mount(PkiAutomaticMigration, {
-      props: { agentDisplayName: (id) => id === 'edge-2' ? '上海中转' : id }
+      props: {
+        agentDisplayName: (id) => id === 'edge-2' ? '上海中转' : id,
+        identities: [
+          { agentId: 'edge-2', ownerTitle: '上海中转' },
+          { agentId: 'edge-2', ownerTitle: '上海中转' },
+          { agentId: 'edge-3', ownerTitle: '上海中转' },
+          { agentId: 'edge-4', ownerTitle: '上海中转' },
+          { isListener: true, listenerId: 7, agentId: 'edge-4' }
+        ]
+      }
     })
     try {
       await flushPromises()
       const enable = panel.get('button')
       expect(enable.text()).toBe('启用自动迁移')
       await enable.trigger('click')
+      await flushPromises()
+      expect(api.post).not.toHaveBeenCalled()
+      const scope = document.querySelector('[data-test="pki-impact-scope"]')
+      expect(scope.textContent).toContain('4 个可见对象')
+      expect(scope.textContent).toContain('edge-2')
+      expect(scope.textContent).toContain('edge-3')
+      scope.querySelector('button').click()
+      await flushPromises()
+      expect(scope.textContent).toContain('监听器 #7')
+      document.querySelector('[data-test="confirm-dialog-cancel"]').click()
+      await flushPromises()
+      expect(api.post).not.toHaveBeenCalled()
+      await enable.trigger('click')
+      await flushPromises()
+      document.querySelector('[data-test="confirm-dialog-confirm"]').click()
       await flushPromises()
       expect(api.post).toHaveBeenCalledWith('/pki/control-migration/enable', {}, expect.any(Object))
       expect(panel.find('button').exists()).toBe(false)
@@ -43,6 +67,29 @@ describe('automatic PKI migration', () => {
       expect(node.text()).toBe('上海中转')
       expect(node.attributes('title')).toBe('edge-2')
       expect(panel.text()).toContain('等待 Relay 握手通过')
+    } finally {
+      panel.unmount()
+    }
+  })
+
+  it('keeps a failed activation retryable and does not infer a readiness total', async () => {
+    api.get.mockResolvedValue({ data: { migration: { enabled: false } } })
+    api.post.mockRejectedValueOnce({ response: { data: { message: 'Needs attention' } } })
+      .mockResolvedValueOnce({ data: { migration: { enabled: true, phase: 'verifying_links' } } })
+    const panel = mount(PkiAutomaticMigration)
+    try {
+      await flushPromises()
+      await panel.get('button').trigger('click')
+      await flushPromises()
+      const confirm = () => document.querySelector('[data-test="confirm-dialog-confirm"]').click()
+      confirm()
+      await flushPromises()
+      expect(document.querySelector('[role="alertdialog"]').textContent).toContain('Needs attention')
+      confirm()
+      await flushPromises()
+      expect(api.post).toHaveBeenCalledTimes(2)
+      expect(panel.text()).toContain('尚未获取就绪节点数')
+      expect(panel.text()).not.toContain('0 / 0')
     } finally {
       panel.unmount()
     }

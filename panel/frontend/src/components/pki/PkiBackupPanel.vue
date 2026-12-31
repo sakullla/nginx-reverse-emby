@@ -172,6 +172,7 @@
       {{ t('infra.pki.backupImportDesc') }}
       <span class="restore-review">
         <span v-if="trustDomain">{{ t('infra.pki.currentTrust') }} · <bdi>{{ trustDomain }}</bdi></span>
+        <PkiImpactScope :identities="identities" />
         <strong><bdi>{{ fileName }}</bdi> · {{ formatBytes(fileSize) }}</strong>
         <span>{{ t('infra.pki.backupImportReason') }} · {{ importReason.trim() }}</span>
       </span>
@@ -183,6 +184,7 @@
 import { computed, ref } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSegmented from '../base/BaseSegmented.vue'
+import PkiImpactScope from './PkiImpactScope.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
 import SectionCard from '../base/SectionCard.vue'
@@ -198,6 +200,7 @@ const props = defineProps({
   importReason: { type: String, default: '' },
   archiveSize: { type: Number, default: 0 },
   trustDomain: { type: String, default: '' },
+  identities: { type: Array, default: () => [] },
   hasArchive: { type: Boolean, default: false },
   message: { type: String, default: '' },
   messageKind: { type: String, default: 'success' }

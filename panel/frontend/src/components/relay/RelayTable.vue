@@ -6,7 +6,7 @@
           type="checkbox"
           :checked="allSelected"
           :indeterminate.prop="indeterminate"
-          :disabled="!listeners.length"
+          :disabled="!rows.some(row => !row.managed)"
           data-testid="relay-table-select-all"
           @change="$emit('select-all')"
         >
@@ -24,15 +24,15 @@
       v-for="row in rows"
       :key="row.key"
       :title="row.name"
-      :selectable="selectable"
-      :selected="selectable && isSelected(row.key)"
+      :selectable="selectable && !row.managed"
+      :selected="selectable && !row.managed && isSelected(row.key)"
       :select-label="t('infra.relay.selectListenerAria', { id: row.listener.id })"
       :muted="!row.listener.enabled"
-      clickable
+      :clickable="!row.managed"
       :class="{ 'relay-list__row--open': expanded.has(row.key) }"
       data-testid="relay-row"
       @update:selected="$emit('select', row.listener)"
-      @open="selectable ? $emit('select', row.listener) : $emit('edit', row.listener)"
+      @open="!row.managed && $emit(selectable ? 'select' : 'edit', row.listener)"
     >
       <template #title>
         <span class="relay-list__name" :title="row.name">{{ row.name }}</span>
@@ -44,6 +44,7 @@
         />
       </template>
       <template #subtitle>
+        <span class="relay-list__id">#{{ row.listener.id }}</span>
         <RelayTransport :transport="row.transport" data-testid="relay-row-transport" />
         <span v-if="!agent" class="relay-list__node">
           <span class="i-ph-hard-drives" aria-hidden="true"></span>
@@ -77,9 +78,9 @@
       </template>
 
       <template #status>
-        <span :class="row.listener.enabled && !selectable ? 'visually-hidden' : 'relay-list__state'">{{ row.status }}</span>
+        <span class="relay-list__state">{{ row.status }}</span>
         <BaseSwitch
-          v-if="!selectable"
+          v-if="!selectable && !row.managed"
           size="sm"
           :model-value="Boolean(row.listener.enabled)"
           :aria-label="row.toggleLabel + ' · ' + row.name"
@@ -92,7 +93,7 @@
 
       <template v-if="!selectable" #actions>
         <BaseActionMenu
-          :items="menuItems"
+          :items="row.managed ? managedMenu : menuItems"
           :label="t('common.moreActions') + ' · ' + row.name"
           data-testid="relay-row-menu"
           @select="onAction(row.listener, $event.id)"
@@ -130,6 +131,7 @@ const props = defineProps({
 const emit = defineEmits(['toggle', 'edit', 'delete', 'select', 'select-all', 'traffic-click', 'select-tag'])
 const { t } = useI18n()
 const menuItems = computed(() => relayActions(t))
+const managedMenu = computed(() => relayActions(t, true))
 const rows = computed(() => props.listeners.map(listener =>
   presentListener(listener, t, props.serviceLinksByListener[listener.id])
 ))
@@ -151,11 +153,9 @@ function onAction(listener, id) {
 </script>
 
 <style scoped>
-/* Min track sum (34.75rem) + gaps (4rem normal / 5rem selectable + 1rem check) + row padding (2rem) + border (0.125rem)
-   = 40.875rem normal / 42.875rem selectable <= 44rem @container collapse breakpoint. */
 .relay-list {
   container: relays / inline-size;
-  --cols: minmax(9rem, 1.15fr) minmax(10.5rem, 1.45fr) minmax(7.5rem, 1fr) 5.5rem 2.25rem;
+  --cols: minmax(9rem, 1.15fr) minmax(10.5rem, 1.45fr) minmax(7.5rem, 1fr) 7rem 2.25rem;
 }
 
 .relay-list__head,
@@ -172,8 +172,8 @@ function onAction(listener, id) {
   grid-template-areas:
     'main endpoint refs status actions'
     'facts facts facts facts facts';
-  min-height: 3.75rem;
-  padding-block: var(--space-2-5);
+  min-height: 4.5rem;
+  padding-block: var(--space-3);
 }
 
 .relay-list :deep(.resource-row--selectable) {
@@ -195,7 +195,8 @@ function onAction(listener, id) {
   gap: var(--space-2);
 }
 
-.relay-list__state { color: var(--color-text-tertiary); font-size: var(--text-xs); }
+.relay-list__state { color: var(--color-text-secondary); font-size: var(--text-sm); }
+.relay-list__id { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
 
 .relay-list__select-all {
   display: inline-flex;
@@ -257,7 +258,7 @@ function onAction(listener, id) {
 }
 .relay-list__facts > * { min-width: 0; max-width: 100%; }
 
-@container relays (max-width: 44rem) {
+@container relays (max-width: 46rem) {
   .relay-list :deep(.resource-list__header:has(.relay-list__head)) { display: none; }
   .relay-list :deep(.resource-list__header:has(.relay-list__head) + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
   .relay-list :deep(.resource-row) {

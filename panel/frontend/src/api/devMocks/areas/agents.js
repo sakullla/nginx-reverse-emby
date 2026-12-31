@@ -4,6 +4,8 @@ import { mockAgents } from './_agentFixtures.js'
 import { removeMockServicesOfAgent } from './services.js'
 import { normalizeAgentList, normalizeAgentSummary } from '../../serviceReferences.js'
 import { AGENT_LIST_STATUSES, normalizeAgentOption } from '../../listContracts.js'
+import { agentSyncStatus, getAgentStatus } from '../../../utils/agentHelpers.js'
+import { withServiceUsage } from './serviceUsage.js'
 
 /** Ids of the mock fleet (the DEV request log describes per-node fan-out with them). */
 export function mockAgentIds() {
@@ -15,13 +17,19 @@ export const MAX_AGENT_OPTION_IDS = 10000
 
 /** Panel status of an agent, as service.AgentListStatus computes it. */
 export function mockAgentListStatus(agent) {
-  if (String(agent?.status || '').toLowerCase() === 'offline') return 'offline'
-  const desired = Number(agent?.desired_revision) || 0
-  const current = Math.max(Number(agent?.current_revision) || 0, 0)
-  const lastApply = agent?.last_apply_revision == null ? current : Number(agent.last_apply_revision)
-  const failed = Boolean(agent?.last_apply_status) && agent.last_apply_status !== 'success'
-  if (desired > current) return failed && lastApply >= desired ? 'failed' : 'pending'
-  return failed ? 'failed' : 'online'
+  return getAgentStatus(agent)
+}
+
+function matchesConditions(agent, params, now) {
+  if (params.connection && agent.status !== params.connection) return false
+  if (params.upgrade && agentMatchesStatus(agent, 'upgrade') !== (String(params.upgrade) === '1')) return false
+  if (params.offline_for) {
+    const last = Date.parse(agent.last_seen_at)
+    if (agent.status !== 'offline' || !Number.isFinite(last) || now - last < params.offline_for * 1000) return false
+  }
+  if (!params.sync) return true
+  const sync = agentSyncStatus(agent)
+  return params.sync === 'synced' ? sync === 'online' && agent.current_revision > 0 : sync === params.sync
 }
 
 function agentMatchesStatus(agent, status) {
@@ -79,9 +87,11 @@ function filterMockAgents(params = {}, { defaultPageSize = 20, maxPageSize = 100
   const counts = Object.fromEntries(['all', ...AGENT_LIST_STATUSES].map((key) => [key, 0]))
   const matched = []
   const facetAgents = []
+  const now = Date.now()
   for (const agent of mockAgents) {
     if (wanted && !wanted.has(agent.id)) continue
     if (mode && agent.mode !== mode) continue
+    if (!matchesConditions(agent, params, now)) continue
     if (!agentMatchesQuery(agent, q)) continue
     if (!status || agentMatchesStatus(agent, status)) facetAgents.push(agent)
     if (tag && !(agent.tags || []).includes(tag)) continue
@@ -112,7 +122,7 @@ export async function fetchAgentsPage(params = {}) {
   await sleep(250)
   const result = filterMockAgents(params)
   const page = {
-    items: normalizeAgentList(result.items),
+    items: normalizeAgentList(withServiceUsage(result.items, 'agent')),
     total: result.total,
     page: result.page,
     page_size: result.page_size,
@@ -157,7 +167,7 @@ export async function fetchAgentOptions(params = {}) {
 export async function fetchAgents() {
   if (isDev) {
     await sleep()
-    return normalizeAgentList(mockAgents)
+    return normalizeAgentList(withServiceUsage(mockAgents, 'agent'))
   }
   const { data } = await api.get('/agents')
   return normalizeAgentList(data.agents)

@@ -1,6 +1,7 @@
 <template>
   <div class="relay-services" data-testid="relay-service-refs">
-    <span v-if="!row.owner" class="relay-services__manual">{{ t('infra.relay.filterOwnershipManual') }}</span>
+    <span v-if="row.managed && !row.owner" class="relay-services__manual" data-testid="relay-owner-restricted">{{ t('infra.impact.hiddenOwner') }}</span>
+    <span v-else-if="!row.owner" class="relay-services__manual">{{ t('infra.relay.filterOwnershipManual') }}</span>
     <RouterLink
       v-if="row.owner"
       :to="`/services/${row.owner.id}`"
@@ -18,7 +19,7 @@
       :max-visible="card ? 3 : 2"
       compact
     />
-    <LazyServiceRefs v-else-if="!row.owner" :relay-listener-id="row.listener.id" :max-visible="2" compact />
+    <LazyServiceRefs :relay-listener-id="row.listener.id" :count="serviceImpactCount(row.listener)" :max-visible="3" compact />
   </div>
 </template>
 
@@ -28,6 +29,7 @@ import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
 import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
 import LazyServiceRefs from '../certs/LazyServiceRefs.vue'
+import { serviceImpactCount } from '../../utils/agentHelpers.js'
 import { formatServiceDisplayName } from './serviceReferences'
 
 const props = defineProps({

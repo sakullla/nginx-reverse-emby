@@ -68,6 +68,19 @@
         {{ initialData ? t('infra.common.save') : t('infra.common.create') }}
       </BaseButton>
     </div>
+    <ResourceImpactDialog
+      v-if="reviewOpen"
+      show
+      kind="egress"
+      :items="[initialData]"
+      :require-unused="disabling"
+      :message="t(disabling ? 'infra.impact.disable' : 'infra.impact.egressReplace')"
+      :confirm-text="t(disabling ? 'infra.impact.confirmDisable' : 'infra.impact.confirmReplace')"
+      @cancel="reviewOpen = false"
+      @confirm="handleSubmit(true)"
+    >
+      <strong v-if="!disabling">{{ t('infra.impact.after') }} · {{ parseProxyAddress(proxyUrl)?.address || t('infra.egress.noProxy') }}</strong>
+    </ResourceImpactDialog>
   </form>
 </template>
 
@@ -81,7 +94,8 @@ import { focusInvalidField } from '../common/focusInvalidField'
 import { useDirtySnapshot } from '../../composables/useUnsavedGuard'
 import { useI18n } from '../../i18n'
 import EgressProxyField from './EgressProxyField.vue'
-import { proxyAddressError } from './proxyAddress'
+import { parseProxyAddress, proxyAddressError } from './proxyAddress'
+import ResourceImpactDialog from '../certs/ResourceImpactDialog.vue'
 
 const props = defineProps({
   initialData: { type: Object, default: null },
@@ -114,6 +128,8 @@ function createFormState(data) {
 }
 
 const form = ref(createFormState(props.initialData))
+const reviewOpen = ref(false)
+const disabling = computed(() => props.initialData?.enabled !== false && !form.value.enabled)
 const errors = reactive({ name: '', proxy: '' })
 const usesProxy = computed(() => form.value.type !== 'direct')
 const proxyUrl = computed(() => (form.value.proxies[form.value.type] || '').trim())
@@ -124,14 +140,15 @@ watch(form, () => {
 }, { deep: true })
 
 watch(() => props.initialData, data => {
+  reviewOpen.value = false
   form.value = createFormState(data)
   markClean()
   errors.name = ''
   errors.proxy = ''
 })
 
-async function handleSubmit() {
-  if (props.isLoading) return
+async function handleSubmit(reviewed = false) {
+  if (props.isLoading || (reviewed === true && !reviewOpen.value)) return
   const { name, type, enabled, description } = form.value
   errors.name = name.trim() ? '' : 'nameRequired'
   errors.proxy = usesProxy.value ? proxyAddressError(type, proxyUrl.value, props.initialData?.proxy_url) : ''
@@ -143,6 +160,14 @@ async function handleSubmit() {
     }
     return
   }
+  if (props.initialData && reviewed !== true) {
+    const original = createFormState(props.initialData)
+    if (disabling.value || type !== original.type || proxyUrl.value !== (original.proxies[type] || '').trim()) {
+      reviewOpen.value = true
+      return
+    }
+  }
+  reviewOpen.value = false
   emit('submit', {
     name: name.trim(),
     type,

@@ -25,7 +25,7 @@
               type="button"
               class="agent-monitor-card__open agent-monitor-card__name"
               data-testid="monitor-card-name"
-              :aria-label="t('agents.table.viewRowAria', { name: displayName })"
+              :aria-label="t('agents.table.viewRowAria', { name: displayName + ' · ' + agent.id })"
               :title="nameTitle"
               @click="$emit('details', agent)"
             ><template v-for="(part, idx) in breakableUrl(displayName)" :key="idx"><wbr v-if="idx" />{{ part }}</template></button>
@@ -41,7 +41,8 @@
         @upgrade="$emit('upgrade', agent)"
         @delete="$emit('delete', agent)"
       />
-      <div v-if="metaTitle || agent.is_local" class="agent-monitor-card__meta" data-testid="monitor-card-meta" :title="metaTitle">
+      <div v-if="showId || metaTitle || agent.is_local" class="agent-monitor-card__meta" data-testid="monitor-card-meta" :title="metaTitle">
+        <code v-if="showId" class="agent-monitor-card__id">{{ agent.id }}</code>
         <span v-if="buildLabel" class="agent-monitor-card__build">{{ buildLabel }}</span>
         <div v-if="agent.is_local || endpoint.primary !== '—'" class="agent-monitor-card__address">
           <span v-if="agent.is_local" class="agent-monitor-card__local" data-testid="monitor-card-local">{{ t('agents.table.localBadge') }}</span>
@@ -59,7 +60,12 @@
       </div>
     </div>
 
-    <div class="agent-monitor-card__metrics">
+    <div class="agent-monitor-card__activity">
+      <span>{{ status === 'failed' || status === 'pending' ? t('agents.impact.online') : agentSyncLabel(agent, t) }}</span>
+      <span v-if="!showOfflinePanel">{{ lastSeenText }}</span>
+      <time v-if="seen.absolute" :datetime="agent.last_seen_at">{{ seen.absolute }}</time>
+    </div>
+    <div v-if="!isOffline" class="agent-monitor-card__metrics">
       <AgentMetricTile
         data-testid="monitor-card-cpu"
         :label="t('agents.table.cpuShort')"
@@ -142,8 +148,8 @@
             :title="servicesDetail"
             data-testid="monitor-card-services"
           >
-            <span class="agent-monitor-card__services-num">{{ totalServices }}</span>
-            <span class="agent-monitor-card__services-unit">{{ t('agents.table.servicesUnit') }}</span>
+            <span class="agent-monitor-card__services-num">{{ relatedCount === null ? t('agents.impact.unknownCount') : t('agents.impact.nodeCount', { count: relatedCount }) }}</span>
+            <span v-if="entryCount !== null" class="agent-monitor-card__services-unit">{{ t('agents.impact.entry', { count: entryCount }) }}</span>
             <span class="visually-hidden">{{ servicesDetail }}</span>
             <span v-if="actionsEnabled" class="i-ph-caret-right" aria-hidden="true"></span>
           </component>
@@ -192,13 +198,13 @@ import AgentNetworkTrend from './agent/AgentNetworkTrend.vue'
 import CopyField from './base/CopyField.vue'
 import AgentStatusBadge from './AgentStatusBadge.vue'
 import StatusMark from './base/StatusMark.vue'
-import { canDeleteAgent, getAgentStatus, getAgentEndpointDisplay, syncFailureReason, timeAgoLong } from '../utils/agentHelpers.js'
+import { agentLastSeen, agentSyncLabel, agentSyncStatus, canDeleteAgent, getAgentStatus, getAgentEndpointDisplay, serviceImpactCount, syncFailureReason } from '../utils/agentHelpers.js'
 import { nodeStatusTone } from '../utils/statusSemantics.js'
 import { barTone, bytesPair, cpuUsage, rate } from '../utils/agentMetrics.js'
 import { agentPlatform, agentTrafficInfo, agentVersionLabel } from './agent/agentPresentation.js'
 import {
   getAgentPortServiceCount,
-  getAgentTotalServiceCount,
+  entryServiceCount,
   getAgentWebServiceCount,
   isAgentNeedsUpgrade,
 } from './agent/agentUpgrade.js'
@@ -210,6 +216,7 @@ const props = defineProps({
   showTraffic: { type: Boolean, default: true },
   live: Boolean,
   showActions: Boolean,
+  showId: Boolean,
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false }
 })
@@ -217,7 +224,7 @@ const props = defineProps({
 defineEmits(['details', 'open-tab', 'rename', 'delete', 'upgrade'])
 const actionsEnabled = computed(() => props.showActions && !props.selectable)
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const needsUpgrade = computed(() => isAgentNeedsUpgrade(props.agent))
 const displayName = computed(() => props.agent.name || props.agent.id || t('agents.page.unnamed'))
@@ -237,7 +244,7 @@ const metrics = computed(() => props.agent.monitor?.metrics || props.agent.metri
 const network = computed(() => metrics.value.network || null)
 const status = computed(() => getAgentStatus(props.agent))
 const isOffline = computed(() => status.value === 'offline')
-const syncReason = computed(() => (status.value === 'failed' ? syncFailureReason(props.agent) : ''))
+const syncReason = computed(() => (agentSyncStatus(props.agent) === 'failed' ? syncFailureReason(props.agent) : ''))
 
 function hasValue(value) {
   return value !== null && value !== undefined && value !== ''
@@ -261,28 +268,19 @@ const metricsEmpty = computed(() => {
 })
 
 const showOfflinePanel = computed(() => isOffline.value || metricsEmpty.value)
-const lastSeenText = computed(() => {
-  const time = timeAgoLong(props.agent.last_seen_at)
-  return time === '—' ? t('agents.card.neverReported') : t('agents.card.lastOnline', { time })
-})
-
-const webCount = computed(() => getAgentWebServiceCount(props.agent))
-const portCount = computed(() => getAgentPortServiceCount(props.agent))
-const hasServicesData = computed(() => (
-  props.agent.services_count != null
-  || props.agent.services_total != null
-  || props.agent.http_rules_count != null
-  || props.agent.l4_rules_count != null
-))
-const totalServices = computed(() => {
-  const breakdownTotal = getAgentTotalServiceCount(props.agent)
-  if (breakdownTotal > 0 || props.agent.services_count != null) return breakdownTotal
-  return Number(props.agent.services_total) || 0
-})
-const servicesDetail = computed(() => t('agents.card.servicesSummary', {
-  web: webCount.value,
-  port: portCount.value,
-}))
+const seen = computed(() => agentLastSeen(props.agent, t, locale.value))
+const lastSeenText = computed(() => seen.value.absolute
+  ? t('agents.card.lastOnline', { time: seen.value.relative })
+  : t('agents.impact.unknownTime'))
+const relatedCount = computed(() => serviceImpactCount(props.agent))
+const entryCount = computed(() => entryServiceCount(props.agent))
+const hasServicesData = computed(() => relatedCount.value !== null || entryCount.value !== null || props.showActions)
+const servicesDetail = computed(() => entryCount.value === null
+  ? t('agents.impact.unknownCount')
+  : t('agents.card.servicesSummary', {
+      web: getAgentWebServiceCount(props.agent),
+      port: getAgentPortServiceCount(props.agent)
+    }))
 
 const trafficInfo = computed(() => props.showTraffic ? agentTrafficInfo(props.trafficSummary) : null)
 
@@ -296,6 +294,15 @@ const showFooter = computed(() => Boolean(
 </script>
 
 <style scoped>
+.agent-monitor-card__activity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.agent-monitor-card__activity time { margin-inline-start: auto; }
 .agent-monitor-card {
   position: relative;
   container-type: inline-size;
@@ -425,6 +432,12 @@ const showFooter = computed(() => Boolean(
   flex-shrink: 0;
 }
 
+.agent-monitor-card__id {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
 .agent-monitor-card__meta {
   display: contents;
   min-width: 0;

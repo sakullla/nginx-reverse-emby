@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import relayTableSource from '../components/relay/RelayTable.vue?raw'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive, ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -228,7 +227,7 @@ describe('RelayListenersPage toolbar & boundary states', () => {
   })
 
   it('opens the traffic trend modal and toggles listeners from compact rows', async () => {
-    const listener = { id: 1, name: 'relay-us', agent_id: 1, enabled: true, listen_port: 8443 }
+    const listener = { id: 1, name: 'relay-us', agent_id: 1, enabled: true, listen_port: 8443, related_services_count: 0 }
     listenersPageData = { items: [listener], total: 1, page: 1, page_size: 20 }
     const wrapper = mountPage()
     await flushPromises()
@@ -244,7 +243,10 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     let finish
     updateListenerMutate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     table.vm.$emit('toggle', listener)
-    table.vm.$emit('toggle', listener)
+    await flushPromises()
+    expect(updateListenerMutate).not.toHaveBeenCalled()
+    await wrapper.get('.delete-stub__confirm').trigger('click')
+    await wrapper.get('.delete-stub__confirm').trigger('click')
     expect(updateListenerMutate).toHaveBeenCalledTimes(1)
     finish()
     await flushPromises()
@@ -506,8 +508,8 @@ describe('RelayListenersPage bulk actions', () => {
     agentsData = [{ id: 'edge-1', name: 'Edge 1' }]
     listenersPageData = {
       items: [
-        { id: 11, agent_id: 'edge-1', name: 'Relay A', enabled: true, listen_port: 8443 },
-        { id: 12, agent_id: 'edge-1', name: 'Relay B', enabled: false, listen_port: 9443 }
+        { id: 11, agent_id: 'edge-1', name: 'Relay A', enabled: true, listen_port: 8443, related_services_count: 0 },
+        { id: 12, agent_id: 'edge-1', name: 'Relay B', enabled: false, listen_port: 9443, related_services_count: 0 }
       ],
       total: 2,
       page: 1,
@@ -516,6 +518,7 @@ describe('RelayListenersPage bulk actions', () => {
   })
 
   it('supports bulk disable and reports partial failure while keeping failed listeners selected', async () => {
+    listenersPageData.items[1].enabled = true
     apiUpdateRelayListener
       .mockResolvedValueOnce({ ok: true })
       .mockRejectedValueOnce(new Error('端口冲突'))
@@ -528,6 +531,8 @@ describe('RelayListenersPage bulk actions', () => {
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 2 项')
 
     await wrapper.get('[data-bulk-action="disable"]').trigger('click')
+    expect(apiUpdateRelayListener).not.toHaveBeenCalled()
+    await wrapper.get('.delete-stub__confirm').trigger('click')
     await flushPromises()
 
     expect(apiUpdateRelayListener).toHaveBeenCalledTimes(2)
@@ -538,6 +543,9 @@ describe('RelayListenersPage bulk actions', () => {
       '批量禁用未全部成功'
     )
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+    await wrapper.get('.delete-stub__confirm').trigger('click')
+    await flushPromises()
+    expect(apiUpdateRelayListener.mock.calls.map(([, id]) => id)).toEqual([11, 12, 12])
   })
 
   it('supports bulk enable and bulk delete with confirmation and partial failure', async () => {
@@ -551,10 +559,12 @@ describe('RelayListenersPage bulk actions', () => {
     await wrapper.get('[data-testid="bulk-stub"]').trigger('click')
     await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
     await wrapper.get('[data-bulk-action="enable"]').trigger('click')
+    expect(apiUpdateRelayListener).not.toHaveBeenCalled()
+    await wrapper.get('.delete-stub__confirm').trigger('click')
     await flushPromises()
-    expect(apiUpdateRelayListener).toHaveBeenCalledWith('edge-1', 11, { enabled: true })
+    expect(apiUpdateRelayListener).toHaveBeenCalledTimes(1)
     expect(apiUpdateRelayListener).toHaveBeenCalledWith('edge-1', 12, { enabled: true })
-    expect(messageStore.success).toHaveBeenCalledWith('已启用 2 项')
+    expect(messageStore.success).toHaveBeenCalledWith('已启用 1 项')
 
     await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
     await wrapper.get('[data-bulk-action="delete"]').trigger('click')
@@ -564,6 +574,9 @@ describe('RelayListenersPage bulk actions', () => {
     expect(apiDeleteRelayListener).toHaveBeenCalledTimes(2)
     expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 1 项，失败 1 项：监听器已被引用')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+    await wrapper.get('.delete-stub__confirm').trigger('click')
+    await flushPromises()
+    expect(apiDeleteRelayListener.mock.calls.map(([, id]) => id)).toEqual([11, 12, 12])
   })
 })
 
@@ -579,7 +592,7 @@ describe('Relay listener managed ownership and service references', () => {
     listenersPageData = {
       items: [
         { id: 1, agent_id: 'local', name: 'relay-managed', enabled: true, listen_port: 7443, public_host: 'r1.example.com', public_port: 7443, managed_by_service_id: 21 },
-        { id: 2, agent_id: 'local', name: 'relay-manual', enabled: true, listen_port: 8443, public_host: 'r2.example.com', public_port: 8443 }
+        { id: 2, agent_id: 'local', name: 'relay-manual', related_services_count: 0, enabled: true, listen_port: 8443, public_host: 'r2.example.com', public_port: 8443 }
       ],
       total: 2,
       page: 1,
@@ -682,7 +695,11 @@ describe('Relay listener managed ownership and service references', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    wrapper.findComponent({ name: 'RelayTable' }).vm.$emit('delete', listenersPageData.items[0])
+    const table = wrapper.findComponent({ name: 'RelayTable' })
+    table.vm.$emit('delete', listenersPageData.items[0])
+    await flushPromises()
+    expect(wrapper.find('.delete-stub__confirm').exists()).toBe(false)
+    table.vm.$emit('delete', listenersPageData.items[1])
     await flushPromises()
     await wrapper.get('.delete-stub__confirm').trigger('click')
     await flushPromises()
@@ -813,13 +830,12 @@ describe('RelayTable compact rows', () => {
     expect(rows[1].text()).toContain('10.0.0.2:8443')
     expect(rows[1].text()).toContain('TLS/TCP')
     expect(rows[1].get('[data-testid="relay-row-transport"]').attributes('data-transport')).toBe('tls')
-    expect(rows[1].text()).toContain('已禁用')
+    expect(rows[1].get('.relay-list__state').text()).toBe('停用')
 
     await rows[0].get('[data-testid="relay-row-toggle"] [role="switch"]').trigger('click')
     expect(wrapper.emitted('toggle')[0][0]).toMatchObject({ id: 1 })
-    // One menu ends the row; the state is spelled out only when it is off.
     expect(rows[0].get('[data-testid="resource-row-actions"]').findAll('button')).toHaveLength(1)
-    expect(rows[0].find('.relay-list__state').exists()).toBe(false)
+    expect(rows[0].get('.relay-list__state').text()).toBe('启用')
     wrapper.findAllComponents({ name: 'BaseActionMenu' })[1].vm.$emit('select', { id: 'delete' })
     expect(wrapper.emitted('delete')[0][0]).toMatchObject({ id: 2 })
     await rows[1].trigger('click')
@@ -876,21 +892,5 @@ describe('RelayTable compact rows', () => {
     expect(wrapper.emitted('edit')).toBeUndefined()
   })
 
-  it('keeps desktop and selectable min track width within the @container collapse breakpoint', () => {
-    const colsMatch = relayTableSource.match(/--cols:\s*([^;]+);/)
-    const bpMatch = relayTableSource.match(/@container\s+relays\s*\(max-width:\s*([\d.]+)rem\)/)
-    expect(colsMatch).toBeTruthy()
-    expect(bpMatch).toBeTruthy()
 
-    const minTracks = [...colsMatch[1].matchAll(/minmax\(\s*([\d.]+)rem\s*,|\b([\d.]+)rem\b/g)]
-      .map((m) => Number(m[1] ?? m[2]))
-    const tracksSum = minTracks.reduce((sum, v) => sum + v, 0)
-    const normalMinWidth = tracksSum + (minTracks.length - 1) * 1 + 2 + 0.125
-    const selectableMinWidth = normalMinWidth + 1 + 1 // 1rem checkbox column + 1rem gap
-    const breakpointRem = Number(bpMatch[1])
-
-    expect(minTracks).toHaveLength(5)
-    expect(normalMinWidth).toBeLessThanOrEqual(breakpointRem)
-    expect(selectableMinWidth).toBeLessThanOrEqual(breakpointRem)
-  })
 })

@@ -44,6 +44,16 @@
         @sort="onSort"
       />
       <span v-else>{{ t('agents.table.colStatus') }}</span>
+      <ListSortButton
+        v-if="sortField && !selectable"
+        field="last_seen_at"
+        :label="t('agents.impact.lastSeen')"
+        :sort="sortField"
+        :order="sortOrder"
+        data-testid="agents-sort-last"
+        @sort="onSort"
+      />
+      <span v-else>{{ t('agents.impact.lastSeen') }}</span>
       <span class="agent-table__col-resources" :aria-label="t('agents.table.colResources')">
         <span>{{ t('agents.table.cpuShort') }}</span>
         <span>{{ t('agents.table.memShort') }}</span>
@@ -54,7 +64,8 @@
         v-if="sortField && !selectable"
         class="agent-table__col-services"
         field="services_count"
-        :label="t('agents.table.colServices')"
+        :label="sortField === 'services_count' ? t('agents.filter.sortServicesTotal') : t('agents.impact.services')"
+        :title="t('agents.impact.entrySort')"
         :sort="sortField"
         :order="sortOrder"
         data-testid="agents-sort-services"
@@ -73,9 +84,8 @@
       :data-testid="`agent-row-${row.agent.id}`"
     >
       <component
-        :is="selectable ? 'label' : clickable ? 'button' : 'div'"
+        :is="selectable ? 'label' : 'div'"
         class="agent-table__content"
-        :type="!selectable && clickable ? 'button' : undefined"
         :title="selectable && !canDelete(row.agent) ? t('agents.page.localNodeCannotDelete') : undefined"
         @click="!selectable && clickable && $emit('click', row.agent)"
       >
@@ -93,12 +103,18 @@
         <!-- Col 1: Identity (Name, Endpoint, Local badge, Tags) -->
         <span class="agent-table__identity">
           <AgentPlatformMark class="agent-table__platform" :agent="row.agent" />
-          <span class="agent-table__name-line">
+          <component
+            :is="clickable && !selectable ? 'button' : 'span'"
+            :type="clickable && !selectable ? 'button' : undefined"
+            class="agent-table__name-line"
+            :aria-label="t('agents.table.viewRowAria', { name: row.name + ' · ' + row.agent.id })"
+          >
             <span class="agent-table__name" :title="row.name"><template v-for="(part, idx) in breakableUrl(row.name)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             <span v-if="row.agent.is_local" class="agent-table__local">{{ t('agents.table.localBadge') }}</span>
-          </span>
-          <span v-if="row.endpoint.primary !== '—' || row.tags.length" class="agent-table__address" :title="row.endpoint.full">
-            <span v-if="row.endpoint.primary !== '—'" class="agent-table__endpoint"><template v-for="(part, idx) in breakableUrl(row.endpoint.primary)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
+          </component>
+          <span class="agent-table__address" :title="row.duplicate ? [row.agent.id, row.endpoint.full].join(' · ') : row.endpoint.full">
+            <span v-if="row.duplicate || row.endpoint.primary === '—'" class="agent-table__endpoint">{{ row.agent.id }}</span>
+            <span v-else class="agent-table__endpoint"><template v-for="(part, idx) in breakableUrl(row.endpoint.primary)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
             <span v-if="row.endpoint.extraCount" class="agent-table__extra">+{{ row.endpoint.extraCount }}</span>
             <span v-if="row.tags.length" class="agent-table__tags" :title="row.tags.join(', ')">
               <span v-for="tag in row.tags.slice(0, 2)" :key="tag" class="agent-table__tag">{{ tag }}</span>
@@ -111,6 +127,7 @@
         <span class="agent-table__status">
           <span class="agent-table__status-top">
             <AgentStatusBadge :agent="row.agent" />
+            <span v-if="!row.needsUpgrade" class="agent-table__sync" :class="{ 'is-failed': row.offline && row.syncFailed }">{{ row.secondary }}</span>
             <StatusPill
               v-if="row.needsUpgrade"
               status="needs_upgrade"
@@ -118,13 +135,22 @@
               data-testid="agent-table-needs-upgrade"
             />
           </span>
-          <span v-if="row.offline" class="agent-table__note" :title="row.agent.last_seen_at || undefined" data-testid="agent-table-last-seen">{{ row.lastSeen }}</span>
-          <span v-else-if="row.syncReason" class="agent-table__note" :title="row.agent.last_apply_message" data-testid="agent-table-sync-reason">{{ row.syncReason }}</span>
+          <span v-if="row.syncReason" class="agent-table__note" :title="row.agent.last_apply_message" data-testid="agent-table-sync-reason">{{ row.syncReason }}</span>
+          <span v-else-if="row.needsUpgrade" class="agent-table__note">{{ row.secondary }}</span>
           <span v-else-if="row.showVersion" class="agent-table__version" data-testid="agent-table-version"><template v-for="(part, idx) in breakableUrl(row.version)" :key="idx"><wbr v-if="idx" />{{ part }}</template></span>
         </span>
 
-        <!-- Col 3: CPU, memory and disk, one track each so nodes compare downwards -->
-        <span class="agent-table__resources" data-testid="agent-table-resources">
+        <span class="agent-table__last" :data-label="t('agents.impact.lastSeen')" :title="row.agent.last_seen_at">
+          <span :data-testid="row.offline ? 'agent-table-last-seen' : 'agent-table-heartbeat'">
+            {{ row.seen.absolute ? row.seen.relative : t('agents.impact.unknownTime') }}
+          </span>
+          <time v-if="row.seen.absolute" :datetime="row.agent.last_seen_at">{{ row.seen.absolute }}</time>
+        </span>
+        <span v-if="row.offline" class="agent-table__offline">
+          <span class="i-ph-clock-counter-clockwise" aria-hidden="true"></span>
+          {{ row.version || t('agents.impact.stopped') }}
+        </span>
+        <span v-else class="agent-table__resources" data-testid="agent-table-resources">
           <span
             v-for="bar in row.resourceBars"
             :key="bar.key"
@@ -165,13 +191,23 @@
           <span v-else class="agent-table__muted">—</span>
         </span>
 
-        <!-- Col 5: Services -->
-        <span class="agent-table__services" :title="row.services.detail" data-testid="agent-table-services">
+        <component
+          :is="clickable && !selectable ? 'button' : 'span'"
+          :type="clickable && !selectable ? 'button' : undefined"
+          class="agent-table__services"
+          :title="row.services.detail"
+          :aria-label="t('agents.impact.relatedLabel', { name: row.name, id: row.agent.id, count: row.services.total })"
+          data-testid="agent-table-services"
+          @click="openServices($event, row.agent)"
+        >
           <span class="agent-table__services-count" aria-hidden="true">
-            {{ row.services.total }}<span class="agent-table__unit">{{ t('agents.table.servicesUnit') }}</span>
+            <span class="agent-table__unit">{{ t('agents.impact.services') }}</span>
+            {{ row.services.total }}
+            <span v-if="clickable && !selectable" class="i-ph-caret-right" aria-hidden="true"></span>
           </span>
+          <span v-if="row.services.entry !== null" class="agent-table__entry">{{ t('agents.impact.entry', { count: row.services.entry }) }}</span>
           <span class="visually-hidden">{{ row.services.detail }}</span>
-        </span>
+        </component>
       </component>
 
       <AgentRowActions
@@ -195,12 +231,12 @@ import AgentRowActions from './agent/AgentRowActions.vue'
 import ResourceList from './base/ResourceList.vue'
 import StatusMark from './base/StatusMark.vue'
 import StatusPill from './base/StatusPill.vue'
-import { canDeleteAgent as canDelete, getAgentEndpointDisplay, getAgentStatus, syncFailureReason, timeAgoLong } from '../utils/agentHelpers.js'
+import { agentLastSeen, agentSyncLabel, agentSyncStatus, canDeleteAgent as canDelete, duplicateAgentNames, getAgentEndpointDisplay, getAgentStatus, serviceImpactCount, syncFailureReason } from '../utils/agentHelpers.js'
 import { barTone, bytesPair, clamp, cpuUsage } from '../utils/agentMetrics.js'
 import { agentTrafficInfo, agentVersionLabel } from './agent/agentPresentation.js'
 import {
   getAgentPortServiceCount,
-  getAgentTotalServiceCount,
+  entryServiceCount,
   getAgentWebServiceCount,
   isAgentNeedsUpgrade,
 } from './agent/agentUpgrade.js'
@@ -221,10 +257,10 @@ const props = defineProps({
   indeterminate: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['click', 'rename', 'delete', 'select', 'select-all', 'sort', 'upgrade'])
+const emit = defineEmits(['click', 'rename', 'delete', 'select', 'select-all', 'sort', 'upgrade', 'related'])
 const onSort = (field, order) => emit('sort', field, order)
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 function hasMetric(val) {
   return val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val))
@@ -255,12 +291,15 @@ function buildResourceBars(agent, offline) {
   ]
 }
 
+const duplicateNames = computed(() => duplicateAgentNames(props.agents))
 const rows = computed(() => props.agents.map((agent) => {
   const status = getAgentStatus(agent)
   const offline = status === 'offline'
   const tags = Array.isArray(agent.tags) ? agent.tags.filter(Boolean) : []
   const version = agentVersionLabel(agent, t)
-  const syncReason = status === 'failed' ? syncFailureReason(agent) : ''
+  const syncFailed = agentSyncStatus(agent) === 'failed'
+  const syncReason = syncFailed ? syncFailureReason(agent) : ''
+  const entry = entryServiceCount(agent)
   return {
     agent,
     name: agent.name || agent.id || t('agents.page.unnamed'),
@@ -272,12 +311,16 @@ const rows = computed(() => props.agents.map((agent) => {
     version,
     showVersion: Boolean(version) && !offline && !syncReason,
     syncReason,
-    lastSeen: lastSeenText(agent.last_seen_at),
+    syncFailed,
+    duplicate: duplicateNames.value.has(agent.name),
+    secondary: status === 'failed' || status === 'pending' ? t('agents.impact.online') : agentSyncLabel(agent, t),
+    seen: agentLastSeen(agent, t, locale.value),
     resourceBars: buildResourceBars(agent, offline),
     traffic: props.showTraffic ? agentTrafficInfo(props.trafficSummaries?.[String(agent.id)]) : null,
     services: {
-      total: getAgentTotalServiceCount(agent),
-      detail: t('agents.card.servicesSummary', {
+      total: serviceImpactCount(agent) ?? t('agents.impact.unknown'),
+      entry,
+      detail: entry === null ? t('agents.impact.unknownCount') : t('agents.card.servicesSummary', {
         web: getAgentWebServiceCount(agent),
         port: getAgentPortServiceCount(agent),
       }),
@@ -285,9 +328,10 @@ const rows = computed(() => props.agents.map((agent) => {
   }
 }))
 
-function lastSeenText(value) {
-  const time = timeAgoLong(value)
-  return time === '—' ? t('agents.card.neverReported') : t('agents.card.lastOnline', { time })
+function openServices(event, agent) {
+  if (props.selectable || !props.clickable) return
+  event.stopPropagation()
+  emit('related', agent)
 }
 
 function isSelected(agent) {
@@ -301,12 +345,12 @@ function isSelected(agent) {
 .agent-table {
   container-type: inline-size;
   container-name: agent-table;
-  --columns: minmax(12rem, 1.4fr) minmax(10rem, 1fr) minmax(14rem, 1.4fr) minmax(8.5rem, 0.95fr) 4.5rem;
+  --columns: minmax(11rem, 1.45fr) minmax(9rem, 1.1fr) minmax(7.5rem, .9fr) minmax(10.5rem, 1.2fr) minmax(7rem, .9fr) 6rem;
   --action: 0px;
 }
 
 .agent-table--no-traffic {
-  --columns: minmax(14rem, 1.5fr) minmax(9rem, 1fr) minmax(15rem, 1.6fr) 5rem;
+  --columns: minmax(10rem, 1.5fr) minmax(9rem, 1fr) minmax(7rem, .9fr) minmax(12rem, 1.6fr) 6rem;
 }
 
 .agent-table--actions { --action: 2.25rem; }
@@ -363,7 +407,8 @@ function isSelected(agent) {
   position: relative;
 }
 
-button.agent-table__content,
+button.agent-table__name-line,
+.agent-table__content:has(button),
 label.agent-table__content,
 .agent-table__select-all { cursor: pointer; }
 label.agent-table__content:has(:disabled) { cursor: not-allowed; }
@@ -372,14 +417,14 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   .agent-table__row:hover {
     background: var(--color-bg-subtle);
   }
-  button.agent-table__content:hover .agent-table__name { color: var(--color-primary); }
+  .agent-table__content:has(button):hover .agent-table__name { color: var(--color-primary); }
 }
 
 .agent-table__row.is-selected {
   background: var(--color-primary-50);
 }
 
-.agent-table__content:focus-visible {
+.agent-table__content:has(.agent-table__name-line:focus-visible) {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: -2px;
   border-radius: var(--radius-sm);
@@ -585,34 +630,58 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   font-size: var(--text-xs);
 }
 
-/* Col 5: Services */
-.agent-table__services-count {
+.agent-table__name-line, .agent-table__services {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-align: start;
+}
+.agent-table__services, .agent-table__last {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
   color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+.agent-table__services { justify-items: end; }
+button.agent-table__services {
+  color: var(--color-primary);
+  cursor: pointer;
+  min-height: 2.5rem;
+  align-content: center;
+}
+button.agent-table__services:hover .agent-table__services-count { text-decoration: underline; }
+.agent-table__services-count, .agent-table__offline {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  overflow-wrap: anywhere;
 }
 .agent-table__unit { display: none; }
+.agent-table__sync, .agent-table__entry, .agent-table__last time, .agent-table__offline {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.agent-table__sync.is-failed { color: var(--color-warning-text); }
+.agent-table__offline { overflow-wrap: anywhere; }
+.agent-table__offline > span { flex-shrink: 0; }
+.agent-table__resources { gap: var(--space-3); }
 
-/* Tablet breakpoint: tighten column tracks on descendants of the query container.
-   Min track sum (35.125rem) + gaps (3rem) + padding/action (4.25rem) = 42.375rem < 46rem. */
-@container agent-table (max-width: 58rem) {
+@container agent-table (max-width: 59rem) {
   .agent-table :deep(.resource-list__header),
   .agent-table__content {
-    --columns: minmax(8.5rem, 1.2fr) minmax(7rem, 1fr) minmax(9rem, 1.1fr) minmax(6.5rem, 0.85fr) 4.125rem;
+    --columns: minmax(8.5rem, 1.25fr) minmax(7rem, 1fr) minmax(6.5rem, .95fr) minmax(7rem, .95fr) 5.5rem;
     column-gap: var(--space-3);
   }
   .agent-table--no-traffic :deep(.resource-list__header),
   .agent-table--no-traffic .agent-table__content {
-    --columns: minmax(9.5rem, 1.4fr) minmax(6.5rem, 0.95fr) minmax(9.5rem, 1.25fr) 3.75rem;
+    --columns: minmax(8rem, 1.4fr) minmax(7rem, 1fr) minmax(7rem, .95fr) 5.5rem;
   }
-  .agent-table__col-resources,
-  .agent-table__resources { gap: var(--space-2-5); }
+  .agent-table__col-resources, .agent-table__resources, .agent-table__offline,
   .agent-table__platform { display: none; }
   .agent-table__identity { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Mobile / narrow tablet breakpoint: clean stacked card layout inside ResourceList */
 @container agent-table (max-width: 46rem) {
   .agent-table :deep(.resource-list__header:not(:has(label))) { display: none; }
   .agent-table :deep(.resource-list__header:not(:has(label)) + .resource-list__rows) { --resource-list-top-radius: calc(var(--radius-xl) - 1px); }
@@ -646,7 +715,17 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
   .agent-table__status-top { grid-column: 2; justify-content: flex-end; align-self: start; max-width: 8.25rem; }
   .agent-table__version { grid-column: 2; max-width: min(9rem, 32cqi); margin-top: -5px; text-align: right; }
   .agent-table__note { grid-column: 1 / -1; margin-top: -4px; }
+  .agent-table__last {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    font-size: var(--text-xs);
+    color: var(--color-text-secondary);
+  }
+  .agent-table__last::before { content: attr(data-label); }
   .agent-table__resources {
+    display: grid;
     grid-column: 1 / -1;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-4);
@@ -674,8 +753,8 @@ label.agent-table__content:has(:disabled) { cursor: not-allowed; }
     grid-column: 1 / -1;
     text-align: left;
   }
-  .agent-table__services-count { font-size: var(--text-xs); color: var(--color-text-secondary); }
-  .agent-table__unit { display: inline; margin-left: 0.25em; font-family: var(--font-sans); }
+  .agent-table__services-count { font-size: var(--text-sm); }
+  .agent-table__unit { display: inline; }
   .agent-table__row > :last-child:not(.agent-table__content) {
     align-self: start;
     margin-top: var(--space-2);

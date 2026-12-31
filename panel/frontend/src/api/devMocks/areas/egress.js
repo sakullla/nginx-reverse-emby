@@ -1,5 +1,6 @@
 // Area: egress profiles.
 import { api, isDev, sleep } from './_shared.js'
+import { withServiceUsage } from './serviceUsage.js'
 
 function cloneEgressProfile(profile = {}) {
   return {
@@ -49,10 +50,11 @@ const mockEgressProfiles = [
 ]
 let mockEgressProfileIdCounter = 2
 
+
 export async function fetchEgressProfiles() {
   if (isDev) {
     await sleep()
-    return mockEgressProfiles.map((profile) => cloneEgressProfile(profile))
+    return withServiceUsage(mockEgressProfiles.map(cloneEgressProfile), 'egress')
   }
   const { data } = await api.get('/egress-profiles')
   return data.profiles || []

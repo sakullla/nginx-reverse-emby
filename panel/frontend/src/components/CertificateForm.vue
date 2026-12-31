@@ -210,10 +210,23 @@
         <span>{{ isEdit ? t('infra.certForm.submitSave') : t('infra.certForm.submitCreate') }}</span>
       </BaseButton>
     </div>
+    <ResourceImpactDialog
+      v-if="reviewOpen"
+      show
+      kind="cert"
+      :items="[initialData]"
+      :message="t(disabling ? 'infra.impact.disable' : 'infra.impact.certificateReplace')"
+      :confirm-text="t(disabling ? 'infra.impact.confirmDisable' : 'infra.impact.confirmReplace')"
+      @cancel="reviewOpen = false"
+      @confirm="handleSubmit(true)"
+    >
+      <strong v-if="!disabling">{{ t('infra.impact.after') }} · {{ form.domain.trim() }}</strong>
+    </ResourceImpactDialog>
   </form>
 </template>
 
 <script setup>
+import ResourceImpactDialog from './certs/ResourceImpactDialog.vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useCreateCertificate, useUpdateCertificate } from '../hooks/useCertificates'
 import { focusInvalidField } from './common/focusInvalidField'
@@ -340,6 +353,8 @@ const createCertificate = useCreateCertificate(props.agentId)
 const updateCertificate = useUpdateCertificate(props.agentId)
 const isEdit = computed(() => !!props.initialData?.id)
 const submitting = ref(false)
+const reviewOpen = ref(false)
+const disabling = computed(() => isEdit.value && props.initialData.enabled !== false && !form.value.enabled)
 const isLoading = computed(() => (
   submitting.value
   || createCertificate.isPending?.value === true
@@ -357,7 +372,7 @@ function createInitialForm(initialData = null, preset = '') {
     return {
       domain: initialData.domain || '',
       scope: initialData.scope || 'domain',
-      issuer_mode: initialData.issuer_mode || 'master_cf_dns',
+      issuer_mode: initialData.issuer_mode || (initialData.certificate_type === 'uploaded' || initialData.scope === 'ip' ? 'local_http01' : 'master_cf_dns'),
       usage: initialData.usage || 'https',
       certificate_type: initialData.certificate_type || 'acme',
       self_signed: initialData.self_signed === true,
@@ -477,6 +492,7 @@ defineExpose({
 watch(
   [() => props.initialData, () => props.initialPreset],
   ([value, preset]) => {
+    reviewOpen.value = false
     advancedOpen.value = isSystemRelayCA(value)
     form.value = createInitialForm(value, preset)
     // Never rehydrate secret material. Blank edit fields retain the server copy.
@@ -532,7 +548,14 @@ function validateUploadedFields() {
   return !uploadFields.value.some(field => errors[field.key] || fileErrors[field.key])
 }
 
-async function handleSubmit() {
+function replacesMaterial(payload) {
+  const original = createInitialForm(props.initialData)
+  return Boolean(payload.certificate_pem) ||
+    ['domain', 'scope', 'issuer_mode', 'usage', 'certificate_type', 'self_signed'].some(key => payload[key] !== original[key])
+}
+
+async function handleSubmit(reviewed = false) {
+  if (reviewed === true && !reviewOpen.value) return
   if (isProtectedSystemRelayCA.value || isLoading.value || readingFiles.value) return
   errors.submit = ''
   const problem = domainFix.value?.reason || certificateHostProblem(form.value.domain)
@@ -557,6 +580,11 @@ async function handleSubmit() {
     payload.ca_pem = uploadedMaterial.ca_pem.trim()
   }
 
+  if (isEdit.value && reviewed !== true && (disabling.value || replacesMaterial(payload))) {
+    reviewOpen.value = true
+    return
+  }
+  reviewOpen.value = false
   submitting.value = true
   try {
     if (isEdit.value) {

@@ -357,6 +357,17 @@ describe('CertificateForm', () => {
     await wrapper.get('#cert-key').setValue(' sample-key ')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
+    const dialog = document.querySelector('[role="alertdialog"]')
+    expect(dialog.textContent).toContain('example.com')
+    expect(dialog.textContent).not.toContain('sample-key')
+    dialog.querySelector('.delete-dialog__btn--cancel').click()
+    await flushPromises()
+    expect(wrapper.get('#cert-key').element.value.trim()).toBe('sample-key')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    document.querySelector('.delete-dialog__btn--confirm').click()
+    await flushPromises()
     expect(mocks.updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       id: 3, certificate_type: 'uploaded', certificate_pem: 'sample', private_key_pem: 'sample-key', ca_pem: ''
     }))

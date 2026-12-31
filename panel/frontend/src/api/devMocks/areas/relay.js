@@ -10,6 +10,7 @@ import {
   sleep,
   sortMockItems
 } from './_shared.js'
+import { withServiceUsage } from './serviceUsage.js'
 import { mockAgents } from './_agentFixtures.js'
 import { isMockSystemRelayCA, mockCertsByAgent } from './certs.js'
 import { LOCAL_AGENT_ID, readMockScenario } from './_scenarios.js'
@@ -395,8 +396,9 @@ const RELAY_SORT_ACCESSORS = Object.freeze({
 
 function relayOwnershipFilter(value) {
   const ownership = String(value || '').trim().toLowerCase()
-  if (ownership === 'service_managed' || ownership === 'managed') return (item) => Number(item.managed_by_service_id) > 0
-  if (ownership === 'manual') return (item) => !(Number(item.managed_by_service_id) > 0)
+  const managed = item => item.managed_by_service === true || Number(item.managed_by_service_id) > 0
+  if (ownership === 'service_managed' || ownership === 'managed') return managed
+  if (ownership === 'manual') return item => !managed(item)
   return null
 }
 
@@ -406,6 +408,7 @@ function relayOwnershipFilter(value) {
  * exclude_ids, all applied before total and paging; facets=tags adds the
  * tag counts over every filter except tags.
  */
+
 export async function fetchRelayListenersPage(params = {}) {
   await sleep()
   const agentId = resolveMockListAgentId(params)
@@ -419,7 +422,7 @@ export async function fetchRelayListenersPage(params = {}) {
   const excluded = new Set(parseMockIdList(params.excludeIds ?? params.exclude_ids))
   const certificateId = Number(params.certificateId ?? params.certificate_id)
   const byCertificate = Number.isInteger(certificateId) && certificateId > 0
-  return paginateMockItems(listMockRelayListeners(agentId), {
+  return paginateMockItems(withServiceUsage(listMockRelayListeners(agentId), 'relay'), {
     ...params,
     filter: (item) => (!ownership || ownership(item))
       && matchesSync(item)

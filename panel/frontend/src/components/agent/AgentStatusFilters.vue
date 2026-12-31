@@ -29,13 +29,11 @@ const props = defineProps({
 defineEmits(['update:modelValue'])
 const { t } = useI18n()
 
-// Labels match the status shown on each node, except 'online': that facet holds
-// only online nodes that are in sync, so it reads "Synced". It adds up to the
-// total with syncing, sync failed and offline; 'upgrade' can overlap them, so
-// each count comes directly from the matching facet.
+// The legacy online bucket excludes pending and failed nodes but may lack
+// revision evidence. The independent sync=synced filter is stricter.
 const options = computed(() => [
   { key: 'all', label: t('agents.filter.all') },
-  { key: 'online', label: t('agents.status.synced'), hint: t('agents.status.syncedHint') },
+  { key: 'online', label: t('agents.impact.normal'), hint: t('agents.impact.normalHint') },
   { key: 'offline', label: t('agents.status.offline') },
   { key: 'failed', label: t('agents.status.failed') },
   { key: 'pending', label: t('agents.status.pending') },

@@ -38,6 +38,7 @@
     </template>
 
     <div class="cert-card__state">
+      <span>#{{ cert.id }}</span>
       <CertificateKind :row="row" />
       <span v-if="row.sourceText" class="cert-card__source">{{ row.sourceText }}</span>
       <span v-if="!agent && (cert.agent_name || cert.agent_id)" class="cert-card__node">
@@ -54,9 +55,9 @@
       class="cert-card__facts"
       data-testid="cert-used-by-services"
     >
-      <dt v-if="row.services.length">{{ t('infra.certs.usedByLabel') }}</dt>
+      <dt>{{ t('infra.certs.usedByLabel') }}</dt>
       <dd>
-        <ServiceRefLinks :services="row.services" :empty-text="t('infra.certs.unusedByServices')" compact />
+        <CertificateReferences :cert="cert" />
       </dd>
     </dl>
 
@@ -97,7 +98,7 @@ import ResourceTags from '../common/ResourceTags.vue'
 import CertificateKind from './CertificateKind.vue'
 import CertProblem from './CertProblem.vue'
 import CertStatus from './CertStatus.vue'
-import ServiceRefLinks from './ServiceRefLinks.vue'
+import CertificateReferences from './CertificateReferences.vue'
 import { presentCertificate } from './certificatePresentation'
 import { certCardStatusTone } from '../../utils/resourceCardStatus'
 import { useI18n } from '../../i18n'
@@ -146,11 +147,6 @@ const hasDetails = computed(() => Boolean(
   letter-spacing: -0.015em;
   overflow-wrap: break-word;
   word-break: normal;
-}
-
-@media (hover: hover) {
-  .cert-card:not(:hover, :focus-within) :deep(.cert-card__copy),
-  .cert-card:not(:hover, :focus-within) :deep(.cert-problem__copy) { opacity: 0; }
 }
 
 .cert-card__state {

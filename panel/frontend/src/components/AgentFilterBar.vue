@@ -38,7 +38,7 @@
             :class="{ 'agent-filter-bar__option--active': field.value === option.value }"
             :aria-pressed="field.value === option.value ? 'true' : 'false'"
             :data-value="option.value"
-            @click="emit(field.event, option.value)"
+            @click="setFilter(field.key, option.value)"
           >{{ option.label }}</button>
         </div>
       </div>
@@ -91,6 +91,7 @@ const props = defineProps({
   view: { type: String, required: true },
   searchQuery: { type: String, default: '' },
   statusFilter: { type: String, required: true },
+  conditions: { type: Object, default: () => ({}) },
   counts: { type: Object, default: () => ({}) },
   modeFilter: { type: String, required: true },
   tagFilter: { type: String, required: true },
@@ -104,7 +105,7 @@ const props = defineProps({
 
 const emit = defineEmits([
   'update:view', 'update:searchQuery', 'update:statusFilter', 'update:modeFilter', 'update:tagFilter',
-  'update:sortField', 'update:sortOrder', 'clear-filters', 'toggle-bulk', 'refresh',
+  'update:conditions', 'update:sortField', 'update:sortOrder', 'clear-filters', 'toggle-bulk', 'refresh',
 ])
 
 const { t } = useI18n()
@@ -126,8 +127,29 @@ const modeOptions = computed(() => [
 ])
 
 const filterFields = computed(() => {
+  const options = (choices) => [
+    { value: '', label: t('agents.filter.all') },
+    ...Object.entries(choices).map(([value, key]) => ({ value, label: t(key) }))
+  ]
+  const duration = options({
+    3600: 'agents.impact.hour', 86400: 'agents.impact.day', 604800: 'agents.impact.week'
+  })
+  const offlineFor = props.conditions.offline_for
+  if (offlineFor && !duration.some(option => option.value === offlineFor)) {
+    duration.push({ value: offlineFor, label: t('agents.impact.seconds', { count: offlineFor }) })
+  }
   const fields = [
-    { key: 'mode', label: t('agents.filter.modeLabel'), value: props.modeFilter, event: 'update:modeFilter', options: modeOptions.value },
+    { key: 'connection', label: t('agents.impact.connection'), value: props.conditions.connection || '', options: options({
+      online: 'agents.impact.online', offline: 'agents.status.offline'
+    }) },
+    { key: 'offline_for', label: t('agents.impact.duration'), value: offlineFor || '', options: duration },
+    { key: 'sync', label: t('agents.impact.sync'), value: props.conditions.sync || '', options: options({
+      failed: 'agents.status.failed', pending: 'agents.status.pending', synced: 'agents.status.synced'
+    }) },
+    { key: 'upgrade', label: t('agents.impact.upgrade'), value: props.conditions.upgrade || '', options: options({
+      1: 'agents.status.needsUpgrade', 0: 'agents.impact.noUpgrade'
+    }) },
+    { key: 'mode', label: t('agents.filter.modeLabel'), value: props.modeFilter, options: modeOptions.value },
   ]
   // Keep a stale tag filter removable even when no agent carries it anymore.
   const tags = [...props.availableTags]
@@ -137,7 +159,6 @@ const filterFields = computed(() => {
       key: 'tag',
       label: t('agents.filter.tagLabel'),
       value: props.tagFilter,
-      event: 'update:tagFilter',
       options: [{ value: '', label: t('agents.filter.all') }, ...tags.map((tag) => ({ value: tag, label: tag }))],
     })
   }
@@ -185,15 +206,25 @@ function clearAll() {
   emit('clear-filters')
 }
 
-const CHIP_EVENTS = {
-  mode: 'update:modeFilter',
-  tag: 'update:tagFilter',
+function setFilter(key, value) {
+  if (key === 'mode' || key === 'tag') return emit(`update:${key}Filter`, value)
+  const next = { ...props.conditions, [key]: value }
+  // A minimum offline duration requires an offline node. Avoid silently
+  // applying conflicting presets when switching back to connected nodes.
+  if (key === 'connection' && value === 'online') next.offline_for = ''
+  if (key === 'offline_for' && value && next.connection === 'online') next.connection = ''
+  if (value && (
+    (props.statusFilter === 'offline' && next.connection === 'online') ||
+    (['online', 'failed', 'pending'].includes(props.statusFilter) &&
+      (next.connection === 'offline' || next.offline_for || next.sync)) ||
+    (props.statusFilter === 'upgrade' && next.upgrade === '0')
+  )) emit('update:statusFilter', '')
+  emit('update:conditions', next)
 }
 
 function removeChip(key) {
   if (key === 'sort') return resetSort()
-  const event = CHIP_EVENTS[key]
-  if (event) emit(event, '')
+  setFilter(key, '')
 }
 </script>
 

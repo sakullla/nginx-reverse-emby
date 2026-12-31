@@ -4,10 +4,10 @@
     :class="{ 'infra-list-page--bulk-active': bulkBarVisible }"
     :style="bulkBarVisible ? { '--bulk-height': bulkHeight + 'px' } : undefined"
   >
-    <ServiceReturnLink />
+    <ServiceReturnLink :agent-id="returnAgentId" />
     <CertificateCenterChrome
       domain="public"
-      :title="t('infra.certs.title')"
+      :title="t('infra.certCenter.eyebrow')"
     >
       <template #actions>
         <ResourceListActions
@@ -216,34 +216,34 @@
       @cancel="formGuard.cancelLeave()"
     />
 
-    <DeleteConfirmDialog
+    <ResourceImpactDialog
+      kind="cert"
+      irreversible
+      :items="deletingCert ? [deletingCert] : []"
       :show="!!deletingCert"
       :title="t('infra.certs.deleteTitle')"
+      :message="t('infra.certs.deleteNotice')"
       :confirm-text="t('infra.common.confirmDelete')"
       :loading="deleteCertificate.isPending?.value"
       :error="deleteError"
       @confirm="confirmDelete"
       @cancel="deletingCert = null"
-    >
-      {{ t('infra.certs.deleteNotice') }}
-      <ResourceDeletePreview v-if="deletingCert" :items="[deletePreview(deletingCert)]" />
-    </DeleteConfirmDialog>
+    />
 
-    <DeleteConfirmDialog
+    <ResourceImpactDialog
+      kind="cert"
+      irreversible
       :show="bulkDeleteOpen"
+      :items="deleteTargets"
       :title="t('infra.certs.bulkDeleteTitle')"
-      :confirm-text="t('infra.common.confirmDelete')"
+      :message="t('infra.certs.bulkDeleteMessage', { count: deleteTargets.length })"
+      :notice="protectedCount ? t('infra.certs.bulkDeleteExcluded', { count: protectedCount }) : ''"
+      :confirm-text="t(bulkDeleteError ? 'infra.impact.retryFailed' : 'infra.common.confirmDelete')"
       :loading="bulkBusy"
       :error="bulkDeleteError"
       @confirm="confirmBulkDelete"
       @cancel="closeBulkDelete"
-    >
-      {{ t('infra.certs.bulkDeleteMessage', { count: deleteTargets.length }) }}
-      <ResourceDeletePreview
-        :items="deleteTargets.map(deletePreview)"
-        :notice="protectedCount ? t('infra.certs.bulkDeleteExcluded', { count: protectedCount }) : ''"
-      />
-    </DeleteConfirmDialog>
+    />
 
     <NodePickDialog
       :visible="showCreateAgentPicker"
@@ -266,7 +266,7 @@ import { useCertificatesList, useDeleteCertificate, useIssueCertificate } from '
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
 import { tagFilterOptions, useListTagFacets } from '../hooks/useListTagFacets'
 import CertificateForm from '../components/CertificateForm.vue'
-import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
+import ResourceImpactDialog from '../components/certs/ResourceImpactDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
@@ -299,9 +299,8 @@ import {
 } from '../api'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import { messageStore } from '../stores/messages'
-import ResourceDeletePreview from '../components/common/ResourceDeletePreview.vue'
 import { canIssueCertificate, canSyncCertificate } from '../components/certs/certificatePresentation.js'
-import { formatResourceInUseError, resolveCertificateServiceLinks } from '../components/relay/serviceReferences.js'
+import { formatResourceInUseError } from '../components/relay/serviceReferences.js'
 
 // "Expiring soon" = expired or at most 30 days left, filtered server-side so
 // the total and the pages agree with the filter.
@@ -556,6 +555,13 @@ const issueCertificate = useIssueCertificate(agentId)
 const certificates = computed(() => certsPage.value?.items ?? [])
 const listTotal = computed(() => certsPage.value?.total ?? 0)
 const waiting = computed(() => Boolean(isLoading.value || isPlaceholderData?.value))
+const returnAgentId = computed(() => {
+  const { service_id: serviceId, agent_id: agentId } = route.query || {}
+  if (!agentId || !serviceId || !idSearch.value || waiting.value || isListErrorRef?.value || certificates.value.length !== 1) return ''
+  const cert = certificates.value[0]
+  if (String(cert.agent_id) !== agentId || !cert.used_by_services?.some(service => String(service.id) === serviceId)) return ''
+  return agentId
+})
 followTotal(listTotal, computed(() => waiting.value || isListErrorRef?.value || !certsPage.value || !hasNodes.value))
 const showAddForm = ref(false)
 const editingCert = ref(null)
@@ -639,15 +645,6 @@ function startEdit(cert) {
   formAgentId.value = target
   formDirty.value = false
   editingCert.value = cert
-}
-
-function deletePreview(cert) {
-  return {
-    key: certKey(cert),
-    name: cert.domain || '#' + cert.id,
-    owner: cert.agent_name || agentById(cert.agent_id)?.name || cert.agent_id || listAgent.value?.name,
-    services: resolveCertificateServiceLinks(cert)
-  }
 }
 
 function startDelete(cert) {
@@ -812,8 +809,16 @@ async function runBulkIssue(sync) {
   const result = await executeBulk(targets, (cert) => apiIssueCertificate(bulkTarget(cert), cert.id))
   keepUnprocessed(result)
   const summary = summarizeBulk(result, t(sync ? 'infra.certs.syncVerb' : 'infra.certs.bulkIssueActionVerb'))
-  if (result.failed.length) messageStore.error(summary, t(sync ? 'infra.certs.bulkSyncPartialTitle' : 'infra.certs.bulkIssuePartialTitle'))
+  if (result.failed.length) messageStore.error(failureDetail(summary, result), t(sync ? 'infra.certs.bulkSyncPartialTitle' : 'infra.certs.bulkIssuePartialTitle'))
   else messageStore.success(summary)
+}
+
+function failureDetail(summary, result) {
+  return [
+    summary,
+    result.succeeded.length && t('infra.impact.done', { names: result.succeeded.join(', ') }),
+    t('infra.impact.failed', { names: result.failed.join(', ') })
+  ].filter(Boolean).join('\n')
 }
 
 function openBulkDelete() {
@@ -841,7 +846,7 @@ async function confirmBulkDelete() {
   keepUnprocessed(result)
   const summary = summarizeBulk(result, t('infra.certs.bulkDeleteVerb'))
   if (result.failed.length) {
-    bulkDeleteError.value = summary
+    bulkDeleteError.value = failureDetail(summary, result)
     return
   }
   bulkDeleteOpen.value = false

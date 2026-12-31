@@ -3,7 +3,7 @@
     <ServiceReturnLink v-if="hasOrigin" />
     <NetworkCenterChrome
       domain="egress"
-      :title="t('infra.egress.title')"
+      :title="t('infra.networkCenter.title')"
       class="settings-egress__header"
     >
       <template #actions>
@@ -137,7 +137,11 @@
       @cancel="formGuard.cancelLeave()"
     />
 
-    <DeleteConfirmDialog
+    <ResourceImpactDialog
+      kind="egress"
+      require-unused
+      irreversible
+      :items="deleteItem ? [deleteItem] : []"
       :show="!!deleteItem"
       :title="t('infra.egress.deleteTitle')"
       :message="t('infra.egress.deleteMessage')"
@@ -146,15 +150,7 @@
       :error="deleteError"
       @confirm="confirmDelete"
       @cancel="closeDeleteConfirm"
-    >
-      <template #default>
-        {{ t('infra.egress.deleteMessage') }}
-        <ResourceDeletePreview v-if="deleteItem" :items="[deleteItem]" />
-      </template>
-      <template #details>
-        <LazyServiceRefs v-if="deleteItem && !deleteItem.services.length" :egress-profile-id="deleteItem.key" />
-      </template>
-    </DeleteConfirmDialog>
+    />
   </div>
 </template>
 
@@ -170,8 +166,6 @@ import EgressProfileList from '../egress/EgressProfileList.vue'
 import { useEgressList } from '../egress/useEgressList.js'
 import ListPagination from '../common/ListPagination.vue'
 import ServiceReturnLink from '../common/ServiceReturnLink.vue'
-import ResourceDeletePreview from '../common/ResourceDeletePreview.vue'
-import LazyServiceRefs from '../certs/LazyServiceRefs.vue'
 import InfraListShortcuts from '../certs/InfraListShortcuts.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import { useUnsavedGuard } from '../../composables/useUnsavedGuard'
@@ -183,7 +177,7 @@ import FilterToolbar from '../base/FilterToolbar.vue'
 import ErrorState from '../base/ErrorState.vue'
 import NetworkCenterChrome from '../relay/NetworkCenterChrome.vue'
 import SkeletonList from '../base/SkeletonList.vue'
-import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
+import ResourceImpactDialog from '../certs/ResourceImpactDialog.vue'
 import EgressProfileForm from '../egress/EgressProfileForm.vue'
 import { formatResourceInUseError } from '../relay/serviceReferences.js'
 import { useI18n } from '../../i18n'
@@ -247,12 +241,7 @@ function closeForm() {
 
 function openDeleteConfirm(row) {
   deleteError.value = ''
-  deleteItem.value = {
-    key: row.profile.id,
-    name: row.name,
-    detail: [row.label, row.address].filter(Boolean).join(' · '),
-    services: row.services
-  }
+  deleteItem.value = row.profile
 }
 
 function closeDeleteConfirm() {
@@ -278,7 +267,7 @@ async function handleSubmit(payload) {
 function confirmDelete() {
   if (!deleteItem.value || deleteEgressProfile.isPending?.value) return
   deleteError.value = ''
-  deleteEgressProfile.mutate(deleteItem.value.key, {
+  deleteEgressProfile.mutate(deleteItem.value.id, {
     onSuccess: () => {
       deleteError.value = ''
       deleteItem.value = null

@@ -38,10 +38,15 @@ const groups = computed(() => [
 
 <style scoped>
 .identity-filters {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  min-width: 0;
-  gap: var(--space-2-5);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
 }
 .identity-filter {
   --icon: var(--color-text-secondary);
@@ -49,16 +54,15 @@ const groups = computed(() => [
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  min-height: 3.75rem;
-  padding: var(--space-2-5) var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
+  min-height: 2.5rem;
+  padding: var(--space-1-5) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   color: var(--color-text-secondary);
-  background: var(--color-bg-surface);
+  background: transparent;
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   text-align: left;
-  box-shadow: var(--shadow-surface);
   cursor: pointer;
   transition: background var(--duration-fast), border-color var(--duration-fast);
 }
@@ -69,27 +73,24 @@ const groups = computed(() => [
 .identity-filter strong {
   margin-left: auto;
   color: var(--color-text-primary);
-  font-size: var(--text-xl);
+  font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
 .identity-filter:hover { border-color: var(--color-primary-300); }
 .identity-filter[aria-pressed=true] {
-  border-color: var(--color-primary);
+  border-color: var(--color-border-default);
   color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
 }
 .identity-filter[aria-pressed=true] strong { color: inherit; }
 .identity-filter--all[aria-pressed=true] { --icon: currentColor; }
 .identity-filter:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-@media (max-width: 810px) {
-  .identity-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
-  .identity-filter { min-height: 2.875rem; padding: var(--space-2) var(--space-2-5); gap: var(--space-1-5); font-size: var(--text-xs); }
-  .identity-filter strong { font-size: var(--text-lg); }
+@media (max-width: 640px) {
+  .identity-filters { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .identity-filter { min-height: 2.75rem; padding: var(--space-2); gap: var(--space-1-5); }
   .identity-filter__icon { font-size: 1rem; }
-}
-@media (max-width: 360px) {
-  .identity-filter { padding-inline: var(--space-2); }
 }
 </style>

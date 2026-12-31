@@ -13,10 +13,18 @@ afterEach(() => {
 function mountForm(initialData = null) {
   const wrapper = mount(EgressProfileForm, {
     attachTo: document.body,
-    props: { initialData }
+    props: { initialData: initialData && { id: 5, related_services_count: 0, ...initialData } }
   })
   mountedWrappers.push(wrapper)
   return wrapper
+}
+
+async function confirmChanges() {
+  await flushPromises()
+  const dialog = document.querySelector('[role="alertdialog"]')
+  expect(dialog.textContent).not.toMatch(/one%40two|one@two|a%2Fb|user:updated|user:xxxxx/)
+  dialog.querySelector('.delete-dialog__btn--confirm').click()
+  await flushPromises()
 }
 
 function inputByName(wrapper, name) {
@@ -61,6 +69,7 @@ describe('EgressProfileForm', () => {
     expect(wrapper.get('[data-testid="egress-address-preview"]').text()).toBe('http://[2001:db8::22]:80')
     expect(wrapper.text()).not.toContain('one@two')
     await wrapper.get('form').trigger('submit')
+    await confirmChanges()
     expect(wrapper.emitted('submit')[0][0].proxy_url).toBe('http://one%40two:a%2Fb%20%3F%25!%23@[2001:db8::22]:80')
     await wrapper.get('[data-testid="egress-clear-auth"]').trigger('click')
     expect(url.element.value).toBe('http://[2001:db8::22]:80')
@@ -148,6 +157,7 @@ describe('EgressProfileForm', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('密码')
     await url.setValue('socks5://user:updated@new:1080')
     await wrapper.get('form').trigger('submit')
+    await confirmChanges()
     expect(wrapper.emitted('submit')[0][0].proxy_url).toBe('socks5://user:updated@new:1080')
   })
 
@@ -183,6 +193,7 @@ describe('EgressProfileForm', () => {
     await selectType(wrapper, 'http')
     await wrapper.get('[role="switch"]').trigger('click')
     await wrapper.get('form').trigger('submit')
+    await confirmChanges()
     expect(wrapper.emitted('submit')[1][0]).toMatchObject({ proxy_url: 'http://localhost:80', enabled: false })
     await wrapper.setProps({ isLoading: true })
     await wrapper.get('form').trigger('submit')
@@ -217,6 +228,7 @@ describe('EgressProfileForm', () => {
     await selectType(wrapper, 'direct')
     await wrapper.get('form').trigger('submit')
 
+    await confirmChanges()
     expect(wrapper.emitted('submit')[0][0]).toMatchObject({
       name: 'office proxy',
       type: 'direct',

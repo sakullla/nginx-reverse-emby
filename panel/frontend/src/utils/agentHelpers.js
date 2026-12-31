@@ -31,10 +31,23 @@ export function connectedAgentCount(counts) {
   return Number.isFinite(counts?.online) ? counts.online : null
 }
 
-export function getAgentStatus(agent) {
-  if (!agent) return 'offline'
-  if (agent.status === 'offline') return 'offline'
+export function duplicateAgentNames(agents) {
+  const seen = new Set()
+  const duplicates = new Set()
+  for (const agent of agents) {
+    if (!agent.name) continue
+    if (seen.has(agent.name)) duplicates.add(agent.name)
+    seen.add(agent.name)
+  }
+  return duplicates
+}
 
+export function getAgentStatus(agent) {
+  if (!agent || agent.status === 'offline') return 'offline'
+  return agentSyncStatus(agent)
+}
+
+export function agentSyncStatus(agent) {
   const desired = normalizeRevision(agent.desired_revision)
   const current = normalizeRevision(agent.current_revision)
   const lastApplyRevision = normalizeRevision(agent.last_apply_revision, current)
@@ -47,6 +60,28 @@ export function getAgentStatus(agent) {
 
   if (applyFailed) return 'failed'
   return 'online'
+}
+
+export function agentSyncLabel(agent, t) {
+  const state = agentSyncStatus(agent)
+  if (state === 'failed' || state === 'pending') return t(`agents.status.${state}`)
+  return t(Number(agent.current_revision) > 0 ? 'agents.status.synced' : 'agents.impact.unconfirmed')
+}
+
+export function agentLastSeen(agent, t, locale) {
+  const time = Date.parse(agent?.last_seen_at)
+  if (!Number.isFinite(time) || time > Date.now() || time <= 0) {
+    return { absolute: '', relative: t('agents.impact.unknown') }
+  }
+  return {
+    absolute: new Date(time).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    relative: timeAgoLong(agent.last_seen_at)
+  }
+}
+
+export function serviceImpactCount(resource) {
+  const count = resource?.related_services_count
+  return Number.isSafeInteger(count) && count >= 0 ? count : null
 }
 
 // A successful (or failed) attempt on a previous revision does not tell

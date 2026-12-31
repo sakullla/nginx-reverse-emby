@@ -31,6 +31,28 @@ export function extractListenerIdsFromService(service) {
   return ids
 }
 
+export function isManagedListener(listener) {
+  return listener?.managed_by_service === true || Boolean(positiveInt(listener?.managed_by_service_id))
+}
+
+export function relayHopLabel(service, listenerId, t) {
+  const id = positiveInt(listenerId)
+  const routing = service?.routing || {}
+  const layers = routing.relay_layers || service?.relay_layers
+  const hops = []
+  if (id && Array.isArray(layers)) {
+    layers.forEach((layer, index) => {
+      if (Array.isArray(layer) && layer.some(item => Number(item) === id)) {
+        hops.push(t('infra.impact.currentHop', { hop: index + 1 }))
+      }
+    })
+  }
+  if (hops.length) return hops.join(' · ')
+  if (id && Number(routing.managed_listener_id) === id) return t('infra.impact.owner')
+  // The exact query can include a cutover path that is no longer in routing.
+  return t('infra.impact.unknownHop')
+}
+
 export function resolveListenerServiceLinks(listener, services = []) {
   const listenerId = positiveInt(listener?.id)
   const allServices = Array.isArray(services) ? services : []
@@ -50,7 +72,7 @@ export function resolveListenerServiceLinks(listener, services = []) {
       kind: '',
       entry_agent_id: ''
     }
-  } else if (listenerId) {
+  } else if (listenerId && !listener.managed_by_service) {
     for (const { ref, raw } of byId.values()) {
       const managedId = positiveInt(raw?.routing?.managed_listener_id ?? raw?.managed_listener_id)
       if (managedId === listenerId) {
@@ -84,7 +106,7 @@ export function resolveListenerServiceLinks(listener, services = []) {
 }
 
 export function resolveCertificateServiceLinks(cert) {
-  return normalizeServiceReferences(cert?.used_by_services)
+  return [...new Map(normalizeServiceReferences(cert?.used_by_services).map(ref => [ref.id, ref])).values()]
 }
 
 export function resolveEgressServiceLinks(profile, services = []) {

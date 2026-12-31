@@ -4,7 +4,95 @@
       class="agent-overview"
       :class="{ 'agent-overview--no-traffic': !traffic.enabled }"
     >
-    <!-- Card 1: Real-time Resource Monitoring & Live Network Speeds -->
+    <!-- Related Resources -->
+    <SectionCard
+      class="agent-overview__card agent-overview__card--related"
+      :title="t('agents.detail.overview.relatedTitle')"
+      heading-tag="h2"
+      data-testid="detail-related-counts"
+    >
+      <template #actions>
+        <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-open-related" @click="$emit('open-tab', 'related')">
+          {{ t('agents.detail.overview.viewRelated') }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </BaseButton>
+      </template>
+      <div class="agent-overview__counts">
+        <button
+          v-for="item in relatedCounts"
+          :key="item.key"
+          type="button"
+          class="agent-overview__count"
+          :data-resource="item.key"
+          :class="{ 'has-error': item.failed }"
+          :aria-busy="item.loading"
+          :disabled="item.loading"
+          :title="item.hint || undefined"
+          :data-testid="`detail-count-${item.key}`"
+          @click="item.failed ? $emit('retry-resource', item.key) : $emit('open-related', item.anchor)"
+        >
+          <span class="agent-overview__count-head">
+            <span class="agent-overview__count-icon" :data-resource="item.key" aria-hidden="true">
+              <span :class="item.icon"></span>
+            </span>
+            <span class="agent-overview__count-label">{{ item.label }}</span>
+          </span>
+          <span class="agent-overview__count-arrow" :class="item.failed ? 'i-ph-arrow-clockwise' : 'i-ph-caret-right'" aria-hidden="true"></span>
+          <span class="agent-overview__count-value">
+            {{ item.value }}<span v-if="item.hint" class="visually-hidden"> {{ item.hint }}</span>
+          </span>
+          <span v-if="item.hint" class="agent-overview__count-sub" aria-hidden="true">{{ item.hint }}</span>
+        </button>
+      </div>
+    </SectionCard>
+
+    <!-- Sync & System Status -->
+    <SectionCard
+      class="agent-overview__card agent-overview__card--system"
+      :title="t('agents.detail.overview.systemTitle')"
+      heading-tag="h2"
+      data-testid="detail-zone-system"
+    >
+      <template #actions>
+        <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-system-link" @click="$emit('open-tab', 'system')">
+          {{ t('agents.detail.overview.viewSystem') }}
+          <span class="i-ph-arrow-right" aria-hidden="true"></span>
+        </BaseButton>
+      </template>
+      <AgentRevisionStatus v-if="agent" :agent="agent" :tone="syncTone" />
+      <dl class="agent-overview__sys-grid">
+        <div class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.sync.status') }}</dt>
+          <dd>
+            <StatusPill :status="syncPillStatus" :label="syncLabel || '—'" size="sm" />
+          </dd>
+        </div>
+        <div class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.system.version') }}</dt>
+          <dd class="agent-overview__mono">{{ version || '—' }}</dd>
+        </div>
+        <div class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.system.packageStatus') }}</dt>
+          <dd :class="{ 'is-warning': ['unavailable', 'pending'].includes(packageStatus) }">{{ packageStatusLabel }}</dd>
+        </div>
+        <div class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.system.lastSeen') }}</dt>
+          <dd>{{ lastSeenText || '—' }}</dd>
+        </div>
+        <div v-if="platformDisplay" class="agent-overview__sys-item">
+          <dt>{{ t('agents.detail.system.platform') }}</dt>
+          <dd class="agent-overview__mono">{{ platformDisplay }}</dd>
+        </div>
+        <div v-if="agentTags.length" class="agent-overview__sys-item">
+          <dt>{{ t('agents.edit.tagsLabel') }}</dt>
+          <dd class="agent-overview__tags">
+            <span v-for="tag in agentTags" :key="tag" class="agent-overview__tag">{{ tag }}</span>
+          </dd>
+        </div>
+      </dl>
+    </SectionCard>
+
+    <!-- Real-time Resource Monitoring & Live Network Speeds -->
     <SectionCard
       class="agent-overview__card agent-overview__card--resources"
       :title="t('agents.detail.overview.resourcesTitle')"
@@ -83,7 +171,7 @@
       </div>
     </SectionCard>
 
-    <!-- Card 2: Traffic & Quota -->
+    <!-- Traffic & Quota -->
     <SectionCard
       v-if="traffic.enabled"
       class="agent-overview__card agent-overview__card--traffic"
@@ -141,94 +229,6 @@
         </template>
       </div>
     </SectionCard>
-
-    <!-- Card 3: Related Resources -->
-    <SectionCard
-      class="agent-overview__card agent-overview__card--related"
-      :title="t('agents.detail.overview.relatedTitle')"
-      heading-tag="h2"
-      data-testid="detail-related-counts"
-    >
-      <template #actions>
-        <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-open-related" @click="$emit('open-tab', 'related')">
-          {{ t('agents.detail.overview.viewRelated') }}
-          <span class="i-ph-arrow-right" aria-hidden="true"></span>
-        </BaseButton>
-      </template>
-      <div class="agent-overview__counts">
-        <button
-          v-for="item in relatedCounts"
-          :key="item.key"
-          type="button"
-          class="agent-overview__count"
-          :data-resource="item.key"
-          :class="{ 'has-error': item.failed }"
-          :aria-busy="item.loading"
-          :disabled="item.loading"
-          :title="item.hint || undefined"
-          :data-testid="`detail-count-${item.key}`"
-          @click="item.failed ? $emit('retry-resource', item.key) : $emit('open-related', item.anchor)"
-        >
-          <span class="agent-overview__count-head">
-            <span class="agent-overview__count-icon" :data-resource="item.key" aria-hidden="true">
-              <span :class="item.icon"></span>
-            </span>
-            <span class="agent-overview__count-label">{{ item.label }}</span>
-          </span>
-          <span class="agent-overview__count-arrow" :class="item.failed ? 'i-ph-arrow-clockwise' : 'i-ph-caret-right'" aria-hidden="true"></span>
-          <span class="agent-overview__count-value">
-            {{ item.value }}<span v-if="item.hint" class="visually-hidden"> {{ item.hint }}</span>
-          </span>
-          <span v-if="item.hint" class="agent-overview__count-sub" aria-hidden="true">{{ item.hint }}</span>
-        </button>
-      </div>
-    </SectionCard>
-
-    <!-- Card 4: Sync & System Status -->
-    <SectionCard
-      class="agent-overview__card agent-overview__card--system"
-      :title="t('agents.detail.overview.systemTitle')"
-      heading-tag="h2"
-      data-testid="detail-zone-system"
-    >
-      <template #actions>
-        <BaseButton variant="ghost" size="sm" class="agent-overview__link" data-testid="detail-overview-system-link" @click="$emit('open-tab', 'system')">
-          {{ t('agents.detail.overview.viewSystem') }}
-          <span class="i-ph-arrow-right" aria-hidden="true"></span>
-        </BaseButton>
-      </template>
-      <AgentRevisionStatus v-if="agent" :agent="agent" :tone="syncTone" />
-      <dl class="agent-overview__sys-grid">
-        <div class="agent-overview__sys-item">
-          <dt>{{ t('agents.detail.sync.status') }}</dt>
-          <dd>
-            <StatusPill :status="syncPillStatus" :label="syncLabel || '—'" size="sm" />
-          </dd>
-        </div>
-        <div class="agent-overview__sys-item">
-          <dt>{{ t('agents.detail.system.version') }}</dt>
-          <dd class="agent-overview__mono">{{ version || '—' }}</dd>
-        </div>
-        <div class="agent-overview__sys-item">
-          <dt>{{ t('agents.detail.system.packageStatus') }}</dt>
-          <dd :class="{ 'is-warning': ['unavailable', 'pending'].includes(packageStatus) }">{{ packageStatusLabel }}</dd>
-        </div>
-        <div class="agent-overview__sys-item">
-          <dt>{{ t('agents.detail.system.lastSeen') }}</dt>
-          <dd>{{ lastSeenText || '—' }}</dd>
-        </div>
-        <div v-if="platformDisplay" class="agent-overview__sys-item">
-          <dt>{{ t('agents.detail.system.platform') }}</dt>
-          <dd class="agent-overview__mono">{{ platformDisplay }}</dd>
-        </div>
-        <div v-if="agentTags.length" class="agent-overview__sys-item">
-          <dt>{{ t('agents.edit.tagsLabel') }}</dt>
-          <dd class="agent-overview__tags">
-            <span v-for="tag in agentTags" :key="tag" class="agent-overview__tag">{{ tag }}</span>
-          </dd>
-        </div>
-      </dl>
-    </SectionCard>
     </div>
   </div>
 </template>
@@ -264,6 +264,7 @@ const props = defineProps({
   offlineTitle: { type: String, default: '' },
   traffic: { type: Object, required: true },
   resourceStates: { type: Object, default: () => ({}) },
+  serviceCount: { type: Number, default: null },
   webCount: { type: Number, default: 0 },
   portCount: { type: Number, default: 0 },
   certificateCount: { type: Number, default: 0 },
@@ -335,7 +336,7 @@ const relatedCounts = computed(() => [
     key: 'services',
     icon: 'i-ph-stack',
     anchor: 'detail-related-services',
-    value: props.webCount + props.portCount,
+    value: props.serviceCount ?? (props.webCount + props.portCount),
     label: t('agents.detail.overview.services'),
     hint: t('agents.detail.services.subtitle', { web: props.webCount, port: props.portCount }),
   },

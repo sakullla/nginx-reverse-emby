@@ -78,7 +78,7 @@ vi.mock('../../hooks/useEgressProfiles', () => ({
 const mountedWrappers = []
 const queryClients = []
 
-function mountEgress({ withQuery = false } = {}) {
+function mountEgress({ withQuery = true } = {}) {
   document.body.innerHTML = '<div id="app"></div>'
   const plugins = []
   if (withQuery) {
@@ -121,6 +121,7 @@ describe('SettingsNetworkEgress', () => {
     egressState.createMutateAsync.mockReset()
     egressState.updateMutateAsync.mockReset()
     egressState.deleteMutate.mockReset()
+    apiMocks.fetchServicesPage.mockReset()
     apiMocks.fetchAllServices.mockReset()
     apiMocks.fetchAllServices.mockResolvedValue([])
     serveServicesPage()
@@ -246,6 +247,16 @@ describe('SettingsNetworkEgress', () => {
     expect(document.activeElement?.closest('[data-testid="egress-card"]')?.textContent).toContain(wrapper.get('[data-testid="egress-card"]').text().slice(0, 4))
     expect(document.activeElement?.classList.contains('base-action-menu__trigger')).toBe(true)
 
+    await chooseRowAction(wrapper, 'delete')
+    expect(document.body.querySelector('.delete-dialog__btn--confirm').disabled).toBe(true)
+    expect(document.body.querySelector('[data-testid="impact-in-use"]')).toBeTruthy()
+    expect(egressState.deleteMutate).not.toHaveBeenCalled()
+    document.body.querySelector('.delete-dialog__btn--cancel').click()
+    await flushPromises()
+
+    // The server can discover a new or hidden consumer after a clean preview.
+    egressState.data.value = [{ ...egressState.data.value[0], related_services_count: 0 }]
+    await flushPromises()
     await chooseRowAction(wrapper, 'delete')
     document.body.querySelector('.delete-dialog__btn--confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await flushPromises()
@@ -461,6 +472,7 @@ describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
       props: {
         initialData: {
           id: 7,
+          related_services_count: 0,
           name: 'Office SOCKS',
           type: 'socks',
           proxy_url: 'socks5://127.0.0.1:1080',
@@ -474,6 +486,10 @@ describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
     expect(options.map((option) => option.text())).toEqual(['Direct', 'SOCKS', 'HTTP CONNECT'])
     await form.get('[data-value="direct"]').trigger('click')
     await form.get('form').trigger('submit')
+    expect(form.emitted('submit')).toBeUndefined()
+    expect(collectLeakedChinese(document.querySelector('[role="alertdialog"]'))).toEqual([])
+    document.querySelector('.delete-dialog__btn--confirm').click()
+    await flushPromises()
     expect(form.emitted('submit')[0][0]).toMatchObject({
       name: 'Office SOCKS',
       type: 'direct',

@@ -1,5 +1,5 @@
 <template>
-  <ServiceReturnLink />
+  <ServiceReturnLink :agent-id="returnAgentId" />
   <div v-if="agent" class="agent-detail">
     <AgentDetailHeader
       :agent="agent"
@@ -79,7 +79,7 @@
         :package-status="runningPackageStatus || ''"
         :sync-tone="syncStatusTone"
         :sync-label="syncStatusLabel"
-        :last-seen-text="lastSeenText"
+        :last-seen-text="seenValue"
         :metrics="agentMetricsData"
         :metrics-error="metricsLoadError"
         :metrics-retrying="metricsRetrying"
@@ -89,6 +89,7 @@
         :resource-states="resources"
         @retry-resource="retryResource"
         @open-management="openTrafficManagement"
+        :service-count="agentServices.length"
         :web-count="webServicesCount"
         :port-count="portServicesCount"
         :certificate-count="certificates.length"
@@ -157,13 +158,18 @@
     <DeleteConfirmDialog
       :show="!!deletingAgent"
       :title="t('agents.detail.deleteTitle')"
-      :message="t('agents.detail.deleteMessage', { name: deletingAgent?.name })"
+      :message="t('agents.page.deleteMessage')"
+      :name="deletingAgent?.name"
       :confirm-text="t('agents.detail.deleteConfirm')"
       :loading="deleting"
       :error="deleteError"
       @confirm="confirmDelete"
       @cancel="cancelDelete"
-    />
+    >
+      <template #details>
+        <AgentRemovalScope v-if="deletingAgent" :agents="[deletingAgent]" @open="reviewRemoval" />
+      </template>
+    </DeleteConfirmDialog>
   </div>
   <div v-else-if="isLoading" class="agent-detail" data-testid="detail-loading">
     <SkeletonList variant="cards" :count="4" :label="t('agents.detail.loadingLabel')" />
@@ -208,6 +214,7 @@ import { usePageDraftGuard } from '../composables/usePageDraftGuard.js'
 import AgentDdnsModal from '../components/agent/AgentDdnsModal.vue'
 import AgentEditModal from '../components/agent/AgentEditModal.vue'
 import AgentUpgradeGuideModal from '../components/agent/AgentUpgradeGuideModal.vue'
+import AgentRemovalScope from '../components/agent/AgentRemovalScope.vue'
 import AgentDetailHeader from '../components/agent/detail/AgentDetailHeader.vue'
 import AgentDetailOverviewTab from '../components/agent/detail/AgentDetailOverviewTab.vue'
 import AgentDetailRelatedTab from '../components/agent/detail/AgentDetailRelatedTab.vue'
@@ -221,11 +228,11 @@ import { useAgentDeletion } from '../components/agent/useAgentDeletion.js'
 import { useAgentDetail } from '../components/agent/useAgentDetail'
 import { useAgentResources } from '../components/agent/detail/useAgentResources'
 import { fetchAgentStats, fetchSystemInfo } from '../api'
-import { agentSyncState, getAgentStatus, timeAgoLong } from '../utils/agentHelpers.js'
+import { agentLastSeen, agentSyncLabel, agentSyncState, getAgentStatus } from '../utils/agentHelpers.js'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const agentId = computed(() => route.params.id)
 
 // ---- Node record (GET /agents/{id}; never the full node list) ----
@@ -241,6 +248,12 @@ const isAgentsFetching = computed(() => Boolean(agentsIsFetching?.value))
 const agent = computed(() => (agentData.value?.id === agentId.value ? agentData.value : null))
 const agentNeedsUpgrade = computed(() => isAgentNeedsUpgrade(agent.value))
 const upgradeGuideOpen = ref(false)
+
+function reviewRemoval() {
+  if (deleting.value) return
+  cancelDelete()
+  openRelatedSection('detail-related-services')
+}
 
 function retryAgents() {
   return refetchAgents?.()
@@ -271,7 +284,7 @@ const syncStatusTone = computed(() => {
 })
 const syncStatusLabel = computed(() => {
   let status = syncState.value
-  if (!status) return '—'
+  if (!status || status === 'success') return agent.value ? agentSyncLabel(agent.value, t) : '—'
   // An offline node is not syncing; it applies the change once it reconnects.
   if (status === 'pending' && getAgentStatus(agent.value) === 'offline') status = 'waiting'
   const key = `agents.detail.sync.statusLabel.${status}`
@@ -279,10 +292,10 @@ const syncStatusLabel = computed(() => {
   return translated !== key ? translated : status
 })
 
-const lastSeenText = computed(() => {
-  const time = timeAgoLong(agent.value?.last_seen_at)
-  return time === '—' ? t('agents.card.neverReported') : t('agents.card.lastOnline', { time })
-})
+const seen = computed(() => agentLastSeen(agent.value, t, locale.value))
+const lastSeenText = computed(() => seen.value.absolute
+  ? t('agents.card.lastOnline', { time: seen.value.relative }) : t('agents.impact.unknownTime'))
+const seenValue = computed(() => [seen.value.relative, seen.value.absolute].filter(Boolean).join(' · '))
 
 // Older nodes report only last_seen_ip. Keep IPv6 out of the IPv4 copy action.
 function agentAddress(family) {
@@ -297,12 +310,17 @@ const displayIPv6 = computed(() => agentAddress(6))
 
 // ---- Related resources ----
 const { resources, retryResource, refreshResources } = useAgentResources(agentId)
-const agentServices = computed(() => resources.value.services.items)
+const agentServices = computed(() => [...new Map(resources.value.services.items.map(service => [String(service.id), service])).values()])
 const webServicesCount = computed(() => agentServices.value.filter((service) => service.kind === 'web').length)
 const portServicesCount = computed(() => agentServices.value.filter((service) => service.kind === 'port').length)
 const servicesById = computed(() => new Map(agentServices.value.map((service) => [String(service.id), service])))
 
 const certificates = computed(() => resources.value.certificates.items)
+const returnAgentId = computed(() => {
+  const serviceId = route.query?.service_id
+  return agent.value && !resources.value.services.failed && servicesById.value.has(serviceId)
+    ? String(agent.value.id) : ''
+})
 const relayListeners = computed(() => resources.value.listeners.items)
 
 // ---- Host metrics ----

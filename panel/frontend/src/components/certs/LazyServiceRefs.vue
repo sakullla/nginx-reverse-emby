@@ -8,13 +8,14 @@
       @click="open = !open"
     >
       <span :class="open ? 'i-ph-caret-up' : 'i-ph-link-simple'" aria-hidden="true"></span>
-      {{ open ? t('infra.common.hideReferences') : t('infra.common.viewServices') }}
+      {{ open ? t('infra.common.hideReferences') : count === null ? t('infra.impact.unknown') : t('infra.impact.count', { count }) }}
     </button>
     <LazyServiceRefsBody
       v-if="open"
       :relay-listener-id="relayListenerId"
       :egress-profile-id="egressProfileId"
       :max-visible="maxVisible"
+      @resolved="$emit('resolved', $event)"
     />
   </div>
 </template>
@@ -27,7 +28,9 @@ import { ref } from 'vue'
 import LazyServiceRefsBody from './LazyServiceRefsBody.vue'
 import { useI18n } from '../../i18n'
 
-defineProps({
+const props = defineProps({
+  count: { type: Number, default: null },
+  initiallyOpen: Boolean,
   egressProfileId: { type: [Number, String], default: null },
   relayListenerId: { type: [Number, String], default: null },
   maxVisible: { type: Number, default: 3 },
@@ -35,7 +38,8 @@ defineProps({
 })
 
 const { t } = useI18n()
-const open = ref(false)
+defineEmits(['resolved'])
+const open = ref(props.initiallyOpen)
 </script>
 
 <style scoped>
@@ -51,13 +55,13 @@ const open = ref(false)
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: 1.875rem;
+  min-height: 2.25rem;
   padding: 0;
   border: 0;
   background: none;
   color: var(--color-primary);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   text-align: start;
   cursor: pointer;
 }
@@ -69,5 +73,8 @@ const open = ref(false)
   outline: none;
   border-radius: var(--radius-xs);
   box-shadow: var(--shadow-focus);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .lazy-service-refs__toggle { min-height: 2.75rem; }
 }
 </style>

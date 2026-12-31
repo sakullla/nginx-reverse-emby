@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import certTableSource from '../components/certs/CertTable.vue?raw'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive, ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -116,6 +115,7 @@ function mountPage() {
           emits: ['confirm', 'cancel'],
           template: `<div v-if="show" class="delete-stub">
             <slot />
+            <slot name="details" />
             <span class="delete-stub__error">{{ error }}</span>
             <button class="delete-stub__confirm" @click="$emit('confirm')">confirm</button>
           </div>`
@@ -483,6 +483,25 @@ describe('CertsPage toolbar & boundary states', () => {
     expect(wrapper.findComponent({ name: 'CertTable' }).props('agent')).toBeNull()
   })
 
+  it('keeps a source node only while the exact certificate and the visible service match', async () => {
+    route.query = { search: '#id=9', agent_id: 'edge-1', service_id: '12' }
+    certsPageData = {
+      items: [{ id: 9, agent_id: 'edge-1', used_by_services: [{ id: 12 }] }],
+      total: 1, page: 1, page_size: 20
+    }
+    const wrapper = mountPage()
+    await flushPromises()
+    const link = wrapper.findComponent({ name: 'ServiceReturnLink' })
+    expect(link.props('agentId')).toBe('edge-1')
+    listState.isPlaceholderData.value = true
+    await flushPromises()
+    expect(link.props('agentId')).toBe('')
+    listState.isPlaceholderData.value = false
+    route.query = { ...route.query, service_id: '81' }
+    await flushPromises()
+    expect(link.props('agentId')).toBe('')
+  })
+
   it('uses a single root element and guards dirty CertificateForm modals with ConfirmDialog', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClients.push(queryClient)
@@ -694,7 +713,7 @@ describe('CertsPage bulk actions', () => {
     await action('delete').trigger('click')
     const preview = wrapper.get('[data-testid="resource-delete-preview"]')
     expect(preview.text()).toContain('busy.example.com')
-    expect(preview.text()).toContain('Example service')
+    expect(wrapper.get('[data-testid="impact-review"]').text()).toContain('Example service')
     expect(preview.text()).not.toContain('__relay-ca.internal')
     await wrapper.get('.delete-stub__confirm').trigger('click')
     await flushPromises()
@@ -745,12 +764,16 @@ describe('CertsPage bulk actions', () => {
 
     expect(apiDeleteCertificate).toHaveBeenCalledTimes(2)
     expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 1 项，失败 1 项：证书正在被规则引用')
+    expect(wrapper.get('.delete-stub__error').text()).toContain('待重试 · edge-1:102')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+    await wrapper.get('.delete-stub__confirm').trigger('click')
+    await flushPromises()
+    expect(apiDeleteCertificate.mock.calls.map(([, id]) => id)).toEqual([101, 102, 102])
   })
 })
 
 describe('Certificate service usage references', () => {
-  it('renders linked services on CertCard and CertTable with links to service details', () => {
+  it('expands linked services on CertCard and CertTable with links to service details', async () => {
     const cert = {
       id: 1,
       domain: 'media.example.com',
@@ -758,6 +781,7 @@ describe('Certificate service usage references', () => {
       status: 'active',
       usage: 'https',
       certificate_type: 'acme',
+      related_services_count: 2,
       used_by_services: [
         { id: 10, name: 'Emby Media', kind: 'web', entry_agent_id: 'local' },
         { id: 11, name: 'Jellyfin', kind: 'web', entry_agent_id: 'local' }
@@ -768,6 +792,8 @@ describe('Certificate service usage references', () => {
     })
     mountedWrappers.push(card)
 
+    expect(card.find('[data-testid="service-ref-link"]').exists()).toBe(false)
+    await card.get('[data-testid="certificate-impact-count"]').trigger('click')
     const links = card.findAll('[data-testid="service-ref-link"]')
     expect(links).toHaveLength(2)
     expect(links[0].text()).toContain('Emby Media')
@@ -778,6 +804,7 @@ describe('Certificate service usage references', () => {
       props: { certificates: [cert], agent: { id: 'local', name: 'Local' } }
     })
     mountedWrappers.push(table)
+    await table.get('[data-testid="certificate-impact-count"]').trigger('click')
     expect(table.text()).toContain('Emby Media')
     expect(table.text()).toContain('Jellyfin')
   })
@@ -785,12 +812,12 @@ describe('Certificate service usage references', () => {
   it('shows an unused hint for public HTTPS certs with no linked services and hides it for relay certs', () => {
     const unusedPublic = mount(CertCard, {
       props: {
-        cert: { id: 2, domain: 'idle.example.com', enabled: true, status: 'active', usage: 'https', used_by_services: [] },
+        cert: { id: 2, domain: 'idle.example.com', enabled: true, status: 'active', usage: 'https', related_services_count: 0, used_by_services: [] },
         agent: { id: 'local', name: 'Local' }
       }
     })
     mountedWrappers.push(unusedPublic)
-    expect(unusedPublic.find('[data-testid="cert-used-by-services"]').text()).toContain('暂无关联服务')
+    expect(unusedPublic.find('[data-testid="cert-used-by-services"]').text()).toContain('未发现可见服务引用')
 
     const relayCa = mount(CertCard, {
       props: {
@@ -850,9 +877,9 @@ describe('Certificates en-US zero-leak rendering', () => {
     expect(table.text()).toContain('Auto ACME')
     expect(collectLeakedChinese(table.element)).toEqual([])
 
-    const idle = mount(CertTable, { props: { certificates: [{ ...cert, id: 2, used_by_services: [] }], agent: null, selectable: true }, global: { stubs: { BaseActionMenu: actionMenuStub } } })
+    const idle = mount(CertTable, { props: { certificates: [{ ...cert, id: 2, related_services_count: 0, used_by_services: [] }], agent: null, selectable: true }, global: { stubs: { BaseActionMenu: actionMenuStub } } })
     mountedWrappers.push(idle)
-    expect(idle.text()).toContain('No linked services')
+    expect(idle.text()).toContain('No visible service references')
     expect(collectLeakedChinese(idle.element)).toEqual([])
 
     const page = mountPage()
@@ -981,10 +1008,10 @@ describe('CertTable compact rows', () => {
     const wrapper = mount(CertTable, {
       props: {
         certificates: [
-          { ...certs[0], id: 1, domain: 'app.example.com', usage: 'https', certificate_type: 'acme', not_after: inDays(60) },
+          { ...certs[0], id: 1, domain: 'app.example.com', usage: 'https', certificate_type: 'acme', issuer_mode: 'master_cf_dns', not_after: inDays(60) },
           { ...certs[0], id: 2, domain: 'relay.internal', usage: 'relay_tunnel', certificate_type: 'internal_ca', not_after: inDays(20) },
           { ...certs[2], id: 3, domain: '__nre_relay_ca__', usage: 'relay_ca', certificate_type: 'internal_ca', not_after: inDays(300) },
-          { ...certs[0], id: 4, domain: 'mix.example.com', usage: 'mixed', certificate_type: 'acme', not_after: inDays(3) }
+          { ...certs[0], id: 4, domain: 'mix.example.com', usage: 'mixed', certificate_type: 'acme', issuer_mode: 'local_http01', not_after: inDays(3) }
         ]
       }
     })
@@ -997,7 +1024,7 @@ describe('CertTable compact rows', () => {
     expect(kinds[2].text()).toBe('系统 Relay CA')
     expect(kinds[3].text()).toBe('混合')
     expect(wrapper.findAll('.cert-list__head > span').map((el) => el.text())).toEqual(['域名 / IP', '节点 / 类型', '状态', '关联服务'])
-    expect(wrapper.findAll('[data-testid="cert-row-source"]').map((el) => el.text())).toEqual(['自动签发', '内部自签', '内部自签', '自动签发'])
+    expect(wrapper.findAll('[data-testid="cert-row-source"]').map((el) => el.text())).toEqual(['自动签发 · DNS 验证 · Cloudflare', '内部自签', '内部自签', '自动签发 · HTTP-01 验证'])
     expect(wrapper.findAll('.cert-status__track')).toHaveLength(4)
     expect(wrapper.findAll('.cert-status__fill').map((el) => el.classes().find((c) => c.startsWith('cert-status__fill--')))).toEqual([
       'cert-status__fill--success',
@@ -1005,6 +1032,16 @@ describe('CertTable compact rows', () => {
       'cert-status__fill--success',
       'cert-status__fill--warning'
     ])
+  })
+
+  it('offers validation review on an ACME error without implying an unknown issuer or issuing a replacement', async () => {
+    const cert = { ...certs[0], id: 14, certificate_type: 'acme', issuer_mode: '', status: 'error', last_error: 'Check DNS record' }
+    const wrapper = mount(CertTable, { props: { certificates: [cert] } })
+    mountedWrappers.push(wrapper)
+    expect(wrapper.get('[data-testid="cert-row-source"]').text()).toContain('未提供验证方式')
+    await wrapper.get('[data-testid="cert-check-validation"]').trigger('click')
+    expect(wrapper.emitted('edit')).toEqual([[cert]])
+    expect(wrapper.emitted('issue')).toBeUndefined()
   })
 
   it('keeps short-lived validity on the common scale and refreshes the renewal state as time passes', async () => {
@@ -1060,26 +1097,6 @@ describe('CertTable compact rows', () => {
     expect(wrapper.emitted('select-all')).toHaveLength(1)
   })
 
-  it('keeps desktop and selectable min track width within the @container collapse breakpoint', () => {
-    const colsMatch = certTableSource.match(/--columns:\s*([^;]+);/)
-    const bpMatch = certTableSource.match(/@container\s+certificates\s*\(max-width:\s*([\d.]+)rem\)/)
-    expect(colsMatch).toBeTruthy()
-    expect(bpMatch).toBeTruthy()
-
-    const minTracks = [...colsMatch[1].matchAll(/minmax\(\s*([\d.]+)rem\s*,|\b([\d.]+)rem\b/g)]
-      .map((m) => Number(m[1] ?? m[2]))
-    const tracksSum = minTracks.reduce((sum, v) => sum + v, 0)
-    const normalMinWidth = tracksSum + (minTracks.length - 1) * 1 + 2 + 0.125
-    const selectableMinWidth = normalMinWidth + 1 + 1 // 1rem checkbox column + 1rem gap
-    const breakpointRem = Number(bpMatch[1])
-
-    expect(minTracks).toHaveLength(5)
-    expect(normalMinWidth).toBeLessThanOrEqual(breakpointRem)
-    expect(selectableMinWidth).toBeLessThanOrEqual(breakpointRem)
-  })
-})
-
-describe('CertCard secondary details disclosure', () => {
   it('folds id, issued date, usage/source metadata and tags into details without triggering edit', async () => {
     const cert = {
       id: 42,

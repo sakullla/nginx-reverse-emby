@@ -7,10 +7,12 @@ import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 const createPkiEnrollmentToken = vi.fn()
 const fetchSystemInfo = vi.fn()
 const fetchAgentOptions = vi.fn()
+const fetchAgent = vi.fn()
 const routerPush = vi.fn().mockResolvedValue()
 
 vi.mock('../../api', () => ({
   fetchSystemInfo: (...args) => fetchSystemInfo(...args),
+  fetchAgent: (...args) => fetchAgent(...args),
   fetchAgentOptions: (...args) => fetchAgentOptions(...args)
 }))
 
@@ -65,6 +67,7 @@ beforeEach(() => {
   createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
   fetchSystemInfo.mockReset()
   fetchSystemInfo.mockResolvedValue({ master_register_token: 'fixed-token' })
+  fetchAgent.mockReset().mockImplementation(async id => ({ id, status: 'online', current_revision: 1 }))
   fetchAgentOptions.mockReset()
   fetchAgentOptions.mockResolvedValue({ items: [{ id: 'local', name: 'Local', online: true, status: 'online' }], total: 1 })
   routerPush.mockReset().mockResolvedValue()
@@ -419,6 +422,45 @@ describe('AgentJoinModal credential and discovery lifetime', () => {
     expect(createPkiEnrollmentToken).toHaveBeenCalledTimes(2)
     expect(wrapper.find('[data-testid="agents-join-online-success"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="command-snippet-copy"]').exists()).toBe(true)
+  })
+
+  it('checks the selected ID, waits for an applied revision and stops after confirmation', async () => {
+    fetchAgentOptions.mockResolvedValueOnce({ ids: ['old'] }).mockResolvedValueOnce({ items: [{ id: 'new', online: true }] })
+    fetchAgent.mockResolvedValueOnce({ id: 'new', status: 'online', current_revision: 0 })
+      .mockResolvedValueOnce({ id: 'new', status: 'online', desired_revision: 4, current_revision: 2 })
+      .mockResolvedValueOnce({ id: 'new', status: 'online', desired_revision: 4, current_revision: 4 })
+    const wrapper = mountModal()
+    await open(wrapper)
+    expect(fetchAgent).not.toHaveBeenCalled()
+    await manualCheck(wrapper)
+    const sync = () => wrapper.get('[data-testid="agents-join-sync"]').text()
+    expect(sync()).toContain('同步待确认')
+    expect(fetchAgent).toHaveBeenCalledWith('new')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sync()).toContain('配置待同步')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sync()).toContain('配置已同步 · 版本 4')
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(fetchAgent).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps the selected node during a transient read failure and distinguishes upgrade and apply blocks', async () => {
+    fetchAgentOptions.mockResolvedValueOnce({ ids: ['old'] }).mockResolvedValueOnce({ items: [{ id: 'new', online: true }] })
+    fetchAgent.mockRejectedValueOnce(new Error('private')).mockResolvedValueOnce({ id: 'new', status: 'online', config_blocked: 'needs_upgrade' })
+      .mockResolvedValueOnce({ id: 'new', status: 'online', last_apply_status: 'failed', last_apply_message: 'port in use' })
+    const wrapper = mountModal()
+    await open(wrapper)
+    await manualCheck(wrapper)
+    expect(wrapper.text()).not.toContain('private')
+    const retry = () => wrapper.get('[data-testid="agents-join-sync-retry"]').trigger('click')
+    await retry()
+    await flushPromises()
+    expect(wrapper.text()).toContain('请先升级节点')
+    expect(wrapper.get('[data-testid="agents-join-publish-btn"]').element.disabled).toBe(true)
+    await retry()
+    await flushPromises()
+    expect(wrapper.text()).toContain('port in use')
+    expect(fetchAgent).toHaveBeenCalledTimes(3)
   })
 
   it('can ignore unrelated new nodes and stop polling when the platform changes', async () => {

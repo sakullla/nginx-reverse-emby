@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDebouncedRef } from './useDebouncedRef'
-import { AGENT_LIST_STATUSES } from '../api/listContracts'
+import { AGENT_LIST_STATUSES, agentConditions } from '../api/listContracts'
 
 const STORAGE_KEY = 'agent-list-view'
 
@@ -62,6 +62,15 @@ function normalizeStatus(value) {
   return AGENT_LIST_STATUSES.includes(status) ? status : ''
 }
 
+function readConditions(query) {
+  return agentConditions({
+    connection: firstQueryValue(query.connection),
+    sync: firstQueryValue(query.sync),
+    upgrade: firstQueryValue(query.needs_upgrade),
+    offline_for: firstQueryValue(query.offline_for)
+  })
+}
+
 // A link without a usable sort gets the default sort whatever its order says.
 // Links that name a field but no order keep meaning descending.
 function readSort(query) {
@@ -104,6 +113,7 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
   const view = ref(readView(route.query))
   const page = ref(normalizePage(route.query.page))
   const statusFilter = ref(normalizeStatus(route.query.status))
+  const conditions = ref(readConditions(route.query))
   const modeFilter = ref(firstQueryValue(route.query.mode))
   const tagFilter = ref(firstQueryValue(route.query.tag))
   const initialSort = readSort(route.query)
@@ -120,7 +130,7 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
 
   // Preserve the page across layout changes and polling. A new filter or
   // sort starts over when it reaches the request, including debounced search.
-  watch([statusFilter, modeFilter, tagFilter, sortField, sortOrder, debouncedSearch], () => {
+  watch([statusFilter, conditions, modeFilter, tagFilter, sortField, sortOrder, debouncedSearch], () => {
     page.value = 1
   }, { flush: 'sync' })
 
@@ -130,6 +140,8 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
     if (route.path !== listPath) return
     view.value = readView(query)
     statusFilter.value = normalizeStatus(query.status)
+    const next = readConditions(query)
+    if (Object.keys(next).some(key => conditions.value[key] !== next[key])) conditions.value = next
     modeFilter.value = firstQueryValue(query.mode)
     tagFilter.value = firstQueryValue(query.tag)
     const sort = readSort(query)
@@ -144,12 +156,16 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
     page.value = normalizePage(query.page)
   })
 
-  watch([statusFilter, modeFilter, tagFilter, sortField, sortOrder, searchQuery, view, page], () => {
+  watch([statusFilter, conditions, modeFilter, tagFilter, sortField, sortOrder, searchQuery, view, page], () => {
     if (route.path !== listPath) return
     const query = { ...route.query }
     const urlSort = readSort(query)
     const entries = {
       status: statusFilter.value,
+      connection: conditions.value.connection,
+      sync: conditions.value.sync,
+      needs_upgrade: conditions.value.upgrade,
+      offline_for: conditions.value.offline_for,
       mode: modeFilter.value,
       tag: tagFilter.value,
       search: searchQuery.value.trim(),
@@ -175,17 +191,20 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
   const listParams = computed(() => ({
     q: debouncedSearch.value,
     status: statusFilter.value,
+    ...Object.fromEntries(Object.entries(conditions.value).filter(([, value]) => value)),
     mode: modeFilter.value,
     tag: tagFilter.value,
     sort: sortParam.value
   }))
 
   const hasActiveFilters = computed(() =>
-    !!statusFilter.value || !!modeFilter.value || !!tagFilter.value || !!searchQuery.value.trim()
+    !!statusFilter.value || Object.values(conditions.value).some(Boolean) ||
+    !!modeFilter.value || !!tagFilter.value || !!searchQuery.value.trim()
   )
 
   function clearFilters() {
     statusFilter.value = ''
+    conditions.value = readConditions({})
     modeFilter.value = ''
     tagFilter.value = ''
     searchQuery.value = ''
@@ -197,6 +216,7 @@ export function useAgentFilters({ defaultView = 'monitor', debounceMs } = {}) {
     view,
     page,
     statusFilter,
+    conditions,
     modeFilter,
     tagFilter,
     sortField,

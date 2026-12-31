@@ -4,7 +4,7 @@
     :status="enabledStatusTone(!!listener.enabled)"
     :disabled="!listener.enabled"
     :class="{ 'relay-card--selected': selectable && selected }"
-    @click="selectable ? $emit('select', listener) : $emit('edit', listener)"
+    @click="!row.managed && $emit(selectable ? 'select' : 'edit', listener)"
   >
     <template #header-left>
       <input
@@ -12,6 +12,7 @@
         type="checkbox"
         class="relay-card__select"
         :checked="selected"
+        :disabled="row.managed"
         :aria-label="t('infra.relay.selectListenerAria', { id: listener.id })"
         @change="$emit('select', listener)"
       >
@@ -19,6 +20,7 @@
     </template>
     <template v-if="!selectable" #header-right>
       <BaseSwitch
+        v-if="!row.managed"
         size="sm"
         :model-value="Boolean(listener.enabled)"
         :disabled="busy"
@@ -34,9 +36,10 @@
     </template>
 
     <div class="relay-card__sub">
+      <span>#{{ listener.id }}</span>
       <RelayTransport :transport="row.transport" data-testid="relay-card-transport" />
       <AgentBadge v-if="!agent" :item="listener" plain />
-      <span v-if="!listener.enabled">{{ row.status }}</span>
+      <span>{{ row.status }}</span>
     </div>
     <RelayEndpoint :row="row" :selectable="selectable" card />
 
@@ -95,7 +98,7 @@ const props = defineProps({
 defineEmits(['edit', 'delete', 'toggle', 'traffic-click', 'select', 'select-tag'])
 const { t } = useI18n()
 const row = computed(() => presentListener(props.listener, t, props))
-const menuItems = computed(() => relayActions(t))
+const menuItems = computed(() => relayActions(t, row.value.managed))
 const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.traffic))
 </script>
 

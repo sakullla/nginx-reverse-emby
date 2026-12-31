@@ -18,7 +18,7 @@
       @open="$emit('edit', row.profile)"
     >
       <template #subtitle>
-        <span class="egress-list__id">#{{ row.profile.id }}</span>
+        <span class="egress-list__id" :title="t('infra.impact.relatedNodes')">#{{ row.profile.id }} · {{ t('infra.impact.globalProfile') }}</span>
         <span v-if="row.description" class="egress-list__description" :title="row.description">{{ row.description }}</span>
       </template>
       <template #meta>
@@ -52,7 +52,7 @@
           @click="toggleServices(row.profile.id)"
         >
           <span :class="openId === row.profile.id ? 'i-ph-caret-up' : 'i-ph-link-simple'" aria-hidden="true"></span>
-          {{ t(openId === row.profile.id ? 'infra.egress.usedByLabel' : 'infra.common.viewServices') }}
+          {{ row.count === null ? t('infra.impact.unknown') : t('infra.impact.count', { count: row.count }) }}
         </button>
         <div
           v-if="openId === row.profile.id"
@@ -62,9 +62,8 @@
           @click.stop
           @keydown.esc.stop="hideServices"
         >
-          <span>{{ t('infra.egress.usedByLabel') }}</span>
-          <ServiceRefLinks v-if="row.services.length" :services="row.services" :max-visible="6" compact />
-          <LazyServiceRefsBody v-else :egress-profile-id="row.profile.id" :max-visible="6" />
+          <span>{{ t('infra.impact.relatedNodes') }}</span>
+          <LazyServiceRefsBody :egress-profile-id="row.profile.id" :max-visible="6" />
           <button v-if="fromMenu" type="button" class="settings-egress__hide" @click="hideServices">{{ t('infra.common.hideReferences') }}</button>
         </div>
       </template>
@@ -94,7 +93,6 @@ import ResourceList from '../base/ResourceList.vue'
 import ResourceRow from '../base/ResourceRow.vue'
 import StatusPill from '../base/StatusPill.vue'
 import CopyButton from '../common/CopyButton.vue'
-import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
 import LazyServiceRefsBody from '../certs/LazyServiceRefsBody.vue'
 
 const props = defineProps({ rows: { type: Array, required: true } })
@@ -164,7 +162,8 @@ function onAction(row, id) {
 .egress-list :deep(.resource-row__title) { white-space: normal; overflow-wrap: anywhere; }
 .egress-list :deep(.resource-row__subtitle) {
   display: flex;
-  gap: var(--space-2);
+  gap: 0 var(--space-2);
+  flex-wrap: wrap;
   align-items: baseline;
   white-space: normal;
   font-size: var(--text-xs);

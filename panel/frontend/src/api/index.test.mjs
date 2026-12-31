@@ -1,6 +1,16 @@
 // @vitest-environment node
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildAgentListParams } from './listContracts.js'
+
+it('keeps independent agent filters in the server query including explicit false upgrade', () => {
+  const filters = { connection: 'offline', sync: 'failed', upgrade: false, offlineFor: 86400, q: 'branch', tag: 'west' }
+  const params = buildAgentListParams(filters)
+  expect(params).toEqual({ connection: 'offline', sync: 'failed', upgrade: '0', offline_for: '86400', q: 'branch', tag: 'west', page: 1, page_size: 20 })
+  expect(buildAgentListParams(params)).toEqual(params)
+  expect(buildAgentListParams({ ...filters, connection: 'unknown', sync: 'bad', offlineFor: -1, upgrade: undefined }))
+    .toEqual({ page: 1, page_size: 20, q: 'branch', tag: 'west' })
+})
 
 const runtimeVerifyToken = vi.fn(async () => true)
 const devRuntimeVerifyToken = vi.fn(async () => true)

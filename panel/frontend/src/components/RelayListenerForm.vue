@@ -292,17 +292,32 @@
         type="submit"
         variant="primary"
         class="relay-listener-form__submit resource-form__submit"
-        :disabled="isLoading"
+        :disabled="isLoading || isManagedListener(initialData)"
         :aria-busy="isLoading ? 'true' : undefined"
       >
         <span v-if="isLoading" class="spinner spinner--sm" aria-hidden="true"></span>
         <span>{{ isEdit ? t('infra.relayForm.submitSave') : t('infra.relayForm.submitCreate') }}</span>
       </BaseButton>
     </div>
+    <ResourceImpactDialog
+      v-if="reviewOpen"
+      show
+      kind="relay"
+      :require-unused="disabling"
+      :items="[initialData]"
+      :message="t(disabling ? 'infra.impact.disable' : 'infra.impact.replace')"
+      :confirm-text="t(disabling ? 'infra.impact.confirmDisable' : 'infra.impact.confirmReplace')"
+      @cancel="reviewOpen = false"
+      @confirm="handleSubmit(true)"
+    >
+      <strong v-if="!disabling">{{ t('infra.impact.after') }} · {{ form.public_endpoint || bindEndpoint }} · {{ form.transport_mode }}</strong>
+    </ResourceImpactDialog>
   </form>
 </template>
 
 <script setup>
+import ResourceImpactDialog from './certs/ResourceImpactDialog.vue'
+import { isManagedListener } from './relay/serviceReferences'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useCreateRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
 import RelayPathPreview from './relay/RelayPathPreview.vue'
@@ -368,6 +383,8 @@ const updateRelayListener = useUpdateRelayListener(props.agentId)
 
 const formRef = ref(null)
 const submitting = ref(false)
+const reviewOpen = ref(false)
+const disabling = computed(() => isEdit.value && props.initialData.enabled !== false && !form.value.enabled)
 const isEdit = computed(() => !!props.initialData?.id)
 // A listener that is off when the form opens shows its switch up front.
 const startedDisabled = computed(() => isEdit.value && props.initialData.enabled === false)
@@ -473,8 +490,7 @@ const certificateIdModel = computed({
   }
 })
 
-const { isDirty, markClean } = useDirtySnapshot(() => ({
-  name: form.value.name,
+const connectionFields = () => ({
   bind_hosts_text: form.value.bind_hosts_text,
   public_endpoint: form.value.public_endpoint,
   listen_port: form.value.listen_port === '' ? null : form.value.listen_port,
@@ -482,15 +498,20 @@ const { isDirty, markClean } = useDirtySnapshot(() => ({
   relay_acceleration: form.value.relay_acceleration,
   allow_transport_fallback: form.value.allow_transport_fallback,
   obfs_mode: form.value.obfs_mode,
-  enabled: form.value.enabled,
   certificate_id: form.value.certificate_id,
   certificate_source: form.value.certificate_source,
   trust_mode_source: form.value.trust_mode_source,
   tls_mode: form.value.tls_mode,
   allow_self_signed: form.value.allow_self_signed,
-  tags: form.value.tags,
   pinSetText: pinSetText.value,
   trustedCaIds: [...trustedCaIds.value].map(Number).sort((a, b) => a - b)
+})
+const connection = useDirtySnapshot(connectionFields)
+const { isDirty, markClean } = useDirtySnapshot(() => ({
+  ...connectionFields(),
+  name: form.value.name,
+  enabled: form.value.enabled,
+  tags: form.value.tags
 }))
 
 watch(isDirty, (dirty) => {
@@ -526,6 +547,7 @@ async function focusFirstInvalidField() {
 watch(
   () => props.initialData,
   (value) => {
+    reviewOpen.value = false
     form.value = createFormState(value)
     showAdvanced.value = false
     pinSetText.value = (form.value.pin_set || [])
@@ -533,6 +555,7 @@ watch(
       .join('\n')
     trustedCaIds.value = (form.value.trusted_ca_certificate_ids || []).map(String)
     resetErrors()
+    connection.markClean()
     markClean()
   },
   { immediate: true }
@@ -734,8 +757,8 @@ function validate() {
     && !errors.value.trust_material
 }
 
-async function handleSubmit() {
-  if (isLoading.value) return
+async function handleSubmit(reviewed = false) {
+  if (isLoading.value || isManagedListener(props.initialData) || (reviewed === true && !reviewOpen.value)) return
   if (!validate()) {
     await focusFirstInvalidField()
     return
@@ -783,6 +806,11 @@ async function handleSubmit() {
     payload.public_port = publicEndpoint.publicPort ?? listenPort
   }
 
+  if (isEdit.value && reviewed !== true && (disabling.value || connection.isDirty.value)) {
+    reviewOpen.value = true
+    return
+  }
+  reviewOpen.value = false
   submitting.value = true
   try {
     if (isEdit.value) {
