@@ -17,10 +17,23 @@ type entryCertificateSelection struct {
 	possible []int
 }
 
-func certificateAgentRevisions(rows []storage.AgentRow) map[string]int {
+// The embedded agent's optional settings row does not track runtime
+// progress. Read the same applied revision used by localSummaryFromRows,
+// once per inventory. An unavailable runtime leaves its revision unknown.
+func certificateAgentRevisions(ctx context.Context, store any, localID string, rows []storage.AgentRow) map[string]int {
 	revisions := make(map[string]int, len(rows))
 	for _, row := range rows {
 		revisions[row.ID] = row.CurrentRevision
+	}
+	if localID != "" {
+		delete(revisions, localID)
+		if local, ok := store.(interface {
+			LoadLocalAgentState(context.Context) (storage.LocalAgentStateRow, error)
+		}); ok {
+			if state, err := local.LoadLocalAgentState(ctx); err == nil {
+				revisions[localID] = state.CurrentRevision
+			}
+		}
 	}
 	return revisions
 }
@@ -33,18 +46,20 @@ func alertServiceCertificates(ctx context.Context, store alertCertificateRowList
 		return nil
 	}
 	index := newCertificateHostIndex(rows)
-	var revisions map[string]int
+	var agents []storage.AgentRow
 	if inventory, ok := store.(certificateReferenceStore); ok {
-		if agents, err := inventory.ListAgents(ctx); err == nil {
-			revisions = certificateAgentRevisions(agents)
-		}
+		agents, _ = inventory.ListAgents(ctx)
 		if index.needsRelayTargets {
 			if listeners, err := inventory.ListRelayListeners(ctx, ""); err == nil {
 				index.addRelayTargets(services, listeners)
 			}
 		}
 	}
-	for i, refs := range index.serviceReferences(services, revisions) {
+	var localID string
+	if local, ok := store.(interface{ LocalAgentID() string }); ok {
+		localID = local.LocalAgentID()
+	}
+	for i, refs := range index.serviceReferences(services, certificateAgentRevisions(ctx, store, localID, agents)) {
 		index.certs[i].UsedByServices = refs
 	}
 	return index.certs
@@ -145,10 +160,13 @@ func (index *certificateHostIndex) selectEntry(entry storage.Service, host strin
 		available := false
 		for _, pos := range group {
 			cert := index.certs[pos]
-			if currentRevision > 0 && cert.Revision > currentRevision {
+			report, reported := cert.AgentReports[agentID]
+			// Without a known revision, control-plane material alone cannot
+			// establish that this policy has displaced a working fallback.
+			if cert.Revision > currentRevision && (currentRevision > 0 || !reported || report.Status != "active") {
 				// The same policy ID can still serve an earlier leaf while
 				// a new issuance or its publication has not succeeded.
-				if report, ok := cert.AgentReports[agentID]; ok && len(candidates) == 1 && report.Status == "active" {
+				if reported && len(candidates) == 1 && report.Status == "active" {
 					choice.selected = pos
 				}
 				continue

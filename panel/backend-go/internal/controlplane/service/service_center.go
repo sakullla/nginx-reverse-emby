@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1001,12 +1002,26 @@ func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResu
 		plan.service.State.Cutover.LastError = ""
 	}
 	plan.force = true
-	failedCert := s.serviceCertificateState(plan.service, facts)
+	var failedCert *ManagedCertificate
+	if observed := s.serviceCertificateState(plan.service, facts); observed != nil && observed.failed != nil && observed.failed.ID > 0 {
+		failedCert = observed.failed
+		// Authorize the actual retry target before publishing any changes.
+		if err := authorizeReferencedResource(ctx, s.store, "certificate", strconv.Itoa(failedCert.ID)); err != nil {
+			return ServiceMutationResult{}, err
+		}
+		for _, agentID := range failedCert.TargetAgentIDs {
+			if agentID != plan.service.EntryAgentID {
+				if err := authorizeReferencedResource(ctx, s.store, "agent", agentID); err != nil {
+					return ServiceMutationResult{}, err
+				}
+			}
+		}
+	}
 	result, err := s.persistPlan(ctx, facts, plan, "service.retry", map[string]any{"retry": id}, &previous)
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
-	if failedCert != nil && failedCert.CertificateID > 0 && (failedCert.State == "error" || failedCert.issuanceError != "") {
+	if failedCert != nil {
 		result = s.reissueCertificate(ctx, result, failedCert)
 	}
 	return result, nil
@@ -1016,15 +1031,15 @@ func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResu
 // service through the certificate service, the failed step a retry has to
 // repeat. A refusal is reported as a warning: the configuration itself was
 // re-published.
-func (s *ServiceService) reissueCertificate(ctx context.Context, result ServiceMutationResult, cert *serviceCertificateObservation) ServiceMutationResult {
-	certificateID := cert.CertificateID
+func (s *ServiceService) reissueCertificate(ctx context.Context, result ServiceMutationResult, cert *ManagedCertificate) ServiceMutationResult {
+	certificateID := cert.ID
 	issuer, ok := s.certs.(serviceCertificateIssuer)
 	if !ok {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("certificate %d failed and cannot be reissued from here; issue it from the certificate page", certificateID))
 		return result
 	}
 	agentID := ""
-	if cert.issuerMode == "local_http01" {
+	if cert.IssuerMode == "local_http01" {
 		agentID = result.Service.EntryAgentID
 	}
 	if _, err := issuer.Issue(withoutMutationIdempotency(ctx), agentID, certificateID); err != nil {

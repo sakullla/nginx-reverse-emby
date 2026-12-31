@@ -216,6 +216,71 @@ func TestScopedReplayRechecksPlanOwnerAfterScopeChange(t *testing.T) {
 	}
 }
 
+type serviceCertificateBindings struct{ usageBindings }
+
+func (b serviceCertificateBindings) GetResourceBinding(ctx context.Context, kind, id string) (storage.ResourceBindingRow, error) {
+	if kind == "http_rule" && id == "edge:11" {
+		return storage.ResourceBindingRow{ResourceKind: kind, ResourceID: id, ResourceGroupID: "visible"}, nil
+	}
+	return b.usageBindings.GetResourceBinding(ctx, kind, id)
+}
+
+func TestScopedServiceCertificateFailureAndReplay(t *testing.T) {
+	d, _ := usageDependencies()
+	d.AccessManager = authz.NewManager(serviceCertificateBindings{}, authz.Options{})
+	view := service.ServiceView{
+		Service:     storage.Service{ID: 11, Kind: storage.ServiceKindWeb, EntryAgentID: "edge", Enabled: true},
+		Certificate: &storage.ServiceCertificateState{State: "ready", CertificateID: 8, Domain: "public.example"},
+		Checks: []service.ServiceCheck{
+			{Kind: service.ServiceCheckCertificate, CertificateID: 8, AgentID: "edge", Status: "ok", Target: "public.example"},
+			{Kind: service.ServiceCheckCertificateIssuance, CertificateID: 9, AgentID: "edge", Status: "failed", Target: "secret.example", Message: "secret reason"},
+		},
+	}
+	view.Remediations = service.BuildServiceRemediations(view)
+	view.Issues = service.BuildServiceIssues(view)
+	d.ServiceService = &stubServiceCenterForHandlers{views: map[int]service.ServiceView{11: view}}
+	plan := &service.ServicePlan{Certificate: &service.ServiceCertificatePlan{CertificateID: 9, Domain: "secret.example"}}
+	assertScoped := func(raw string) {
+		t.Helper()
+		if strings.Contains(raw, "secret") || strings.Contains(raw, `"certificate_id":9`) || !strings.Contains(raw, "public.example") || !strings.Contains(raw, `"certificate_id":8`) || !strings.Contains(raw, "certificate_issuance") {
+			t.Errorf("wrong certificate scope: %s", raw)
+		}
+	}
+	for path, handler := range map[string]http.HandlerFunc{"services": d.handleServices, "services/11": d.handleService} {
+		var response map[string]any
+		assertScoped(scopedUsageGet(t, path, handler, &response))
+	}
+	ctx := context.WithValue(t.Context(), actorContextKey{}, authz.Actor{ID: "caller", VisibleResourceGroups: []string{"visible"}})
+	req := httptest.NewRequest(http.MethodPost, "/panel-api/services/11/retry", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	d.writeServiceMutation(rec, req, http.StatusOK, service.ServiceMutationResult{Service: view, Plan: plan})
+	assertScoped(rec.Body.String())
+	raw, err := json.Marshal(map[string]any{"service": view, "plan": plan, "operation_id": "original", "warnings": []string{"certificate 9 could not be reissued: secret reason"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, groups := range [][]string{{"visible", "hidden"}, {"visible"}, {"visible", "hidden"}} {
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatal(err)
+		}
+		current := context.WithValue(t.Context(), actorContextKey{}, authz.Actor{ID: "caller", VisibleResourceGroups: groups})
+		d.restrictReplayedUsage(current, payload)
+		out, err := json.Marshal(payload)
+		if err != nil || payload["operation_id"] != "original" {
+			t.Fatal(err, payload)
+		}
+		if len(groups) == 1 {
+			assertScoped(string(out))
+		} else if !strings.Contains(string(out), "secret reason") || !strings.Contains(string(out), `"certificate_id":9`) {
+			t.Fatalf("authorized view lost issuance details: %s", out)
+		}
+	}
+	if view.Checks[1].Message != "secret reason" || view.Certificate.CertificateID != 8 || len(view.Remediations) == 0 || plan.Certificate == nil {
+		t.Fatal("projection modified the original service")
+	}
+}
+
 func TestScopedCertificateReportsAcrossLists(t *testing.T) {
 	f := newServiceReferenceFixture(t)
 	rows, err := f.store.ListManagedCertificates(f.ctx)

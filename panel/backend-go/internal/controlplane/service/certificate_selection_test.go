@@ -83,6 +83,94 @@ func TestCertificateUsageIncludesAppliedHostWinnerAndPlannedDependency(t *testin
 	}
 }
 
+func TestCertificateUsageTracksEmbeddedRuntimeRevision(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real certificate material and local runtime state")
+	}
+	ctx := t.Context()
+	certs, store := newCertsListFixture(t)
+	const host = "media.example.com"
+	svc := storage.Service{ID: 11, Name: "media", Kind: storage.ServiceKindWeb, Enabled: true, EntryAgentID: "local", Revision: 3,
+		Entry: storage.ServiceEntryPoint{FrontendURL: "https://" + host}, Routing: storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+		Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:8096"}}}
+	if err := store.SaveServices(ctx, []storage.Service{svc}); err != nil {
+		t.Fatal(err)
+	}
+	var rows []storage.ManagedCertificateRow
+	for i, domain := range []string{"*.example.com", host} {
+		rows = append(rows, storage.ManagedCertificateRow{ID: 3 + i, Domain: domain, Enabled: true, Scope: "domain", IssuerMode: "master_cf_dns",
+			TargetAgentIDs: `["local"]`, Usage: "https", CertificateType: "acme", Revision: 3 + i, Status: "active"})
+	}
+	if err := store.SaveManagedCertificates(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{LocalAgentID: "local", EnableLocalAgent: true}
+	for _, row := range rows {
+		if row.ID == 4 {
+			// An unsatisfied DNS policy is not sent to the agent. It must
+			// still be actionable while the wildcard serves the HTTPS entry.
+			rows[1].Status, rows[1].LastError = "error", "DNS credential rejected"
+			if err := store.SaveManagedCertificates(ctx, rows); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveLocalRuntimeState(ctx, "local", storage.RuntimeState{CurrentRevision: 3, LastApplyStatus: "success"}); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := store.LoadAgentSnapshot(ctx, "local", storage.AgentSnapshotInput{})
+			if err != nil || len(snapshot.Certificates) != 1 || snapshot.Certificates[0].ID != 3 {
+				t.Fatalf("unexpected distributed material count=%d err=%v", len(snapshot.Certificates), err)
+			}
+			center := NewServiceService(cfg, ServiceServiceDeps{Store: store, Agents: NewAgentService(cfg, store), Certs: certs})
+			view, err := center.Get(ctx, svc.ID)
+			check := findCheck(view, ServiceCheckCertificateIssuance, "local")
+			if err != nil || view.Certificate == nil || view.Certificate.CertificateID != 3 || view.Certificate.State != "ready" ||
+				check == nil || check.CertificateID != 4 || check.Message != rows[1].LastError || !ServiceNeedsAttention(view) || ServiceStatusIsImpaired(view.Status) {
+				t.Fatalf("missing DNS failure or wrong installed certificate: %+v %+v %v", view.Certificate, view.Checks, err)
+			}
+			rows[1].Status, rows[1].LastError = "active", ""
+			if err := store.SaveManagedCertificates(ctx, rows); err != nil {
+				t.Fatal(err)
+			}
+		}
+		leaf, key, err := generateTestMasterCertificate(row.Domain, time.Now().UTC(), 11)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveManagedCertificateMaterial(ctx, row.Domain, storage.ManagedCertificateBundle{Domain: row.Domain, CertPEM: string(leaf), KeyPEM: string(key)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ settings, current int }{{-1, 3}, {0, 3}, {4, 3}, {3, 4}, {4, 0}} {
+		if tc.settings >= 0 {
+			if err := store.SaveAgent(ctx, storage.AgentRow{ID: "local", Name: "embedded", CurrentRevision: tc.settings}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.SaveLocalRuntimeState(ctx, "local", storage.RuntimeState{CurrentRevision: int64(tc.current), LastApplyStatus: "success"}); err != nil {
+			t.Fatal(err)
+		}
+		center := NewServiceService(cfg, ServiceServiceDeps{Store: store, Agents: NewAgentService(cfg, store), Certs: certs})
+		view, err := center.Get(ctx, svc.ID)
+		if err != nil || view.Certificate == nil || tc.current > 0 && view.Certificate.CertificateID != tc.current {
+			t.Errorf("settings=%d runtime=%d, detail=%+v %v", tc.settings, tc.current, view.Certificate, err)
+		}
+		c := &ruleScopeContext{svc: &AlertService{store: store}}
+		deliveries := []AlertDelivery{{EventType: AlertEventCertExpiring, TargetID: "3"}, {EventType: AlertEventCertExpiring, TargetID: "4"}}
+		c.svc.attachAffectedServices(ctx, deliveries)
+		for i, row := range rows {
+			used := true
+			page, meta, err := certs.ListPage(ctx, ListQuery{Q: fmt.Sprintf("#id=%d", row.ID), Referenced: &used})
+			want := row.ID == 4 || tc.current != 4
+			got := len(page) == 1 && len(page[0].UsedByServices) == 1 && page[0].UsedByServices[0].ID == svc.ID
+			matched := c.matchesCertificate(ctx, AlertRuleScope{Mode: AlertRuleScopeServices, ServiceIDs: []int{svc.ID}}, managedCertificateFromRow(row))
+			refs := deliveries[i].AffectedServices
+			if err != nil || got != want || (meta.Total == 1) != want || matched != want || (len(refs) == 1 && refs[0].ID == svc.ID) != want {
+				t.Errorf("settings=%d runtime=%d certificate=%d want=%v list=%v total=%d scope=%v deliveries=%v err=%v", tc.settings, tc.current, row.ID, want, got, meta.Total, matched, refs, err)
+			}
+		}
+	}
+}
+
 func TestCertificateUsageRequiresDistributionForMixedAndIP(t *testing.T) {
 	for _, tc := range []struct{ domain, usage, scope string }{
 		{"same.example", "mixed", "domain"}, {"192.0.2.4", "https", "ip"},

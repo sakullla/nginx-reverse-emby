@@ -151,7 +151,7 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 					sortServiceViewsByTraffic(items, traffic, trafficDesc)
 				}
 				paged := sliceServiceListPage(allPage, items, query.Page, query.PageSize)
-				writeServiceListPage(w, paged, traffic)
+				d.writeServiceListPage(r.Context(), w, paged, traffic)
 				return
 			}
 		}
@@ -163,7 +163,7 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	writeServiceListPage(w, page, d.servicePageTraffic(r.Context(), page.Items))
+	d.writeServiceListPage(r.Context(), w, page, d.servicePageTraffic(r.Context(), page.Items))
 }
 
 func parseTrafficSort(raw string) (desc bool, ok bool) {
@@ -264,7 +264,14 @@ type serviceListItem struct {
 	Traffic *service.ServiceTraffic `json:"traffic,omitempty"`
 }
 
-func writeServiceListPage(w http.ResponseWriter, page service.ServiceListPage, traffic map[int]service.ServiceTraffic) {
+func (d Dependencies) writeServiceListPage(ctx context.Context, w http.ResponseWriter, page service.ServiceListPage, traffic map[int]service.ServiceTraffic) {
+	if visible := d.serviceCertificateAccess(ctx); visible != nil && len(page.Items) > 0 {
+		items := make([]service.ServiceView, len(page.Items))
+		for i, view := range page.Items {
+			items[i] = visible.project(view)
+		}
+		page.Items = items
+	}
 	var items any = page.Items
 	if page.Items == nil {
 		items = []service.ServiceView{}
@@ -344,6 +351,7 @@ func (d Dependencies) handleServicePreview(w http.ResponseWriter, r *http.Reques
 		writeServiceError(w, err)
 		return
 	}
+	preview.Plan = d.serviceCertificateAccess(r.Context()).plan(preview.Plan)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "preview": preview})
 }
 
@@ -395,7 +403,7 @@ func (d Dependencies) handleService(w http.ResponseWriter, r *http.Request) {
 		if view.Version != "" {
 			w.Header().Set("ETag", strconv.Quote(view.Version))
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": view})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": d.serviceCertificateAccess(r.Context()).project(view)})
 	case http.MethodPut:
 		var input service.ServiceInput
 		if !readServiceJSON(w, r, &input) {
@@ -505,6 +513,14 @@ func (d Dependencies) handleServiceBatch(w http.ResponseWriter, r *http.Request)
 		writeServiceError(w, err)
 		return
 	}
+	if visible := d.serviceCertificateAccess(r.Context()); visible != nil {
+		for i, item := range result.Items {
+			if item.Service != nil {
+				view := visible.project(*item.Service)
+				result.Items[i].Service = &view
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "batch": result})
 }
 
@@ -545,7 +561,7 @@ func (d Dependencies) handleServiceDiagnose(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, status, body)
 		return
 	}
-	remediations := service.BuildServiceRemediations(view)
+	remediations := service.BuildServiceRemediations(d.serviceCertificateAccess(r.Context()).project(view))
 	payload := map[string]any{
 		"ok":           true,
 		"task_id":      task.ID,
@@ -568,6 +584,9 @@ func (d Dependencies) handleServiceDiagnose(w http.ResponseWriter, r *http.Reque
 // a revision return the 202 revision envelope (with Location and replay);
 // metadata-only writes return 200 (or 201 for create).
 func (d Dependencies) writeServiceMutation(w http.ResponseWriter, r *http.Request, status int, result service.ServiceMutationResult) {
+	visible := d.serviceCertificateAccess(r.Context())
+	result.Service = visible.project(result.Service)
+	result.Plan = visible.plan(result.Plan)
 	extra := map[string]any{}
 	if result.ChangeID != "" {
 		extra["change_id"] = result.ChangeID

@@ -195,6 +195,56 @@ func TestServiceSnapshotRenewalFailedWhileInstalledMaterialStillWorks(t *testing
 	}
 }
 
+func TestServiceSnapshotFailedPlannedCertificate(t *testing.T) {
+	for _, fallback := range []bool{true, false} {
+		h := newSnapshotHarness(t, false)
+		id := h.create(webInput("edge-a", "", "https://media.example.com", "http://10.0.0.8:8096")).Service.ID
+		h.applyAll()
+		failed := ManagedCertificate{ID: 4, Domain: "media.example.com", Enabled: true, Status: "error", Revision: 2, LastError: "DNS credential rejected",
+			Usage: "https", CertificateType: "acme", IssuerMode: "master_cf_dns", TargetAgentIDs: []string{"edge-a"}}
+		h.certs.items = []ManagedCertificate{failed}
+		if fallback {
+			h.certs.items = append(h.certs.items, ManagedCertificate{ID: 3, Domain: "*.example.com", Enabled: true, Status: "active", Revision: 1,
+				Usage: "https", CertificateType: "acme", IssuerMode: "master_cf_dns", TargetAgentIDs: []string{"edge-a"}})
+		}
+		h.bus.Invalidate()
+		view := h.get(id)
+		kind, impaired := ServiceCheckCertificate, 1
+		if fallback {
+			kind, impaired = ServiceCheckCertificateIssuance, 0
+			if view.Status != ServiceStatusActive || view.Certificate == nil || view.Certificate.State != "ready" || view.Certificate.CertificateID != 3 {
+				t.Errorf("fallback no longer serving: %s %+v", view.Status, view.Certificate)
+			}
+		} else if view.Certificate == nil || view.Certificate.State != "error" || view.Certificate.CertificateID != failed.ID {
+			t.Errorf("unapplied failure missing: %+v", view.Certificate)
+		}
+		check := findCheck(view, kind, "edge-a")
+		if check == nil || check.CertificateID != failed.ID || check.Status != ServiceCheckFailed || check.Target != failed.Domain || check.Message != failed.LastError ||
+			len(view.Issues) != 1 || view.Issues[0].Kind != kind || view.Issues[0].CheckIndex == nil || view.Checks[*view.Issues[0].CheckIndex].Message != failed.LastError ||
+			h.page(ServiceListQuery{Status: "attention"}).Total != 1 || h.page(ServiceListQuery{Status: "impaired"}).Total != impaired {
+			t.Errorf("fallback=%v checks=%+v issues=%+v", fallback, view.Checks, view.Issues)
+		}
+		denied := &scAuthorizer{deny: map[string]bool{"certificate|4": true}}
+		if len(view.Remediations) == 0 || view.Remediations[0].Params["certificate_id"] != failed.ID {
+			t.Errorf("wrong retry suggestion: %+v", view.Remediations)
+		}
+		commits := len(h.committer.commits)
+		if result, err := h.svc.Retry(denied.ctx(), id); err != errScDenied || len(result.Warnings) != 0 || len(h.committer.commits) != commits || len(h.certs.issued) != 0 {
+			t.Errorf("denied retry committed or issued: %v %+v %v", err, result.Warnings, h.certs.issued)
+		}
+		actor := &scAuthorizer{}
+		if _, err := h.svc.Retry(actor.ctx(), id); err != nil || !actor.checked("certificate|4") || len(h.certs.issued) != 1 || h.certs.issued[0] != 4 {
+			t.Errorf("fallback=%v retry=%v %v", fallback, h.certs.issued, err)
+		}
+		h.applyAll()
+		h.certs.items[0].Status = "active"
+		h.bus.Invalidate()
+		if view = h.get(id); view.Status != ServiceStatusActive || view.Certificate == nil || view.Certificate.CertificateID != 4 || len(view.Issues) != 0 || h.page(ServiceListQuery{Status: "attention"}).Total != 0 {
+			t.Errorf("recovery: %+v %+v", view.Certificate, view.Issues)
+		}
+	}
+}
+
 func TestServiceSnapshotImpairedIsExactlyFailedAndDegraded(t *testing.T) {
 	h := newSnapshotHarness(t, false)
 	h.agents.agents["edge-a"] = AgentSummary{ID: "edge-a", Status: "online", LastApplyRevision: 9, LastApplyStatus: "failed", CurrentRevision: 7}

@@ -156,7 +156,50 @@ func (d Dependencies) restrictReplayedUsage(ctx context.Context, payload map[str
 			delete(certificate, "agent_reports")
 		}
 	}
+	visible := d.serviceCertificateAccess(ctx)
+	if resource, ok := payload["service"].(map[string]any); ok {
+		var view service.ServiceView
+		raw, err := json.Marshal(resource)
+		if err != nil || json.Unmarshal(raw, &view) != nil {
+			delete(payload, "service")
+		} else {
+			projected := visible.project(view)
+			if view.Certificate != nil {
+				resource["certificate"] = projected.Certificate
+			}
+			if state, ok := resource["state"].(map[string]any); ok && projected.State.Certificate == nil {
+				delete(state, "certificate")
+			}
+			if view.Checks != nil {
+				resource["checks"] = projected.Checks
+			}
+			if view.Remediations != nil {
+				resource["remediations"] = projected.Remediations
+			}
+			if view.StatusReason != projected.StatusReason {
+				resource["status_reason"] = projected.StatusReason
+			}
+		}
+		// Certificate reissue warnings contain the original ID and issuer error.
+		if warnings, ok := payload["warnings"].([]any); ok {
+			filtered := make([]any, 0, len(warnings))
+			for _, warning := range warnings {
+				message, _ := warning.(string)
+				var id int
+				if _, err := fmt.Sscanf(message, "certificate %d", &id); err == nil && !visible(id) {
+					continue
+				}
+				filtered = append(filtered, warning)
+			}
+			payload["warnings"] = filtered
+		}
+	}
 	if plan, ok := payload["plan"].(map[string]any); ok {
+		if cert, ok := plan["certificate"].(map[string]any); ok {
+			if id, err := strconv.Atoi(fmt.Sprint(cert["certificate_id"])); err == nil && id > 0 && !visible(id) {
+				delete(plan, "certificate")
+			}
+		}
 		if listener, found := plan["listener"].(map[string]any); found {
 			d.restrictReplayedPlanListener(ctx, listener)
 		}

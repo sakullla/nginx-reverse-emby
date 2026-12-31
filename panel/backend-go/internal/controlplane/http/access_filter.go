@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -238,6 +239,90 @@ func (a *listAccess) certificateVisible(cert service.ManagedCertificate) (bool, 
 		}
 	}
 	return true, nil
+}
+
+// A service may use a certificate managed outside the caller's scope.
+// Resolve the complete certificate audience once, lazily, for the response.
+type serviceCertificateAccess func(int) bool
+
+func (d Dependencies) serviceCertificateAccess(ctx context.Context) serviceCertificateAccess {
+	if !d.accessFilteringActive(ctx) {
+		return nil
+	}
+	var visible map[int]bool
+	return func(id int) bool {
+		if visible == nil {
+			visible = map[int]bool{}
+			if d.CertificateService == nil {
+				return false
+			}
+			certs, err := d.CertificateService.List(ctx, "")
+			if err != nil {
+				return false
+			}
+			access, err := d.listAccess(ctx, 2, "certificate", "agent")
+			if err != nil {
+				return false
+			}
+			for _, cert := range certs {
+				ok, err := access.certificateVisible(cert)
+				visible[cert.ID] = err == nil && ok
+			}
+		}
+		return visible[id]
+	}
+}
+
+// Keep the service-level outcome and issue indexes while withholding
+// certificate details. Views and their checks can belong to a shared snapshot.
+func (visible serviceCertificateAccess) project(view service.ServiceView) service.ServiceView {
+	if visible == nil {
+		return view
+	}
+	current := 0
+	if cert := view.Certificate; cert != nil {
+		current = cert.CertificateID
+		if current > 0 && !visible(current) {
+			view.Certificate = &storage.ServiceCertificateState{State: cert.State}
+			if strings.HasPrefix(view.StatusReason, "certificate ") {
+				view.StatusReason = "certificate is " + cert.State
+			}
+		}
+	}
+	if cert := view.State.Certificate; cert != nil && cert.CertificateID > 0 && !visible(cert.CertificateID) {
+		view.State.Certificate = nil
+	}
+	copied := false
+	for i, check := range view.Checks {
+		if check.Kind != service.ServiceCheckCertificate && check.Kind != service.ServiceCheckCertificateIssuance {
+			continue
+		}
+		id := check.CertificateID
+		if id == 0 {
+			id = current // older receipts did not identify the certificate on a check
+		}
+		if id <= 0 || visible(id) {
+			continue
+		}
+		if !copied {
+			view.Checks = slices.Clone(view.Checks)
+			copied = true
+		}
+		view.Checks[i] = service.ServiceCheck{Kind: check.Kind, AgentID: check.AgentID, Status: check.Status, Stale: check.Stale}
+	}
+	if copied || current > 0 && !visible(current) {
+		view.Remediations = service.BuildServiceRemediations(view)
+	}
+	return view
+}
+
+func (visible serviceCertificateAccess) plan(plan *service.ServicePlan) *service.ServicePlan {
+	if visible == nil || plan == nil || plan.Certificate == nil || plan.Certificate.CertificateID <= 0 || visible(plan.Certificate.CertificateID) {
+		return plan
+	}
+	projected := *plan
+	projected.Certificate = nil
+	return &projected
 }
 
 // serviceReferenceVisible reports whether the caller may see the referenced

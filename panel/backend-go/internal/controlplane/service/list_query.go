@@ -450,7 +450,11 @@ func certificateReferenceSets(ctx context.Context, cfg config.Config, store cert
 	}
 	if ok {
 		index.addRelayTargets(services, listeners)
-		for i, usage := range index.serviceReferences(services, certificateAgentRevisions(agents)) {
+		var localID string
+		if cfg.EnableLocalAgent {
+			localID = cfg.LocalAgentID
+		}
+		for i, usage := range index.serviceReferences(services, certificateAgentRevisions(ctx, store, localID, agents)) {
 			allowed := usage[:0]
 			for _, ref := range usage {
 				if ok, err := visible("http_rule", strings.TrimSpace(ref.EntryAgentID), ref.ID); err != nil {

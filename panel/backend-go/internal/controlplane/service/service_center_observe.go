@@ -147,6 +147,7 @@ type ServiceNodeState struct {
 // including expired checks and observations from a different configuration.
 type ServiceCheck struct {
 	Kind              string `json:"kind"`
+	CertificateID     int    `json:"certificate_id,omitempty"`
 	AgentID           string `json:"agent_id,omitempty"`
 	Target            string `json:"target,omitempty"`
 	Status            string `json:"status"`
@@ -490,8 +491,20 @@ func serviceRequiredNodes(service storage.Service, facts *serviceFacts) []Servic
 // renew that leaf at the control plane does not imply an HTTPS outage.
 type serviceCertificateObservation struct {
 	storage.ServiceCertificateState
-	issuerMode    string
-	issuanceError string
+	failed *ManagedCertificate
+}
+
+// Master issuance belongs to the policy, even when the agent still reports
+// a working leaf. Local challenges belong to this particular entry agent.
+func failedCertificateIssuance(cert ManagedCertificate, agentID string) *ManagedCertificate {
+	if cert.IssuerMode == "local_http01" {
+		cert = overlayManagedCertificateForAgent(cert, agentID)
+	}
+	if !strings.EqualFold(strings.TrimSpace(cert.Status), "error") {
+		return nil
+	}
+	cert.LastError = defaultString(cert.LastError, "certificate issuance failed")
+	return &cert
 }
 
 func (s *ServiceService) serviceCertificateState(service storage.Service, facts *serviceFacts) *serviceCertificateObservation {
@@ -504,13 +517,20 @@ func (s *ServiceService) serviceCertificateState(service storage.Service, facts 
 	}
 	index := facts.certificateHosts()
 	choice := index.selectEntry(service, host, facts.agents[service.EntryAgentID].CurrentRevision)
+	state := &serviceCertificateObservation{}
+	if choice.planned >= 0 {
+		state.failed = failedCertificateIssuance(index.certs[choice.planned], service.EntryAgentID)
+	}
 	if choice.selected < 0 {
-		return &serviceCertificateObservation{ServiceCertificateState: storage.ServiceCertificateState{State: "pending", Domain: host}}
+		state.State, state.Domain = "pending", host
+		if failed := state.failed; failed != nil {
+			state.State, state.Domain, state.CertificateID, state.LastError = "error", failed.Domain, failed.ID, failed.LastError
+		}
+		return state
 	}
 	cert := index.certs[choice.selected]
-	state := &serviceCertificateObservation{issuerMode: cert.IssuerMode}
-	if cert.IssuerMode == "master_cf_dns" && strings.EqualFold(strings.TrimSpace(cert.Status), "error") {
-		state.issuanceError = defaultString(cert.LastError, "certificate issuance failed")
+	if state.failed == nil && choice.planned != choice.selected {
+		state.failed = failedCertificateIssuance(cert, service.EntryAgentID)
 	}
 	cert = overlayManagedCertificateForAgent(cert, service.EntryAgentID)
 	state.ServiceCertificateState = storage.ServiceCertificateState{CertificateID: cert.ID, Domain: cert.Domain, NotAfter: cert.NotAfter, CheckedAt: cert.LastIssueAt}
@@ -526,11 +546,18 @@ func (s *ServiceService) serviceCertificateState(service storage.Service, facts 
 		}
 	case "error":
 		state.State = "error"
-		state.LastError = coalesceString(cert.LastError, state.issuanceError)
+		state.LastError = cert.LastError
+		if state.failed != nil && state.failed.ID == cert.ID {
+			state.LastError = coalesceString(state.LastError, state.failed.LastError)
+		}
 	case "issuing":
 		state.State = "issuing"
 	default:
 		state.State = "pending"
+	}
+	if state.State == "error" && state.failed == nil {
+		cert.LastError = state.LastError
+		state.failed = &cert
 	}
 	return state
 }
@@ -733,7 +760,7 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 		view.Checks = append(view.Checks, check)
 	}
 	if cert := view.Certificate; cert != nil {
-		check := ServiceCheck{Kind: ServiceCheckCertificate, AgentID: service.EntryAgentID, Target: cert.Domain, CheckedAt: cert.CheckedAt, Message: cert.LastError}
+		check := ServiceCheck{Kind: ServiceCheckCertificate, CertificateID: cert.CertificateID, AgentID: service.EntryAgentID, Target: cert.Domain, CheckedAt: cert.CheckedAt, Message: cert.LastError}
 		switch cert.State {
 		case "ready":
 			check.Status = ServiceCheckOK
@@ -747,10 +774,10 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 			check.Message = "certificate is " + cert.State
 		}
 		view.Checks = append(view.Checks, check)
-		if certificate.issuanceError != "" && certificate.issuanceError != cert.LastError {
+		if failed := certificate.failed; failed != nil && (failed.ID != cert.CertificateID || failed.LastError != cert.LastError) {
 			view.Checks = append(view.Checks, ServiceCheck{
-				Kind: ServiceCheckCertificateIssuance, AgentID: service.EntryAgentID, Target: cert.Domain,
-				Status: ServiceCheckFailed, Message: certificate.issuanceError,
+				Kind: ServiceCheckCertificateIssuance, CertificateID: failed.ID, AgentID: service.EntryAgentID, Target: failed.Domain,
+				Status: ServiceCheckFailed, Message: failed.LastError,
 			})
 		}
 	}
@@ -1148,7 +1175,17 @@ func BuildServiceRemediations(view ServiceView) []ServiceRemediation {
 		remediations = append(remediations, item)
 	}
 
+	var retryID int
 	if view.Certificate != nil && strings.EqualFold(view.Certificate.State, "error") {
+		retryID = view.Certificate.CertificateID
+	}
+	for _, check := range view.Checks {
+		if check.Kind == ServiceCheckCertificateIssuance && check.Status == ServiceCheckFailed && !check.Stale {
+			retryID = check.CertificateID
+			break
+		}
+	}
+	if retryID > 0 {
 		add(ServiceRemediation{
 			ID:          "retry_certificate",
 			Action:      "retry_certificate",
@@ -1157,7 +1194,7 @@ func BuildServiceRemediations(view ServiceView) []ServiceRemediation {
 			Description: "Re-run certificate issuance after verifying DNS and port 80/DNS credentials.",
 			Params: map[string]any{
 				"service_id":     view.ID,
-				"certificate_id": view.Certificate.CertificateID,
+				"certificate_id": retryID,
 			},
 		})
 	}
