@@ -307,6 +307,21 @@ describe('SettingsNetworkEgress list pattern', () => {
     expect(wrapper.get('[data-testid="egress-error"]').text()).toContain('已无法访问')
   })
 
+  it('lets a reader reset search, status and type when the combination matches nothing', async () => {
+    currentActor.value = { permissions: ['resource.read'] }
+    const wrapper = mountEgress()
+    await wrapper.get('[data-testid="egress-quick-socks"]').trigger('click')
+    await wrapper.get('.base-segmented [data-value="disabled"]').trigger('click')
+    const search = wrapper.get('[data-testid="filter-toolbar-search"]')
+    await search.setValue('jp:1080')
+    expect(wrapper.findAll('[data-testid="egress-card"]')).toHaveLength(0)
+    await wrapper.get('[data-testid="egress-clear-filters"]').trigger('click')
+    expect(search.element.value).toBe('')
+    expect(wrapper.findAll('[data-testid="egress-card"]')).toHaveLength(2)
+    expect(wrapper.find('.settings-egress__create-btn').exists()).toBe(false)
+    expect(wrapper.find('.base-action-menu__trigger').exists()).toBe(false)
+  })
+
   it('renders compact rows and filters by search and enabled status', async () => {
     const wrapper = mountEgress()
     await flushPromises()

@@ -83,7 +83,7 @@
         :title="t('infra.egress.noMatchTitle')"
         description=""
       >
-        <template v-if="canManage" #action>
+        <template #action>
           <BaseButton variant="secondary" data-testid="egress-clear-filters" @click="clearFilters">
             {{ t('infra.common.clearFilters') }}
           </BaseButton>

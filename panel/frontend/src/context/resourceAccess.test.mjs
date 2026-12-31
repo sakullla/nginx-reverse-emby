@@ -1,8 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, useQuery, VueQueryPlugin } from '@tanstack/vue-query'
 import { useResourceAccess, useResourceResult } from './resourceAccess.js'
+import { useAgentsPage } from '../hooks/useAgentsPage.js'
+import { useCertificatesList } from '../hooks/useCertificates.js'
+import { useRelayListenersList } from '../hooks/useRelayListeners.js'
+import { useEgressProfiles } from '../hooks/useEgressProfiles.js'
+
+const requestPage = vi.fn()
+vi.mock('./useAuthState.js', () => ({ useAuthState: () => ({ hasToken: ref(true) }) }))
+vi.mock('../api', () => ({
+  fetchAgentsPage: params => requestPage(params),
+  fetchCertificatesPage: params => requestPage(params),
+  fetchRelayListenersPage: params => requestPage(params),
+  fetchEgressProfiles: () => requestPage()
+}))
 
 const actor = ref(null)
 const loading = ref(false)
@@ -51,6 +64,98 @@ describe('resource access', () => {
     expect(canRead.value).toBe(false)
     error.value = { response: { status: 401 } }
     expect(canRead.value).toBe(false)
+  })
+
+  it.each([
+    ['nodes', useAgentsPage],
+    ['certificates', useCertificatesList],
+    ['listeners', useRelayListenersList],
+    ['egress', useEgressProfiles]
+  ])('removes old %s across remounts and filter changes until a successful read', async (name, useList) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const q = ref('private')
+    const page = label => {
+      const items = [{ id: 7, name: label }]
+      return name === 'egress' ? items : { items, total: 1 }
+    }
+    requestPage.mockReset().mockResolvedValueOnce(page('before denial'))
+    let result
+    const open = () => mount({
+      setup() {
+        result = useResourceResult(useList({ q }))
+        return () => {
+          const data = result.data.value
+          return (data?.items || data)?.[0]?.name || 'hidden'
+        }
+      }
+    }, { global: { plugins: [[VueQueryPlugin, { queryClient: client }]] } })
+    let wrapper = open()
+    try {
+      await flushPromises()
+      expect(wrapper.text()).toBe('before denial')
+      requestPage.mockRejectedValueOnce({ status: 403 })
+      await result.refetch()
+      expect(wrapper.text()).toBe('hidden')
+      requestPage.mockRejectedValueOnce({ status: 503 })
+      await result.refetch()
+      expect(wrapper.text()).toBe('hidden')
+      wrapper.unmount()
+      let resolve
+      requestPage.mockReturnValueOnce(new Promise(done => { resolve = done }))
+      wrapper = open()
+      expect(result.isFetching.value).toBe(true)
+      expect(wrapper.text()).toBe('hidden')
+      if (name !== 'egress') {
+        requestPage.mockResolvedValueOnce(page('public result'))
+        q.value = 'public'
+        await flushPromises()
+        expect(wrapper.text()).toBe('public result')
+        q.value = 'private'
+        await flushPromises()
+        expect(result.isFetching.value).toBe(true)
+        expect(result.isPlaceholderData.value).toBe(true)
+        expect(wrapper.text()).toBe('hidden')
+      }
+      resolve(page('recovered'))
+      await flushPromises()
+      expect(wrapper.text()).toBe('recovered')
+    } finally {
+      wrapper.unmount()
+      client.clear()
+    }
+  })
+
+  it('drops the denied snapshot on the first failed attempt even if the automatic retry returns 503', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } })
+    const key = ['agents', 'detail', 'node-51']
+    const sibling = ['agents', 'detail', 'node-52']
+    client.setQueryData(sibling, { name: 'independent' })
+    const request = vi.fn().mockResolvedValueOnce({ name: 'old' })
+      .mockRejectedValueOnce({ response: { status: 403 } })
+      .mockRejectedValueOnce({ status: 503 })
+      .mockResolvedValueOnce({ name: 'new' })
+    let result
+    const wrapper = mount({
+      setup() {
+        result = useResourceResult(useQuery({ queryKey: key, queryFn: request }))
+        return () => result.data.value?.name || 'hidden'
+      }
+    }, { global: { plugins: [[VueQueryPlugin, { queryClient: client }]] } })
+    try {
+      await flushPromises()
+      expect(wrapper.text()).toBe('old')
+      await result.refetch()
+      expect(request).toHaveBeenCalledTimes(3)
+      expect(client.getQueryState(key).error.status).toBe(503)
+      expect(client.getQueryData(key)).toBeUndefined()
+      expect(client.getQueryData(sibling)).toEqual({ name: 'independent' })
+      expect(wrapper.text()).toBe('hidden')
+      await result.refetch()
+      expect(wrapper.text()).toBe('new')
+    } finally {
+      wrapper.unmount()
+      client.clear()
+    }
   })
 
   it('keeps snapshots for transient failures but needs a successful reread after denial', async () => {

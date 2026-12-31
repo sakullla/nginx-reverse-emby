@@ -4,7 +4,8 @@ import { nextTick, reactive, ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import AgentDetailPage from './AgentDetailPage.vue'
 import AgentStatusBadge from '../components/AgentStatusBadge.vue'
-import { fetchAgentStats } from '../api'
+import { fetchAgent, fetchAgentStats } from '../api'
+import { createPanelQueryClient } from '../api/queryClient.js'
 import { recordAcceptedOperation, resetOperations } from '../stores/operations'
 import { messageStore } from '../stores/messages'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
@@ -12,6 +13,7 @@ import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 let routeParams
 let routeQuery
 let systemInfo
+let useLiveDetail = false
 let agentRecord
 let agentsListOverride = null
 let agentsLoadingState = false
@@ -96,10 +98,14 @@ vi.mock('../api', () => ({
 
 // The page reads one node (GET /agents/{id}); agentsListOverride stands for
 // the server's node records.
-vi.mock('../components/agent/useAgentDetail', async () => {
+vi.mock('../context/useAuthState', () => ({
+  useAuthState: () => ({ hasToken: ref(true) })
+}))
+vi.mock('../components/agent/useAgentDetail', async importOriginal => {
+  const { useAgentDetail } = await importOriginal()
   const { computed, ref, unref } = await import('vue')
   return {
-    useAgentDetail: (idRef) => ({
+    useAgentDetail: (idRef) => useLiveDetail ? useAgentDetail(idRef) : ({
       data: computed(() => (agentsListOverride !== null ? agentsListOverride : [agentRecord]).find((item) => item.id === unref(idRef)) || null),
       isLoading: ref(agentsLoadingState),
       isError: computed(() => agentsErrorState || !!detailError.value),
@@ -185,8 +191,7 @@ function headerMenuIds(wrapper) {
   return wrapper.getComponent({ name: 'BaseMenu' }).props('items').map((item) => item.id)
 }
 
-async function mountPage() {
-  const queryClient = createQueryClient()
+async function mountPage(queryClient = createQueryClient()) {
   const wrapper = mount(AgentDetailPage, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
@@ -250,6 +255,7 @@ beforeEach(() => {
   mockCertificates = []
   certificateQueryOverride = null
   mockRelayListeners = []
+  useLiveDetail = false
   agentRecord = {
     id: 'edge-1',
     name: '边缘节点-01',
@@ -389,6 +395,53 @@ describe('AgentDetailPage', () => {
     await nextTick()
     expect(wrapper.text()).toContain(agentRecord.name)
     expect(wrapper.find('[data-testid="detail-edit-name"]').exists()).toBe(false)
+  })
+
+  it('does not reopen a denied node from cache after 503, remount or an intervening node', async () => {
+    useLiveDetail = true
+    const client = createPanelQueryClient()
+    client.setQueryDefaults(['agents', 'detail'], { retryDelay: 1 })
+    const original = { ...agentRecord, id: 'node-51', name: 'Private Node', last_seen_ip: '192.0.2.86' }
+    const other = { ...agentRecord, id: 'node-52', name: 'Other Node' }
+    routeParams = reactive({ id: original.id })
+    agentsListOverride = [original, other]
+    const first = await mountPage(client)
+    await vi.waitFor(() => expect(first.text()).toContain(original.name))
+    await selectHeaderMenu(first, 'edit')
+    expect(first.get('[data-testid="detail-edit-name"]').element.value).toBe(original.name)
+    fetchAgent.mockRejectedValueOnce({ status: 403 })
+    await first.get('[data-testid="detail-action-refresh"]').trigger('click')
+    await vi.waitFor(() => expect(first.find('[data-testid="detail-load-error"]').exists()).toBe(true))
+    fetchAgent.mockRejectedValueOnce({ status: 503 }).mockRejectedValueOnce({ status: 503 })
+    await first.get('[data-testid="detail-load-error"] button').trigger('click')
+    const key = ['agents', 'detail', original.id]
+    await vi.waitFor(() => expect(client.getQueryState(key).error?.status).toBe(503))
+    expect(first.text()).not.toContain(original.name)
+    expect(client.getQueryData(key)).toBeUndefined()
+    first.unmount()
+    mountedPages.delete(first)
+
+    let resolve
+    fetchAgent.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const next = await mountPage(client)
+    const hidden = () => {
+      expect(client.getQueryState(key).fetchStatus).toBe('fetching')
+      expect(next.text()).not.toContain(original.name)
+      expect(next.text()).not.toContain(original.last_seen_ip)
+      expect(next.find('[data-testid="detail-action-more"]').exists()).toBe(false)
+      expect(next.find('[data-testid="detail-edit-name"]').exists()).toBe(false)
+    }
+    hidden()
+    routeParams.id = other.id
+    await vi.waitFor(() => expect(next.text()).toContain(other.name))
+    routeParams.id = original.id
+    await flushPromises()
+    hidden()
+    resolve({ ...original, name: 'Newly visible', last_seen_ip: '192.0.2.88' })
+    await vi.waitFor(() => expect(next.text()).toContain('Newly visible'))
+    expect(next.text()).not.toContain(original.last_seen_ip)
+    await selectHeaderMenu(next, 'edit')
+    expect(next.get('[data-testid="detail-edit-name"]').element.value).toBe('Newly visible')
   })
 
   it('keeps the node readable when write access is lost, closes edits and hides publication, DDNS and traffic management', async () => {
