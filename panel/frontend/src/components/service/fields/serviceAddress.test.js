@@ -49,7 +49,10 @@ describe('publisher address handling', () => {
     }
   })
 
-  it.each(['0.0.0.0:8080', '[::]:8000', '[0:0:0:0:0:0:0:0]/app', '[0:0::0]:81'])(
+  it.each([
+    '0.0.0.0:8080', '[::]:8000', '[0:0:0:0:0:0:0:0]/app', '[0:0::0]:81',
+    '[::ffff:0.0.0.0]:8098', '[::ffff:0:0]', '[0000:0000:0000:0000:0000:FFFF:0000:0000]/app'
+  ])(
     'rejects an unspecified Web host %s but allows an unrelated edit to an existing service', host => {
       const draft = { ...web(), frontend_host: host }
       expect(validateComposerDraft(draft, translate).errors).toEqual({
@@ -63,10 +66,30 @@ describe('publisher address handling', () => {
     }
   )
 
-  it.each(['0.0.0.0', '[::]', '0:0:0:0:0:0:0:0'])('keeps %s valid as a port binding', listen_host => {
+  it.each(['0.0.0.0', '[::]', '0:0:0:0:0:0:0:0', '[::ffff:0.0.0.0]', '::FFFF:0:0'])('keeps %s valid as a port binding', listen_host => {
     const draft = { ...port(), listen_host }
     expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })
+    expect(draftToServiceInput(draft).entry.listen_host).toBe(listen_host.replace(/^\[|\]$/g, ''))
   })
+
+  it('accepts a concrete IPv4-mapped Web host without rewriting the URL', () => {
+    const draft = { ...web(), frontend_host: '[::ffff:192.0.2.8]:8098/media' }
+    expect(validateComposerDraft(draft, translate)).toEqual({ errors: {}, missing: [] })
+    expect(draftToServiceInput(draft).entry.frontend_url).toBe('http://[::ffff:192.0.2.8]:8098/media')
+  })
+
+  it.each(['http://[::ffff:0.0.0.0]:8096', '[::ffff:0:0]:8096', 'http://0.0.0.0:8096', 'http://[::]:8096'])(
+    'rejects a new unspecified Web backend %s and keeps existing unrelated edits possible', url => {
+      const draft = web()
+      draft.web_backends.push({ url })
+      expect(validateComposerDraft(draft, translate).errors).toEqual({
+        'backends[1].url': 'serviceWizard.validation.unspecifiedWebBackend'
+      })
+      const original = draftToServiceInput(draft)
+      draft.name = 'Renamed'
+      expect(validateComposerDraft(draft, translate, original).errors).toEqual({})
+    }
+  )
 
   it('validates every port target, even with a usable first target, and never needs a fixed target for a proxy', () => {
     const draft = port()

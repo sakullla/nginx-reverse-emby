@@ -254,7 +254,7 @@ import { BaseButton, CopyField } from '../../base'
 import * as panelApi from '../../../api'
 import { isLoopbackHost } from '../serviceHosts.js'
 import {
-  isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebAddress, parseWebClientAddress, portTarget
+  isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebClientAddress, portTarget
 } from '../fields/serviceAddress'
 import { formatPreflightBackendReason } from '../serviceBackendMessages.js'
 import { formatServiceTimestamp } from '../list/servicePresenter.js'
@@ -358,7 +358,7 @@ const hasQuickCheck = computed(() => props.draft.kind === 'web' && canTestBacken
 const hasBackendInput = computed(() => {
   if (!props.draft.entry_agent_id || !probeNode.value || targets.value.length === 0) return false
   if (props.draft.kind === 'web') {
-    return targets.value.some(item => item.url) && targets.value.every(item => !item.url || parseWebAddress(item.url))
+    return targets.value.some(item => item.url) && targets.value.every(item => !item.url || parseWebClientAddress(item.url))
   }
   return targets.value.every(item => isValidPortHost(item.host) && isValidPort(item.port))
 })

@@ -459,6 +459,24 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     wrapper.unmount()
   })
 
+  it('omits a saved IPv4-mapped wildcard from backend probes until corrected', async () => {
+    const service = { ...BASE_WEB_SERVICE, backends: [{ url: 'http://[::ffff:0:0]:8096' }] }
+    const wrapper = mountEditor({ service, agents: AGENTS })
+    await flushPromises()
+    const toggle = wrapper.get('[data-testid="workbench-preflight-toggle"]')
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(preflight.mock.calls[0][0]).toMatchObject({ check_backend: false, check_dns: true, backends: [] })
+    expect(wrapper.find('[data-testid="web-backend-parsed-0"]').exists()).toBe(false)
+    await toggle.trigger('click')
+    const url = 'http://[::ffff:192.0.2.8]:8096'
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue(url)
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(preflight.mock.calls[1][0]).toMatchObject({ check_backend: true, backends: [{ url }] })
+    wrapper.unmount()
+  })
+
   it('preserves legacy cross-node routing losslessly on unrelated edits and allows switching to direct or custom Relay', async () => {
     const legacyService = {
       ...BASE_WEB_SERVICE,

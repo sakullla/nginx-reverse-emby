@@ -1,19 +1,25 @@
-// Keep an explicitly bound loopback interface distinct from a node's
-// advertised address. Neither wildcards nor loopback metadata are public.
-export function isWildcardHost(value) {
-  const host = String(value ?? '').trim()
-  return !host || /^(?:0\.0\.0\.0|\[?::\]?|(?:0+:){7}0+|\*)$/.test(host)
-}
+// URL normalizes both IPv4-mapped 0.0.0.0 and its hexadecimal forms to
+// [::ffff:0:0]. Like [::], this can be a binding but never a destination.
+const unspecifiedHosts = new Set(['0.0.0.0', '[::]', '[::ffff:0:0]'])
 
-export function normalizedHost(value) {
+function canonicalHost(value) {
   const host = String(value ?? '').trim().replace(/^\[(.+)\]$/, '$1')
   if (!/^[a-z0-9:][a-z0-9.:-]*$/i.test(host)) return ''
   try {
-    const parsed = new URL(`http://${host.includes(':') ? `[${host}]` : host}`)
-    return isWildcardHost(parsed.hostname) ? '' : parsed.hostname
+    return new URL(`http://${host.includes(':') ? `[${host}]` : host}`).hostname
   } catch {
     return ''
   }
+}
+
+export function isWildcardHost(value) {
+  const host = String(value ?? '').trim()
+  return !host || host === '*' || unspecifiedHosts.has(host.includes(':') ? canonicalHost(host) : host)
+}
+
+export function normalizedHost(value) {
+  const host = canonicalHost(value)
+  return unspecifiedHosts.has(host) ? '' : host
 }
 
 export function isLoopbackHost(value) {

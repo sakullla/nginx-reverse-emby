@@ -306,7 +306,7 @@ import { BaseButton, BaseCallout, BaseIconButton, BaseInput, BaseSegmented, Base
 import ServiceField from './ServiceField.vue'
 import ServiceAddressPreview from './ServiceAddressPreview.vue'
 import { isLocalAddress, isLoopbackHost } from './serviceFormModel'
-import { normalizeWebBackendUrl, parseHostPort, parseWebAddress, portTarget } from './serviceAddress'
+import { normalizeWebBackendUrl, parseHostPort, parseWebClientAddress, portTarget } from './serviceAddress'
 import { fetchHTTPBackendProviders } from '../../../api'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
@@ -345,7 +345,7 @@ function portError(index) {
   return fieldError(`backends[${index}].host`) || fieldError(`backends[${index}].port`)
 }
 
-const webAddresses = computed(() => (props.draft.web_backends || []).map(item => parseWebAddress(normalizeWebBackendUrl(item?.url))))
+const webAddresses = computed(() => (props.draft.web_backends || []).map(item => parseWebClientAddress(normalizeWebBackendUrl(item?.url))))
 
 const backendHosts = computed(() => {
   if (!props.showList) return []

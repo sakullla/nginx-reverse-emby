@@ -841,7 +841,11 @@ let initialCloneHost = ''
 let initialClonePort = ''
 
 const webScenePresets = getWebScenePresets()
-const disabledPresetPills = { rillight_acceleration: 'streamingOff', pass_proxy_headers: 'proxyHeadersOff' }
+const disabledPresetPills = {
+  rillight_acceleration: 'streamingOff',
+  pass_proxy_headers: 'proxyHeadersOff',
+  proxy_redirect: 'redirectRewriteOff'
+}
 
 const nameTestId = computed(() => (props.mode === 'edit' ? 'editor-service-name-input' : 'wizard-service-name-input'))
 const autoNamePreview = computed(() => {

@@ -1,7 +1,7 @@
 // Scenario templates, local validation and section routing for the
 // single-page service publisher (ServiceCreatePage + composer/*).
 import { createEmptyDraft, hasInvalidPolicyOverlay, isValidHttpUrl, splitListText } from '../fields/serviceFormModel'
-import { isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebAddress, portTarget } from '../fields/serviceAddress'
+import { isValidPort, isValidPortHost, normalizeWebBackendUrl, parseWebAddress, parseWebClientAddress, portTarget } from '../fields/serviceAddress'
 
 /** Publisher sections, in page order. */
 export const COMPOSER_SECTIONS = Object.freeze(['type', 'target', 'nodes', 'more'])
@@ -315,6 +315,11 @@ function hasAnyPortBackendInput(draft) {
 }
 
 function webAddressError(value, t, fallback) {
+  const parsed = parseWebAddress(value)
+  if (parsed?.unspecifiedHost) {
+    const key = fallback === 'backendUrlRequired' ? 'unspecifiedWebBackend' : 'unspecifiedWebHost'
+    return t(`serviceWizard.validation.${key}`, { host: parsed.host })
+  }
   if (/[?#]/.test(value)) return t('serviceWizard.validation.unsupportedQuery')
   if (/^[^/]*\/\/[^/]*@/.test(value)) return t('serviceWizard.validation.credentials')
   if (/^https?:\/\/(\[[^\]]+\]|[^/:]+):[^/]*(?:\/|$)/i.test(value)) {
@@ -374,11 +379,9 @@ export function validateComposerDraft(draft, t, original = null) {
       need('entry.frontend_url', 'frontendUrl')
     } else {
       const url = `${draft.frontend_protocol}${host}`
-      const parsed = parseWebAddress(url)
+      const parsed = parseWebClientAddress(url)
       if (/^[a-z][\w+.-]*:\/\//i.test(host)) {
         errors['entry.frontend_url'] = t('serviceWizard.validation.protocolConflict')
-      } else if (parsed?.unspecifiedHost && url !== original?.entry?.frontend_url) {
-        errors['entry.frontend_url'] = t('serviceWizard.validation.unspecifiedWebHost')
       } else if (!parsed && url !== original?.entry?.frontend_url) {
         errors['entry.frontend_url'] = webAddressError(url, t, 'frontendUrlRequired')
       } else if (parsed?.protocol === 'https' && parsed.port === 80 && draft.redirect_http_to_https) {

@@ -2,7 +2,7 @@
 // Converts between ServiceView (API) <-> editable draft <-> ServiceInput (POST/PUT).
 import { formatServiceProtocol, serviceInputFromView } from '../../../api/serviceModel'
 import { isLoopbackHost } from '../serviceHosts.js'
-import { normalizeWebBackendUrl, parseWebAddress, portHost, portTarget } from './serviceAddress.js'
+import { normalizeWebBackendUrl, parseWebClientAddress, portHost, portTarget } from './serviceAddress.js'
 
 export { isLoopbackHost }
 
@@ -112,7 +112,7 @@ export function isHttpsUrl(url) {
 }
 
 export function isValidHttpUrl(url) {
-  return Boolean(parseWebAddress(url))
+  return Boolean(parseWebClientAddress(url))
 }
 
 export function incrementClonePort(rawPort) {

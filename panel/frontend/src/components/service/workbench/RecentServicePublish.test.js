@@ -131,7 +131,10 @@ describe('recent publication', () => {
     expect(publishProgress({ ...pending, status: '', nodes: [] }, t).title).toBe('已保存，进度待确认')
   })
 
-  it.each(['http://0.0.0.0:8080', 'http://[::]:8000', 'https://[0:0:0:0:0:0:0:0]/app'])(
+  it.each([
+    'http://0.0.0.0:8080', 'http://[::]:8000', 'https://[0:0:0:0:0:0:0:0]/app',
+    'http://[::ffff:0.0.0.0]:8098', 'https://[::ffff:0:0]/media'
+  ])(
     'omits a wildcard Web address %s from both copy actions until corrected', async frontend_url => {
       const service = { ...pending, entry: { frontend_url } }
       notifyServicePublished({ service, input: pending, t })
@@ -143,6 +146,18 @@ describe('recent publication', () => {
       const updated = { ...pending, entry: { frontend_url: 'https://[2001:db8::9]:8043/app' } }
       await wrapper.setProps({ items: [updated] })
       expect(wrapper.get('[data-testid="recent-publish-copy"]').attributes('title')).toBe(updated.entry.frontend_url)
+    }
+  )
+
+  it.each(['[::ffff:0.0.0.0]', '::ffff:0:0', '0:0:0:0:0:FFFF:0000:0000'])(
+    'requires a concrete advertised host for mapped wildcard port binding %s', listen_host => {
+      const service = { kind: 'port', entry_agent_id: 'edge', entry: { listen_host, listen_port: 8098 } }
+      const address = public_host => resolvePublishedAddress(service, null, [{ id: 'edge', public_host }]).copy
+      expect(address()).toBe('')
+      expect(address(listen_host)).toBe('')
+      expect(address('::ffff:127.0.0.1')).toBe('')
+      expect(address('::ffff:192.0.2.8')).toBe('[::ffff:c000:208]:8098')
+      expect(address('edge.example.com')).toBe('edge.example.com:8098')
     }
   )
 
