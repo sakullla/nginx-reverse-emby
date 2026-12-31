@@ -62,7 +62,7 @@ onBeforeUnmount(() => {
 // Start from known identifiers and time fields. A pasted URL may contain
 // sensitive search text or request parameters that do not belong in history.
 function historyQuery(query) {
-  const { view, service_id, rule_id, create, agent_id, since, until, alert_at } = query
+  const { view, service_id, rule_id, create, agent_id, since, until, alert_at, alert_scope } = query
   const result = {
     view: normalizeViewMode(view),
     ...normalizeDeliveryFilters(query),
@@ -70,11 +70,15 @@ function historyQuery(query) {
   }
   const alert = serviceTimeContext({ alert_at })
   if (alert.alert_at) result.alert_at = alert.alert_at
+  const node = alert_scope === 'service' ? '' : logNodeId(agent_id)
+  if (node) result.agent_id = node
   if (typeof service_id === 'string' && /^[1-9]\d*$/.test(service_id) && Number.isSafeInteger(Number(service_id))) {
     result.service_id = service_id
+    // History changes must not turn an unknown event node into the current entry.
+    const unknownNode = alert_scope === 'service' || (agent_id !== undefined && !node)
+    if (unknownNode && (result.since || result.alert_at)) result.alert_scope = 'service'
   }
   if (typeof rule_id === 'string' && /^[\w.-]{1,128}$/.test(rule_id)) result.rule_id = rule_id
-  if (logNodeId(agent_id)) result.agent_id = agent_id
   if (create === '1' || create === 'true') result.create = create
   return Object.fromEntries(Object.entries(result).filter(([, value]) => value))
 }
