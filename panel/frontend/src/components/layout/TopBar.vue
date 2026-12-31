@@ -57,7 +57,6 @@ const { t } = useI18n()
   background: var(--color-glass-bg);
   backdrop-filter: blur(var(--chrome-blur));
   border-bottom-color: var(--color-border-default);
-  box-shadow: var(--shadow-xs);
 }
 
 .topbar__brand {
@@ -78,7 +77,6 @@ const { t } = useI18n()
   border-radius: var(--radius-md);
   background: var(--color-button-bg);
   color: var(--color-brand-ink);
-  box-shadow: var(--shadow-xs);
   flex-shrink: 0;
 }
 

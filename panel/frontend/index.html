@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="application-name" content="Nginx Reverse Emby Panel">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f2f4f8">
+  <meta name="theme-color" content="#f7f8fa">
   <title>NRE</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -16,12 +16,13 @@
   (function() {
     // Mirrors src/context/ThemeContext.js and the canvas colours of src/styles/themes.css;
     // ThemeContext.test.mjs runs this script against both.
+    var neutralCanvas = ['#f7f8fa', '#090a0d'];
     var canvas = {
-      'blue': ['#f2f4f8', '#0f121a'],
-      'green': ['#eff4f3', '#0b1416'],
-      'violet': ['#f6f4f5', '#131014'],
-      'orange': ['#f6f4f2', '#13100e'],
-      'graphite': ['#f4f4f3', '#121211']
+      'blue': neutralCanvas,
+      'green': neutralCanvas,
+      'violet': neutralCanvas,
+      'orange': neutralCanvas,
+      'graphite': neutralCanvas
     };
     var legacy = {
       'business': ['light', 'blue'], 'business-dark': ['dark', 'blue'],

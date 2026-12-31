@@ -75,7 +75,7 @@ const headingId = `section-card-${useId()}`
 .section-block--quiet {
   padding: var(--space-4);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: none;
 }
@@ -120,7 +120,8 @@ const headingId = `section-card-${useId()}`
   color: var(--color-text-primary);
   font-size: var(--text-lg);
   font-weight: var(--font-semibold);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   letter-spacing: -0.02em;
   line-height: var(--leading-tight);
 }
@@ -133,7 +134,8 @@ h4.section-block__title {
 .section-block__description {
   margin: 0;
   color: var(--color-text-tertiary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-sm);
   line-height: 1.5;
 }

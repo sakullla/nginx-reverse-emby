@@ -299,7 +299,8 @@ a.resource-row__title:focus-visible {
 
   .resource-row__subtitle {
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;

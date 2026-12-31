@@ -48,6 +48,7 @@ import { computed, nextTick, ref } from 'vue'
 import { breakableUrl } from '../../utils/breakableUrl.js'
 import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { useI18n } from '../../i18n'
+import { messageStore } from '../../stores/messages.js'
 
 const props = defineProps({
   value: { type: [String, Number], default: '' },
@@ -58,6 +59,8 @@ const props = defineProps({
   scrollable: Boolean,
   actionLabel: { type: String, default: '' },
   placeholder: { type: String, default: '—' },
+  toast: { type: Boolean, default: true },
+  successMessage: { type: String, default: '' },
 })
 
 const emit = defineEmits(['copied', 'error'])
@@ -83,6 +86,9 @@ async function copy() {
   const result = await copyValue()
   if (!result || result.value !== text.value) return
   if (result.ok) {
+    if (props.toast) {
+      messageStore.success(props.successMessage || t('common.copiedToClipboard'))
+    }
     emit('copied', result.value)
   } else {
     emit('error', result.error)
@@ -135,7 +141,8 @@ function cancelManual() {
 
 .copy-field__value--wrap {
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .copy-field__value[tabindex] {

@@ -85,16 +85,19 @@ describe('BaseBadge', () => {
     expect(wrapper.find('.base-badge__dot--plain').exists()).toBe(true)
   })
 
-  it('keeps protocol micro-tag styling restrained and ensures square/pill radius rules are well-ordered', () => {
+  it('keeps protocol and neutral micro-tag styling restrained without redundant outer borders', () => {
     const css = parse(baseBadgeSource).descriptor.styles.map((style) => style.content).join('\n')
     const protoMatch = css.match(/\.base-badge--https[\s\S]*?\{[^}]*\}/)
     expect(protoMatch).toBeTruthy()
     const protoBlock = protoMatch[0]
-    expect(protoBlock).toContain('background: var(--color-bg-subtle)')
-    expect(protoBlock).toContain('border-color: var(--color-border-default)')
+    expect(protoBlock).toContain('background: var(--color-bg-sunken)')
+    expect(protoBlock).toContain('border-color: transparent')
     expect(protoBlock).toContain('color: var(--color-text-secondary)')
     expect(protoBlock).toContain('font-family: var(--font-mono)')
     expect(protoBlock).toContain('border-radius: var(--radius-xs)')
+
+    const neutralRule = css.match(/\.base-badge--neutral\s*\{[^}]*\}/)?.[0] || ''
+    expect(neutralRule).toContain('border-color: transparent')
 
     const squareRule = css.match(/\.base-badge--square\s*\{[^}]*\}/)?.[0] || ''
     const pillRule = css.match(/\.base-badge--pill\s*\{[^}]*\}/)?.[0] || ''

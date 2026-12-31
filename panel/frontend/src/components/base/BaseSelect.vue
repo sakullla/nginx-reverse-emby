@@ -448,7 +448,7 @@ watch(open, (visible, _, onCleanup) => {
   border-radius: var(--radius-control);
   border: var(--border-width-thick) solid var(--color-border-control);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   font-family: inherit;
@@ -616,7 +616,8 @@ watch(open, (visible, _, onCleanup) => {
   flex: 1;
   min-width: 0;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .base-select__check {

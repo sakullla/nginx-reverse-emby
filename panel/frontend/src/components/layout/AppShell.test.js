@@ -238,8 +238,8 @@ describe('AppShell global OperationStatusList mounting', () => {
   })
 })
 
-describe('AuthShell unified dot-matrix facade, tools stacking and theme selector', () => {
-  it('renders a unified precision two-column frame without the 3px top bar or aurora wash and elevates .auth-tools above .auth-card', async () => {
+describe('AuthShell clean minimalist facade, tools stacking and theme selector', () => {
+  it('renders a calm two-column frame without heavy dot-matrix or grid overlays and elevates .auth-tools above .auth-card', async () => {
     const css = parse(authShellSource).descriptor.styles.map((style) => style.content).join('\n')
     const toolsRule = css.match(/\.auth-tools\s*\{([^}]*)\}/)
     const cardRule = css.match(/\.auth-card\s*\{([^}]*)\}/)
@@ -248,8 +248,9 @@ describe('AuthShell unified dot-matrix facade, tools stacking and theme selector
     expect(toolsRule?.[1]).toMatch(/z-index:\s*var\(--z-dropdown\)/)
     expect(cardRule?.[1] || '').not.toMatch(/z-index:/)
     expect(css).not.toMatch(/\.auth-card::before/)
+    expect(css).not.toMatch(/\.auth-intro::before/)
     expect(css).not.toMatch(/--gradient-atmosphere/)
-    expect(css).toMatch(/\.auth-shell\s*\{[^}]*background-size:\s*20px 20px/)
+    expect(css).not.toMatch(/radial-gradient|linear-gradient/)
 
     localStorage.setItem('theme', 'light')
     localStorage.setItem('theme_accent', 'blue')

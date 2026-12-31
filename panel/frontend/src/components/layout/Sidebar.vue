@@ -881,15 +881,15 @@ watch([() => route.path, collapsed], async () => {
 }
 
 .nav-section__badge {
-  padding: 0.0625rem 0.4rem;
-  border-radius: var(--radius-full);
-  background: var(--color-sidebar-hover);
+  padding: 0;
+  background: transparent;
   color: var(--color-sidebar-muted);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
+  opacity: 0.75;
 }
 
 .nav-section__active-dot {
@@ -991,15 +991,20 @@ watch([() => route.path, collapsed], async () => {
 .sidebar__nav-badge {
   flex-shrink: 0;
   color: var(--color-sidebar-muted);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
   font-weight: var(--font-medium);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
 
+.sidebar__nav-badge--neutral {
+  opacity: 0.72;
+}
+
 .sidebar__nav-item--active .sidebar__nav-badge--neutral {
   color: var(--color-sidebar-active-text);
+  opacity: 0.8;
 }
 
 .sidebar__nav-badge--danger,

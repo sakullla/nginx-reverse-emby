@@ -127,7 +127,7 @@
   background: var(--color-bg-surface);
   color: var(--color-text-secondary);
   border-color: var(--color-border-control);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
 }
 
 .btn-secondary:hover:not(:disabled),
@@ -135,7 +135,7 @@
   background: var(--color-bg-hover);
   border-color: var(--color-border-control-hover);
   color: var(--color-text-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 /* Danger solid — pure high-contrast semantic fill without gradient bloom */
@@ -144,14 +144,14 @@
   background: var(--color-danger-solid);
   color: var(--color-danger-on-solid);
   border-color: color-mix(in srgb, var(--color-danger-solid) 82%, black);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
 }
 
 .btn-danger:hover:not(:disabled),
 .btn--danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-danger-solid) 88%, black);
   border-color: color-mix(in srgb, var(--color-danger-solid) 76%, black);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 /* Success solid — pure high-contrast semantic fill */
@@ -159,13 +159,13 @@
   background: var(--color-success-solid);
   color: var(--color-success-on-solid);
   border-color: color-mix(in srgb, var(--color-success-solid) 82%, black);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
 }
 
 .btn--success:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-success-solid) 88%, black);
   border-color: color-mix(in srgb, var(--color-success-solid) 76%, black);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 /* Soft danger (list/card actions) */
@@ -372,7 +372,7 @@
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
@@ -518,7 +518,7 @@
   .btn-text { display: inline; font-size: 0.8125rem; }
 }
 
-/* ----- Tag — refined micro-capsule ----- */
+/* ----- Tag — quiet borderless micro-capsule ----- */
 .tag {
   display: inline-flex;
   align-items: center;
@@ -526,7 +526,7 @@
   font-size: var(--text-xs);
   padding: 0 var(--space-2);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid transparent;
   color: var(--color-text-secondary);
   border-radius: var(--radius-pill);
   font-weight: var(--font-medium);
@@ -974,7 +974,8 @@
     height: auto;
     padding-inline: var(--space-2);
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
     justify-content: center;
   }
 }
@@ -999,7 +1000,7 @@
   border-radius: var(--radius-control);
   border: var(--border-width-thick) solid var(--color-border-control);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
   font-size: var(--text-sm);
   color: var(--color-text-primary);
   outline: none;

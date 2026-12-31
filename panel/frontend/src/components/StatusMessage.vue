@@ -22,6 +22,19 @@
         <div class="status-message__content">
           <span v-if="msg.title" class="status-message__title" :class="{ 'visually-hidden': msg.brief }">{{ msg.title }}</span>
           <span v-if="msg.text" class="status-message__text">{{ msg.text }}</span>
+          <div v-if="msg.actions?.length" class="status-message__actions">
+            <button
+              v-for="action in msg.actions"
+              :key="action.id"
+              type="button"
+              class="status-message__action"
+              :class="`status-message__action--${action.variant || 'secondary'}`"
+              :data-testid="action.testId || undefined"
+              @click="handleAction(msg, action)"
+            >
+              {{ action.label }}
+            </button>
+          </div>
         </div>
         <button type="button" class="status-message__close" :aria-label="t('common.close')" @click="remove(msg.id)">
           <span class="i-ph-x" aria-hidden="true"></span>
@@ -32,12 +45,13 @@
 </template>
 
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, getCurrentInstance, watch } from 'vue'
 import { hasOpenModal } from '../composables/useModalStack.js'
 import { useI18n } from '../i18n'
 import { messageStore } from '../stores/messages'
 
 const { t } = useI18n()
+const instance = getCurrentInstance()
 const icons = {
   success: 'i-ph-check-circle-bold',
   error: 'i-ph-x-circle-bold',
@@ -55,12 +69,30 @@ const remove = (id) => {
   messageStore.remove(id)
 }
 
+async function handleAction(msg, action) {
+  if (typeof action.onClick === 'function') {
+    await action.onClick({ id: msg.id, dismiss: () => remove(msg.id) })
+  }
+  if (action.to) {
+    const router = instance?.proxy?.$router || instance?.appContext?.config?.globalProperties?.$router
+    if (router?.push) {
+      await router.push(action.to)
+    }
+  }
+  if (action.dismissOnClick) {
+    remove(msg.id)
+  }
+}
+
 // A confirmation left over from the previous task can cover the heading
 // and close button of the next dialog, especially on short screens.
+// Actionable or explicit keepAcrossModalClose toasts survive modal transitions.
 watch(hasOpenModal, (open) => {
   if (!open) return
   for (const msg of [...messages.value]) {
-    if (msg.brief && msg.type === 'success' && !focusedIds.has(msg.id)) remove(msg.id)
+    if (msg.brief && msg.type === 'success' && !msg.keepAcrossModalClose && !msg.actions?.length && !focusedIds.has(msg.id)) {
+      remove(msg.id)
+    }
   }
 }, { flush: 'sync' })
 
@@ -134,12 +166,66 @@ const handleFocusOut = (id, event) => {
   gap: var(--space-1);
   max-height: min(17rem, 40dvh);
   overflow: auto;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-sm);
   line-height: 1.55;
 }
 .status-message__title { font-weight: var(--font-semibold); }
 .status-message__text { white-space: pre-line; color: var(--color-text-secondary); }
+.status-message__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1-5);
+}
+.status-message__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.75rem;
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default),
+              border-color var(--duration-fast) var(--ease-default),
+              color var(--duration-fast) var(--ease-default);
+}
+.status-message__action:hover {
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-strong);
+}
+.status-message__action:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+.status-message__action--primary {
+  background: var(--color-primary-subtle);
+  border-color: var(--color-primary-200);
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
+}
+.status-message__action--primary:hover {
+  background: var(--color-primary-100);
+  border-color: var(--color-primary-300);
+}
+.status-message__action--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-text-secondary);
+}
+.status-message__action--ghost:hover {
+  background: var(--color-bg-hover);
+  border-color: transparent;
+  color: var(--color-text-primary);
+}
 .status-message--brief { align-items: center; padding-block: var(--space-2); }
 .status-message--brief .status-message__text { color: var(--color-text-primary); }
 

@@ -156,7 +156,7 @@ function handleKeydown(event) {
   background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-primary);
   font-weight: var(--font-semibold);
-  box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-segment-active-border);
+  box-shadow: 0 0 0 1px var(--color-segment-active-border);
 }
 
 .base-segmented__item:focus-visible {

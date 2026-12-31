@@ -344,8 +344,15 @@ describe('design tokens (themes.css)', () => {
     }
   })
 
-  it.each(SCHEMES)('%s themes differ in canvas, sidebar, primary, button and chart palette', (scheme) => {
-    for (const token of ['--color-bg-canvas', '--color-bg-sidebar', '--color-primary', '--color-button-bg', '--color-chart-1']) {
+  it.each(SCHEMES)('%s themes share a pure neutral canvas/sidebar while differing in primary, button and chart accent', (scheme) => {
+    const expectedNeutral = scheme === 'dark'
+      ? { '--color-bg-canvas': '#090a0d', '--color-bg-sidebar': '#0c0e12', '--color-bg-surface': '#111318', '--color-bg-surface-raised': '#161920' }
+      : { '--color-bg-canvas': '#f7f8fa', '--color-bg-sidebar': '#f1f3f6', '--color-bg-surface': '#ffffff', '--color-bg-surface-raised': '#ffffff' }
+    for (const [token, expectedValue] of Object.entries(expectedNeutral)) {
+      const values = new Set(PRESETS.map((preset) => resolve(tokens(scheme, preset), `var(${token})`)))
+      expect([...values], token).toEqual([expectedValue])
+    }
+    for (const token of ['--color-primary', '--color-button-bg', '--color-chart-1']) {
       expect(new Set(PRESETS.map((preset) => resolve(tokens(scheme, preset), `var(${token})`))).size, token).toBe(PRESETS.length)
     }
   })

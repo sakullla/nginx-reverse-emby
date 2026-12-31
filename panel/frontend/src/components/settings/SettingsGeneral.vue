@@ -176,7 +176,6 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
 .theme-accent[aria-pressed="true"] {
   border-color: var(--color-primary);
   background: var(--color-primary-50);
-  box-shadow: inset 0 0 0 1px var(--color-primary);
   color: var(--color-primary);
 }
 
@@ -187,7 +186,8 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   gap: var(--space-1);
   min-height: 1.5rem;
   padding-inline: var(--space-1);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .theme-option__check,
 .theme-accent__swatch {
@@ -209,7 +209,8 @@ const preferenceValues = reactive(Object.fromEntries(PREFERENCE_DEFINITIONS.map(
   align-items: center;
   padding: var(--space-3);
   min-height: 3.25rem;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .theme-accent__swatch { width: 1.625rem; height: 1.625rem; font-size: var(--text-sm); }

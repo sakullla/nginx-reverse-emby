@@ -78,8 +78,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 
 <style scoped>
 .auth-shell {
-  --auth-radius: var(--radius-3xl);
-  --auth-grid: color-mix(in srgb, var(--color-sidebar-strong) 6%, transparent);
+  --auth-radius: var(--radius-2xl);
   --auth-pad: clamp(2rem, 3.25vw, 3.5rem);
   display: grid;
   place-items: center;
@@ -92,9 +91,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
     max(var(--space-6), env(safe-area-inset-left, 0px));
   box-sizing: border-box;
   color: var(--color-text-primary);
-  background-color: var(--color-bg-canvas);
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--color-text-muted) 15%, transparent) 0.8px, transparent 1px);
-  background-size: 20px 20px;
+  background: var(--color-bg-canvas);
 }
 
 .auth-frame {
@@ -104,8 +101,9 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   max-width: 65rem;
   min-height: 34rem;
   border-radius: var(--auth-radius);
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
-  box-shadow: 0 0 0 1px var(--color-border-subtle), var(--shadow-xl);
+  box-shadow: var(--shadow-lg);
 }
 
 .auth-shell--setup .auth-frame {
@@ -115,7 +113,6 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 
 .auth-intro {
   position: relative;
-  isolation: isolate;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -123,26 +120,12 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
   min-width: 0;
   padding: var(--auth-pad);
   border-radius: var(--auth-radius) 0 0 var(--auth-radius);
-  /* Same surface as the sidebar, so it follows the theme and the mode. */
+  /* Same neutral surface as the sidebar, following theme and mode cleanly. */
   background: var(--color-bg-sidebar);
-  box-shadow: inset -1px 0 0 var(--color-sidebar-border);
+  border-right: 1px solid var(--color-sidebar-border);
   color: var(--color-sidebar-strong);
   box-sizing: border-box;
   container-type: inline-size;
-}
-
-.auth-intro::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border-radius: inherit;
-  background-image:
-    linear-gradient(var(--auth-grid) 1px, transparent 1px),
-    linear-gradient(to right, var(--auth-grid) 1px, transparent 1px);
-  background-size: 2rem 2rem;
-  mask-image: linear-gradient(145deg, transparent 16%, black 92%);
-  pointer-events: none;
 }
 
 .auth-intro__brand,

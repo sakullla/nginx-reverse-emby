@@ -151,8 +151,8 @@ const resolvedShape = computed(() => {
 .base-badge--quic,
 .base-badge--proxy,
 .base-badge--relay {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
+  background: var(--color-bg-sunken);
+  border-color: transparent;
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -160,16 +160,16 @@ const resolvedShape = computed(() => {
   letter-spacing: 0.01em;
 }
 
-/* Default for labels and tags */
+/* Default for labels and tags — borderless quiet surface */
 .base-badge--neutral {
   background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
+  border-color: transparent;
   color: var(--color-text-secondary);
 }
 
 .base-badge--neutral.base-badge--muted {
   background: var(--color-bg-subtle);
-  border-color: var(--color-border-subtle);
+  border-color: transparent;
   color: var(--color-text-muted);
 }
 

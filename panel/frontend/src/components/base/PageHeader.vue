@@ -69,7 +69,8 @@ defineProps({
 .page-header__title {
   margin: 0;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   color: var(--color-text-primary);
   font-size: clamp(1.375rem, 1.85vw, 1.75rem);
   font-weight: var(--font-display);
@@ -83,7 +84,8 @@ defineProps({
   color: var(--color-text-tertiary);
   font-size: var(--text-sm);
   line-height: 1.55;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .page-header__meta {

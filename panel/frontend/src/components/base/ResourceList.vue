@@ -37,11 +37,11 @@ defineProps({
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 2.375rem;
+  min-height: 2.25rem;
   padding: 0 var(--resource-row-px);
-  border-bottom: 1px solid var(--color-border-default);
+  border-bottom: 1px solid var(--color-border-subtle);
   border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
-  background: var(--color-bg-subtle);
+  background: transparent;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);

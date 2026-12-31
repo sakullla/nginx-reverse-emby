@@ -166,8 +166,8 @@ function onKey(e) {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  /* Prefer the <wbr> points after . / :, fall back to any point for unbroken tokens. */
-  overflow-wrap: anywhere;
+  /* Prefer the <wbr> points after . / :, avoid mid-word orphan breaks. */
+  overflow-wrap: break-word;
   word-break: normal;
 }
 

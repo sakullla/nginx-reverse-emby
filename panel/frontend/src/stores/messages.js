@@ -25,20 +25,42 @@ function startTimer(id) {
   }, message.remaining)
 }
 
+function normalizeActions(actions) {
+  if (!Array.isArray(actions)) return []
+  return actions
+    .filter((action) => action && typeof action === 'object' && String(action.label || '').trim())
+    .map((action, index) => ({
+      id: action.id || `action-${index}`,
+      label: String(action.label),
+      variant: action.variant || 'secondary',
+      to: action.to || null,
+      onClick: typeof action.onClick === 'function' ? action.onClick : null,
+      dismissOnClick: action.dismissOnClick === undefined ? Boolean(action.to) : Boolean(action.dismissOnClick),
+      testId: action.testId || ''
+    }))
+}
+
 /**
  * 添加消息
  * @param {Object} options
  * @param {string} options.type - 消息类型: 'success' | 'error' | 'info' | 'warning'
  * @param {string} options.title - 消息标题（可选）
  * @param {string} options.text - 消息内容
- * @param {number} options.duration - 显示时长（毫秒），默认 error 8000ms，其他 5000ms
+ * @param {number} options.duration - 显示时长（毫秒），默认 error / 带操作 8000ms，其他 5000ms
+ * @param {Array} options.actions - 可选快捷操作按钮 [{ label, onClick, to, variant, dismissOnClick }]
+ * @param {boolean} options.keepAcrossModalClose - 跨弹窗/抽屉切换保持不误消
  */
-function addMessage({ type = 'info', title = '', text = '', duration } = {}) {
-  const brief = !title && Boolean(text) && (type === 'success' || type === 'info')
+function addMessage({ type = 'info', title = '', text = '', duration, actions = [], keepAcrossModalClose = false } = {}) {
+  const normalizedActions = normalizeActions(actions)
+  const hasActions = normalizedActions.length > 0
+  const keepAcrossModals = Boolean(keepAcrossModalClose || hasActions)
+  const brief = !title && Boolean(text) && (type === 'success' || type === 'info') && !hasActions
   // A repeated copy should refresh one confirmation, including while the
   // pointer or keyboard has paused it. Keep distinct warnings and errors.
-  if (brief && type === 'success' && !duration) {
-    const existing = state.messages.find(item => item.brief && item.type === type && item.text === text && item.duration === 5000)
+  if (brief && type === 'success' && !duration && !keepAcrossModals) {
+    const existing = state.messages.find(
+      (item) => item.brief && item.type === type && item.text === text && item.duration === 5000 && !item.keepAcrossModalClose
+    )
     if (existing) {
       existing.remaining = existing.duration
       if (existing.timerId != null) startTimer(existing.id)
@@ -46,13 +68,16 @@ function addMessage({ type = 'info', title = '', text = '', duration } = {}) {
     }
   }
   const id = ++idCounter
+  const defaultDuration = (type === 'error' || hasActions) ? 8000 : 5000
   const message = {
     id,
     type,
     title: title || getDefaultTitle(type),
     brief,
     text,
-    duration: duration || (type === 'error' ? 8000 : 5000),
+    actions: normalizedActions,
+    keepAcrossModalClose: keepAcrossModals,
+    duration: duration || defaultDuration,
     timerId: null,
     endTime: 0,
     remaining: 0
@@ -114,11 +139,23 @@ function removeMessage(id) {
   }
 }
 
+function resolveMessageOptions(titleOrOptions, extraOptions) {
+  if (titleOrOptions && typeof titleOrOptions === 'object') {
+    return { ...titleOrOptions }
+  }
+  const options = extraOptions && typeof extraOptions === 'object' ? { ...extraOptions } : {}
+  if (typeof titleOrOptions === 'string' && titleOrOptions) {
+    options.title = titleOrOptions
+  }
+  return options
+}
+
 /**
  * 快捷方法：显示成功消息
+ * 支持 success(text, title?)、success(text, options) 或 success(text, title, options)
  */
-function showSuccess(text, title = '') {
-  return addMessage({ type: 'success', title, text })
+function showSuccess(text, titleOrOptions = '', extraOptions = null) {
+  return addMessage({ type: 'success', text, ...resolveMessageOptions(titleOrOptions, extraOptions) })
 }
 
 /**
@@ -156,15 +193,15 @@ function showError(error, title = '') {
 /**
  * 快捷方法：显示信息消息
  */
-function showInfo(text, title = '') {
-  return addMessage({ type: 'info', title, text })
+function showInfo(text, titleOrOptions = '', extraOptions = null) {
+  return addMessage({ type: 'info', text, ...resolveMessageOptions(titleOrOptions, extraOptions) })
 }
 
 /**
  * 快捷方法：显示警告消息
  */
-function showWarning(text, title = '') {
-  return addMessage({ type: 'warning', title, text })
+function showWarning(text, titleOrOptions = '', extraOptions = null) {
+  return addMessage({ type: 'warning', text, ...resolveMessageOptions(titleOrOptions, extraOptions) })
 }
 
 /**

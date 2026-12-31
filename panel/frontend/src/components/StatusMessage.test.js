@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { pushModal, resetModalStack } from '../composables/useModalStack.js'
+import { pushModal, removeModal, resetModalStack } from '../composables/useModalStack.js'
 import StatusMessage from './StatusMessage.vue'
 import { messageStore } from '../stores/messages'
 import { setLocale } from '../i18n'
@@ -119,5 +119,72 @@ describe('StatusMessage', () => {
     } finally {
       stop()
     }
+  })
+
+  it('renders actionable buttons for copy/detail flows, runs onClick/router navigation and respects dismissOnClick', async () => {
+    const push = vi.fn(async () => undefined)
+    const onCopy = vi.fn(async () => undefined)
+    wrapper = mount(StatusMessage, {
+      attachTo: document.body,
+      global: { mocks: { $router: { push } } }
+    })
+
+    const id = messageStore.success('https://emby.example.com', {
+      title: '服务已发布',
+      actions: [
+        { label: '复制地址', variant: 'primary', testId: 'toast-copy-url', onClick: onCopy },
+        { label: '查看详情', to: '/services/42', testId: 'toast-view-detail' }
+      ]
+    })
+    await nextTick()
+
+    const msg = messageStore.state.messages.find((item) => item.id === id)
+    expect(msg.duration).toBe(8000)
+    expect(msg.brief).toBe(false)
+    expect(msg.keepAcrossModalClose).toBe(true)
+
+    const copyBtn = document.body.querySelector('[data-testid="toast-copy-url"]')
+    const detailBtn = document.body.querySelector('[data-testid="toast-view-detail"]')
+    expect(copyBtn.textContent.trim()).toBe('复制地址')
+    expect(copyBtn.classList.contains('status-message__action--primary')).toBe(true)
+    expect(detailBtn.textContent.trim()).toBe('查看详情')
+
+    copyBtn.click()
+    await nextTick()
+    expect(onCopy).toHaveBeenCalledTimes(1)
+    expect(messageStore.state.messages.some((item) => item.id === id)).toBe(true)
+
+    detailBtn.click()
+    await Promise.resolve()
+    await nextTick()
+    expect(push).toHaveBeenCalledWith('/services/42')
+    expect(messageStore.state.messages.some((item) => item.id === id)).toBe(false)
+  })
+
+  it('keeps actionable and keepAcrossModalClose toasts alive across drawer close and subsequent modal open', async () => {
+    wrapper = mount(StatusMessage, { attachTo: document.body })
+
+    // Drawer is open when publishing completes and emits the actionable toast.
+    pushModal('service-workbench')
+    await nextTick()
+
+    const ephemeral = messageStore.success('普通提示')
+    const keptBrief = messageStore.success('跨抽屉保留提示', { keepAcrossModalClose: true })
+    const actionable = messageStore.success('http://192.168.0.109:27383', {
+      title: '服务已发布',
+      actions: [{ label: '复制地址', onClick: () => undefined }]
+    })
+    await nextTick()
+
+    // Closing the drawer keeps all newly emitted toasts visible.
+    removeModal('service-workbench')
+    await nextTick()
+    expect(messageStore.state.messages.map((item) => item.id)).toEqual([ephemeral, keptBrief, actionable])
+
+    // Opening another modal clears ordinary brief confirmations, but preserves
+    // keepAcrossModalClose and actionable toasts.
+    pushModal('quick-inspect')
+    await nextTick()
+    expect(messageStore.state.messages.map((item) => item.id)).toEqual([keptBrief, actionable])
   })
 })

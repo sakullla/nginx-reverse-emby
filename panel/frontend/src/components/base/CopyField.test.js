@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as clipboard from '../../utils/clipboard.js'
 import { flushPromises, mount } from '@vue/test-utils'
+import { messageStore } from '../../stores/messages.js'
 import CopyField from './CopyField.vue'
 
 afterEach(() => {
+  messageStore.clearAll()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.useRealTimers()
@@ -66,12 +68,30 @@ describe('CopyField', () => {
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith('https://emby.example.com')
     expect(wrapper.emitted('copied')).toEqual([['https://emby.example.com']])
+    expect(messageStore.state.messages).toHaveLength(1)
+    expect(messageStore.state.messages[0]).toMatchObject({ type: 'success', text: '已复制到剪贴板' })
     expect(button.attributes('aria-label')).toBe('已复制')
     expect(wrapper.get('[aria-live="polite"]').text()).toBe('已复制')
 
     vi.advanceTimersByTime(1700)
     await flushPromises()
     expect(button.attributes('aria-label')).toBe('复制入口地址')
+  })
+
+  it('supports custom successMessage and opting out of toast notifications', async () => {
+    vi.spyOn(clipboard, 'copyText').mockResolvedValue({ ok: true })
+    const custom = mount(CopyField, { props: { value: '192.168.0.109:27383', successMessage: '地址已复制' } })
+    await custom.get('button').trigger('click')
+    await flushPromises()
+    expect(messageStore.state.messages.map((m) => m.text)).toEqual(['地址已复制'])
+    custom.unmount()
+
+    messageStore.clearAll()
+    const silent = mount(CopyField, { props: { value: '192.168.0.109:27383', toast: false } })
+    await silent.get('button').trigger('click')
+    await flushPromises()
+    expect(messageStore.state.messages).toHaveLength(0)
+    silent.unmount()
   })
 
   it('disables copying for placeholder values', async () => {

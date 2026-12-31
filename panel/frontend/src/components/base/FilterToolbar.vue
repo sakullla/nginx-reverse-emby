@@ -317,7 +317,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
@@ -440,7 +440,7 @@ defineExpose({ open: openPanel, close, isOpen: open })
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-control);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);
@@ -547,9 +547,9 @@ defineExpose({ open: openPanel, close, isOpen: open })
   max-width: 100%;
   height: 1.75rem;
   padding: 0 var(--space-1) 0 var(--space-2-5);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);

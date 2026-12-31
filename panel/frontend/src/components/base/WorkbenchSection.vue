@@ -293,7 +293,8 @@ defineExpose({
 
 .workbench-section__title {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
@@ -425,7 +426,8 @@ defineExpose({
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .workbench-section__error { color: var(--color-danger); }
 @container setting-row (min-width: 36rem) {
