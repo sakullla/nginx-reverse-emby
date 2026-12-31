@@ -80,6 +80,7 @@
       <div v-if="service && timeContext.since" class="service-detail-page__alert" data-testid="detail-alert-context">
         <span v-if="timeContext.alert_at">{{ t('serviceCenter.guide.eventTime', { time: formatServiceTimestamp(timeContext.alert_at, locale) }) }}</span>
         <span>{{ formatLogWindow(timeContext, locale) }}</span>
+        <span v-if="timeContext.agent_id" data-testid="detail-event-node">{{ t('serviceCenter.guide.eventNode', { node: serviceNodeName(service, timeContext.agent_id, agents) }) }}</span>
         <span v-if="timeContext.alert_scope === 'service'" data-testid="detail-alert-scope">{{ t('serviceCenter.guide.chooseLogNode') }}</span>
         <span v-if="service.updated_at">{{ t('serviceCenter.guide.changedAt', { time: formatServiceTimestamp(service.updated_at, locale) }) }}</span>
         <RouterLink :to="{ path: '/logs', query: linkedQuery }">{{ t('serviceCenter.guide.alertLogs') }}</RouterLink>
@@ -255,7 +256,7 @@
 
     <!-- Unified Slide-Over Workbench Drawer for Edit & Clone -->
     <ServiceWorkbenchDrawer
-      v-if="workbenchMounted"
+      v-if="workbenchMounted && !blockedRead"
       v-model="workbenchOpen"
       :mode="workbenchMode"
       :service="service"
@@ -264,9 +265,9 @@
       @created="onCloneCreated"
     />
 
-    <ServiceActionPreview ref="actionPreview" />
+    <ServiceActionPreview v-if="!blockedRead" ref="actionPreview" />
     <ServiceDeleteModal
-      :services="deleteOpen ? [deletingService] : null"
+      :services="deleteOpen && !blockedRead ? [deletingService] : null"
       :agents="agents"
       :submitting="deleteMutation.isPending.value"
       :error="deleteError"
@@ -292,6 +293,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
+import { serviceReadBlocked } from '../../api/serviceModel.js'
 import { fetchAlertChannels } from '../../api/alerts.js'
 import { useAuthState } from '../../context/useAuthState'
 import {
@@ -311,6 +313,7 @@ import ServiceStatusBadge from '../../components/service/list/ServiceStatusBadge
 import {
   serviceCanDiagnose,
   serviceCanRetry,
+  serviceNodeName,
   serviceDisplayName,
   formatServiceTimestamp
 } from '../../components/service/list/servicePresenter.js'
@@ -552,7 +555,8 @@ const serviceQuery = useService(serviceId)
 const egressProfilesQuery = useEgressProfiles()
 const systemInfoQuery = useSystemInfo()
 
-const service = computed(() => serviceQuery.data.value || null)
+const blockedRead = computed(() => serviceReadBlocked(serviceQuery.error.value))
+const service = computed(() => blockedRead.value ? null : serviceQuery.data.value || null)
 const alertChannelsQuery = useQuery({
   queryKey: ['alert-channels', 'service-overview'],
   queryFn: async () => {
@@ -729,6 +733,14 @@ const deleteMutation = useDeleteService({ notify: false })
 const savingSettings = ref(false)
 const patchingClientCheck = ref(false)
 const deleteOpen = ref(false)
+watch(blockedRead, blocked => {
+  if (!blocked) return
+  workbenchOpen.value = false
+  workbenchMounted.value = false
+  closeDeleteModal()
+  deletingService.value = null
+  clearSettingsErrors()
+})
 const deleteError = ref('')
 
 async function handleToggleEnabled(enabled) {

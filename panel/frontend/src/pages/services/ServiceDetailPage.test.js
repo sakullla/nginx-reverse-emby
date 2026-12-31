@@ -898,6 +898,19 @@ describe('ServiceDetailPage', () => {
     expect(mocks.updateService).not.toHaveBeenCalled()
   })
 
+  it.each([403, 404])('removes header data and commands if a previously open detail returns %s', async status => {
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.text()).toContain(baseWebService.name)
+    mocks.fetchService.mockRejectedValueOnce({ response: { status } })
+    await queryClients.at(-1).invalidateQueries({ queryKey: ['service', String(baseWebService.id)] })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(baseWebService.name)
+    expect(wrapper.text()).not.toContain(baseWebService.entry.frontend_url)
+    expect(wrapper.find('[data-testid="detail-more-menu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="service-detail-back"]').exists()).toBe(true)
+  })
+
   it('waits for a node before collecting a service-only alert and forwards just the original range', async () => {
     route.query = { alert_scope: 'service', alert_at: '2026-12-16T08:00:00Z', agent_id: 'not-the-event-node', secret: 'no' }
     const wrapper = mountPage()
@@ -1165,6 +1178,46 @@ describe('ServiceDetailPage', () => {
     await openTab(wrapper, 3)
     expect(route.query.run).toBeUndefined()
     expect(mocks.diagnoseService).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])('distinguishes HTTP 503 responses from connection failures in stats, samples and the copied summary (mixed %s)', async mixed => {
+    const backend = 'https://private.invalid'
+    const summary = { sent: mixed ? 2 : 1, succeeded: 1, failed: Number(mixed), quality: '极佳' }
+    const samples = [{ attempt: 1, success: true, status_code: 503, latency_ms: 4, backend }]
+    if (mixed) samples.push({ attempt: 2, success: false, error: 'connection refused', backend })
+    const result = { summary, samples, backends: [{ backend, summary }] }
+    route.query = { tab: 'diagnostics', run: '1' }
+    mocks.diagnoseService.mockResolvedValueOnce({ task: { state: 'completed', result } })
+    const wrapper = mountPage()
+    await flushPromises()
+    const stats = wrapper.get('[data-testid="diagnostic-stats"]').text()
+    expect(stats).toContain('连接成功')
+    expect(stats).toContain('HTTP 5xx')
+    if (mixed) expect(stats).toContain('连接失败')
+    const toggle = wrapper.get('[data-testid="diagnostic-toggle-backends"]')
+    if (toggle.attributes('aria-expanded') === 'false') await toggle.trigger('click')
+    const rows = wrapper.get('[data-testid="diagnostic-backends"]')
+    expect(rows.text()).toContain('应用 5xx 响应 1 次')
+    expect(rows.text()).not.toContain('极佳')
+    await wrapper.get('[data-testid="diagnostic-toggle-samples"]').trigger('click')
+    const list = wrapper.get('[data-testid="diagnostic-sample-list"]')
+    expect(list.text()).toContain('HTTP 503')
+    expect(list.find('.svc-diag__ok').exists()).toBe(false)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    try {
+      await wrapper.get('[data-testid="diagnostic-copy-summary"]').trigger('click')
+      await flushPromises()
+    } finally {
+      if (original) Object.defineProperty(navigator, 'clipboard', original)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+    expect(writeText).toHaveBeenCalledOnce()
+    const copied = writeText.mock.calls[0][0]
+    expect(copied).toContain('连接成功 1 · 连接失败 ' + Number(mixed))
+    expect(copied).toContain('应用 5xx 响应 1 次 · HTTP 503')
+    expect(copied).not.toContain('private.invalid')
   })
 
   it('filters failed samples locally without leaking URL details and resets the filter for the next probe', async () => {

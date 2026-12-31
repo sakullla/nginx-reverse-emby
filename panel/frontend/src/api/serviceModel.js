@@ -413,6 +413,34 @@ export function serviceAgentIds(view = {}) {
   return [...ids]
 }
 
+export function serviceReadBlocked(error) {
+  return Boolean(error?.forbidden || error?.notFound || [401, 403, 404].includes(Number(error?.status ?? error?.response?.status)))
+}
+
+function sampleTime(view) {
+  let result = 0
+  for (const rows of [view.health?.targets, view.checks]) {
+    for (const row of rows || []) result = Math.max(result, Date.parse(row?.checked_at) || 0)
+  }
+  return result
+}
+
+// List and detail queries may complete out of order. Only prefer the other
+// response with positive evidence for the same object. On ties the caller's
+// current request wins, including expiry and redaction at the same timestamp.
+export function currentServiceSnapshot(current, other) {
+  if (!current || !other || String(current.id) !== String(other.id)) return current
+  const revision = Number(current.revision)
+  const candidate = Number(other.revision)
+  if (revision > 0 && candidate > 0 && revision !== candidate) return candidate > revision ? other : current
+  const updated = Date.parse(current.updated_at)
+  const alternative = Date.parse(other.updated_at)
+  if (updated && alternative && updated !== alternative) return alternative > updated ? other : current
+  const checked = sampleTime(current)
+  const previous = sampleTime(other)
+  return checked > 0 && previous > checked ? other : current
+}
+
 export function serviceIssuanceFailure(view) {
   return view?.checks?.find(check => check?.kind === 'certificate_issuance' && !check.stale && check.status === 'failed')
 }

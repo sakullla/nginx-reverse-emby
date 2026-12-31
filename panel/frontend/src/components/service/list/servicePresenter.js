@@ -723,7 +723,14 @@ export function serviceGuidance(service, t, locale) {
       return { ...guide('backendUnknown', 'warning'), title: t('serviceCenter.guide.backendStale'), text: t('serviceCenter.guide.backendStaleBody') }
     }
     const { unknown } = serviceBackendCounts(service)
-    if (unknown) return guide('backendUnknown', 'warning', { count: unknown })
+    if (unknown) {
+      const awaiting = [...monitor.values()].filter(target => target.state === 'unknown')
+      if (awaiting.length === unknown && awaiting.every(target => target.reason === 'pending')) {
+        return { ...guide('backendUnknown', 'info', { count: unknown }), firstSample: true,
+          title: t('serviceCenter.guide.firstCheck'), text: t('serviceCenter.guide.firstCheckBody') }
+      }
+      return guide('backendUnknown', 'warning', { count: unknown })
+    }
   }
   const probe = monitoring ? null : serviceProbe(service)
   if (probe?.failed || probe?.timeout) {

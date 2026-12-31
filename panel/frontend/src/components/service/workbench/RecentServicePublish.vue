@@ -18,7 +18,8 @@
     </div>
     <div class="recent-publish__actions">
       <BaseButton
-        v-if="query.isError.value && !restricted && !onPage"
+        v-if="!restricted && (progress.firstSample || (query.isError.value && !onPage))"
+        data-testid="recent-publish-refresh"
         variant="secondary"
         size="sm"
         :loading="query.isFetching.value"
@@ -63,8 +64,9 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
-import { fetchService } from '../../../api'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { readServiceSnapshot, refreshMonitoredRow } from '../../../hooks/useServices.js'
+import { currentServiceSnapshot, serviceReadBlocked } from '../../../api/serviceModel.js'
 import { useI18n } from '../../../i18n'
 import { BaseButton, BaseIconButton } from '../../base'
 import { formatServiceTimestamp } from '../list/servicePresenter'
@@ -80,28 +82,38 @@ const title = (key, args) => t(`serviceWizard.publication.${key}`, args)
 const id = computed(() => String(record.value?.id || ''))
 const onPage = computed(() => id.value && props.items.find(item => String(item.id) === id.value))
 
-// Pending rows already refresh through the list. Outside the current filter
-// observe just this ID, using the same query cache as the detail page.
+// The list covers pending configuration changes. An already-applied row
+// with no monitor sample needs one bounded watcher for the last publish.
+const qc = useQueryClient()
+const firstOnPage = computed(() => Boolean(onPage.value && publishProgress(onPage.value, t, locale.value).firstSample))
 const query = useQuery({
   queryKey: computed(() => ['service', id.value]),
   queryFn: async ({ queryKey }) => {
-    const service = await fetchService(queryKey[1])
+    const service = await readServiceSnapshot(qc, queryKey)
     if (String(service?.id) !== queryKey[1]) throw new Error('Missing publication result')
+    if (firstOnPage.value && id.value === queryKey[1]) refreshMonitoredRow(qc, service)
     return service
   },
-  enabled: computed(() => Boolean(id.value && !onPage.value)),
+  enabled: computed(() => Boolean(id.value && (!onPage.value || firstOnPage.value))),
+  staleTime: 0,
   retry: false,
   refetchInterval: ({ state }) => {
-    if (!id.value || onPage.value || state.error || !state.data) return false
-    return publishProgress(state.data, t, locale.value).pending ? 3000 : false
+    if (!id.value || (onPage.value && !firstOnPage.value) || state.error || !state.data) return false
+    const status = publishProgress(state.data, t, locale.value)
+    if (status.firstSample && Date.now() - record.value.createdAt >= 90000) return false
+    return status.pending ? 3000 : false
   }
 })
-const service = computed(() => onPage.value || (String(query.data.value?.id) === id.value ? query.data.value : null))
+const service = computed(() => {
+  const fresh = String(query.data.value?.id) === id.value ? query.data.value : null
+  if (!onPage.value) return fresh
+  return firstOnPage.value && fresh ? currentServiceSnapshot(fresh, onPage.value) : currentServiceSnapshot(onPage.value, fresh)
+})
 const progress = computed(() => service.value
   ? publishProgress(service.value, t, locale.value)
   : record.value?.progress)
 const errorCode = computed(() => Number(query.error.value?.status || query.error.value?.response?.status))
-const restricted = computed(() => !onPage.value && [401, 403, 404].includes(errorCode.value))
+const restricted = computed(() => serviceReadBlocked(query.error.value))
 const lastUpdate = computed(() => formatServiceTimestamp(new Date(query.dataUpdatedAt.value || record.value.createdAt).toISOString(), locale.value))
 const address = computed(() => service.value?.entry
   ? resolvePublishedAddress(service.value, null, record.value.agents)

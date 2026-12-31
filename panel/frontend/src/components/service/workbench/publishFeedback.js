@@ -69,12 +69,12 @@ export function publishProgress(service, t, locale) {
   const waiting = ['waiting', 'saved'].includes(guide.key)
   const synced = ['confirmed', 'unverified', 'stale'].includes(guide.key)
   const issue = ['danger', 'warning'].includes(guide.tone)
-  const pending = waiting || guide.key === 'certificate' || (service.status === 'pending' && !issue)
+  const pending = waiting || Boolean(guide.firstSample) || guide.key === 'certificate' || (service.status === 'pending' && !issue)
   const title = waiting ? t('serviceWizard.publication.waiting')
     : synced ? t('serviceWizard.publication.synced')
       : guide.key === 'unknown' ? t('serviceWizard.publication.saved') : guide.title
   const details = []
-  if (issue && guide.text) details.push(guide.text)
+  if ((issue || guide.firstSample) && guide.text) details.push(guide.text)
   if (certificate.applicable && !['certificate', 'certError'].includes(guide.key)) {
     details.push(certificate.label)
   }
@@ -86,7 +86,7 @@ export function publishProgress(service, t, locale) {
   if (guide.key === 'stale') details.push(t('serviceWizard.publication.stale'))
   else if (guide.key === 'confirmed') details.push(t('serviceWizard.publication.confirmed'))
   else if (synced) details.push(t('serviceWizard.publication.unverified'))
-  return { title, detail: details.join(' · '), pending, issue, finished: !pending && !issue && guide.key !== 'unknown' }
+  return { title, ...(guide.firstSample ? { firstSample: true } : {}), detail: details.join(' · '), pending, issue, finished: !pending && !issue && guide.key !== 'unknown' }
 }
 
 export async function copyPublishedAddress(address, t) {

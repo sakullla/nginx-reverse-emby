@@ -191,6 +191,43 @@ describe('useService detail', () => {
     wrapper.unmount()
   })
 
+  it('refreshes stable details at the requested interval, speeds up while syncing and stops on denial', async () => {
+    vi.useFakeTimers()
+    const id = ref(7)
+    api.fetchService.mockResolvedValueOnce({ id: 7, status: 'active' })
+      .mockResolvedValueOnce({ id: 7, status: 'pending' })
+      .mockResolvedValueOnce({ id: 7, status: 'active' })
+      .mockRejectedValueOnce({ status: 403 })
+    const { result, wrapper } = mountHook(() => useService(id, { refetchInterval: 30000 }))
+    try {
+      await vi.advanceTimersByTimeAsync(29999)
+      expect(api.fetchService).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(result.data.value.status).toBe('pending')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(result.data.value.status).toBe('active')
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(result.data.value).toBeNull()
+      expect(result.isError.value).toBe(true)
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(api.fetchService).toHaveBeenCalledTimes(4)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a newer same-revision sample from the list when a detail arrives late', async () => {
+    const sample = checked_at => ({ id: 7, revision: 3, status: 'active', health: { targets: [{ checked_at }] } })
+    api.fetchService.mockResolvedValueOnce(sample('2026-12-21T07:11:00Z'))
+    const { result, wrapper, queryClient } = mountHook(() => useService(ref(7)))
+    const recent = sample('2026-12-21T07:15:00Z')
+    queryClient.setQueryData(['services', 'page', {}], { items: [recent] })
+    await flushPromises()
+    expect(result.data.value).toEqual(recent)
+    wrapper.unmount()
+  })
+
   it('does not query without an id', async () => {
     const { wrapper } = mountHook(() => useService(ref('')))
     await flushPromises()

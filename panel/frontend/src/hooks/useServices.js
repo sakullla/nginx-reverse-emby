@@ -1,7 +1,7 @@
 import { computed, unref } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import * as api from '../api'
-import { SERVICE_TRANSITIONAL_STATUSES, buildServiceListParams, normalizeServiceError } from '../api/serviceModel.js'
+import { SERVICE_TRANSITIONAL_STATUSES, buildServiceListParams, currentServiceSnapshot, normalizeServiceError, serviceReadBlocked } from '../api/serviceModel.js'
 import { locale } from '../i18n/index.js'
 import { messageStore } from '../stores/messages'
 
@@ -166,6 +166,7 @@ export function useServices(options = {}) {
     queryFn: ({ queryKey }) => api.fetchServicesPage(serviceFetchParams(queryKey[2])),
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     placeholderData: (previous) => previous,
+    refetchOnMount: options.refetchOnMount ?? true,
     refetchInterval,
     shallow: true
   })
@@ -210,6 +211,7 @@ export function useServiceFacets(options = {}) {
     queryFn: ({ queryKey }) => api.fetchServicesPage(serviceFetchParams(queryKey[2])),
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     placeholderData: (previous) => previous,
+    refetchOnMount: options.refetchOnMount ?? true,
     shallow: true
   })
   const tags = computed(() => Object.entries(query.data.value?.facets?.tags || {})
@@ -251,21 +253,74 @@ export function serviceIsSettling(service) {
   return SERVICE_TRANSITIONAL_STATUSES.includes(service.status) || Boolean(service.cutover) || service.deletion?.pending === true
 }
 
+// Retire the object from known list slices when individual access is lost.
+// Keep an error state on the detail query so observers can explain why.
+function retireServiceSnapshot(qc, key) {
+  qc.setQueryData(key, null)
+  qc.setQueriesData({ queryKey: [SERVICES_QUERY_KEY] }, data => {
+    const items = Array.isArray(data) ? data : data?.items
+    if (!Array.isArray(items)) return undefined
+    const kept = items.filter(row => String(row?.id) !== key[1])
+    if (kept.length === items.length) return undefined
+    return Array.isArray(data) ? kept : { ...data, items: kept }
+  })
+  qc.invalidateQueries({ queryKey: [SERVICES_QUERY_KEY], refetchType: 'none' })
+}
+
+function newestSnapshot(qc, key, service) {
+  let selected = currentServiceSnapshot(service, qc.getQueryData(key))
+  for (const [, cached] of qc.getQueriesData({ queryKey: [SERVICES_QUERY_KEY, 'page'] })) {
+    const row = cached?.items?.find(item => String(item?.id) === key[1])
+    selected = currentServiceSnapshot(selected, row)
+  }
+  return selected
+}
+
+export function refreshMonitoredRow(qc, service) {
+  if (!service?.id) return
+  qc.setQueriesData({ queryKey: [SERVICES_QUERY_KEY, 'page'] }, data => {
+    const index = data?.items?.findIndex(item => String(item?.id) === String(service.id))
+    if (!(index >= 0)) return undefined
+    const old = data.items[index]
+    if (old.revision !== service.revision || currentServiceSnapshot(service, old) !== service) return undefined
+    const items = data.items.slice()
+    items[index] = { ...old, health: service.health }
+    return { ...data, items }
+  })
+}
+
+export async function readServiceSnapshot(qc, key) {
+  try {
+    const service = await api.fetchService(key[1])
+    return newestSnapshot(qc, key, service)
+  } catch (error) {
+    if (serviceReadBlocked(error)) retireServiceSnapshot(qc, key)
+    throw error
+  }
+}
+
 /**
  * One service (GET /services/{id}). Polls while the service settles so
  * pending → active, cutover and deleting progress show without reloads.
  */
 export function useService(id, options = {}) {
+  const qc = useQueryClient()
   const serviceId = computed(() => {
     const value = unref(id)
     return value == null ? '' : String(value).trim()
   })
   return useQuery({
     queryKey: computed(() => [SERVICE_QUERY_KEY, serviceId.value]),
-    queryFn: ({ queryKey }) => api.fetchService(queryKey[1]),
+    queryFn: ({ queryKey }) => readServiceSnapshot(qc, queryKey),
+    staleTime: 0,
+    select: data => data ? newestSnapshot(qc, [SERVICE_QUERY_KEY, String(data.id)], data) : data,
     enabled: computed(() => Boolean(serviceId.value) && (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
-    refetchInterval: (query) => (serviceIsSettling(query.state.data) ? (options.settlingInterval || SERVICE_SETTLING_REFETCH_MS) : false),
-    retry: (count, error) => !(error?.status === 404 || error?.status === 403) && count < 2
+    refetchInterval: query => {
+      if (serviceReadBlocked(query.state.error)) return false
+      if (serviceIsSettling(query.state.data)) return options.settlingInterval || SERVICE_SETTLING_REFETCH_MS
+      return unref(options.refetchInterval) ?? false
+    },
+    retry: options.retry ?? ((count, error) => !serviceReadBlocked(error) && count < 2)
   })
 }
 

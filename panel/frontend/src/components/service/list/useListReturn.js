@@ -22,6 +22,11 @@ function clearOrigin(router) {
   origins.delete(router)
 }
 
+export function returningToServiceList(router, route) {
+  const origin = origins.get(router)
+  return Boolean(origin && JSON.stringify(origin.query) === JSON.stringify(listQuery(route.query)))
+}
+
 export function rememberServiceList(router, from, to, position) {
   clearOrigin(router)
   const id = serviceId(to)
@@ -41,18 +46,18 @@ export function serviceListLocation(router, route) {
 
 export function useListReturn({ router, route, items, pageRef, viewMode, itemElement, ready, t }) {
   const saved = origins.get(router)
+  let pending = returningToServiceList(router, route)
   clearOrigin(router)
-  let pending = Boolean(saved && JSON.stringify(saved.query) === JSON.stringify(listQuery(route.query)))
   if (pending) viewMode.value = saved.mode
 
   const stop = router.afterEach?.((to, from, failure) => {
     if (failure || from.path !== '/services' || to.path === from.path) return
     const index = items.value.findIndex(item => String(item.id) === serviceId(to))
     const row = itemElement(index)
-    const top = row?.getBoundingClientRect().top
     const focused = document.activeElement
     const title = Boolean(focused?.matches('.svc-row__name, .svc-card__name'))
-    rememberServiceList(router, from, to, { mode: viewMode.value, index, top, title })
+    const anchor = title && row?.contains(focused) ? focused : row
+    rememberServiceList(router, from, to, { mode: viewMode.value, index, top: anchor?.getBoundingClientRect().top, title })
   })
 
   const cancel = () => { pending = false }
@@ -74,7 +79,8 @@ export function useListReturn({ router, route, items, pageRef, viewMode, itemEle
         || pageRef.value.querySelector('[data-testid="filter-toolbar-search"], [data-testid="services-empty"] button')
         || area
       if (row && area && Number.isFinite(saved.top)) {
-        area.scrollTop += row.getBoundingClientRect().top - saved.top
+        const anchor = saved.title && row.contains(target) ? target : row
+      area.scrollTop += anchor.getBoundingClientRect().top - saved.top
       }
       target?.focus({ preventScroll: true })
       target?.scrollIntoView?.({ block: 'nearest' })

@@ -78,6 +78,44 @@ describe('recent publication', () => {
     expect(fetchService).toHaveBeenCalledTimes(2)
   })
 
+  it.each([[true, 200], [false, 503]])('watches only the new publication while the initial monitor is waiting (visible %s, HTTP %i)', async (onPage, code) => {
+    const waiting = { ...synced, health: { unknown: 1, targets: [{ backend: 0, state: 'unknown', reason: 'pending' }] } }
+    const ok = code === 200
+    const completed = {
+      ...synced, health: { targets: [{ backend: 0, state: ok ? 'healthy' : 'unhealthy', status_code: code }] }
+    }
+    fetchService.mockResolvedValueOnce(waiting).mockResolvedValue(completed)
+    notifyServicePublished({ service: waiting, t })
+    showList(onPage ? [waiting] : [])
+    await flushPromises()
+    expect(wrapper.text()).toContain('等待首次检查')
+    expect(fetchService).toHaveBeenCalledWith('42')
+    await vi.advanceTimersByTimeAsync(3200)
+    expect(wrapper.text()).toContain(ok ? '节点已同步' : 'HTTP 503')
+    expect(wrapper.text()).not.toContain('等待首次检查')
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(fetchService).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops waiting automatically and lets a user recheck a first sample', async () => {
+    const waiting = { ...synced, health: { unknown: 1, targets: [{ backend: 0, state: 'unknown', reason: 'pending' }] } }
+    fetchService.mockResolvedValue(waiting)
+    notifyServicePublished({ service: waiting, t })
+    showList([])
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(96000)
+    const calls = fetchService.mock.calls.length
+    expect(calls).toBeGreaterThan(1)
+    expect(calls).toBeLessThanOrEqual(32)
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(fetchService).toHaveBeenCalledTimes(calls)
+    fetchService.mockResolvedValueOnce(synced)
+    await wrapper.get('[data-testid="recent-publish-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('节点已同步')
+    expect(fetchService).toHaveBeenCalledTimes(calls + 1)
+  })
+
   it('uses list evidence for a certificate failure, partial health and explicit client confirmation', async () => {
     notifyServicePublished({ service: pending, t })
     showList([pending])

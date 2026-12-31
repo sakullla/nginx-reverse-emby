@@ -279,9 +279,10 @@
               <span v-if="backend.adaptive?.preferred" class="svc-diag__selected">{{ t('serviceCenter.diagnostics.preferred') }}</span>
             </div>
             <div class="svc-diag__row-side">
-              <span v-if="backend.summary?.failed > 0" class="svc-diag__error-text">{{ t('serviceCenter.diagnostics.failed') }} {{ backend.summary.failed }}</span>
-              <span>{{ t('serviceCenter.diagnostics.succeeded') }} {{ backend.summary?.succeeded ?? 0 }} / {{ backend.summary?.sent ?? 0 }}</span>
-              <span v-if="backend.summary?.quality" data-testid="diagnostic-backend-quality">{{ qualityLabel(backend.summary.quality) }}</span>
+              <span v-if="backendErrors.has(backend.backend)" class="svc-diag__error-text">{{ t('serviceCenter.diagnostics.responseErrors', { count: backendErrors.get(backend.backend) }) }}</span>
+              <span v-if="backend.summary?.failed > 0" class="svc-diag__error-text">{{ t('serviceCenter.diagnostics.connectionFailed') }} {{ backend.summary.failed }}</span>
+              <span>{{ t('serviceCenter.diagnostics.connected') }} {{ backend.summary?.succeeded ?? 0 }} / {{ backend.summary?.sent ?? 0 }}</span>
+              <span v-if="backend.summary?.quality && !backendErrors.has(backend.backend)" data-testid="diagnostic-backend-quality">{{ qualityLabel(backend.summary.quality) }}</span>
               <span :class="latencyToneClass(backend.summary?.avg_latency_ms)">{{ formatLatency(backend.summary?.avg_latency_ms) }}</span>
             </div>
             <div v-if="backend.adaptive" class="svc-diag__row-wide svc-diag__muted">
@@ -306,7 +307,7 @@
             <span class="i-ph-pulse" aria-hidden="true"></span>
             {{ t('serviceCenter.diagnostics.samplesTitle') }}
             <span class="svc-diag__count">{{ samples.length }}</span>
-            <span v-if="failedSamples.length" class="svc-diag__error-text">{{ t('serviceCenter.diagnostics.failed') }} {{ failedSamples.length }}</span>
+            <span v-if="failedSamples.length" class="svc-diag__error-text">{{ t('serviceCenter.diagnostics.anomalies') }} {{ failedSamples.length }}</span>
           </span>
           <span
             class="svc-diag__caret i-ph-caret-down"
@@ -328,7 +329,7 @@
           <li v-for="sample in shownSamples" :key="`${sample.attempt}-${sample.backend}`" class="svc-diag__row">
             <div class="svc-diag__row-main">
               <span class="svc-diag__muted">
-                <span :class="sample.success ? 'svc-diag__ok i-ph-check-circle' : 'svc-diag__error-text i-ph-x-circle'" aria-hidden="true"></span>
+                <span :class="sample.success && !serverError(sample) ? 'svc-diag__ok i-ph-check-circle' : 'svc-diag__error-text i-ph-x-circle'" aria-hidden="true"></span>
                 #{{ sample.attempt }}
               </span>
               <code class="svc-diag__mono">{{ safeChangeText(sample.backend) || '—' }}</code>
@@ -461,7 +462,18 @@ function retryRead() {
 const summary = computed(() => task.value?.result?.summary || null)
 const backendSummaries = computed(() => task.value?.result?.backends || [])
 const samples = computed(() => task.value?.result?.samples || [])
-const failedSamples = computed(() => samples.value.filter(sample => !sample.success || sample.status_code >= 500))
+// A 503 can arrive over a successful HTTP connection. Preserve the
+// transport counters and describe the response independently.
+function serverError(sample) {
+  return sample.status_code >= 500 && sample.status_code <= 599
+}
+const responseErrors = computed(() => samples.value.filter(serverError))
+const backendErrors = computed(() => {
+  const counts = new Map()
+  for (const sample of responseErrors.value) counts.set(sample.backend, (counts.get(sample.backend) || 0) + 1)
+  return counts
+})
+const failedSamples = computed(() => samples.value.filter(sample => !sample.success || serverError(sample)))
 const shownSamples = computed(() => sampleScope.value === 'failed' ? failedSamples.value : samples.value)
 const sampleOptions = computed(() => [
   { value: 'all', label: t('common.all'), count: samples.value.length },
@@ -481,10 +493,13 @@ const stats = computed(() => {
   const failed = paths ? pathStats.value.failed : Number(result.failed) || 0
   const rows = [
     { id: 'total', label: t(`serviceCenter.diagnostics.${paths ? 'totalPaths' : 'totalProbes'}`), value: paths ? pathStats.value.total : result.sent ?? 0 },
-    { id: 'ok', label: t(`serviceCenter.diagnostics.${paths ? 'successPaths' : 'succeeded'}`), value: paths ? pathStats.value.success : result.succeeded ?? 0 }
+    { id: 'ok', label: t(`serviceCenter.diagnostics.${paths ? 'successPaths' : 'connected'}`), value: paths ? pathStats.value.success : result.succeeded ?? 0 }
   ]
   if (failed > 0) {
-    rows.push({ id: 'failed', label: t(`serviceCenter.diagnostics.${paths ? 'failedPaths' : 'failed'}`), value: failed, tone: 'svc-diag__lat--danger' })
+    rows.push({ id: 'failed', label: t(`serviceCenter.diagnostics.${paths ? 'failedPaths' : 'connectionFailed'}`), value: failed, tone: 'svc-diag__lat--danger' })
+  }
+  if (responseErrors.value.length) {
+    rows.push({ id: 'http', label: 'HTTP 5xx', value: responseErrors.value.length, tone: 'svc-diag__lat--danger' })
   }
   rows.push({ id: 'latency', label: t('serviceCenter.diagnostics.avgLatency'), value: formatLatency(result.avg_latency_ms), tone: latencyToneClass(result.avg_latency_ms) })
   return rows
@@ -499,7 +514,7 @@ const conclusion = computed(() => {
       suggestions: []
     }
   }
-  const response = samples.value.find(sample => sample.status_code >= 500 && sample.status_code <= 599)
+  const response = responseErrors.value[0]
   if (response && !summary.value?.failed && taskState.value !== 'failed') {
     return {
       tone: 'warning',
@@ -724,14 +739,19 @@ const safeSummary = computed(() => {
   // can contain authorization material even when the URL itself looks safe.
   const issues = currentIssues.value
   const pending = issues.filter(issue => issue.state === 'pending').length
+  const failed = issues.filter(issue => issue.state === 'failed').length
   const lines = [
     t('serviceCenter.diagnostics.summaryId', { id: Number(props.service.id), revision: Number(props.service.revision) || 0 }),
-    t('serviceCenter.diagnostics.summaryFailures', { failed: issues.length - pending, pending })
+    t('serviceCenter.diagnostics.summaryFailures', { failed, pending })
   ]
   if (finished.value && summary.value) {
     lines.push(t('serviceCenter.diagnostics.summaryProbes', {
       ok: Number(summary.value.succeeded) || 0, failed: Number(summary.value.failed) || 0
     }))
+  }
+  if (responseErrors.value.length) {
+    const codes = [...new Set(responseErrors.value.map(sample => 'HTTP ' + sample.status_code))]
+    lines.push(t('serviceCenter.diagnostics.responseErrors', { count: responseErrors.value.length }) + ' · ' + codes.join(', '))
   }
   return lines.join('\n')
 })

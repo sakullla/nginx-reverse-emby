@@ -556,7 +556,7 @@ import ServiceDeleteModal from '../../components/service/list/ServiceDeleteModal
 import ServiceListRow from '../../components/service/list/ServiceListRow.vue'
 import ServiceSavedViews from '../../components/service/list/ServiceSavedViews.vue'
 import { serviceCanDiagnose, serviceDisplayName, servicePageTrafficPeak } from '../../components/service/list/servicePresenter.js'
-import { useListReturn } from '../../components/service/list/useListReturn.js'
+import { returningToServiceList, useListReturn } from '../../components/service/list/useListReturn.js'
 import { viewQueryFromRoute } from '../../components/service/list/savedViews.js'
 import ServiceStarters from '../../components/service/list/ServiceStarters.vue'
 import { useQuery } from '@tanstack/vue-query'
@@ -663,7 +663,10 @@ function setViewMode(next) {
 // ---- Queries: one paged /services request carries items (with cycle
 // traffic and node names), filter-aware counts and tag facets. ----
 
+// A service may have disappeared or changed while following a related link.
+const refreshOnReturn = returningToServiceList(router, route) ? 'always' : true
 const servicesQuery = useServices({
+  refetchOnMount: refreshOnReturn,
   kind: computed(() => (kind.value === 'all' ? '' : kind.value)),
   agentId: agentFilter,
   viaAgentId: viaAgentFilter,
@@ -710,6 +713,7 @@ const pinsWanted = computed(() => (
   !resultsChanging.value && pageItems.value.length > 0 && attentionCount.value > 0
 ))
 const attentionQuery = useServices({
+  refetchOnMount: refreshOnReturn,
   kind: computed(() => (kind.value === 'all' ? '' : kind.value)),
   agentId: agentFilter,
   viaAgentId: viaAgentFilter,
@@ -1054,7 +1058,8 @@ watch(pageOutOfRange, (invalid) => {
 useListReturn({
   router, route, items, pageRef, viewMode, itemElement, t,
   ready: computed(() => !isLoading.value && !isError.value && !isRefetching.value &&
-    !resultsChanging.value && !pageOutOfRange.value && !pins.value.pending)
+    !resultsChanging.value && !pageOutOfRange.value && !pins.value.pending &&
+    !(pinsWanted.value && attentionQuery.isFetching.value))
 })
 
 const hasActiveFilters = computed(() => Boolean(

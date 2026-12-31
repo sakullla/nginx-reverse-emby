@@ -2387,8 +2387,48 @@ describe('ServicesListPage', () => {
     expect(mocks.patchService).not.toHaveBeenCalled()
   })
 
-  it('shows the matching list snapshot on failure and can reload it without switching services', async () => {
-    mocks.fetchService.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }))
+  it.each([403, 404])('withdraws the old row, inspection snapshot and commands after a %s', async status => {
+    const wrapper = mountPage()
+    await settle()
+    const qc = queryClients.at(-1)
+    qc.setQueryData(['service', '1'], sampleServices[0])
+    mocks.fetchService.mockRejectedValueOnce({ status })
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    expect(qc.getQueryData(['service', '1'])).toBeNull()
+    expect(wrapper.find('[data-testid="service-row-1"]').exists()).toBe(false)
+    for (const selector of ['quick-inspect-edit', 'quick-inspect-copy', 'quick-inspect-open-detail', 'quick-inspect-retry']) {
+      expect(document.querySelector('[data-testid="' + selector + '"]')).toBeNull()
+    }
+    expect(document.body.textContent).not.toContain('Emby Cinema')
+    expect(document.body.textContent).not.toContain('emby.example.com')
+    expect(mocks.patchService).not.toHaveBeenCalled()
+  })
+
+  it('prefers a current list failure to a cached healthy view and a late older response', async () => {
+    const current = monitoredService()
+    const old = { ...monitoredService(), revision: 2, health: { healthy: 2 } }
+    mocks.fetchServicesPage.mockResolvedValue({ items: [current], page: 1, page_size: 50, total: 1 })
+    const wrapper = mountPage()
+    await settle()
+    let finish
+    mocks.fetchService.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const qc = queryClients.at(-1)
+    qc.setDefaultOptions({ queries: { staleTime: 30000 } })
+    qc.setQueryData(['service', '1'], old)
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-inspect"]').trigger('click')
+    await settle()
+    const inspector = document.querySelector('[data-testid="quick-inspect-body"]')
+    expect(inspector.textContent).toContain('HTTP 503')
+    expect(mocks.fetchService).toHaveBeenCalledWith('1')
+    finish(old)
+    await settle()
+    expect(inspector.textContent).toContain('HTTP 503')
+    expect(qc.getQueryData(['service', '1']).revision).toBe(3)
+  })
+
+  it('shows the matching list snapshot on transient failure and can reload it without switching services', async () => {
+    mocks.fetchService.mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }))
       .mockResolvedValueOnce({ ...sampleServices[0], name: 'Reloaded name' })
     const wrapper = mountPage()
     await settle()

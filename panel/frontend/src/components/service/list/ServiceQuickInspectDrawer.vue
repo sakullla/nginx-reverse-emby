@@ -1,6 +1,9 @@
 <template>
   <DefineInspectorBody>
-    <SkeletonList v-if="!resolvedService && serviceQuery.isFetching.value" :rows="4" />
+    <BaseCallout v-if="blockedRead" tone="warning" data-testid="quick-inspect-unavailable">
+      {{ notFound ? t('serviceCenter.detail.notFoundDesc') : t('serviceCenter.guide.noAccess') }}
+    </BaseCallout>
+    <SkeletonList v-else-if="!resolvedService && serviceQuery.isFetching.value" :rows="4" />
 
     <div v-else-if="resolvedService" class="quick-inspect" data-testid="quick-inspect-body">
       <BaseCallout
@@ -331,6 +334,7 @@ import { serviceNoticeRoute, serviceToggleItem } from './useServiceListItem.js'
 import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../serviceAgents.js'
 import { hasOpenModal } from '../../../composables/useModalStack.js'
 import { safeChangeText } from '../../../utils/safeChangeText.js'
+import { currentServiceSnapshot, serviceReadBlocked } from '../../../api/serviceModel.js'
 import { useService } from '../../../hooks/useServices.js'
 import { formatBytes } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
@@ -488,6 +492,7 @@ watch(dock, (panel, _, onCleanup) => {
 })
 
 const serviceQuery = useService(activeId, {
+  retry: false,
   enabled: computed(() => props.modelValue && Boolean(activeId.value))
 })
 
@@ -497,9 +502,15 @@ const matchingInitialService = computed(() => (
     : null
 ))
 
+const blockedRead = computed(() => serviceReadBlocked(serviceQuery.error?.value))
+const notFound = computed(() => {
+  const error = serviceQuery.error?.value
+  return error?.notFound || Number(error?.status ?? error?.response?.status) === 404
+})
 const resolvedService = computed(() => {
-  const fetched = serviceQuery.data?.value
+  if (blockedRead.value) return null
   const initial = matchingInitialService.value
+  const fetched = currentServiceSnapshot(serviceQuery.data?.value, initial)
   if (fetched && String(fetched.id) === activeId.value) {
     if (fetched.traffic == null && initial?.traffic != null) {
       return { ...fetched, traffic: initial.traffic }
