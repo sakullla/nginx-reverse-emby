@@ -120,6 +120,9 @@ type AlertEvent struct {
 	// Keep the original issuer identity for history when sending a named HTTP-01 notification.
 	issuerSummary     string
 	retryOfDeliveryID uint64
+	// A retry retains its source in history without adding an old, possibly
+	// restricted node to the outbound notification.
+	retryAgentID string
 }
 
 type AlertChannelLastDelivery struct {
@@ -182,7 +185,10 @@ type AlertMuteInput struct {
 }
 
 type AlertDelivery struct {
-	issuerAgentID     string
+	issuerAgentID string
+	// AgentID identifies the node that observed a backend transition. The
+	// current service entry can change without invalidating the service ID.
+	AgentID           string `json:"agent_id,omitempty"`
 	AgentName         string `json:"agent_name,omitempty"`
 	ID                uint64 `json:"id"`
 	ChannelID         string `json:"channel_id"`
@@ -1515,6 +1521,7 @@ func (s *AlertService) RetryDelivery(ctx context.Context, id uint64) (AlertDeliv
 			"channel_name":         chRow.Name,
 		},
 		retryOfDeliveryID: orig.ID,
+		retryAgentID:      orig.EventAgentID,
 	}
 	if orig.OccurredAt != nil {
 		event.OccurredAt = orig.OccurredAt.UTC()
@@ -1543,6 +1550,11 @@ func (s *AlertService) attachAffectedServices(ctx context.Context, deliveries []
 	names := s.alertAgentNames(ctx)
 	for i := range deliveries {
 		d := &deliveries[i]
+		// A deleted agent no longer has a reliable access binding. The name
+		// lookup shares one inventory read across all events on this page.
+		if d.AgentID != "" && names(d.AgentID) == "" {
+			d.AgentID = ""
+		}
 		if nodeAlert(d.EventType) {
 			d.AgentName = names(d.TargetID)
 			d.Title, d.Summary = displayAlertAgent(d.Title, d.Summary, d.TargetID, d.AgentName)
@@ -2407,6 +2419,13 @@ func (s *AlertService) deliveryRow(row storage.AlertChannelRow, event AlertEvent
 		CreatedAt:         s.now().UTC(),
 		RetryOfDeliveryID: event.retryOfDeliveryID,
 	}
+	if isHealthAlert(event) {
+		if event.retryOfDeliveryID != 0 {
+			result.EventAgentID = event.retryAgentID
+		} else {
+			result.EventAgentID, _ = event.Details["agent_id"].(string)
+		}
+	}
 	if !event.OccurredAt.IsZero() {
 		occurred := event.OccurredAt.UTC()
 		result.OccurredAt = &occurred
@@ -3106,6 +3125,7 @@ func alertDeliveryEventTime(row storage.AlertDeliveryRow) string {
 
 func alertDeliveryFromRow(row storage.AlertDeliveryRow) AlertDelivery {
 	return AlertDelivery{
+		AgentID:           row.EventAgentID,
 		ID:                row.ID,
 		ChannelID:         row.ChannelID,
 		ChannelName:       row.ChannelName,

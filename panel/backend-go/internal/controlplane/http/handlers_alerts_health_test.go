@@ -22,6 +22,7 @@ func (s *alertBindingFixture) ListResourceBindingsForKinds(context.Context, []st
 	return []storage.ResourceBindingRow{
 		{ResourceKind: "agent", ResourceID: "edge", ResourceGroupID: "visible"},
 		{ResourceKind: "agent", ResourceID: "remote", ResourceGroupID: "hidden"},
+		{ResourceKind: "http_rule", ResourceID: "edge:12", ResourceGroupID: "visible"},
 	}, nil
 }
 
@@ -139,5 +140,69 @@ func TestServiceHealthAlertScopePaginationAndRetryVisibility(t *testing.T) {
 	}
 	if fixture.retryCalled {
 		t.Fatalf("expected RetryDelivery not to be called for unauthorized delivery")
+	}
+}
+
+type movedServiceAlerts struct{ AlertService }
+
+func (m movedServiceAlerts) GetDelivery(_ context.Context, id uint64) (service.AlertDelivery, error) {
+	return service.AlertDelivery{
+		ID: id, EventType: service.AlertEventBackendUnhealthy, TargetID: "12", AgentID: "remote",
+		OccurredAt:       "2026-12-31T06:32:00Z",
+		AffectedServices: []service.ServiceReference{{ID: 12, EntryAgentID: "edge"}},
+	}, nil
+}
+
+func (m movedServiceAlerts) QueryDeliveries(ctx context.Context, _ service.AlertDeliveryQuery) (service.AlertDeliveryPage, error) {
+	failure, _ := m.GetDelivery(ctx, 1)
+	recovery, _ := m.GetDelivery(ctx, 2)
+	recovery.EventType, recovery.AgentID = service.AlertEventBackendRecovered, "edge"
+	return service.AlertDeliveryPage{Page: 1, PageSize: 50, Total: 2, Deliveries: []service.AlertDelivery{failure, recovery}}, nil
+}
+
+func (m movedServiceAlerts) RetryDelivery(ctx context.Context, id uint64) (service.AlertDelivery, error) {
+	d, _ := m.GetDelivery(ctx, 3)
+	d.RetryOfDeliveryID = id
+	return d, nil
+}
+
+func TestServiceHealthAlertOriginalNodeVisibility(t *testing.T) {
+	for _, groups := range [][]string{{"visible"}, {"visible", "hidden"}} {
+		bindings := &alertBindingFixture{}
+		d := Dependencies{AlertService: movedServiceAlerts{}, AccessManager: authz.NewManager(bindings, authz.Options{})}
+		ctx := context.WithValue(t.Context(), actorContextKey{}, authz.Actor{ID: "caller", VisibleResourceGroups: groups})
+		wantOriginal := ""
+		if len(groups) > 1 {
+			wantOriginal = "remote"
+		}
+		check := func(item service.AlertDelivery) {
+			t.Helper()
+			if item.AgentID != wantOriginal || item.OccurredAt != "2026-12-31T06:32:00Z" ||
+				len(item.AffectedServices) != 1 || item.AffectedServices[0].EntryAgentID != "edge" {
+				t.Fatalf("wrong projection for %v: %+v", groups, item)
+			}
+		}
+		list := httptest.NewRecorder()
+		d.handleAlertDeliveries(list, httptest.NewRequest(http.MethodGet, "/panel-api/alerts/deliveries", nil).WithContext(ctx))
+		var page service.AlertDeliveryPage
+		if list.Code != 200 || json.Unmarshal(list.Body.Bytes(), &page) != nil || len(page.Deliveries) != 2 ||
+			page.Deliveries[1].AgentID != "edge" || bindings.batches != 1 {
+			t.Fatalf("invalid scoped list %d batches: %s", bindings.batches, list.Body.String())
+		}
+		check(page.Deliveries[0])
+		retryReq := httptest.NewRequest(http.MethodPost, "/panel-api/alerts/deliveries/1/retry", nil).WithContext(ctx)
+		retryReq.SetPathValue("id", "1")
+		retry := httptest.NewRecorder()
+		d.handleAlertDeliveryRetry(retry, retryReq)
+		var response struct {
+			Delivery service.AlertDelivery `json:"delivery"`
+		}
+		if retry.Code != 200 || json.Unmarshal(retry.Body.Bytes(), &response) != nil || response.Delivery.RetryOfDeliveryID != 1 {
+			t.Fatal(retry.Body.String())
+		}
+		check(response.Delivery)
+		if wantOriginal == "" && strings.Contains(list.Body.String()+retry.Body.String(), "remote") {
+			t.Fatal("restricted agent leaked")
+		}
 	}
 }

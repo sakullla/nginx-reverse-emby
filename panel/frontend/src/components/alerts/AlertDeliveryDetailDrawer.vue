@@ -56,6 +56,10 @@
           <time v-if="occurred" :datetime="occurred">{{ formatDateTime(occurred, locale) }}</time>
           <span v-else>{{ t('settings.alerts.deliveryEventUnknown') }}</span>
         </dd>
+        <template v-if="backendNode !== null">
+          <dt>{{ t('settings.alerts.deliveryEventNode') }}</dt>
+          <dd data-testid="delivery-event-node">{{ backendNode || t('settings.alerts.deliveryEventNodeUnknown') }}</dd>
+        </template>
         <template v-if="delivery.retry_of_delivery_id">
           <dt>{{ t('settings.alerts.deliveryOrigin') }}</dt>
           <dd>{{ t('settings.alerts.deliveryRetryOf', { id: delivery.retry_of_delivery_id }) }}</dd>
@@ -130,7 +134,7 @@
                 v-bind="linkTo(incidentLogLink(delivery, svc, incidentTime))"
                 data-testid="delivery-detail-service-logs"
                 @click="close"
-              >{{ t('settings.alerts.incidents.accessLogs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
+              >{{ t(backendNode === '' ? 'settings.alerts.incidents.chooseNode' : 'settings.alerts.incidents.accessLogs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
             </div>
           </dd>
         </template>
@@ -229,7 +233,7 @@ import DrawerNavigation from '../common/DrawerNavigation.vue'
 import ManualCopy from '../common/ManualCopy.vue'
 import { useCopyFeedback } from '../../composables/useCopyFeedback'
 import { BaseButton, BaseDrawer } from '../base'
-import { incidentCertificateLink, incidentLogLink, incidentServiceLink, incidentTimestamp } from './incidentLinks.js'
+import { incidentBackendNode, incidentCertificateLink, incidentLogLink, incidentServiceLink, incidentTimestamp } from './incidentLinks.js'
 import { getTroubleshootingGuide } from '../../utils/troubleshooting'
 import {
   channelTypeLabel,
@@ -297,6 +301,7 @@ function close() {
 const nodeName = computed(() => deliveryNodeName(props.delivery))
 const occurred = computed(() => incidentTimestamp(props.delivery))
 const linkTo = url => hasRouter ? { to: url } : { href: url }
+const backendNode = computed(() => incidentBackendNode(props.delivery))
 const logLink = computed(() => incidentLogLink(props.delivery, null, props.incidentTime))
 const certificateLink = computed(() => incidentCertificateLink(props.delivery, props.incidentTime))
 const target = computed(() => nodeName.value ?? props.delivery?.target_id)
@@ -322,6 +327,7 @@ const detailText = computed(() => {
     summary: summary.value,
     attempts: item.attempts,
     created_at: item.created_at,
+    ...(backendNode.value ? { agent_id: backendNode.value } : {}),
     ...(item.occurred_at && occurred.value ? { occurred_at: item.occurred_at } : {}),
     ...(item.retry_of_delivery_id ? { retry_of_delivery_id: item.retry_of_delivery_id } : {}),
     ...(item.affected_services?.length ? {

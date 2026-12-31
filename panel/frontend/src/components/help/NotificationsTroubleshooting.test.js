@@ -75,7 +75,8 @@ beforeEach(() => {
       title: '证书续签失败: media.example.com',
       summary: 'ACME DNS-01 校验超时',
       error_message: 'HTTP 502 Bad Gateway',
-      created_at: '2026-12-16T09:15:44Z',
+      occurred_at: '2026-12-16T09:15:44Z',
+      created_at: '2026-12-16T09:18:12Z',
       affected_services: [
         { id: 101, name: 'Emby 家庭影院', kind: 'web', entry_agent_id: 'local' }
       ]
@@ -122,6 +123,10 @@ describe('NotificationsPage affected services & troubleshooting', () => {
     expect(link.searchParams.get('since')).toBe('2026-12-16T09:00:44.000Z')
     expect(link.searchParams.get('until')).toBe('2026-12-16T09:30:44.000Z')
     expect(firstChips[0].text()).toContain('Emby 家庭影院')
+    // An older record carries a dispatch timestamp only.
+    const old = rows[1].get('[data-testid="delivery-service-chip"]')
+    expect(old.attributes('href')).toBe('/services/202')
+    expect(rows[1].find('[data-testid="delivery-row-logs"]').exists()).toBe(false)
 
     // Only mount the secondary filters when the user opens them.
     const filters = activeWrapper.get('[data-testid="filter-toolbar-trigger"]')

@@ -584,6 +584,17 @@ func (a *alertAccess) filter(delivery *service.AlertDelivery) (bool, error) {
 		if ok, err := a.issuerVisible(delivery); err != nil || !ok {
 			return false, err
 		}
+		// Access to the current service does not grant access to a former
+		// entry. Keep the event but omit an inaccessible log destination.
+		if delivery.AgentID != "" {
+			visible, err := a.visible("agent", delivery.AgentID)
+			if err != nil {
+				return false, err
+			}
+			if !visible {
+				delivery.AgentID = ""
+			}
+		}
 	}
 	if len(delivery.AffectedServices) > 0 {
 		refs, err := a.serviceReferences(delivery.AffectedServices)

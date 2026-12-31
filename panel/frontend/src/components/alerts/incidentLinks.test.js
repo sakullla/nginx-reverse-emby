@@ -29,7 +29,7 @@ describe('alert incident references', () => {
     expect(rule.firing_targets[2].affected_services).toEqual([])
   })
 
-  it('uses the event node for node alerts, and the actual service entry for service events', () => {
+  it('uses the event node instead of a current entry on backend and node alerts', () => {
     const incident = {
       target_id: 'relay-3', event_type: 'node.offline', first_seen_at: time, created_at: '2026-12-31T14:59:00+08:00',
       name: 'not-a-query', summary: 'token=private', error_message: 'requested /media?key=private'
@@ -37,13 +37,24 @@ describe('alert incident references', () => {
     expect(query(incidentLogLink(incident, service))).toEqual({
       tab: 'access', service_id: '12', agent_id: 'relay-3', ...bounds
     })
-    expect(query(incidentLogLink({ ...incident, event_type: 'service.backend_unhealthy' }, service))).toEqual({
-      tab: 'access', service_id: '12', agent_id: 'entry-node', ...bounds
+    expect(query(incidentLogLink({ ...incident, agent_id: 'former', event_type: 'service.backend_unhealthy' }, service))).toEqual({
+      tab: 'access', service_id: '12', agent_id: 'former', ...bounds
     })
     expect(query(incidentServiceLink(service, incident))).toEqual({
       tab: 'diagnostics', agent_id: 'relay-3', alert_at: '2026-12-31T06:32:00.000Z', ...bounds
     })
     expect(incidentWindow({ fired_at: time }, { alert_at: incident.created_at })).toMatchObject(bounds)
+  })
+
+  it.each([undefined, '', 'bad?token=private', ['former'], 'not a node'])('does not guess a backend event node from the current route (%s)', agent_id => {
+    const item = { target_id: '12', event_type: 'service.backend_recovered', occurred_at: time, agent_id }
+    expect(query(incidentServiceLink(service, item))).toEqual({
+      tab: 'diagnostics', alert_scope: 'service', alert_at: '2026-12-31T06:32:00.000Z', ...bounds
+    })
+    expect(query(incidentLogLink(item, service))).toEqual({
+      tab: 'access', service_id: '12', alert_scope: 'service', ...bounds
+    })
+    expect(incidentLogLink(item)).toBe('')
   })
 
   it('never substitutes the service entry for an invalid source or forwards non-identifiers', () => {

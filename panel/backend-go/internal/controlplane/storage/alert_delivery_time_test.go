@@ -24,7 +24,7 @@ func TestAlertDeliveryEventTimeUpgradeAndRuleSummary(t *testing.T) {
 	if err := legacy.db.AutoMigrate(&AlertDeliveryRow{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, column := range []string{"occurred_at", "retry_of_delivery_id"} {
+	for _, column := range []string{"occurred_at", "retry_of_delivery_id", "event_agent_id"} {
 		if err := legacy.db.Exec("ALTER TABLE alert_deliveries DROP COLUMN " + column).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +45,7 @@ func TestAlertDeliveryEventTimeUpgradeAndRuleSummary(t *testing.T) {
 	}
 	defer store.Close()
 	old, found, err := store.GetAlertDelivery(ctx, 1)
-	if err != nil || !found || old.OccurredAt != nil || old.RetryOfDeliveryID != 0 || !old.CreatedAt.Equal(base) {
+	if err != nil || !found || old.OccurredAt != nil || old.EventAgentID != "" || old.RetryOfDeliveryID != 0 || !old.CreatedAt.Equal(base) {
 		t.Fatalf("legacy delivery = %+v, found = %v, err = %v", old, found, err)
 	}
 	if err := store.SaveAlertRule(ctx, AlertRuleRow{
@@ -64,7 +64,7 @@ func TestAlertDeliveryEventTimeUpgradeAndRuleSummary(t *testing.T) {
 		base = base.Add(time.Second)
 		item, err := store.RecordAlertDelivery(ctx, AlertDeliveryRow{
 			ChannelID: "ops", RuleID: "rule", EventType: event, Status: status,
-			CreatedAt: base, OccurredAt: at, RetryOfDeliveryID: retry,
+			CreatedAt: base, OccurredAt: at, RetryOfDeliveryID: retry, EventAgentID: "former-entry",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -95,7 +95,7 @@ func TestAlertDeliveryEventTimeUpgradeAndRuleSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range []AlertDeliveryRow{page.Rows[0], latest["ops"]} {
-		if row.ID != retry.ID || row.RetryOfDeliveryID != first.ID || row.OccurredAt == nil ||
+		if row.ID != retry.ID || row.EventAgentID != "former-entry" || row.RetryOfDeliveryID != first.ID || row.OccurredAt == nil ||
 			!row.OccurredAt.Equal(occurred) || !row.CreatedAt.Equal(base) {
 			t.Fatalf("retry projection = %+v", row)
 		}

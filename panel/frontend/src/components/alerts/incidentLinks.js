@@ -29,7 +29,16 @@ function nodeTarget(item) {
   return isNodeEvent(item) ? logNodeId(item.target_id) : ''
 }
 
+// A backend event is measured by the entry at that instant. Its service
+// reference describes the current route, which may have changed since.
+export function incidentBackendNode(item) {
+  if (!['service.backend_unhealthy', 'service.backend_recovered'].includes(item?.event_type)) return null
+  return logNodeId(item.agent_id)
+}
+
 function selectedNode(item, service) {
+  const source = incidentBackendNode(item)
+  if (source !== null) return source ? { agent_id: source } : { alert_scope: 'service' }
   const id = isNodeEvent(item) ? nodeTarget(item) : logNodeId(service?.entry_agent_id)
   return id ? { agent_id: id } : {}
 }

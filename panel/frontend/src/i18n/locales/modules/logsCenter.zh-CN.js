@@ -6,6 +6,8 @@ export default {
     latestScope: '已切至最新记录',
     restoreFilters: '还原筛选',
     sameTabContext: '本页前后文',
+    chooseIncidentNode: '原节点未记录或不可见。请选择节点核对日志，或在审计中按服务查看。',
+    chosenIncidentNode: '当前查看手动选择的节点。原节点未记录或不可见。',
     nodeScope: '运行日志按节点采集，无法只显示某个服务。',
     accessNodeScope: '当前显示该节点的全部可见服务。',
     auditScope: '显示有权查看的面板操作。',

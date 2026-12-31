@@ -80,7 +80,7 @@
         :is="link"
         v-bind="destination(recentLog)"
         data-testid="incident-service-logs"
-      >{{ t('settings.alerts.incidents.accessLogs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
+      >{{ t(incidentBackendNode(recentService) === '' ? 'settings.alerts.incidents.chooseNode' : 'settings.alerts.incidents.accessLogs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
     </div>
   </section>
 </template>
@@ -91,7 +91,7 @@ import { RouterLink, routerKey } from 'vue-router'
 import BaseButton from '../base/BaseButton.vue'
 import { useI18n } from '../../i18n'
 import { eventLabel, formatDateTime, formatDeliveryTime } from './alertModel.js'
-import { incidentCertificateLink, incidentLogLink, incidentServiceLink, incidentTimestamp } from './incidentLinks.js'
+import { incidentBackendNode, incidentCertificateLink, incidentLogLink, incidentServiceLink, incidentTimestamp } from './incidentLinks.js'
 
 const props = defineProps({
   rules: { type: Array, required: true },

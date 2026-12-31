@@ -336,6 +336,15 @@ export function auditIncidentNode(entry, incident) {
   return incident.agentId
 }
 
+// A service-only incident must not acquire the current entry just because
+// the user visited an audit row in the same window.
+export function auditIncidentTime(entry, incident, window) {
+  if (window?.since && incident?.needsNode && resolveAuditServiceId(entry) === incident.serviceId) {
+    return { ...window, alert_scope: 'service' }
+  }
+  return window
+}
+
 export function auditResourceKinds(t) {
   return [
     { value: '', label: t('logs.allResources') },

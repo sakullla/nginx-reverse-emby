@@ -33,7 +33,8 @@ const id = computed(() => {
 const destination = computed(() => {
   const query = serviceTimeContext(route.query)
   const agentId = logNodeId(props.agentId)
-  if (agentId && agentId === route.query.agent_id) query.agent_id = agentId
+  if (!query.alert_scope && agentId && agentId === route.query.agent_id) query.agent_id = agentId
+  else if (query.since && route.query.agent_id !== undefined) query.alert_scope = 'service'
   return { name: 'service-detail', params: { id: id.value }, ...(query.since || query.agent_id ? { query } : {}) }
 })
 
@@ -48,7 +49,8 @@ function returnToService(event) {
     const params = new URL(previous, window.location.href).searchParams
     const previousTime = serviceTimeContext(Object.fromEntries(params))
     if (current.since !== previousTime.since || current.until !== previousTime.until ||
-        current.alert_at !== previousTime.alert_at ||
+        current.alert_at !== previousTime.alert_at || current.alert_scope !== previousTime.alert_scope ||
+        (current.alert_scope && params.has('agent_id')) ||
         (current.agent_id && current.agent_id !== params.get('agent_id'))) return
   }
   event.preventDefault()

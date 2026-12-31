@@ -212,7 +212,7 @@
               <a
                 v-if="resolveAuditServiceId(ev)"
                 class="logs-service-link"
-                :href="resolveServiceHref(router, resolveAuditServiceId(ev), fixedWindow, auditIncidentNode(ev, incident))"
+                :href="resolveServiceHref(router, resolveAuditServiceId(ev), auditIncidentTime(ev, incident, fixedWindow), auditIncidentNode(ev, incident))"
                 :title="auditServiceTooltip(ev)"
                 data-testid="audit-service-link"
                 @click="handleServiceLinkClick($event, ev)"
@@ -254,7 +254,7 @@
       :index="localDrawerIndex"
       :total="auditEvents.length"
       :service-label="localDrawerServiceLabel"
-      :link-window="fixedWindow"
+      :link-window="auditIncidentTime(localDrawerEntry, incident, fixedWindow)"
       :agent-id="auditIncidentNode(localDrawerEntry, incident)"
       @prev="stepLocalDrawer(-1)"
       @next="stepLocalDrawer(1)"
@@ -284,6 +284,7 @@ import { clearAuditEvents, fetchAuditEventsPage } from '../../api/access'
 import { useI18n } from '../../i18n'
 import {
   auditIncidentNode,
+  auditIncidentTime,
   auditResourceKinds,
   auditResultTone,
   autoRefreshItems,
@@ -420,7 +421,7 @@ function stepLocalDrawer(delta) {
 }
 
 function handleServiceLinkClick(event, entry) {
-  navigateToService(router, event, resolveAuditServiceId(entry), fixedWindow.value, auditIncidentNode(entry, props.incident))
+  navigateToService(router, event, resolveAuditServiceId(entry), auditIncidentTime(entry, props.incident, fixedWindow.value), auditIncidentNode(entry, props.incident))
 }
 
 function inspectRow(event, ev, idx) {

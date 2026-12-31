@@ -2122,6 +2122,70 @@ describe('LogsPage', () => {
     }))
   })
 
+  it('keeps a service-only event scoped without polling its new entry or another node', async () => {
+    const bounds = { since: '2026-12-15T11:45:00.000Z', until: '2026-12-15T12:15:00.000Z' }
+    const origin = { service_id: '12', alert_scope: 'service', ...bounds }
+    mockRoute.query = { ...origin, token: 'private' }
+    fetchAgentsMock.mockResolvedValue([{ id: 'alternative' }, { id: 'local' }])
+    fetchAuditEventsPageMock.mockResolvedValue({ audit_events: [
+      { target_kind: 'service', target_id: '12', created_at: '2026-12-15T12:00:00.000Z' }
+    ] })
+    fetchAgentAccessLogsMock.mockResolvedValue({ entries: [] })
+    const wrapper = trackMount()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-node-choice"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="logs-latest"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="logs-scope-note"]').text()).toContain('原节点')
+    expect(wrapper.getComponent(RouterLinkStub).props('to').query).toEqual({ alert_scope: 'service', ...bounds })
+    expect(fetchAgentOptionsMock).not.toHaveBeenCalled()
+    expect(fetchAgentAccessLogsMock).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    expect(mockRouter.replace).toHaveBeenLastCalledWith({ query: { ...origin, tab: 'runtime' } })
+    expect(fetchAgentRuntimeLogsMock).not.toHaveBeenCalled()
+    await pickNode(wrapper, 'logs-incident-node', 'gone')
+    expect(wrapper.get('[data-testid="logs-node-choice"] [role="alert"]').text()).toContain('无法找到')
+    expect(fetchAgentRuntimeLogsMock).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      ...bounds, target_kind: 'service', target_id: '12'
+    }))
+    const href = wrapper.get('[data-testid="audit-service-link"]').attributes('href')
+    expect(href).toContain('alert_scope=service')
+    expect(href).not.toContain('agent_id')
+    await wrapper.get('[data-testid="audit-log-row"]').trigger('click')
+    const link = document.querySelector('[data-testid="log-detail-service-link"]')
+    expect(link.getAttribute('href')).toBe(href)
+    link.click()
+    await flushPromises()
+    await wrapper.get('[data-testid="logs-tab-access"]').trigger('click')
+    await flushPromises()
+    await pickNode(wrapper, 'logs-incident-node', 'alternative')
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledExactlyOnceWith('alternative', expect.objectContaining({
+      service_id: '12', ...bounds
+    }))
+    expect(wrapper.get('[data-testid="logs-scope-note"]').text()).toContain('手动选择')
+    await wrapper.get('[data-testid="logs-restore"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="logs-node-choice"]').exists()).toBe(true)
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { alert_scope: 'service' },
+    { alert_scope: 'service', service_id: '12' },
+    { alert_scope: 'service', service_id: '12', alert_at: '2026-12-31T12:00:00Z', agent_id: 'local' },
+    { alert_scope: ['service'], service_id: '12', alert_at: '2026-12-31T12:00:00Z' }
+  ])('does not use an implicit node for a malformed service-only link %o', async query => {
+    mockRoute.query = query
+    const wrapper = trackMount()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="logs-target-error"]').exists()).toBe(true)
+    expect(fetchAgentAccessLogsMock).not.toHaveBeenCalled()
+    expect(fetchAuditEventsPageMock).not.toHaveBeenCalled()
+  })
+
   it('carries the verified incident node through the return link and matching audit links only', async () => {
     mockRoute.query = { service_id: '12', agent_id: 'relay3', alert_at: '2026-12-15T12:00:00Z', token: 'private' }
     fetchAgentsMock.mockResolvedValue([{ id: 'relay3' }, { id: 'local' }])

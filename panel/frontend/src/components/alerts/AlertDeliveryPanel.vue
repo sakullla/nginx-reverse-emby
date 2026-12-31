@@ -164,7 +164,7 @@
             class="delivery-log-link"
             data-testid="delivery-row-logs"
             @click.stop
-          >{{ t('settings.alerts.incidents.logs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
+          >{{ t(incidentBackendNode(item) === '' ? 'settings.alerts.incidents.chooseNode' : 'settings.alerts.incidents.logs') }} <span class="i-ph-arrow-right" aria-hidden="true"></span></component>
           <span v-if="reason" class="delivery-reason" :title="reason" data-testid="delivery-reason">{{ reason }}</span>
           <span v-if="item.rule_name || item.rule_id" class="delivery-rule-tag" data-testid="delivery-rule-tag">
             <span class="i-ph-sliders-horizontal" aria-hidden="true"></span>
@@ -241,7 +241,7 @@ import {
 import ListMoreMenu from '../common/ListMoreMenu.vue'
 import ListPagination from '../common/ListPagination.vue'
 import AlertChannelIcon from './AlertChannelIcon.vue'
-import { incidentLogLink, incidentServiceLink, incidentTimestamp } from './incidentLinks.js'
+import { incidentBackendNode, incidentLogLink, incidentServiceLink, incidentTimestamp } from './incidentLinks.js'
 import {
   TIME_RANGE_PRESETS,
   deliveryMessage,

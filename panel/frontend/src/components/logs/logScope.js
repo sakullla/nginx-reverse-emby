@@ -37,7 +37,7 @@ export function logNodeId(value) {
 }
 
 export function parseLogLink(query = {}) {
-  const { agent_id, service_id, since, until, alert_at } = query
+  const { agent_id, service_id, since, until, alert_at, alert_scope } = query
   const validAgent = logNodeId(agent_id)
   const validService = typeof service_id === 'string' && /^[1-9]\d*$/.test(service_id) &&
     Number.isSafeInteger(Number(service_id))
@@ -47,10 +47,13 @@ export function parseLogLink(query = {}) {
   const invalidTime = (since !== undefined || until !== undefined)
     ? !bounds.since || bounds.since === bounds.until
     : alert_at !== undefined && !alert.alert_at
-  const error = service_id !== undefined && !validService ? 'logs.missingService'
+  const scoped = alert_scope === 'service'
+  const badScope = alert_scope !== undefined && (!scoped || !validService || agent_id !== undefined)
+  const error = badScope || (service_id !== undefined && !validService) ? 'logs.missingService'
     : agent_id !== undefined && !validAgent ? 'logs.missingNode'
-    : invalidTime ? 'logs.invalidWindow' : ''
+    : invalidTime || (scoped && !bounds.since && !alert.since) ? 'logs.invalidWindow' : ''
   return {
+    needsNode: scoped,
     agentId: validAgent ? agent_id : '',
     serviceId: validService ? service_id : '',
     window: { ...alert, ...bounds },
@@ -58,6 +61,7 @@ export function parseLogLink(query = {}) {
     // Retain the original timestamp encoding across tab changes. Rewriting
     // it would remount the page and discard its in-memory filters.
     query: {
+      ...(scoped ? { alert_scope } : {}),
       ...(validAgent ? { agent_id } : {}),
       ...(validService ? { service_id } : {}),
       ...(bounds.since ? { since, until } : {}),

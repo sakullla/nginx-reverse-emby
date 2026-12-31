@@ -84,6 +84,22 @@
         @retry="handleRetryAgents"
       />
       <p v-else-if="resolvingAgent && (linkedTarget || manualNode) && !selectedAgentId" role="status">{{ t('logs.loadingLogs') }}</p>
+      <div
+        v-else-if="link.needsNode && !selectedAgentId && activeTab !== 'audit'"
+        class="logs-node-choice"
+        data-testid="logs-node-choice"
+      >
+        <NodePicker
+          kind="logs_node"
+          model-value=""
+          data-testid="logs-incident-node"
+          :aria-label="t('logs.agentLabel')"
+          :placeholder="t('logs.pickNode')"
+          :clearable="false"
+          @update:model-value="handleAgentChange"
+        />
+        <span v-if="agentsError" role="alert">{{ agentsError }}</span>
+      </div>
       <AccessLogsPanel
         v-else-if="activeTab === 'access'"
         :key="panelKey"
@@ -157,7 +173,7 @@
       :total="detailEntries.length"
       :service-label="detailServiceLabel"
       :agent-name="detailAgentName"
-      :link-window="currentWindow"
+      :link-window="detailKind === 'audit' ? auditIncidentTime(detailEntry, incident, currentWindow) : currentWindow"
       :agent-id="detailKind === 'audit' ? auditIncidentNode(detailEntry, incident) : accessPanelRef?.serviceLinkNode"
       :related-tabs="relatedTabs"
       @related="showRelated"
@@ -172,8 +188,9 @@ import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from '
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/base/PageHeader.vue'
 import BaseButton from '../components/base/BaseButton.vue'
+import NodePicker from '../components/pickers/NodePicker.vue'
 import {
-  auditIncidentNode, auditResourceKinds, getEntryServiceId, isLegacyRuleAuditTarget, resolveAuditServiceId, shortLogTime
+  auditIncidentNode, auditIncidentTime, auditResourceKinds, getEntryServiceId, isLegacyRuleAuditTarget, resolveAuditServiceId, shortLogTime
 } from '../components/logs/logHelpers.js'
 import { formatLogWindow, parseLogLink } from '../components/logs/logScope.js'
 import BaseTabs from '../components/base/BaseTabs.vue'
@@ -385,13 +402,14 @@ const viewRevision = ref(0)
 const routeScope = computed(() => {
   // Vue Router uses null for a present key without a value. Distinguish
   // malformed links such as ?since from an absent time filter.
-  const { agent_id, service_id, since, until, alert_at } = route.query || {}
-  return JSON.stringify({ agent_id, service_id, since, until, alert_at })
+  const { agent_id, service_id, since, until, alert_at, alert_scope } = route.query || {}
+  return JSON.stringify({ agent_id, service_id, since, until, alert_at, alert_scope })
 })
 const panelKey = computed(() => routeScope.value + '-' + viewRevision.value + (comparison.value ? '-related' : ''))
 const savedView = computed(() => comparison.value ? null : savedViews.value[activeTab.value])
 const initialTime = computed(() => comparison.value?.window || (latest.value ? {} : link.value.window))
-const scopeServiceId = computed(() => comparison.value?.serviceId ?? (manualNode.value ? '' : initialServiceId.value))
+const scopeServiceId = computed(() => comparison.value?.serviceId ??
+  (manualNode.value && !link.value.needsNode ? '' : initialServiceId.value))
 const auditTarget = computed(() => {
   if (comparison.value?.auditTarget) return comparison.value.auditTarget
   if (scopeServiceId.value) return { kind: 'service', id: scopeServiceId.value }
@@ -408,6 +426,10 @@ const contextServiceName = computed(() => {
   return id ? serviceMap.value.get(id)?.name || t('logs.serviceUnknown', { id }) : ''
 })
 const scopeNote = computed(() => {
+  if (link.value.needsNode && activeTab.value !== 'audit') {
+    if (!selectedAgentId.value) return t('logs.chooseIncidentNode')
+    if (activeTab.value === 'access') return t('logs.chosenIncidentNode')
+  }
   if (activeTab.value === 'runtime') return t('logs.nodeScope')
   const filter = panelView.value?.filter
   if (activeTab.value === 'audit') {
@@ -437,7 +459,8 @@ const changedScope = computed(() => {
     (activeTab.value === 'audit' && (filter.targetKind !== (auditTarget.value.kind || '') ||
       filter.targetId !== (auditTarget.value.id || ''))))
 })
-const canShowLatest = computed(() => hasContext.value && !scopeError.value && Boolean(fixedLabel.value) && !comparison.value)
+const canShowLatest = computed(() => hasContext.value && !scopeError.value && Boolean(fixedLabel.value) &&
+  !comparison.value && Boolean(panelView.value))
 const originTitle = computed(() => tabItems.value.find(tab => tab.id === comparison.value?.origin)?.label)
 // Audit is panel-wide. Its selected record may be unrelated to the default
 // log node, so only offer a cross-tab jump with a matching source.
@@ -547,7 +570,7 @@ async function handleAgentChange(nextId) {
     savedViews.value = {}
     comparison.value = null
     manualNode.value = true
-    deepLinkedService.value = null
+    if (!link.value.needsNode) deepLinkedService.value = null
   }
   const request = ++targetRequest
   resolvingAgent.value = true
@@ -619,7 +642,7 @@ watch(selectedAgentId, (id) => {
 // previous node out of the child panels while a new target resolves.
 const targetError = ref('')
 const scopeError = computed(() => targetError.value ||
-  (activeTab.value === 'audit' && manualNode.value && !selectedAgentId.value ? agentsError.value : ''))
+  (activeTab.value === 'audit' && !link.value.needsNode && manualNode.value && !selectedAgentId.value ? agentsError.value : ''))
 let targetRequest = 0
 async function resolveInitialAgent() {
   const request = ++targetRequest
@@ -643,6 +666,14 @@ async function resolveInitialAgent() {
       if (request !== targetRequest) return false
       if (route.query?.service_id && (!service || String(service.id) !== serviceId)) {
         throw new Error(t('logs.missingService'))
+      }
+      // No node was recorded or the original can no longer be disclosed.
+      // Access and runtime reads each dispatch a task to one node. Wait
+      // for an explicit choice, keeping the service and time for audit.
+      if (link.value.needsNode) {
+        deepLinkedService.value = service
+        incident.value = { serviceId, needsNode: true }
+        return true
       }
       missingTarget = 'logs.missingNode'
       const id = requestedNode || String(service?.entry_agent_id || '').trim()
@@ -711,6 +742,14 @@ onUnmounted(() => {
 <style scoped>
 .logs-page {
   min-width: 0;
+}
+
+.logs-node-choice {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-4);
+  max-width: 24rem;
+  overflow-wrap: anywhere;
 }
 
 .logs-scope {

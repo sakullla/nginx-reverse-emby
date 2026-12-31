@@ -6,6 +6,8 @@ export default {
     latestScope: 'Showing the latest records',
     restoreFilters: 'Restore filters',
     sameTabContext: 'Nearby entries',
+    chooseIncidentNode: 'The original node is unavailable. Choose a node to check its logs or open Audit for this service.',
+    chosenIncidentNode: 'Showing the node you selected. The original node is unavailable.',
     nodeScope: 'Runtime logs cover this node and cannot be limited to one service.',
     accessNodeScope: 'Showing all visible services on this node.',
     auditScope: 'Showing the panel actions you can access.',
