@@ -100,6 +100,32 @@ describe('recent publication', () => {
     expect(fetchService).toHaveBeenCalledTimes(2)
   })
 
+  it('reconciles a first HTTP 503 from another observer once even if the authorized list lags', async () => {
+    const waiting = { ...synced, revision: 2, health: { targets: [{ backend: 0, state: 'unknown', reason: 'pending' }] } }
+    const done = { ...waiting, status: 'degraded', health: { targets: [{ backend: 0, state: 'unhealthy', status_code: 503 }] } }
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    fetchService.mockResolvedValueOnce(waiting).mockResolvedValue(done)
+    notifyServicePublished({ service: waiting, t })
+    showList([waiting])
+    await flushPromises()
+    expect(invalidate).not.toHaveBeenCalled()
+    client.setQueryData(['service', '42'], done)
+    await flushPromises()
+    expect(wrapper.text()).toContain('HTTP 503')
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: ['services'] })
+    for (let i = 0; i < 5; i++) {
+      await wrapper.setProps({ items: [done] })
+      await wrapper.setProps({ items: [waiting] })
+      await flushPromises()
+    }
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetchService).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(invalidate.mock.calls.length).toBeLessThanOrEqual(4)
+    expect(fetchService).toHaveBeenCalledTimes(1)
+  })
+
   it('stops waiting automatically and lets a user recheck a first sample', async () => {
     const waiting = { ...synced, health: { unknown: 1, targets: [{ backend: 0, state: 'unknown', reason: 'pending' }] } }
     fetchService.mockResolvedValue(waiting)

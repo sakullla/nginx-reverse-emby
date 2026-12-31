@@ -86,25 +86,24 @@ const onPage = computed(() => id.value && props.items.find(item => String(item.i
 // with no monitor sample needs one bounded watcher for the last publish.
 const qc = useQueryClient()
 const firstOnPage = computed(() => Boolean(onPage.value && publishProgress(onPage.value, t, locale.value).firstSample))
+const observedSample = ref(null)
+const sampleSettled = computed(() => {
+  const result = observedSample.value
+  return result?.id === id.value && result.createdAt === record.value?.createdAt &&
+    (!onPage.value || onPage.value.revision === result.revision || Number(onPage.value.revision) < Number(result.revision))
+})
 const query = useQuery({
   queryKey: computed(() => ['service', id.value]),
   queryFn: async ({ queryKey }) => {
-    const last = qc.getQueryData(queryKey)
-    const awaitingSample = firstOnPage.value || (last
-      ? publishProgress(last, t, locale.value).firstSample
-      : record.value?.progress.firstSample)
     const service = await readServiceSnapshot(qc, queryKey)
     if (String(service?.id) !== queryKey[1]) throw new Error('Missing publication result')
-    if (awaitingSample && id.value === queryKey[1] && !publishProgress(service, t, locale.value).firstSample) {
-      refreshMonitoredRow(qc, service)
-    }
     return service
   },
-  enabled: computed(() => Boolean(id.value && (!onPage.value || firstOnPage.value))),
+  enabled: computed(() => Boolean(id.value && !sampleSettled.value && (!onPage.value || firstOnPage.value))),
   staleTime: 0,
   retry: false,
   refetchInterval: ({ state }) => {
-    if (!id.value || (onPage.value && !firstOnPage.value) || state.error || !state.data) return false
+    if (!id.value || sampleSettled.value || (onPage.value && !firstOnPage.value) || state.error || !state.data) return false
     const status = publishProgress(state.data, t, locale.value)
     if (status.firstSample && Date.now() - record.value.createdAt >= 90000) return false
     return status.pending ? 3000 : false
@@ -118,6 +117,29 @@ const service = computed(() => {
 const progress = computed(() => service.value
   ? publishProgress(service.value, t, locale.value)
   : record.value?.progress)
+// The inspector and the publication share one detail cache. Reconcile the
+// first result once, regardless of which observer issued the request.
+watch([id, query.data, firstOnPage, query.isFetchedAfterMount], ([current, result, waiting], [previous, last]) => {
+  if (!current || String(result?.id) !== current || sampleSettled.value || !query.isFetchedAfterMount.value) return
+  if (onPage.value && currentServiceSnapshot(result, onPage.value) !== result) return
+  const wasWaiting = waiting || record.value?.progress.firstSample ||
+    (previous === current && last && publishProgress(last, t, locale.value).firstSample)
+  if (!wasWaiting || publishProgress(result, t, locale.value).firstSample) return
+  observedSample.value = { id: current, revision: result.revision, createdAt: record.value.createdAt }
+  refreshMonitoredRow(qc, result)
+})
+
+// If the list replica lags, retry the list at a bounded cadence. Never
+// re-enable immediate detail fetching for the sample we already received.
+watch(observedSample, (sample, _, onCleanup) => {
+  const timers = [3000, 9000, 21000].map(delay => setTimeout(() => {
+    if (sample === observedSample.value && sampleSettled.value && firstOnPage.value && query.data.value) {
+      qc.invalidateQueries({ queryKey: ['services'] }, { cancelRefetch: false })
+    }
+  }, delay))
+  onCleanup(() => timers.forEach(clearTimeout))
+})
+
 const errorCode = computed(() => Number(query.error.value?.status || query.error.value?.response?.status))
 const restricted = computed(() => query.data.value === null || serviceReadBlocked(query.error.value))
 const lastUpdate = computed(() => formatServiceTimestamp(new Date(query.dataUpdatedAt.value || record.value.createdAt).toISOString(), locale.value))

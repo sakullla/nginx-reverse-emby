@@ -1,4 +1,4 @@
-import { computed, unref } from 'vue'
+import { computed, shallowRef, unref } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import * as api from '../api'
 import { SERVICE_TRANSITIONAL_STATUSES, buildServiceListParams, currentServiceSnapshot, normalizeServiceError, serviceReadBlocked } from '../api/serviceModel.js'
@@ -166,7 +166,7 @@ export function useServices(options = {}) {
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'page', params.value]),
     queryFn: ({ queryKey }) => authorizedList(qc, api.fetchServicesPage(serviceFetchParams(queryKey[2]))),
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
-    placeholderData: (previous) => previous,
+    placeholderData: servicePlaceholder(qc),
     refetchOnMount: options.refetchOnMount ?? true,
     refetchInterval,
     shallow: true
@@ -212,7 +212,7 @@ export function useServiceFacets(options = {}) {
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'facets', params.value]),
     queryFn: ({ queryKey }) => authorizedList(qc, api.fetchServicesPage(serviceFetchParams(queryKey[2]))),
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
-    placeholderData: (previous) => previous,
+    placeholderData: servicePlaceholder(qc),
     refetchOnMount: options.refetchOnMount ?? true,
     shallow: true
   })
@@ -261,8 +261,21 @@ export function serviceIsSettling(service) {
 // retry starts a new read and may recover when permissions have changed.
 const refreshingAccess = new WeakMap()
 
+function accessRefresh(qc) {
+  if (!refreshingAccess.has(qc)) refreshingAccess.set(qc, shallowRef(null))
+  return refreshingAccess.get(qc)
+}
+
+// TanStack retains an observer's placeholder separately from the cache.
+// Removing the option also retires the last page during a filter change.
+function servicePlaceholder(qc) {
+  const access = accessRefresh(qc)
+  const keepPrevious = previous => previous
+  return computed(() => access.value ? undefined : keepPrevious)
+}
+
 async function authorizedList(qc, request) {
-  const withdrawn = refreshingAccess.get(qc)
+  const withdrawn = accessRefresh(qc).value
   const data = await request
   const rows = Array.isArray(data) ? data : data?.items
   if (withdrawn && rows?.some(row => withdrawn.has(String(row?.id)))) {
@@ -276,11 +289,12 @@ async function authorizedList(qc, request) {
 // so a failed refresh cannot retain counts, selections or private labels.
 function retireServiceSnapshot(qc, key) {
   qc.setQueryData(key, null)
-  const withdrawn = new Set(refreshingAccess.get(qc))
+  const access = accessRefresh(qc)
+  const withdrawn = new Set(access.value)
   withdrawn.add(key[1])
-  refreshingAccess.set(qc, withdrawn)
+  access.value = withdrawn
   qc.resetQueries({ queryKey: [SERVICES_QUERY_KEY] }).finally(() => {
-    if (refreshingAccess.get(qc) === withdrawn) refreshingAccess.delete(qc)
+    if (access.value === withdrawn) access.value = null
   })
 }
 

@@ -729,6 +729,7 @@ const attentionQuery = useServices({
 const NO_PINS = Object.freeze({ items: [], total: 0, pending: 0 })
 const pins = computed((previous) => {
   // Previous results stay as they were until the new ones arrive.
+  if (!servicesQuery.data.value) return NO_PINS
   if (resultsChanging.value) return previous || NO_PINS
   if (!pinsWanted.value) return NO_PINS
   const { data, isPlaceholderData, isError } = attentionQuery

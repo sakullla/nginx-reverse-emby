@@ -291,6 +291,33 @@ describe('useService detail', () => {
     wrapper.unmount()
   })
 
+  it('withdraws placeholder rows and facets during an unfinished filter change on denial', async () => {
+    const id = ref(null)
+    const status = ref('')
+    api.fetchServicesPage.mockResolvedValue({
+      items: [{ id: 7, name: 'Private' }], total: 1, counts: { all: 1 }, facets: { tags: { private: 1 } }
+    })
+    const { result, wrapper } = mountHook(() => ({
+      page: useServices({ status }), tags: useServiceFacets({ status }), detail: useService(id)
+    }))
+    await flushPromises()
+    const requests = []
+    api.fetchServicesPage.mockImplementation(() => new Promise(resolve => requests.push(resolve)))
+    status.value = 'attention'
+    await flushPromises()
+    expect(result.page.isPlaceholderData.value).toBe(true)
+    expect(result.tags.tags.value).toEqual([{ tag: 'private', count: 1 }])
+    api.fetchService.mockRejectedValueOnce({ status: 403 })
+    id.value = 7
+    await flushPromises()
+    expect(result.page.data.value).toBeUndefined()
+    expect(result.tags.tags.value).toEqual([])
+    for (const resolve of requests) resolve({ items: [], total: 0 })
+    await flushPromises()
+    expect(result.page.data.value).toEqual({ items: [], total: 0 })
+    wrapper.unmount()
+  })
+
   it('does not query without an id', async () => {
     const { wrapper } = mountHook(() => useService(ref('')))
     await flushPromises()
