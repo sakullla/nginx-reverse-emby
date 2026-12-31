@@ -76,7 +76,11 @@ func (c *Coordinator) LoadDependencyPlan(ctx context.Context, operationID string
 			return dependency.Plan{}, fmt.Errorf("%w: dependency plan nodes do not match operation revisions", dependency.ErrInvalidPlan)
 		}
 	}
-	rebuilt, normalized, err := c.rebuildDependencyPlan(ctx, operationID, plan.Action, plan.Nodes)
+	snapshots, normalized, err := c.dependencySnapshots(ctx, plan)
+	if err != nil {
+		return dependency.Plan{}, err
+	}
+	rebuilt, err := dependency.RebuildCommittedPlan(plan, snapshots)
 	if err != nil {
 		return dependency.Plan{}, err
 	}
@@ -177,58 +181,61 @@ func (c *Coordinator) claimDependencyNode(ctx context.Context, operationID strin
 }
 
 func (c *Coordinator) RebuildDependencyPlan(ctx context.Context, operationID string, action dependency.Action, nodes []dependency.Node) (dependency.Plan, error) {
-	plan, _, err := c.rebuildDependencyPlan(ctx, operationID, action, nodes)
-	return plan, err
-}
-
-func (c *Coordinator) rebuildDependencyPlan(ctx context.Context, operationID string, action dependency.Action, nodes []dependency.Node) (dependency.Plan, bool, error) {
-	repository, ok := c.repository.(dependencyRepository)
-	if !ok {
-		return dependency.Plan{}, false, fmt.Errorf("dependency repository is unavailable")
-	}
 	skeleton, err := dependency.NewPlan(strings.TrimSpace(operationID), action, nodes, nil)
 	if err != nil {
-		return dependency.Plan{}, false, err
+		return dependency.Plan{}, err
 	}
-	operationID = skeleton.OperationID
-	revisions := make([]dependency.SnapshotRevision, 0, len(skeleton.Nodes))
+	snapshots, _, err := c.dependencySnapshots(ctx, skeleton)
+	if err != nil {
+		return dependency.Plan{}, err
+	}
+	// A caller-supplied node list has no verified artifact to establish
+	// which dependencies were outside the operation.
+	return dependency.BuildPlan(skeleton.OperationID, action, snapshots)
+}
+
+func (c *Coordinator) dependencySnapshots(ctx context.Context, plan dependency.Plan) ([]dependency.SnapshotRevision, bool, error) {
+	repository, ok := c.repository.(dependencyRepository)
+	if !ok {
+		return nil, false, fmt.Errorf("dependency repository is unavailable")
+	}
+	revisions := make([]dependency.SnapshotRevision, 0, len(plan.Nodes))
 	normalized := false
-	for _, node := range skeleton.Nodes {
+	for _, node := range plan.Nodes {
 		row, found, err := repository.GetCoordinatorRevision(ctx, node.AgentID, node.Revision)
 		if err != nil {
-			return dependency.Plan{}, false, err
+			return nil, false, err
 		}
 		if !found {
-			return dependency.Plan{}, false, fmt.Errorf("%w: revision %s/%d", dependency.ErrMissingDependency, node.AgentID, node.Revision)
+			return nil, false, fmt.Errorf("%w: revision %s/%d", dependency.ErrMissingDependency, node.AgentID, node.Revision)
 		}
-		if row.OperationID != operationID {
-			return dependency.Plan{}, false, fmt.Errorf("%w: revision %s/%d belongs to operation %q", dependency.ErrInvalidPlan, node.AgentID, node.Revision, row.OperationID)
+		if row.OperationID != plan.OperationID {
+			return nil, false, fmt.Errorf("%w: revision %s/%d belongs to operation %q", dependency.ErrInvalidPlan, node.AgentID, node.Revision, row.OperationID)
 		}
 		snapshotRow := row
-		if action == dependency.ActionDelete {
+		if plan.Action == dependency.ActionDelete {
 			rows, err := repository.ListAgentRevisions(ctx, node.AgentID)
 			if err != nil {
-				return dependency.Plan{}, false, err
+				return nil, false, err
 			}
 			snapshotRow, found = previousDependencyRevision(rows, node.Revision)
 			if !found {
-				return dependency.Plan{}, false, fmt.Errorf("%w: prior revision for %s/%d", dependency.ErrMissingDependency, node.AgentID, node.Revision)
+				return nil, false, fmt.Errorf("%w: prior revision for %s/%d", dependency.ErrMissingDependency, node.AgentID, node.Revision)
 			}
 		}
 		runtimeSnapshot, found, err := repository.LoadCoordinatorRuntimeSnapshot(ctx, node.AgentID, snapshotRow.Revision)
 		if err != nil {
-			return dependency.Plan{}, false, err
+			return nil, false, err
 		}
 		if !found {
-			return dependency.Plan{}, false, fmt.Errorf("%w: revision %s/%d", dependency.ErrMissingDependency, node.AgentID, snapshotRow.Revision)
+			return nil, false, fmt.Errorf("%w: revision %s/%d", dependency.ErrMissingDependency, node.AgentID, snapshotRow.Revision)
 		}
 		normalized = normalized || runtimeSnapshot.Normalized
 		revisions = append(revisions, dependency.SnapshotRevision{
 			AgentID: node.AgentID, Revision: node.Revision, Snapshot: runtimeSnapshot.Snapshot,
 		})
 	}
-	plan, err := dependency.BuildPlan(operationID, action, revisions)
-	return plan, normalized, err
+	return revisions, normalized, nil
 }
 
 func dependencyDerivedEdgesDiffer(persisted, rebuilt dependency.Plan) bool {
