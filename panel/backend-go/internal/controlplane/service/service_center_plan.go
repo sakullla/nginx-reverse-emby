@@ -186,6 +186,11 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 	} else {
 		normalized.State.SecondaryEntryID = 0
 	}
+	if !req.dryRun {
+		if err := checkServiceRuntimeIDsAvailable(facts, normalized.ID, normalized.State.SecondaryEntryID, req.previous); err != nil {
+			return nil, err
+		}
+	}
 	normalized.EntryToken = candidate.EntryToken
 	normalized.ConfigVersion = candidate.ConfigVersion
 	normalized.Revision = candidate.Revision

@@ -516,3 +516,257 @@ func TestServiceCenterFastPathValidatesPlanTokenWithoutExtraLoadFacts(t *testing
 		t.Fatalf("fast-path update with valid token agents.List calls = %d, want 1", got)
 	}
 }
+
+func TestServiceCenterConcurrentCreateReserveCommitReleaseMonotonicIDs(t *testing.T) {
+	t.Run("concurrent web creates do not hit spurious 409 after release", func(t *testing.T) {
+		h := newServiceCenterHarness(t)
+		h.store.services[5] = storage.Service{
+			ID: 5, Kind: storage.ServiceKindWeb, Name: "existing", EntryAgentID: "edge-a", Enabled: true,
+			Entry:    storage.ServiceEntryPoint{FrontendURL: "http://existing.example.com"},
+			Backends: []storage.ServiceBackend{{URL: "http://10.0.0.5:8080"}},
+		}
+
+		firstEntered := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var mu sync.Mutex
+		calls := 0
+		baseAlloc := h.svc.defaultAllocateID
+		h.svc.allocateID = func(ctx context.Context) (int, error) {
+			id, err := baseAlloc(ctx)
+			if err != nil {
+				return 0, err
+			}
+			mu.Lock()
+			calls++
+			callNum := calls
+			mu.Unlock()
+			if callNum == 1 {
+				close(firstEntered)
+				<-releaseFirst
+			}
+			return id, nil
+		}
+
+		type createOutcome struct {
+			res ServiceMutationResult
+			err error
+		}
+		firstDone := make(chan createOutcome, 1)
+		go func() {
+			in := webInput("edge-a", "", "http://first.example.com", "http://10.0.0.6:8080")
+			in.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+			res, err := h.svc.Create(context.Background(), in)
+			firstDone <- createOutcome{res: res, err: err}
+		}()
+
+		select {
+		case <-firstEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("first allocateID never started")
+		}
+
+		// Second Create runs while first is paused outside locksMu with stale id=6:
+		// it reserves id=6, commits service 6, and releases s.reserved[6].
+		secondInput := webInput("edge-a", "", "http://second.example.com", "http://10.0.0.7:8080")
+		secondInput.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+		secondRes, err := h.svc.Create(context.Background(), secondInput)
+		if err != nil {
+			close(releaseFirst)
+			t.Fatalf("second Create failed: %v", err)
+		}
+		if secondRes.Service.ID != 6 {
+			close(releaseFirst)
+			t.Fatalf("second Create id = %d, want 6", secondRes.Service.ID)
+		}
+
+		// Resume first Create: even though its allocateID returned stale 6 and
+		// s.reserved[6] is already released, nextReservedID advances it to 7.
+		close(releaseFirst)
+		first := <-firstDone
+		if first.err != nil {
+			t.Fatalf("first Create failed after concurrent commit+release: %v", first.err)
+		}
+		if first.res.Service.ID != 7 {
+			t.Fatalf("first Create id = %d, want 7", first.res.Service.ID)
+		}
+	})
+
+	t.Run("concurrent tcp_udp secondaryID and cross-agent create stay globally disjoint", func(t *testing.T) {
+		h := newServiceCenterHarness(t)
+		secondaryEntered := make(chan struct{})
+		releaseSecondary := make(chan struct{})
+		var mu sync.Mutex
+		calls := 0
+		baseAlloc := h.svc.defaultAllocateID
+		h.svc.allocateID = func(ctx context.Context) (int, error) {
+			id, err := baseAlloc(ctx)
+			if err != nil {
+				return 0, err
+			}
+			mu.Lock()
+			calls++
+			callNum := calls
+			mu.Unlock()
+			// Call 1: tcp_udp primary ID (returns 1, reserves 1).
+			// Call 2: tcp_udp secondary ID (returns 1, pauses before locksMu).
+			// Call 3: concurrent web create on edge-a (returns 1 -> gets 2, commits & releases 2).
+			if callNum == 2 {
+				close(secondaryEntered)
+				<-releaseSecondary
+			}
+			return id, nil
+		}
+
+		type createOutcome struct {
+			res ServiceMutationResult
+			err error
+		}
+		dualDone := make(chan createOutcome, 1)
+		go func() {
+			in := portInput("edge-b", "", 7788, "10.0.0.9", 7788)
+			in.Entry.Protocol = storage.ServiceProtocolTCPUDP
+			in.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+			res, err := h.svc.Create(context.Background(), in)
+			dualDone <- createOutcome{res: res, err: err}
+		}()
+
+		select {
+		case <-secondaryEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("tcp_udp secondary allocateID never started")
+		}
+
+		webIn := webInput("edge-a", "", "http://other-agent.example.com", "http://10.0.0.8:8080")
+		webIn.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+		webRes, err := h.svc.Create(context.Background(), webIn)
+		if err != nil {
+			close(releaseSecondary)
+			t.Fatalf("concurrent web Create failed: %v", err)
+		}
+		if webRes.Service.ID != 2 {
+			close(releaseSecondary)
+			t.Fatalf("concurrent web Create id = %d, want 2", webRes.Service.ID)
+		}
+
+		close(releaseSecondary)
+		dual := <-dualDone
+		if dual.err != nil {
+			t.Fatalf("tcp_udp Create failed: %v", dual.err)
+		}
+		storedDual := h.stored(dual.res.Service.ID)
+		if storedDual.ID != 1 || storedDual.State.SecondaryEntryID != 3 {
+			t.Fatalf("tcp_udp stored IDs = (id=%d, secondary=%d), want (1, 3)", storedDual.ID, storedDual.State.SecondaryEntryID)
+		}
+
+		// Verify global runtime entry ID uniqueness across all stored services.
+		seen := map[int]int{}
+		all := make([]storage.Service, 0, len(h.store.services))
+		for _, svc := range h.store.services {
+			all = append(all, svc)
+			for _, entryID := range storage.ServiceRuntimeEntryIDs(svc) {
+				if owner, dup := seen[entryID]; dup {
+					t.Fatalf("duplicate runtime entry ID %d shared by services %d and %d", entryID, owner, svc.ID)
+				}
+				seen[entryID] = svc.ID
+			}
+		}
+		if _, err := storage.CompileServicesRows(all); err != nil {
+			t.Fatalf("CompileServicesRows failed: %v", err)
+		}
+	})
+}
+
+func TestServiceCenterRejectsRuntimeEntryIDCollisions(t *testing.T) {
+	t.Run("create rejects primary or secondary ID colliding with existing SecondaryEntryID or Cutover ID", func(t *testing.T) {
+		h := newServiceCenterHarness(t)
+		prevCfg := portInput("edge-a", "", 9100, "10.0.0.5", 9100)
+		h.store.services[10] = storage.Service{
+			ID: 10, Kind: storage.ServiceKindPort, Name: "dual-cutover", EntryAgentID: "edge-b", Enabled: true,
+			Entry:    storage.ServiceEntryPoint{ListenHost: "0.0.0.0", ListenPort: 9100, Protocol: storage.ServiceProtocolTCPUDP, ListenMode: "tcp"},
+			Backends: []storage.ServiceBackend{{Host: "10.0.0.5", Port: 9100}},
+			State: storage.ServiceState{
+				SecondaryEntryID: 11,
+				Cutover: &storage.ServiceCutover{
+					Mode: storage.ServiceCutoverParallel,
+					Previous: &storage.ServiceCutoverEntry{
+						EntryID:          12,
+						SecondaryEntryID: 13,
+						Config: storage.Service{
+							ID: 10, Kind: prevCfg.Kind, EntryAgentID: "edge-a", Enabled: true,
+							Entry:    storage.ServiceEntryPoint{ListenHost: "0.0.0.0", ListenPort: 9100, Protocol: storage.ServiceProtocolTCPUDP, ListenMode: "tcp"},
+							Backends: prevCfg.Backends,
+						},
+					},
+				},
+			},
+		}
+
+		// Primary ID colliding with existing SecondaryEntryID (11) must be rejected.
+		h.svc.allocateID = func(context.Context) (int, error) { return 11, nil }
+		in := webInput("edge-a", "", "http://collide-primary.example.com", "http://10.0.0.6:8080")
+		in.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+		if _, err := h.svc.Create(context.Background(), in); !errors.Is(err, ErrConflict) {
+			t.Fatalf("Create colliding with SecondaryEntryID = %v, want ErrConflict", err)
+		}
+
+		// Secondary ID colliding with existing Cutover.Previous.SecondaryEntryID (13) on another agent must be rejected.
+		h2 := newServiceCenterHarness(t)
+		h2.store.services[10] = h.store.services[10]
+		dualIn := portInput("edge-b", "", 9200, "10.0.0.7", 9200)
+		dualIn.Entry.Protocol = storage.ServiceProtocolTCPUDP
+		dualIn.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+		if _, err := h2.svc.createLocked(context.Background(), 20, 13, dualIn); !errors.Is(err, ErrConflict) {
+			t.Fatalf("createLocked with colliding secondaryID=13 = %v, want ErrConflict", err)
+		}
+		if _, exists := h2.store.services[20]; exists {
+			t.Fatal("colliding tcp_udp service was unexpectedly stored")
+		}
+
+		// Slow-path recheck in persistPlan also rejects a secondaryID claimed concurrently by an external writer.
+		facts, err := h2.svc.loadFacts(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := h2.svc.plan(context.Background(), facts, planRequest{input: dualIn, id: 20, secondaryID: 21})
+		if err != nil {
+			t.Fatalf("plan fresh dual service: %v", err)
+		}
+		h2.store.services[21] = storage.Service{
+			ID: 21, Kind: storage.ServiceKindWeb, Name: "external-writer", EntryAgentID: "edge-a", Enabled: true,
+			Entry:    storage.ServiceEntryPoint{FrontendURL: "http://external-21.example.com"},
+			Backends: []storage.ServiceBackend{{URL: "http://10.0.0.21:8080"}},
+		}
+		if _, err := h2.svc.persistPlan(context.Background(), facts, plan, "service.create", dualIn, nil); !errors.Is(err, ErrConflict) {
+			t.Fatalf("persistPlan recheck with external secondaryID=21 collision = %v, want ErrConflict", err)
+		}
+		if _, exists := h2.store.services[20]; exists {
+			t.Fatal("slow-path colliding tcp_udp service was unexpectedly stored")
+		}
+	})
+
+	t.Run("update tcp to tcp_udp rejects secondaryID colliding with another service on different agent", func(t *testing.T) {
+		h := newServiceCenterHarness(t)
+		h.store.services[1] = storage.Service{
+			ID: 1, Kind: storage.ServiceKindPort, Name: "tcp-only", EntryAgentID: "edge-b", Enabled: true,
+			Entry:    storage.ServiceEntryPoint{ListenHost: "0.0.0.0", ListenPort: 8100, Protocol: "tcp", ListenMode: "tcp"},
+			Backends: []storage.ServiceBackend{{Host: "10.0.0.5", Port: 8100}},
+		}
+		h.store.services[2] = storage.Service{
+			ID: 2, Kind: storage.ServiceKindWeb, Name: "other-agent-web", EntryAgentID: "edge-a", Enabled: true,
+			Entry:    storage.ServiceEntryPoint{FrontendURL: "http://edge-a.example.com"},
+			Backends: []storage.ServiceBackend{{URL: "http://10.0.0.8:8080"}},
+		}
+
+		// Force allocateID to return already-used ID 2 (simulating external writer or stale allocator).
+		h.svc.allocateID = func(context.Context) (int, error) { return 2, nil }
+		up := serviceInputFromService(h.store.services[1])
+		up.Entry.Protocol = storage.ServiceProtocolTCPUDP
+		up.Routing = storage.ServiceRouting{PathMode: storage.ServicePathDirect}
+		if _, err := h.svc.Update(context.Background(), 1, up); !errors.Is(err, ErrConflict) {
+			t.Fatalf("Update with colliding secondaryID=2 = %v, want ErrConflict", err)
+		}
+		if got := h.stored(1).State.SecondaryEntryID; got != 0 {
+			t.Fatalf("service 1 SecondaryEntryID mutated to %d after rejected update", got)
+		}
+	})
+}

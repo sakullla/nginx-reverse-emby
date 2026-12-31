@@ -323,11 +323,12 @@ type ServiceService struct {
 	now         func() time.Time
 	dnsResolver serviceDNSResolver
 
-	writeMu       sync.Mutex
-	locksMu       sync.Mutex
-	createRetries [64]sync.Mutex
-	locks         map[int]*sync.Mutex
-	reserved      map[int]struct{}
+	writeMu        sync.Mutex
+	locksMu        sync.Mutex
+	createRetries  [64]sync.Mutex
+	locks          map[int]*sync.Mutex
+	reserved       map[int]struct{}
+	nextReservedID int
 
 	// Read model: List, ListPage, Get and Reconcile read the snapshot;
 	// mutations invalidate it through bus.
@@ -444,12 +445,21 @@ func (s *ServiceService) tryLockService(id int) (func(), bool) {
 
 // reserveServiceID allocates the ID of a new service and keeps it reserved
 // until the create finished, so concurrent creates never plan the same ID.
+// allocateID runs outside locksMu; nextReservedID enforces a monotonic high-water
+// mark under locksMu so an allocation that read a stale base ID before another
+// goroutine committed and released its reservation cannot reuse that ID.
 func (s *ServiceService) reserveServiceID(ctx context.Context) (int, func(), error) {
 	id, err := s.allocateID(ctx)
 	if err != nil {
 		return 0, func() {}, err
 	}
+	if id <= 0 {
+		return 0, func() {}, newConflictError("service id %d is not available", id)
+	}
 	s.locksMu.Lock()
+	if id < s.nextReservedID {
+		id = s.nextReservedID
+	}
 	for {
 		if _, taken := s.reserved[id]; !taken {
 			break
@@ -457,6 +467,9 @@ func (s *ServiceService) reserveServiceID(ctx context.Context) (int, func(), err
 		id++
 	}
 	s.reserved[id] = struct{}{}
+	if id >= s.nextReservedID {
+		s.nextReservedID = id + 1
+	}
 	s.locksMu.Unlock()
 	return id, func() {
 		s.locksMu.Lock()
@@ -716,8 +729,8 @@ func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (Servic
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
-	if _, exists := facts.service(id); exists || id <= 0 {
-		return ServiceMutationResult{}, newConflictError("service id %d is not available", id)
+	if err := checkServiceRuntimeIDsAvailable(facts, id, secondaryID, nil); err != nil {
+		return ServiceMutationResult{}, err
 	}
 	plan, err := s.plan(ctx, facts, planRequest{input: input, id: id, secondaryID: secondaryID})
 	if err != nil {
@@ -734,8 +747,8 @@ func (s *ServiceService) createLocked(ctx context.Context, id, secondaryID int, 
 		if err != nil {
 			return persistedServiceCommit{}, err
 		}
-		if _, exists := facts.service(id); exists || id <= 0 {
-			return persistedServiceCommit{}, newConflictError("service id %d is not available", id)
+		if err := checkServiceRuntimeIDsAvailable(facts, id, secondaryID, nil); err != nil {
+			return persistedServiceCommit{}, err
 		}
 		plan, err := s.plan(ctx, facts, planRequest{input: input, id: id, secondaryID: secondaryID})
 		if err != nil {
@@ -796,6 +809,9 @@ func (s *ServiceService) updateLocked(ctx context.Context, id int, input Service
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
+	if err := checkServiceRuntimeIDsAvailable(facts, id, secondaryID, &previous); err != nil {
+		return ServiceMutationResult{}, err
+	}
 	plan, err := s.plan(ctx, facts, planRequest{input: input, previous: &previous, id: id, secondaryID: secondaryID})
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -817,6 +833,9 @@ func (s *ServiceService) updateFastLocked(ctx context.Context, id int, input Ser
 		secondaryID, releaseSecondary, err := s.reserveUpdateSecondaryID(ctx, id, previous, input)
 		defer releaseSecondary()
 		if err != nil {
+			return persistedServiceCommit{}, err
+		}
+		if err := checkServiceRuntimeIDsAvailable(facts, id, secondaryID, &previous); err != nil {
 			return persistedServiceCommit{}, err
 		}
 		plan, err := s.plan(ctx, facts, planRequest{input: input, previous: &previous, id: id, secondaryID: secondaryID})
@@ -1145,6 +1164,9 @@ func (s *ServiceService) persistPlanLocked(ctx context.Context, facts *serviceFa
 		if err != nil {
 			return persistedServiceCommit{}, err
 		}
+		if err := checkServiceRuntimeIDsAvailable(fresh, plan.service.ID, plan.service.State.SecondaryEntryID, previous); err != nil {
+			return persistedServiceCommit{}, err
+		}
 		if plan.service.Enabled && !serviceHealthSupported(plan.service, fresh) {
 			return persistedServiceCommit{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "options.health_check", Message: "entry agent no longer supports health checks"}}}
 		}
@@ -1459,6 +1481,50 @@ func (f *serviceFacts) maxRuntimeID() int {
 		}
 	}
 	return max
+}
+
+func (f *serviceFacts) runtimeEntryIDUsed(id int, excludeServiceID int) bool {
+	if id <= 0 {
+		return false
+	}
+	for _, service := range f.services {
+		if excludeServiceID > 0 && service.ID == excludeServiceID {
+			continue
+		}
+		for _, entryID := range storage.ServiceRuntimeEntryIDs(service) {
+			if entryID == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func checkServiceRuntimeIDsAvailable(facts *serviceFacts, id, secondaryID int, previous *storage.Service) error {
+	if previous == nil {
+		if id <= 0 || facts.runtimeEntryIDUsed(id, 0) {
+			return newConflictError("service id %d is not available", id)
+		}
+		if secondaryID != 0 {
+			if secondaryID <= 0 || secondaryID == id || facts.runtimeEntryIDUsed(secondaryID, 0) {
+				return newConflictError("service secondary entry id %d is not available", secondaryID)
+			}
+		}
+		return nil
+	}
+	if secondaryID != 0 {
+		if secondaryID <= 0 || secondaryID == previous.ID || facts.runtimeEntryIDUsed(secondaryID, previous.ID) {
+			return newConflictError("service secondary entry id %d is not available", secondaryID)
+		}
+		if previous.State.SecondaryEntryID != secondaryID {
+			for _, existing := range storage.ServiceRuntimeEntryIDs(*previous) {
+				if existing == secondaryID {
+					return newConflictError("service secondary entry id %d is not available", secondaryID)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (f *serviceFacts) listener(id int) (storage.RelayListenerRow, bool) {
