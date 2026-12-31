@@ -1,157 +1,169 @@
 <template>
-  <section class="traffic-flow" data-testid="traffic-flow" :aria-labelledby="headingId">
+  <section class="traffic-flow" :class="{ 'traffic-flow--closed': !open }" data-testid="traffic-flow" :aria-labelledby="headingId">
     <header class="traffic-flow__header">
       <div class="traffic-flow__heading">
-        <h2 :id="headingId">{{ t('overview.flow.title') }}</h2>
-        <p v-if="ready" class="traffic-flow__subtitle">{{ t('overview.flow.subtitle') }}</p>
+        <h2 :id="headingId">
+          <button
+            v-if="expandable" type="button" data-testid="dashboard-toggle-flow"
+            class="traffic-flow__toggle" :aria-expanded="open" :aria-controls="open ? `${headingId}-content` : undefined"
+            @click="toggle"
+          >
+            <span :class="open ? 'i-ph-caret-down' : 'i-ph-caret-right'" aria-hidden="true"></span>
+            {{ t('overview.flow.title') }}
+          </button>
+          <template v-else>{{ t('overview.flow.title') }}</template>
+        </h2>
+        <p v-if="ready || !open" class="traffic-flow__subtitle">{{ t('overview.flow.subtitle') }}</p>
       </div>
-      <TrafficTableToggle v-if="ready" v-model="showTable" data-testid="traffic-flow-toggle" />
+      <TrafficTableToggle v-if="open && ready" v-model="showTable" data-testid="traffic-flow-toggle" />
     </header>
 
-    <SkeletonList v-if="status === 'loading'" class="traffic-flow__loading" variant="rows" :count="4" :label="t('overview.flow.loading')" />
+    <div v-if="open" :id="`${headingId}-content`" class="traffic-flow__content">
+      <p v-if="stale" class="traffic-flow__stale" role="status">
+        <StatusMark tone="warning" />{{ updated ? t('overview.stale', { time: updated }) : t('overview.flow.stale') }}
+        <BaseButton variant="secondary" size="sm" :loading="retrying" data-testid="traffic-flow-retry" @click="emit('retry')">{{ t('common.retry') }}</BaseButton>
+      </p>
+      <SkeletonList v-if="status === 'loading'" class="traffic-flow__loading" variant="rows" :count="4" :label="t('overview.flow.loading')" />
 
-    <ErrorState
-      v-else-if="status === 'error'"
-      compact
-      data-testid="traffic-flow-error"
-      :title="t('overview.flow.errorTitle')"
-      :message="error"
-      :retry-label="t('common.retry')"
-      :retrying="retrying"
-      @retry="emit('retry')"
-    />
+      <ErrorState
+        v-else-if="status === 'error'"
+        compact
+        data-testid="traffic-flow-error"
+        :title="t('overview.flow.errorTitle')"
+        :message="error"
+        :retry-label="t('common.retry')"
+        :retrying="retrying"
+        @retry="emit('retry')"
+      />
 
-    <p v-else-if="!ready" class="traffic-flow__message" :data-testid="`traffic-flow-${message}`">
-      <strong>{{ t(`overview.flow.${message}Title`) }}</strong>
-      <span>{{ t(`overview.flow.${message}Desc`) }}</span>
-    </p>
+      <p v-else-if="!ready" class="traffic-flow__message" :data-testid="`traffic-flow-${message}`">
+        <strong>{{ t(`overview.flow.${message}Title`) }}</strong>
+        <span>{{ t(`overview.flow.${message}Desc`) }}</span>
+      </p>
 
-    <template v-else>
-      <div v-if="showTable" class="traffic-flow__table-wrap">
-        <table class="traffic-flow__table" data-testid="traffic-flow-table">
-          <caption class="visually-hidden">{{ t('overview.flow.subtitle') }}</caption>
-          <thead>
-            <tr>
-              <th scope="col">{{ t('overview.flow.node') }}</th>
-              <th scope="col">{{ t('overview.flow.service') }}</th>
-              <th scope="col" class="traffic-flow__number">{{ t('overview.flow.traffic') }}</th>
-              <th scope="col" class="traffic-flow__number">{{ t('overview.flow.share') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in tableRows" :key="row.key">
-              <td>
-                <component :is="row.node.to ? RouterLink : 'span'" :to="row.node.to || undefined" class="traffic-flow__name">{{ row.node.label }}</component>
-                <span v-if="row.node.offlineLabel" class="traffic-flow__offline"><StatusMark tone="danger" />{{ row.node.offlineLabel }}</span>
-              </td>
-              <td>
-                <RouterLink :to="row.service.to" class="traffic-flow__name">{{ row.service.label }}<span v-if="row.service.detail" class="traffic-flow__detail"> · {{ row.service.detail }}</span></RouterLink>
-                <span v-if="row.service.diagnoseTo" class="traffic-flow__state">
-                  <StatusMark :status="row.service.status" />{{ t(`ui.status.${row.service.status}`) }}
-                  <RouterLink :to="row.service.diagnoseTo" class="traffic-flow__diagnose" :aria-label="t('overview.flow.diagnoseAria', { name: row.service.fullLabel })">{{ t('overview.flow.diagnose') }}</RouterLink>
-                </span>
-              </td>
-              <td class="traffic-flow__number">{{ formatBytes(row.bytes) }}</td>
-              <td class="traffic-flow__number">{{ formatPercentage(row.bytes / flow.total * 100) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <template v-else>
+        <div v-if="showTable" class="traffic-flow__table-wrap">
+          <table class="traffic-flow__table" data-testid="traffic-flow-table">
+            <caption class="visually-hidden">{{ t('overview.flow.subtitle') }}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{{ t('overview.flow.node') }}</th>
+                <th scope="col">{{ t('overview.flow.service') }}</th>
+                <th scope="col" class="traffic-flow__number">{{ t('overview.flow.traffic') }}</th>
+                <th scope="col" class="traffic-flow__number">{{ t('overview.flow.share') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in tableRows" :key="row.key">
+                <td>
+                  <component :is="row.node.to ? RouterLink : 'span'" :to="row.node.to || undefined" class="traffic-flow__name">{{ row.node.label }}</component>
+                  <span v-if="row.node.offlineLabel" class="traffic-flow__offline"><StatusMark tone="danger" />{{ row.node.offlineLabel }}</span>
+                </td>
+                <td>
+                  <RouterLink :to="row.service.to" class="traffic-flow__name">{{ row.service.label }}<span v-if="row.service.detail" class="traffic-flow__detail"> · {{ row.service.detail }}</span></RouterLink>
+                  <span v-if="row.service.diagnoseTo" class="traffic-flow__state">
+                    <StatusMark :tone="row.service.tone" />{{ row.service.conclusion }}
+                    <RouterLink :to="row.service.diagnoseTo" class="traffic-flow__diagnose" :aria-label="t('overview.flow.diagnoseAria', { name: row.service.fullLabel })">{{ t('overview.flow.diagnose') }}</RouterLink>
+                  </span>
+                </td>
+                <td class="traffic-flow__number">{{ formatBytes(row.bytes) }}</td>
+                <td class="traffic-flow__number">{{ formatPercentage(row.bytes / flow.total * 100) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-      <div
-        v-else
-        class="traffic-flow__chart"
-        :class="{ 'traffic-flow__chart--active': active }"
-        :style="{ height: `${layout.height}px` }"
-        data-testid="traffic-flow-chart"
-      >
-        <ul class="traffic-flow__side traffic-flow__side--nodes" :aria-label="t('overview.flow.nodesAria')">
-          <li
-            v-for="node in nodes"
-            :key="node.key"
-            class="traffic-flow__item"
-            :style="itemStyle(node)"
-            data-testid="traffic-flow-node"
-            v-on="highlight(node.key)"
-          >
-            <component :is="node.to ? RouterLink : 'span'" :to="node.to || undefined" class="traffic-flow__name" :title="node.label">{{ node.label }}</component>
-            <span class="traffic-flow__meta tabular-nums">
-              <span v-if="node.offlineLabel" class="traffic-flow__offline"><StatusMark tone="danger" />{{ node.offlineLabel }}</span>
-              <span>{{ formatBytes(node.bytes) }}</span>
-            </span>
-            <span class="traffic-flow__bar" :class="{ 'traffic-flow__bar--danger': node.offline }" :style="barStyle(node)" aria-hidden="true"></span>
-          </li>
-        </ul>
-
-        <svg
-          class="traffic-flow__ribbons"
-          :viewBox="`0 0 100 ${layout.height}`"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-          focusable="false"
+        <div
+          v-else
+          class="traffic-flow__chart"
+          :class="{ 'traffic-flow__chart--active': active }"
+          :style="{ height: `${layout.height}px` }"
+          data-testid="traffic-flow-chart"
         >
-          <path
-            v-for="ribbon in layout.ribbons"
-            :key="ribbon.key"
-            :d="ribbon.path"
-            class="traffic-flow__ribbon"
-            :class="{
-              'traffic-flow__ribbon--danger': ribbon.offline,
-              'is-active': active === ribbon.key || active === ribbon.node || active === ribbon.service
-            }"
-            vector-effect="non-scaling-stroke"
-            data-testid="traffic-flow-ribbon"
-            @mouseenter="active = ribbon.key"
-            @mouseleave="active = ''"
-          >
-            <title>{{ ribbonTitle(ribbon) }}</title>
-          </path>
-        </svg>
-
-        <ul class="traffic-flow__side traffic-flow__side--services" :aria-label="t('overview.flow.servicesAria')">
-          <li
-            v-for="service in services"
-            :key="service.key"
-            class="traffic-flow__item"
-            :style="itemStyle(service)"
-            data-testid="traffic-flow-service"
-            v-on="highlight(service.key)"
-          >
-            <RouterLink :to="service.to" class="traffic-flow__name traffic-flow__name--split" :title="service.fullLabel">
-              <span>{{ service.label }}</span><span v-if="service.detail" class="traffic-flow__detail"> · {{ service.detail }}</span>
-            </RouterLink>
-            <span class="traffic-flow__meta tabular-nums">
-              <span>{{ formatBytes(service.bytes) }}</span>
-              <span v-if="service.diagnoseTo" class="traffic-flow__state" :title="t(`ui.status.${service.status}`)">
-                <StatusMark :status="service.status" />
-                <span class="visually-hidden">{{ t(`ui.status.${service.status}`) }}</span>
-                <RouterLink
-                  :to="service.diagnoseTo"
-                  class="traffic-flow__diagnose"
-                  :aria-label="t('overview.flow.diagnoseAria', { name: service.fullLabel })"
-                  data-testid="traffic-flow-diagnose"
-                >{{ t('overview.flow.diagnose') }}</RouterLink>
+          <ul class="traffic-flow__side traffic-flow__side--nodes" :aria-label="t('overview.flow.nodesAria')">
+            <li
+              v-for="node in nodes"
+              :key="node.key"
+              class="traffic-flow__item"
+              :style="itemStyle(node)"
+              data-testid="traffic-flow-node"
+              v-on="highlight(node.key)"
+            >
+              <component :is="node.to ? RouterLink : 'span'" :to="node.to || undefined" class="traffic-flow__name" :title="node.label">{{ node.label }}</component>
+              <span class="traffic-flow__meta tabular-nums">
+                <span v-if="node.offlineLabel" class="traffic-flow__offline"><StatusMark tone="danger" />{{ node.offlineLabel }}</span>
+                <span>{{ formatBytes(node.bytes) }}</span>
               </span>
-            </span>
-            <span class="traffic-flow__bar" :class="`traffic-flow__bar--${service.tone}`" :style="barStyle(service)" aria-hidden="true"></span>
-          </li>
-        </ul>
-      </div>
+              <span class="traffic-flow__bar" :class="{ 'traffic-flow__bar--danger': node.offline }" :style="barStyle(node)" aria-hidden="true"></span>
+            </li>
+          </ul>
 
-      <footer class="traffic-flow__notes" data-testid="traffic-flow-notes">
-        <p v-if="stale" class="traffic-flow__stale" role="status">
-          <StatusMark tone="warning" />{{ t('overview.flow.stale') }}
-          <BaseButton variant="secondary" size="sm" :loading="retrying" data-testid="traffic-flow-retry" @click="emit('retry')">{{ t('common.retry') }}</BaseButton>
-        </p>
-        <p>{{ t('overview.flow.notes.scope', { total: formatBytes(flow.total) }) }}</p>
-        <p v-for="note in flow.notes" :key="note.key" :data-note="note.key">{{ t(`overview.flow.notes.${note.key}`, note, note.count) }}</p>
-      </footer>
-    </template>
+          <svg
+            class="traffic-flow__ribbons"
+            :viewBox="`0 0 100 ${layout.height}`"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              v-for="ribbon in layout.ribbons"
+              :key="ribbon.key"
+              :d="ribbon.path"
+              class="traffic-flow__ribbon"
+              :class="{
+                'traffic-flow__ribbon--danger': ribbon.offline,
+                'is-active': active === ribbon.key || active === ribbon.node || active === ribbon.service
+              }"
+              vector-effect="non-scaling-stroke"
+              data-testid="traffic-flow-ribbon"
+              @mouseenter="active = ribbon.key"
+              @mouseleave="active = ''"
+            >
+              <title>{{ ribbonTitle(ribbon) }}</title>
+            </path>
+          </svg>
+
+          <ul class="traffic-flow__side traffic-flow__side--services" :aria-label="t('overview.flow.servicesAria')">
+            <li
+              v-for="service in services"
+              :key="service.key"
+              class="traffic-flow__item"
+              :style="itemStyle(service)"
+              data-testid="traffic-flow-service"
+              v-on="highlight(service.key)"
+            >
+              <RouterLink :to="service.to" class="traffic-flow__name traffic-flow__name--split" :title="service.fullLabel">
+                <span>{{ service.label }}</span><span v-if="service.detail" class="traffic-flow__detail"> · {{ service.detail }}</span>
+              </RouterLink>
+              <span class="traffic-flow__meta tabular-nums">
+                <span>{{ formatBytes(service.bytes) }}</span>
+                <span v-if="service.diagnoseTo" class="traffic-flow__state" :title="service.conclusion">
+                  <StatusMark :tone="service.tone" />
+                  <span class="visually-hidden">{{ service.conclusion }}</span>
+                  <RouterLink
+                    :to="service.diagnoseTo"
+                    class="traffic-flow__diagnose"
+                    :aria-label="t('overview.flow.diagnoseAria', { name: service.fullLabel })"
+                    data-testid="traffic-flow-diagnose"
+                  >{{ t('overview.flow.diagnose') }}</RouterLink>
+                </span>
+              </span>
+              <span class="traffic-flow__bar" :class="`traffic-flow__bar--${service.tone}`" :style="barStyle(service)" aria-hidden="true"></span>
+            </li>
+          </ul>
+        </div>
+
+        <footer class="traffic-flow__notes" data-testid="traffic-flow-notes">
+          <p>{{ t('overview.flow.notes.scope', { total: formatBytes(flow.total) }) }}</p>
+          <p v-for="note in flow.notes" :key="note.key" :data-note="note.key">{{ t(`overview.flow.notes.${note.key}`, note, note.count) }}</p>
+        </footer>
+      </template>
+    </div>
   </section>
 </template>
 
 <script setup>
-import { computed, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { RouterLink } from 'vue-router'
 import BaseButton from '../base/BaseButton.vue'
 import ErrorState from '../base/ErrorState.vue'
@@ -159,9 +171,8 @@ import SkeletonList from '../base/SkeletonList.vue'
 import StatusMark from '../base/StatusMark.vue'
 import TrafficTableToggle from '../traffic/TrafficTableToggle.vue'
 import { serviceEntryLabel } from '../../api/serviceModel'
-import { serviceDisplayName } from '../service/list/servicePresenter'
+import { serviceDisplayName, serviceHeadline } from '../service/list/servicePresenter'
 import { formatBytes, formatPercentage } from '../../utils/trafficStats'
-import { statusTone } from '../../utils/statusSemantics'
 import { useI18n } from '../../i18n'
 import { layoutTrafficFlow } from './flowModel'
 
@@ -173,10 +184,23 @@ const props = defineProps({
   error: { type: String, default: '' },
   retrying: { type: Boolean, default: false },
   // The last refresh failed; `flow` still holds the previous numbers.
-  stale: { type: Boolean, default: false }
+  stale: Boolean,
+  updated: { type: String, default: '' },
+  expandable: Boolean,
+  expanded: Boolean
 })
-const emit = defineEmits(['retry'])
-const { t } = useI18n()
+const emit = defineEmits(['retry', 'toggle'])
+const { t, locale } = useI18n()
+const open = computed(() => !props.expandable || props.expanded)
+async function toggle(event) {
+  const trigger = event.currentTarget
+  emit('toggle')
+  await nextTick()
+  const viewport = trigger.closest('main')
+  if (open.value && viewport && viewport.getBoundingClientRect().bottom - trigger.getBoundingClientRect().bottom < 280) {
+    trigger.closest('section').scrollIntoView?.({ block: 'start' })
+  }
+}
 const headingId = `traffic-flow-${useId()}`
 const showTable = ref(false)
 // Key of the node, service or ribbon under the pointer or keyboard focus.
@@ -237,6 +261,7 @@ function presentService(row) {
   const to = `/services/${encodeURIComponent(row.id)}`
   const label = serviceDisplayName(row.service, t)
   const detail = serviceDetails.value.get(row.key) || ''
+  const headline = row.attention ? serviceHeadline(row.service, t, locale.value) : null
   return {
     ...row,
     label,
@@ -244,7 +269,8 @@ function presentService(row) {
     fullLabel: detail ? `${label} · ${detail}` : label,
     to,
     diagnoseTo: row.attention ? `${to}?tab=diagnostics` : '',
-    tone: row.attention ? statusTone(row.status) : 'meter'
+    conclusion: headline?.label,
+    tone: headline?.tone || 'meter'
   }
 }
 
@@ -298,6 +324,23 @@ const barStyle = (row) => ({ top: `${row.barTop}px`, height: `${Math.max(2, row.
   gap: var(--space-3);
 }
 
+.traffic-flow__content { display: grid; gap: var(--space-4); min-width: 0; }
+.traffic-flow--closed { padding-block: var(--space-1); }
+.traffic-flow__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.traffic-flow__toggle:hover { color: var(--color-primary); }
+.traffic-flow__toggle:focus-visible { outline-offset: 2px; }
+
 .traffic-flow__heading {
   display: flex;
   flex-wrap: wrap;
@@ -331,6 +374,7 @@ const barStyle = (row) => ({ top: `${row.barTop}px`, height: `${Math.max(2, row.
 }
 
 .traffic-flow__message strong { color: var(--color-text-secondary); font-weight: var(--font-medium); }
+.traffic-flow__message span { min-width: 0; overflow-wrap: anywhere; }
 
 .traffic-flow__loading { min-height: 24rem; align-content: start; }
 
@@ -480,7 +524,8 @@ a.traffic-flow__name:hover { color: var(--color-primary); text-decoration: under
 .traffic-flow__table :is(th, td):first-child { padding-inline-start: 0; }
 .traffic-flow__table :is(th, td):last-child { padding-inline-end: 0; }
 .traffic-flow__table .traffic-flow__number { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.traffic-flow__table .traffic-flow__name { margin-inline-end: var(--space-2); overflow-wrap: break-word; word-break: normal; white-space: normal; }
+.traffic-flow__table .traffic-flow__name { margin-inline-end: var(--space-2); overflow-wrap: anywhere; word-break: normal; white-space: normal; }
+.traffic-flow__table .traffic-flow__state { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
 
 .traffic-flow__notes {
   display: grid;
@@ -493,7 +538,8 @@ a.traffic-flow__name:hover { color: var(--color-primary); text-decoration: under
 .traffic-flow__stale { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--color-warning-text); }
 
 @media (max-width: 640px) {
-  .traffic-flow { padding: var(--space-3-5) var(--space-4); }
+  .traffic-flow { padding-inline: var(--space-4); }
+  .traffic-flow:not(.traffic-flow--closed) { padding-block: var(--space-3-5); }
   /* Few rows on this side: long node names may take two lines. */
   .traffic-flow__side--nodes .traffic-flow__name {
     display: -webkit-box;
@@ -503,6 +549,11 @@ a.traffic-flow__name:hover { color: var(--color-primary); text-decoration: under
     word-break: normal;
     white-space: normal;
   }
+}
+
+@container (max-width: 285px) {
+  .traffic-flow__chart { grid-template-columns: minmax(0, 1fr) 2rem minmax(0, 1.25fr); }
+  .traffic-flow__meta { line-height: 1.15; }
 }
 
 @media (prefers-reduced-motion: reduce) {

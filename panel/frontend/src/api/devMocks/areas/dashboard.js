@@ -1,6 +1,9 @@
 // Area: dashboard attention summary.
-import { api, isDev, sleep } from './_shared.js'
+import { api, isDev, readDevMockFlags, sleep } from './_shared.js'
+import { serviceNeedsAttention } from '../../serviceModel.js'
+import { getAgentStatus } from '../../../utils/agentHelpers.js'
 import { mockAgents } from './_agentFixtures.js'
+import { mockRelayListenerById } from './relay.js'
 import { mockCertsByAgent } from './certs.js'
 import { mockTrafficAgents } from './traffic.js'
 import { listMockServiceViews, mockServiceReference, mockServicesUsingDomain } from './services.js'
@@ -8,15 +11,9 @@ import { listMockServiceViews, mockServiceReference, mockServicesUsingDomain } f
 export async function fetchDashboardAttention() {
   if (isDev) {
     await sleep()
-    const offlineIds = mockAgents.filter(a => a.status !== 'online').map(a => a.id)
-    const syncFailedIds = mockAgents.filter((a) => {
-      if (a.status !== 'online') return false
-      const failed = a.last_apply_status && a.last_apply_status !== 'success'
-      if (!failed) return false
-      if (a.desired_revision > a.current_revision && (a.last_apply_revision || 0) < a.desired_revision) return false
-      return true
-    }).map(a => a.id)
-    const blockedIds = mockTrafficAgents().filter(a => a.blocked).map(a => a.agent_id)
+    const offlineIds = mockAgents.filter(a => getAgentStatus(a) === 'offline').map(a => a.id)
+    const syncFailedIds = mockAgents.filter(a => getAgentStatus(a) === 'failed').map(a => a.id)
+    const blockedIds = readDevMockFlags().trafficStatsEnabled === false ? [] : mockTrafficAgents().filter(a => a.blocked).map(a => a.agent_id)
     const now = Date.now()
     const threshold = now + 30 * 24 * 60 * 60 * 1000
     const expiringItems = []
@@ -35,9 +32,16 @@ export async function fetchDashboardAttention() {
     }
     // Service summary and the services affected by node problems.
     const views = listMockServiceViews()
-    const servicesOn = (agentIds) => views
-      .filter((view) => view.nodes.some((node) => agentIds.includes(node.agent_id)))
-      .map(mockServiceReference)
+    const servicesOn = (agentIds) => {
+      const ids = new Set(agentIds)
+      if (!ids.size) return []
+      return views.filter(view =>
+        ids.has(view.entry_agent_id) || ids.has(view.service_agent_id) ||
+        view.nodes.some(node => ids.has(node.agent_id)) ||
+        view.routing?.relay_layers?.flat().some(id => ids.has(mockRelayListenerById(id)?.agent_id))
+      ).map(mockServiceReference)
+    }
+    const attention = views.filter(serviceNeedsAttention)
     const byStatus = {}
     for (const view of views) byStatus[view.status] = (byStatus[view.status] || 0) + 1
     return {
@@ -52,7 +56,9 @@ export async function fetchDashboardAttention() {
         web: views.filter((view) => view.kind === 'web').length,
         port: views.filter((view) => view.kind === 'port').length,
         by_status: byStatus,
-        attention: views.filter((view) => ['failed', 'degraded', 'blocked'].includes(view.status)).map(mockServiceReference)
+        impaired: attention.filter(view => ['failed', 'degraded'].includes(view.status)).map(mockServiceReference),
+        blocked: attention.filter(view => view.status === 'blocked').map(mockServiceReference),
+        attention: attention.map(mockServiceReference)
       }
     }
   }

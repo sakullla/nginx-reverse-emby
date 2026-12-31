@@ -36,9 +36,10 @@
           <span class="onboarding__state-icon" :class="issueIcon"></span>
         </span>
         <h2>{{ t(`overview.onboarding.${nodeIssue}Title`) }}</h2>
+        <strong v-if="issueNode" class="onboarding__node-name">{{ issueNode.name || issueNode.id }}</strong>
         <p>{{ t(`overview.onboarding.${nodeIssue}Hint`) }}</p>
         <div class="onboarding__actions">
-          <BaseButton :to="nodeTarget" data-testid="onboarding-add-node">
+          <BaseButton :to="nodeTarget" :variant="secondary ? 'secondary' : 'primary'" data-testid="onboarding-add-node">
             {{ t(`overview.onboarding.${nodeIssue}Action`) }}
             <span class="i-ph-arrow-right" aria-hidden="true"></span>
           </BaseButton>
@@ -69,6 +70,7 @@
           <BaseButton
             v-if="firstWebUrl"
             :href="firstWebUrl"
+            :variant="secondary ? 'secondary' : 'primary'"
             target="_blank"
             rel="noopener noreferrer"
             data-testid="onboarding-open-entry"
@@ -78,7 +80,7 @@
           </BaseButton>
           <BaseButton
             :to="inspectTarget"
-            :variant="firstWebUrl ? 'secondary' : 'primary'"
+            :variant="firstWebUrl || secondary ? 'secondary' : 'primary'"
             data-testid="onboarding-inspect-service"
           >
             {{ inspectLabel }}
@@ -168,6 +170,9 @@ const props = defineProps({
   // Online node count from server counts; when set, `agents` is not needed.
   onlineAgentCount: { type: Number, default: null },
   nodeIssue: { type: String, default: '' },
+  issueNode: { type: Object, default: null },
+  issueFilter: { type: String, default: '' },
+  secondary: Boolean,
   refreshing: { type: Boolean, default: false },
   loaded: { type: Boolean, default: false }
 })
@@ -192,7 +197,13 @@ const nodeIssue = computed(() => props.nodeIssue || (
   onlineAgentCount.value > 0 ? '' : props.agents.length ? 'offline' : 'join'
 ))
 const hasOnlineAgent = computed(() => !nodeIssue.value)
-const nodeTarget = computed(() => nodeIssue.value === 'offline' ? '/agents?status=offline' : '/agents')
+const nodeTarget = computed(() => {
+  if (props.issueNode?.id) return `/agents/${encodeURIComponent(props.issueNode.id)}`
+  if (nodeIssue.value === 'offline') return '/agents?status=offline'
+  if (nodeIssue.value === 'upgrade') return '/agents?status=upgrade'
+  if (props.issueFilter) return `/agents?status=${encodeURIComponent(props.issueFilter)}`
+  return '/agents'
+})
 const issueIcon = computed(() => ({
   offline: 'i-ph-wifi-slash',
   upgrade: 'i-ph-arrow-circle-up',
@@ -331,6 +342,7 @@ function markVerifyDone() {
 }
 
 .onboarding:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.onboarding__node-name { overflow-wrap: anywhere; }
 
 .onboarding__header,
 .onboarding__steps,

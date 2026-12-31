@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import TrafficFlow from './TrafficFlow.vue'
 import { buildTrafficFlow } from './flowModel'
-import { setLocale } from '../../i18n'
+import { serviceHeadline } from '../service/list/servicePresenter'
+import { setLocale, t } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
 
 const RouterLinkStub = { name: 'RouterLink', props: ['to'], template: '<a :href="to"><slot /></a>' }
@@ -90,7 +91,7 @@ describe('TrafficFlow', () => {
     expect(wrapper.find('[data-testid="traffic-flow-chart"]').exists()).toBe(false)
     const rows = wrapper.findAll('[data-testid="traffic-flow-table"] tbody tr').map((row) => row.findAll('td').map((cell) => cell.text()))
     expect(rows).toEqual([
-      ['node-a', 'service-1失败 诊断', '4.00 KiB', '50%'],
+      ['node-a', `service-1${serviceHeadline(services[0], t).label} 诊断`, '4.00 KiB', '50%'],
       ['node-b离线', 'service-2', '3.00 KiB', '38%'],
       ['hidden', 'service-3', '1.00 KiB', '13%']
     ])

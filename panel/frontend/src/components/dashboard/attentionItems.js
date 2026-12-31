@@ -1,187 +1,180 @@
-// Overview attention items: GET /dashboard/attention plus the offline, failed
-// and upgrade pages of the node list, as rows in two groups:
-//   impact  affects access now: failing services, offline and blocked nodes
-//   plan    needs planning: undelivered changes, sync failures, renewals, upgrades
+// /dashboard/attention owns the complete, authorized service sets. The
+// small /agents pages add names and counts, never service membership.
 import { AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE } from '../../api/serviceReferences'
 import { ALL_AGENTS_FILTER } from '../../utils/agentFilter'
 
 export const ATTENTION_GROUPS = Object.freeze(['impact', 'plan'])
-// The overview counts the certificates of every node. Without a scope the
-// certificate page falls back to the remembered node.
 export const ALL_CERTS_PATH = `/certs?agentId=${ALL_AGENTS_FILTER}`
 
 function countOf(value) {
-  return Math.max(0, Number(value) || 0)
+  return Number.isSafeInteger(value) && value > 0 ? value : 0
 }
 
 function agentPath(id, tab = '') {
   return `/agents/${encodeURIComponent(id)}${tab ? `?tab=${tab}` : ''}`
 }
 
-function servicePath(id) {
-  return `/services/${encodeURIComponent(id)}`
+// A service can appear on multiple nodes and in several issue groups. Count
+// its ID once, even across older clients that returned string IDs.
+function uniqueReferences(items) {
+  const refs = new Map()
+  for (const ref of Array.isArray(items) ? items : []) {
+    const id = String(ref?.id ?? '').trim()
+    if (!id || id === '0') continue
+    if (!refs.has(id) || !refs.get(id).name) refs.set(id, ref)
+  }
+  return [...refs.values()]
 }
 
 export function uniqueAffectedCount(items) {
-  if (!Array.isArray(items) || !items.length) return 0
-  const ids = new Set()
-  for (const item of items) {
-    if (item?.id != null) ids.add(item.id)
+  return uniqueReferences(items).length
+}
+
+function serviceLinks(refs) {
+  const names = new Set()
+  const repeated = new Set()
+  for (const ref of refs) {
+    if (names.has(ref.name)) repeated.add(ref.name)
+    names.add(ref.name)
   }
-  return ids.size
+  return refs.map(({ id, name }) => ({
+    key: id,
+    label: !name ? `#${id}` : repeated.has(name) ? `${name} · #${id}` : name,
+    to: `/services/${encodeURIComponent(id)}`
+  }))
+}
+
+// No total when a legacy response lacks IDs. An association is not proof
+// that the service is down, or that the node caused a service failure.
+export function relatedServices(items) {
+  const current = items.filter(item => item.group === 'impact')
+  if (current.some(item => !item.references)) return []
+  return serviceLinks(uniqueReferences(current.flatMap(item => item.references)))
 }
 
 export function agentNeedsUpgrade(agent) {
   return agent?.needs_upgrade === true || agent?.config_blocked === AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE
 }
 
-// Two sources describe the same nodes: the attention summary (counts, ids and
-// affected services) and the node list (counts and names). The larger count
-// wins, so a failed or slightly older source never hides a problem.
 function nodeIssue(group, listed, names) {
-  const ids = Array.isArray(group?.agent_ids) ? group.agent_ids : []
-  const rows = Array.isArray(listed?.nodes) ? listed.nodes.filter((node) => node?.id) : []
-  const nodes = rows.length
-    ? rows.map((node) => ({ id: node.id, name: node.name || node.id }))
-    : ids.filter((id) => names.get(id)).map((id) => ({ id, name: names.get(id) }))
+  const ids = [...new Set((group?.agent_ids || []).filter(Boolean))]
+  const rows = (listed?.nodes || []).filter(node => node?.id)
+  const count = countOf(listed?.count ?? group?.count)
+  // Polls can straddle a change. Never pair yesterday's affected services
+  // or a single-object shortcut with a different set of nodes.
+  const consistent = ids.length === count && rows.every(node => ids.includes(node.id))
+  const references = consistent && Array.isArray(group?.affected_services) ? uniqueReferences(group.affected_services) : null
+  const nodes = rows.length ? rows : consistent ? ids.filter(id => names.get(id)).map(id => ({ id, name: names.get(id) })) : []
   return {
-    count: Math.max(countOf(group?.count), countOf(listed?.count)),
-    affected: uniqueAffectedCount(group?.affected_services),
-    ids: ids.length ? ids : nodes.map((node) => node.id),
-    links: nodes.map((node) => ({ key: node.id, label: node.name, to: agentPath(node.id) }))
+    count,
+    references,
+    affected: references?.length ?? null,
+    ids: consistent ? ids : rows.map(node => node.id),
+    links: nodes.map(node => ({ key: node.id, label: node.name || node.id, to: agentPath(node.id) }))
   }
 }
 
-// The summary lists the services of all three problem states without saying
-// which is which. `statuses` (id -> status) tells them apart where known; once
-// it accounts for a whole group, the remaining services are the other group.
-function serviceItems(summary, statuses) {
-  const byStatus = summary?.by_status || {}
-  const listed = Array.isArray(summary?.attention) ? summary.attention.filter((item) => item?.id != null) : []
-  const degraded = countOf(byStatus.degraded)
-  const undelivered = countOf(byStatus.blocked)
-  // A summary without counts still lists the services: treat them as failing.
-  const failed = Math.max(countOf(byStatus.failed), listed.length - degraded - undelivered)
-  const failing = failed + degraded
-  const known = (keys) => listed.filter((item) => keys.includes(statuses.get(item.id)))
-  const without = (rows) => listed.filter((item) => !rows.includes(item))
-  let failingRows = known(['failed', 'degraded'])
-  let undeliveredRows = known(['blocked'])
-  if (!undelivered) failingRows = listed
-  else if (!failing) undeliveredRows = listed
-  else if (listed.length === failing + undelivered) {
-    if (failingRows.length === failing) undeliveredRows = without(failingRows)
-    else if (undeliveredRows.length === undelivered) failingRows = without(undeliveredRows)
+// Older summaries supplied a single list without per-group IDs. Use known
+// memberships only, never classify a certificate or backend check as failed.
+function legacyReferences(listed, statuses, impairedCount, blockedCount) {
+  let impaired = listed.filter(ref => ['failed', 'degraded'].includes(statuses.get(ref.id)))
+  let blocked = listed.filter(ref => statuses.get(ref.id) === 'blocked')
+  if (listed.length === impairedCount + blockedCount) {
+    if (impaired.length === impairedCount) blocked = listed.filter(ref => !impaired.includes(ref))
+    else if (blocked.length === blockedCount) impaired = listed.filter(ref => !blocked.includes(ref))
   }
-  const linksOf = (rows) => rows.map((item) => ({ key: item.id, label: item.name || `#${item.id}`, to: servicePath(item.id) }))
-  const items = []
+  return { impaired, blocked }
+}
 
-  if (failing > 0) {
-    const links = linksOf(failingRows)
-    const both = failed > 0 && degraded > 0
-    // No filter covers "failed or degraded" alone: "attention" also lists
-    // undelivered changes, so then the button opens the failed ones and the
-    // degraded ones have their own link.
-    const status = both ? (undelivered ? 'failed' : 'attention') : (failed ? 'failed' : 'degraded')
+function serviceItems(summary, statuses) {
+  if (!summary) return []
+  const byStatus = summary.by_status || {}
+  const failed = countOf(byStatus.failed)
+  const degraded = countOf(byStatus.degraded)
+  const listed = uniqueReferences(summary.attention)
+  const legacy = legacyReferences(listed, statuses, failed + degraded, countOf(byStatus.blocked))
+  const impaired = Array.isArray(summary.impaired) ? uniqueReferences(summary.impaired) : legacy.impaired
+  const blocked = Array.isArray(summary.blocked) ? uniqueReferences(summary.blocked) : legacy.blocked
+  const impairedCount = failed + degraded || impaired.length
+  const blockedCount = countOf(byStatus.blocked) || blocked.length
+  const items = []
+  function add(key, group, tone, count, refs, status) {
+    if (!count) return
+    const links = serviceLinks(refs)
+    const single = count === 1 && links.length === 1
+    const parts = key === 'services' && failed && degraded
+      ? [{ key: 'failed', count: failed, to: '/services?status=failed' }, { key: 'degraded', count: degraded, to: '/services?status=degraded' }]
+      : []
     items.push({
-      key: 'services',
-      group: 'impact',
-      tone: failed ? 'danger' : 'warning',
-      count: failing,
-      affected: 0,
-      to: failing === 1 && links.length === 1 ? links[0].to : `/services?status=${status}`,
-      cta: both && undelivered ? 'failedServices' : 'services',
-      parts: both
-        ? [{ key: 'failed', count: failed, to: '/services?status=failed' }, { key: 'degraded', count: degraded, to: '/services?status=degraded' }]
-        : [],
-      // A few names help; next to two counts a sample of many does not.
-      links: both && failing > 3 ? [] : links
-    })
-  }
-  if (undelivered > 0) {
-    const links = linksOf(undeliveredRows)
-    items.push({
-      key: 'undelivered',
-      group: 'plan',
-      tone: 'warning',
-      count: undelivered,
-      affected: 0,
-      to: undelivered === 1 && links.length === 1 ? links[0].to : '/services?status=blocked',
+      key, group, tone, count, parts,
+      references: refs.length === count ? refs : null,
+      serviceId: single ? refs[0].id : null,
+      to: single ? links[0].to : `/services?status=${status}`,
       cta: 'services',
-      parts: [],
-      links
+      links: parts.length && count > 3 ? [] : links
     })
   }
+
+  // A legacy single-state link remains usable on an older panel. The
+  // union always needs its own exact query, regardless of other issues.
+  const status = Array.isArray(summary.impaired) || (failed && degraded) ? 'impaired' : failed ? 'failed' : 'degraded'
+  add('services', 'impact', failed ? 'danger' : 'warning', impairedCount, impaired, status)
+  if (listed.length > impairedCount + blockedCount) {
+    const known = new Set([...impaired, ...blocked].map(ref => String(ref.id)))
+    const rest = listed.filter(ref => !known.has(String(ref.id)))
+    const count = listed.length - impairedCount - blockedCount
+    // The attention filter is wider than this row. Name its actual total
+    // on the button and expose each additional object independently.
+    add('review', 'impact', 'warning', count, rest.length === count ? rest : [], 'attention')
+    const review = items.at(-1)
+    if (!review.serviceId && count !== listed.length) review.allCount = listed.length
+  }
+  add('undelivered', 'plan', 'warning', blockedCount, blocked, 'blocked')
   return items
 }
 
-/**
- * Build the attention rows in display order:
- * { key, group, tone, count, affected, to, cta, parts, links }.
- * `links` ({ key, label, to }) names the first affected nodes or services;
- * `count` may be larger. `to` is empty when no page shows exactly this set.
- *
- * `attention` may be null (not loaded or failed). `fleet` comes from the node
- * list: { offline, sync, upgrade } each { count, nodes }; `names` (Map) holds
- * names of nodes the list cannot be filtered by, and `statuses` (Map) known
- * service states.
- */
 export function buildAttentionItems(attention, fleet = {}) {
-  const a = attention && typeof attention === 'object' ? attention : null
   const names = fleet.names || new Map()
-  const list = serviceItems(a?.services, fleet.statuses || new Map())
+  const items = serviceItems(attention?.services, fleet.statuses || new Map())
 
-  const addNodes = (key, group, tone, summary, listed, filter) => {
-    const { count, affected, ids, links } = nodeIssue(summary, listed, names)
-    if (count > 0) {
-      const to = count === 1 && ids.length === 1 ? agentPath(ids[0]) : filter
-      list.push({ key, group, tone, count, affected, to, cta: 'nodes', parts: [], links })
-    }
+  function addNodes(key, group, tone, summary, listed, filter) {
+    const issue = nodeIssue(summary, listed, names)
+    if (!issue.count) return
+    const single = issue.count === 1 && issue.ids.length === 1
+    const to = single ? agentPath(issue.ids[0]) : filter
+    items.push({ ...issue, key, group, tone, to, cta: 'nodes', parts: [] })
   }
-  addNodes('offline', 'impact', 'danger', a?.offline, fleet.offline, '/agents?status=offline')
-  addNodes('sync', 'plan', 'warning', a?.sync_failed, fleet.sync, '/agents?status=failed')
+  addNodes('offline', 'impact', 'danger', attention?.offline, fleet.offline, '/agents?status=offline')
+  addNodes('sync', 'plan', 'warning', attention?.sync_failed, fleet.sync, '/agents?status=failed')
   addNodes('upgrade', 'plan', 'warning', null, fleet.upgrade, '/agents?status=upgrade')
 
-  // The node list has no filter for blocked traffic: every node is linked.
-  const blocked = nodeIssue(a?.blocked, null, names)
-  if (blocked.count > 0) {
-    const links = blocked.ids.map((id) => ({ key: id, label: names.get(id) || id, to: agentPath(id, 'traffic') }))
-    list.push({
-      key: 'blocked',
-      group: 'impact',
-      tone: 'danger',
-      count: blocked.count,
-      affected: blocked.affected,
-      to: links.length === 1 ? links[0].to : '',
-      cta: 'quota',
-      parts: [],
-      links
+  // There is no blocked-traffic filter. Keep every quota link reachable.
+  const blocked = nodeIssue(attention?.blocked, null, names)
+  if (blocked.count) {
+    const links = blocked.ids.map(id => ({ key: id, label: names.get(id) || id, to: agentPath(id, 'traffic') }))
+    items.push({
+      ...blocked, key: 'blocked', group: 'impact', tone: 'danger',
+      to: blocked.count === 1 && links.length === 1 ? links[0].to : '',
+      cta: 'quota', parts: [], links
     })
   }
 
-  const certs = a?.expiring_certs
-  if (countOf(certs?.count) > 0) {
-    const items = Array.isArray(certs.items) ? certs.items : []
-    const dates = items.map((item) => Date.parse(item?.not_after)).filter(Number.isFinite)
-    list.push({
-      key: 'certs',
-      group: 'plan',
-      tone: 'warning',
-      count: countOf(certs.count),
-      affected: uniqueAffectedCount(items.flatMap((item) => item?.affected_services || [])),
+  const certs = attention?.expiring_certs
+  if (countOf(certs?.count)) {
+    const entries = Array.isArray(certs.items) ? certs.items : []
+    const dates = entries.map(item => Date.parse(item?.not_after)).filter(Number.isFinite)
+    items.push({
+      key: 'certs', group: 'plan', tone: 'warning', count: certs.count,
+      affected: uniqueAffectedCount(entries.flatMap(item => item?.affected_services || [])),
       expiresAt: dates.length ? Math.min(...dates) : null,
-      to: `${ALL_CERTS_PATH}&expiring=true`,
-      cta: 'certs',
-      parts: [],
-      links: []
+      to: `${ALL_CERTS_PATH}&expiring=true`, cta: 'certs', parts: [], links: []
     })
   }
-
-  return sortAttentionItems(list)
+  return sortAttentionItems(items)
 }
 
-// Fixed order: rows do not change places while the numbers refresh.
-const KEY_ORDER = ['services', 'offline', 'blocked', 'undelivered', 'sync', 'certs', 'upgrade']
+// Fixed within each group so live updates don't reshuffle controls.
+const KEY_ORDER = ['services', 'review', 'offline', 'blocked', 'undelivered', 'sync', 'certs', 'upgrade']
 
 export function sortAttentionItems(items) {
   return [...items].sort((left, right) => KEY_ORDER.indexOf(left.key) - KEY_ORDER.indexOf(right.key))

@@ -497,6 +497,38 @@ describe('DashboardTrafficModule', () => {
     expect(wrapper.findComponent({ name: 'TrafficTrendChart' }).exists()).toBe(true)
   })
 
+  it('keeps previous data and surfaces its age inside the ranking until a retry succeeds', async () => {
+    const wrapper = await mountModule()
+    const before = wrapper.get('[data-testid="traffic-telemetry"]').text()
+    await wrapper.get('[data-testid="traffic-open-ranking"]').trigger('click')
+    fetchTrafficAggregate.mockRejectedValueOnce(new Error('refresh unavailable'))
+    await wrapper.vm.refresh()
+    await settleAsyncWork()
+    expect(wrapper.get('[data-testid="traffic-telemetry"]').text()).toBe(before)
+    expect(wrapper.get('[data-testid="traffic-error"]').text()).toContain('刷新失败')
+    const error = inBody('traffic-ranking-error')[0]
+    expect(error.textContent).toContain('刷新失败')
+    error.querySelector('button').click()
+    await settleAsyncWork()
+    expect(inBody('traffic-ranking-error')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="traffic-error"]').exists()).toBe(false)
+  })
+
+  it('removes cached totals and ranking entries if the server revokes access', async () => {
+    const wrapper = await mountModule()
+    await openRanking(wrapper)
+    expect(inBody('top-node-item')).toHaveLength(2)
+    fetchTrafficAggregate.mockRejectedValueOnce(Object.assign(new Error('access revoked'), { response: { status: 403 } }))
+    await wrapper.vm.refresh()
+    await settleAsyncWork()
+    expect(wrapper.find('[data-testid="traffic-telemetry"]').exists()).toBe(false)
+    expect(inBody('top-node-item')).toHaveLength(0)
+    inBody('traffic-ranking-error')[0].querySelector('button').click()
+    await settleAsyncWork()
+    expect(inBody('traffic-ranking-error')).toHaveLength(0)
+    expect(inBody('top-node-item')).toHaveLength(2)
+  })
+
   it('filters to one node through NodePicker and back to all nodes on clear', async () => {
     aggregateByRequest = {
       all: buildAggregate(),

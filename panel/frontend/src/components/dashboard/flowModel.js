@@ -5,13 +5,13 @@
 // at the network interface (and can be calibrated), so the two are never
 // subtracted from each other: "other" always means other listed services.
 
+import { serviceNeedsAttention } from '../../api/serviceModel.js'
+
 export const FLOW_MAX_NODES = 4
 export const FLOW_MAX_SERVICES = 7
 // Distinct from each other: the page highlights rows and ribbons by key.
 const OTHER_NODES = 'node:*other'
 const OTHER_SERVICES = 'service:*other'
-// Same states as the "attention" filter of the service list.
-const ATTENTION_STATUSES = new Set(['failed', 'degraded', 'blocked'])
 
 function text(value) {
   return value == null ? '' : String(value).trim()
@@ -98,7 +98,7 @@ export function buildTrafficFlow({
       id: service.id,
       service,
       status: text(service.status),
-      attention: ATTENTION_STATUSES.has(text(service.status)),
+      attention: serviceNeedsAttention(service),
       nodeId,
       bytes
     })

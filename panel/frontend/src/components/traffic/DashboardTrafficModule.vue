@@ -36,7 +36,7 @@
         @update:model-value="selectNode"
         @close="onPickerClose"
       />
-      <span v-if="selectedAgentId && !switching && aggregateQuery.data.value" class="tabular-nums" data-testid="kpi-used">
+      <span v-if="selectedAgentId && !switching && aggregateData" class="tabular-nums" data-testid="kpi-used">
         {{ t('overview.traffic.nodeUsed', { used: selectedSummary ? formatBytes(selectedSummary.used) : '—' }) }}
       </span>
     </div>
@@ -68,12 +68,13 @@
         data-testid="traffic-error"
         :title="t('overview.traffic.errorTitle')"
         :message="trafficErrorMessage"
+        :retry-label="t('common.retry')"
         :retrying="retryingTraffic"
         @retry="retryTraffic"
       />
 
       <TrafficTrendChart
-        v-if="aggregateQuery.data.value"
+        v-if="aggregateData"
         class="dashboard-traffic__chart"
         :class="{ 'dashboard-traffic__chart--plot': !showTable }"
         defer-until-visible
@@ -89,7 +90,7 @@
         :empty-description="t('overview.traffic.emptyTrendDesc')"
       />
 
-      <footer v-if="aggregateQuery.data.value && !switching" class="dashboard-traffic__footer">
+      <footer v-if="aggregateData && !switching" class="dashboard-traffic__footer">
         <div v-if="showQuota" class="dashboard-traffic__quota" :title="quotaDetails" data-testid="traffic-quota">
           <span :class="`dashboard-traffic__quota--${quotaColorThreshold(selectedSummary.percent)}`" data-testid="kpi-remaining">
             {{ t('overview.traffic.quotaLeft', { remaining: formatBytes(selectedSummary.remaining), quota: formatBytes(selectedSummary.quota) }) }}
@@ -123,6 +124,11 @@
           :options="rankingOptions"
           :aria-label="t('overview.traffic.topTitle')"
         />
+        <ErrorState
+          v-if="showTrafficError" compact data-testid="traffic-ranking-error"
+          :title="t('overview.traffic.errorTitle')" :message="trafficErrorMessage"
+          :retry-label="t('common.retry')" :retrying="retryingTraffic" @retry="retryTraffic"
+        />
         <SkeletonList v-if="switching || aggregateQuery.isLoading.value" variant="rows" :count="3" :label="t('overview.traffic.loading')" />
         <ol v-else-if="ranking.length" class="traffic-ranking__list">
           <li v-for="(row, index) in ranking" :key="row.key">
@@ -143,7 +149,7 @@
           </li>
         </ol>
         <EmptyState
-          v-else
+          v-else-if="!showTrafficError"
           compact
           data-testid="top-empty"
           :title="t(rankingMode === 'rules' ? 'overview.traffic.emptyServicesTitle' : 'overview.traffic.emptyNodesTitle')"
@@ -175,9 +181,10 @@ import ErrorState from '../base/ErrorState.vue'
 import SkeletonList from '../base/SkeletonList.vue'
 import { formatBytes, quotaColorThreshold, summarizeTrafficUsage } from '../../utils/trafficStats.js'
 import { useI18n } from '../../i18n/index.js'
+import { readableSnapshot, snapshotTime } from '../dashboard/snapshot'
 
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const headingId = `dashboard-traffic-${useId()}`
 const showTable = ref(false)
@@ -261,8 +268,13 @@ function hidePicker() {
 }
 
 const aggregateQuery = useTrafficAggregate(selectedAgentId, trafficStatsEnabled, granularity)
+const aggregateData = computed(() => readableSnapshot(aggregateQuery))
 const showTrafficError = computed(() => Boolean(aggregateQuery.isError?.value))
-const trafficErrorMessage = computed(() => aggregateQuery.error?.value?.message || t('overview.traffic.errorFallback'))
+const trafficErrorMessage = computed(() => {
+  const reason = aggregateQuery.error?.value?.message || t('overview.traffic.errorFallback')
+  const time = snapshotTime(aggregateQuery.dataUpdatedAt.value, locale.value)
+  return time && aggregateData.value ? `${reason} · ${t('overview.stale', { time })}` : reason
+})
 const retryingTraffic = computed(() => Boolean(aggregateQuery.isFetching?.value))
 
 function retryTraffic() {
@@ -270,6 +282,7 @@ function retryTraffic() {
 }
 
 defineExpose({
+  showingTotals: computed(() => !selectedAgentId.value && granularity.value === 'day'),
   refresh: (options) => aggregateQuery.refetch(options),
   openRanking
 })
@@ -278,7 +291,7 @@ defineExpose({
 // node's numbers or ranking under the name of a newly selected node.
 const switching = computed(() => Boolean(aggregateQuery.isPlaceholderData?.value))
 const scopedAgents = computed(() => {
-  const agents = aggregateQuery.data.value?.agents || []
+  const agents = aggregateData.value?.agents || []
   return selectedAgentId.value ? agents.filter(a => a.agent_id === selectedAgentId.value) : agents
 })
 
@@ -297,7 +310,7 @@ function categoryLabel(category) {
   }
 }
 
-const trendPoints = computed(() => normalizePoints(aggregateQuery.data.value?.trend))
+const trendPoints = computed(() => normalizePoints(aggregateData.value?.trend))
 
 function hasCategoryData(points) {
   return (points || []).some((point) => {
@@ -309,7 +322,7 @@ function hasCategoryData(points) {
 }
 
 const categorySeriesPoints = computed(() => {
-  const raw = aggregateQuery.data.value?.category_trend
+  const raw = aggregateData.value?.category_trend
   if (Array.isArray(raw) && raw.length) {
     return raw.map((entry) => ({
       name: categoryLabel(entry.category),
@@ -366,7 +379,7 @@ const rankingOptions = computed(() => [
   { value: 'rules', label: t('overview.traffic.modeService') }
 ])
 const ranking = computed(() => {
-  const data = aggregateQuery.data.value
+  const data = aggregateData.value
   if (rankingMode.value === 'rules') {
     return (data?.top_rules ?? []).slice(0, 5).map((item) => ({
       key: topServiceKey(item), label: item.label, bytes: item.accounted_bytes, item
@@ -542,7 +555,7 @@ function normalizePoints(raw) {
   align-items: center;
   gap: var(--space-1-5);
   margin-left: auto;
-  min-height: 1.875rem;
+  min-height: 2.75rem;
   padding: 0 var(--space-1-5);
   border: 0;
   border-radius: var(--radius-sm);

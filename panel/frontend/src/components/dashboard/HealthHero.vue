@@ -1,48 +1,54 @@
 <template>
-  <ul class="health-hero" data-testid="health-hero" :aria-label="t('overview.health.statsAria')">
-    <li v-for="stat in stats" :key="stat.key" class="health-hero__item">
-      <component
-        :is="stat.to ? RouterLink : (stat.action ? 'button' : 'div')"
-        v-bind="stat.to ? { to: stat.to } : (stat.action ? { type: 'button', title: t('overview.health.trafficHint') } : {})"
-        class="health-stat"
-        :class="{ 'health-stat--static': !stat.to && !stat.action }"
-        :data-testid="`health-stat-${stat.key}`"
-        @click="stat.action && emit('open-traffic')"
-      >
-        <span class="health-stat__head">
-          <span class="health-stat__label">{{ t(`overview.health.${stat.key}`) }}</span>
-          <span class="health-stat__value tabular-nums">
-            {{ stat.value }}<span v-if="stat.suffix" class="health-stat__suffix">{{ stat.suffix }}</span>
+  <div class="health-summary">
+    <ul :id="id" class="health-hero" data-testid="health-hero" :aria-label="t('overview.health.statsAria')">
+      <li v-for="stat in stats" :key="stat.key" class="health-hero__item">
+        <component
+          :is="stat.to ? RouterLink : (stat.action ? 'button' : 'div')"
+          v-bind="stat.to ? { to: stat.to } : (stat.action ? { type: 'button', title: t('overview.health.trafficHint') } : {})"
+          class="health-stat"
+          :class="{ 'health-stat--static': !stat.to && !stat.action }"
+          :data-testid="`health-stat-${stat.key}`"
+          @click="stat.action && emit('open-traffic')"
+        >
+          <span class="health-stat__head">
+            <span class="health-stat__label">{{ t(`overview.health.${stat.key}`) }}</span>
+            <span class="health-stat__value tabular-nums">
+              {{ stat.value }}<span v-if="stat.suffix" class="health-stat__suffix">{{ stat.suffix }}</span>
+            </span>
           </span>
-        </span>
-        <span class="health-stat__bar" :class="{ 'health-stat__bar--track': stat.track }" aria-hidden="true">
-          <span
-            v-for="part in stat.bar"
-            :key="part.key"
-            class="health-stat__fill"
-            :class="`health-stat__fill--${part.tone}`"
-            :style="{ flexGrow: part.count }"
-          ></span>
-        </span>
-        <span class="health-stat__legend tabular-nums">
-          <span
-            v-for="part in stat.legend"
-            :key="part.key"
-            class="health-stat__part"
-            :class="`health-stat__part--${part.tone || 'plain'}`"
-            :data-part="part.key"
-          >
-            <StatusMark v-if="part.tone" :tone="part.tone" />
-            {{ part.label }}
+          <span v-show="expanded" class="health-stat__bar" :class="{ 'health-stat__bar--track': stat.track }" aria-hidden="true">
+            <span
+              v-for="part in stat.bar"
+              :key="part.key"
+              class="health-stat__fill"
+              :class="`health-stat__fill--${part.tone}`"
+              :style="{ flexGrow: part.count }"
+            ></span>
           </span>
-        </span>
-      </component>
-    </li>
-  </ul>
+          <span v-show="expanded || stat.failed || (stat.key === 'traffic' && trafficOff)" class="health-stat__legend tabular-nums">
+            <span
+              v-for="part in stat.legend"
+              :key="part.key"
+              class="health-stat__part"
+              :class="`health-stat__part--${part.tone || 'plain'}`"
+              :data-part="part.key"
+            >
+              <StatusMark v-if="part.tone" :tone="part.tone" />
+              {{ part.label }}
+            </span>
+          </span>
+        </component>
+      </li>
+    </ul>
+    <button class="health-summary__toggle" type="button" :aria-controls="id" :aria-expanded="expanded" data-testid="health-toggle" @click="expanded = !expanded">
+      {{ t('overview.health.breakdown') }}
+      <span :class="expanded ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true"></span>
+    </button>
+  </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { RouterLink } from 'vue-router'
 import StatusMark from '../base/StatusMark.vue'
 import { connectedAgentCount } from '../../utils/agentHelpers'
@@ -72,6 +78,8 @@ const props = defineProps({
 
 const emit = defineEmits(['open-traffic'])
 const { t } = useI18n()
+const id = `health-${useId()}`
+const expanded = ref(false)
 
 function known(value) {
   return typeof value === 'number' && Number.isFinite(value)
@@ -110,6 +118,7 @@ function composition(key, total, parts, emptyKey, otherText = 'other') {
 function unknownStat(key) {
   return {
     value: t('overview.health.unknown'),
+    failed: props.failed.includes(key),
     bar: [],
     legend: props.failed.includes(key) ? [{ key: 'failed', label: t('overview.health.loadFailed') }] : []
   }
@@ -118,7 +127,7 @@ function unknownStat(key) {
 const serviceStat = computed(() => {
   const status = props.serviceSummary?.by_status || {}
   return composition('services', props.services, [
-    { key: 'active', tone: 'success', count: countOf(status.active) },
+    { key: 'active', status: t('overview.health.applied'), tone: 'neutral', count: countOf(status.active) },
     { key: 'pending', tone: 'info', count: countOf(status.pending) },
     { key: 'deleting', tone: 'info', count: countOf(status.deleting) },
     { key: 'blocked', tone: 'warning', count: countOf(status.blocked) },
@@ -155,7 +164,7 @@ const trafficStat = computed(() => {
   if (props.trafficOff) {
     return { value: t('overview.health.unknown'), bar: [], legend: [{ key: 'off', label: t('overview.health.trafficOff') }], action: false }
   }
-  if (!known(props.traffic)) return { ...unknownStat('traffic'), action: true }
+  if (!known(props.traffic)) return unknownStat('traffic')
   const { quota = null, percent = null, limited = 0, exceeded = 0 } = props.trafficSummary || {}
   const legend = []
   if (exceeded > 0) legend.push({ key: 'exceeded', tone: 'danger', label: t('overview.health.trafficOver', { count: exceeded }) })
@@ -186,18 +195,41 @@ const stats = computed(() => [
 </script>
 
 <style scoped>
+.health-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+.health-summary__toggle {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-4);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.health-summary__toggle:hover { background: var(--color-bg-hover); color: var(--color-primary); }
+.health-summary__toggle:focus-visible { outline-offset: -3px; }
 .health-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: 1fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   min-width: 0;
   margin: 0;
   padding: 0;
   overflow: hidden;
   list-style: none;
   background: linear-gradient(var(--color-border-subtle) 0 0) padding-box, var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border-inline-end: 1px solid var(--color-border-subtle);
   box-sizing: border-box;
   /* Hairlines between the cells in any column count. */
   gap: 1px;
@@ -212,7 +244,7 @@ const stats = computed(() => [
   gap: var(--space-2);
   width: 100%;
   min-width: 0;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   border: 0;
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -244,7 +276,7 @@ const stats = computed(() => [
 }
 
 .health-stat__value {
-  font-size: var(--text-2xl);
+  font-size: var(--text-xl);
   font-weight: var(--font-semibold);
   letter-spacing: var(--tracking-tight);
   line-height: 1.3;
@@ -293,14 +325,26 @@ const stats = computed(() => [
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .health-stat__part--danger { color: var(--color-danger-text); }
 .health-stat__part--warning { color: var(--color-warning-text); }
 .health-stat__part .status-mark { --status-mark-size: 0.5625rem; }
 
-@media (max-width: 640px) {
-  .health-stat { padding: var(--space-3) var(--space-4); }
+@container (max-width: 820px) {
+  .health-summary { grid-template-columns: minmax(0, 1fr); }
+  .health-hero { border-inline-end: none; border-bottom: 1px solid var(--color-border-subtle); }
+}
+@container (min-width: 671px) and (max-width: 1100px) {
+  .health-stat__head:lang(en) { align-items: flex-start; flex-direction: column; gap: var(--space-1); }
+}
+@container (max-width: 670px) {
+  .health-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .health-stat { padding: var(--space-3); }
+  .health-stat__value { font-size: var(--text-lg); }
+}
+@container (max-width: 310px) {
+  .health-hero { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

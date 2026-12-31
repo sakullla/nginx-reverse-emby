@@ -40,13 +40,17 @@ describe('HealthHero', () => {
     expect(KEYS.map((key) => stat(wrapper, key).attributes('href'))).toEqual(['/services', '/agents', '/certs?agentId=__all__', undefined])
   })
 
-  it('splits every total into states with a shape, a text and a matching share', () => {
+  it('opens the status breakdown without claiming that an active config proves service health', async () => {
     const wrapper = mountHero({
       serviceSummary: { by_status: { active: 3, failed: 2, blocked: 1, degraded: 1, pending: 2, disabled: 2, deleting: 1 } },
       expiringCerts: 2
     })
+    const toggle = wrapper.get('[data-testid="health-toggle"]')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(legend(wrapper, 'services')).toEqual([
-      ['3 运行中', 'success'], ['2 待生效', 'info'], ['1 删除中', 'info'], ['1 变更未下发', 'warning'],
+      ['3 配置已生效', 'neutral'], ['2 待生效', 'info'], ['1 删除中', 'info'], ['1 变更未下发', 'warning'],
       ['1 部分生效', 'warning'], ['2 失败', 'danger'], ['2 已停用', 'neutral']
     ])
     expect(legend(wrapper, 'nodes')).toEqual([[`20 ${t('agents.status.synced')}`, 'success'], ['5 同步中', 'info'], ['3 同步失败', 'warning'], ['5 离线', 'danger']])
