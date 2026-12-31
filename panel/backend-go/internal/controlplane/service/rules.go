@@ -2452,6 +2452,13 @@ func validateRulePolicyReference(ctx context.Context, store any, agentID string,
 	if err != nil {
 		return fmt.Errorf("resolve policy_ref %q: %w", ref.ID, err)
 	}
+	return validateRulePolicyReferenceInCatalog(agentID, policies, ref, extensionPoint)
+}
+
+func validateRulePolicyReferenceInCatalog(agentID string, policies []storage.PluginPolicy, ref *storage.PolicyRef, extensionPoint string) error {
+	if ref == nil {
+		return nil
+	}
 	for _, policy := range policies {
 		if policy.ID == ref.ID {
 			if err := validateRulePolicyOverlay(policy, ref); err != nil {

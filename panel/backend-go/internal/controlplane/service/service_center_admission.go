@@ -218,6 +218,8 @@ func (s *ServiceService) admitService(ctx context.Context, facts *serviceFacts, 
 	if err := s.authorizeServiceReferences(ctx, facts, service, plan); err != nil {
 		return err
 	}
+	var policies []storage.PluginPolicy
+	policiesLoaded := false
 	if service.Kind == storage.ServiceKindWeb {
 		if err := s.admitHTTPProviders(ctx, service.EntryAgentID, service.Backends); err != nil {
 			return serviceAdmissionFieldError("backends", err)
@@ -227,15 +229,27 @@ func (s *ServiceService) admitService(ctx context.Context, facts *serviceFacts, 
 		// agent in observe mode, on create and on update, including an entry
 		// node change. An attachment the input keeps is never replaced.
 		if service.PolicyRef == nil || strings.TrimSpace(service.PolicyRef.ID) == "" {
-			ref, err := applyDefaultOfficialWAFPolicyRef(ctx, s.store, service.EntryAgentID, nil)
-			if err != nil {
-				return err
+			if catalogStore, ok := s.store.(rulePolicyCatalogStore); ok {
+				loaded, err := catalogStore.LoadAgentPluginPolicies(ctx, service.EntryAgentID)
+				if err != nil {
+					return fmt.Errorf("resolve default waf policy_ref: %w", err)
+				}
+				policies = loaded
+				policiesLoaded = true
+				service.PolicyRef = defaultOfficialWAFPolicyRef(policies, nil)
+			} else {
+				service.PolicyRef = nil
 			}
-			service.PolicyRef = ref
 		}
 	}
-	if err := validateServicePolicyRef(ctx, s.store, service); err != nil {
-		return serviceAdmissionFieldError("policy_ref", err)
+	if service.PolicyRef != nil {
+		if policiesLoaded {
+			if err := validateRulePolicyReferenceInCatalog(service.EntryAgentID, policies, service.PolicyRef, servicePolicyExtension(*service)); err != nil {
+				return serviceAdmissionFieldError("policy_ref", err)
+			}
+		} else if err := validateServicePolicyRef(ctx, s.store, service); err != nil {
+			return serviceAdmissionFieldError("policy_ref", err)
+		}
 	}
 	return nil
 }

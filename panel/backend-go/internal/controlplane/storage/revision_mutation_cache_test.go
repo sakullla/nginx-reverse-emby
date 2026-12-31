@@ -58,6 +58,9 @@ func TestRevisionMutationCacheDeduplicatesOfficialVerificationAndResetsOnMutatio
 		if err != nil {
 			t.Fatalf("after snapshot should reuse tx official verifier: %v", err)
 		}
+		if _, err := tx.LoadAgentPluginPolicies(t.Context(), "edge"); err != nil {
+			t.Fatalf("LoadAgentPluginPolicies should reuse tx official verifier: %v", err)
+		}
 		if _, err := tx.LoadAgentIntentSnapshot(t.Context(), "edge", input); err != nil {
 			t.Fatalf("intent snapshot should reuse tx official verifier: %v", err)
 		}

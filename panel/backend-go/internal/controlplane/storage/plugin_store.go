@@ -1203,7 +1203,13 @@ type agentPluginPolicyCatalog struct {
 }
 
 func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string) ([]PluginPolicy, error) {
-	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID, &policyCatalogView{})
+	view := &policyCatalogView{}
+	if s.transactionScoped && s.txOfficialVerifier != nil {
+		view.officialRef = s.txOfficialVerifier
+	} else if !s.transactionScoped {
+		view.official.sources = &s.agentPackageSources
+	}
+	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID, view)
 	if err != nil {
 		return nil, err
 	}
