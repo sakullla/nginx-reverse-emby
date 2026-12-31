@@ -44,10 +44,11 @@ function returnToService(event) {
   const previous = window.history.state?.back
   if (typeof previous !== 'string' || previous.split(/[?#]/, 1)[0] !== `/services/${id.value}`) return
   const current = destination.value.query
-  if (current?.since) {
+  if (current?.since || current?.agent_id) {
     const params = new URL(previous, window.location.href).searchParams
     const previousTime = serviceTimeContext(Object.fromEntries(params))
     if (current.since !== previousTime.since || current.until !== previousTime.until ||
+        current.alert_at !== previousTime.alert_at ||
         (current.agent_id && current.agent_id !== params.get('agent_id'))) return
   }
   event.preventDefault()
