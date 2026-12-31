@@ -68,13 +68,16 @@
           :aria-describedby="describedBy"
           v-model="draft.listen_port"
           :aria-label="portLabel"
-          input-type="number"
+          input-type="text"
           inputmode="numeric"
           mono
           placeholder="25565"
           :invalid="Boolean(errors['entry.listen_port'])"
           data-testid="port-listen-port-input"
         />
+        <p v-if="cloneHint" class="svc-clone-hint" data-testid="clone-port-incremented-hint">
+          {{ cloneHint }}
+        </p>
       </ServiceField>
 
       <ServiceField
@@ -223,6 +226,7 @@ const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
   portHint: { type: String, default: '' },
+  cloneHint: { type: String, default: '' },
   showListenMode: { type: Boolean, default: true },
   showRangeToggle: { type: Boolean, default: true },
   showListenHost: { type: Boolean, default: true },
@@ -322,6 +326,13 @@ const portGridClass = computed(() => {
   width: 100%;
   max-width: 100%;
   min-width: 0;
+}
+
+.svc-clone-hint {
+  margin: var(--space-1-5) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-primary);
+  line-height: 1.45;
 }
 
 .svc-subcard {

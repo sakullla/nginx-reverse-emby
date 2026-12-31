@@ -120,15 +120,51 @@ describe('useService detail', () => {
 })
 
 describe('service mutations', () => {
-  it('creates with an idempotency key and invalidates services and agents', async () => {
-    api.createService.mockResolvedValue({ service: { id: 9 }, operation: null })
-    const { result, invalidate, wrapper } = mountHook(() => useCreateService())
+  it('creates with an idempotency key, populates caches immediately, and invalidates services and agents', async () => {
+    const created = { id: 9, kind: 'web', name: 'New Site', entry_agent_id: 'local', status: 'pending' }
+    api.createService.mockResolvedValue({ service: created, operation: null })
+    const { result, queryClient, invalidate, wrapper } = mountHook(() => useCreateService())
+
+    const pageKey = ['services', 'page', { page: 1, page_size: 20 }]
+    queryClient.setQueryData(pageKey, {
+      items: [{ id: 1, kind: 'web', name: 'Existing' }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      counts: { all: 1, web: 1, port: 0 }
+    })
 
     await result.mutateAsync({ input: { kind: 'web' }, idempotencyKey: 'k-1' })
 
     expect(api.createService).toHaveBeenCalledWith({ kind: 'web' }, { idempotencyKey: 'k-1' })
+    expect(queryClient.getQueryData(['service', '9'])).toEqual(created)
+    expect(queryClient.getQueryData(pageKey)).toMatchObject({
+      items: [created, { id: 1, kind: 'web', name: 'Existing' }],
+      total: 2,
+      counts: { all: 2, web: 2, port: 0 }
+    })
     expect(invalidatedKeys(invalidate)).toEqual(expect.arrayContaining([['services'], ['service', '9'], ['agents']]))
     expect(messages.success).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('updates cached detail and matching list items immediately on updateService', async () => {
+    const updated = { id: 3, kind: 'web', name: 'Updated Site', entry_agent_id: 'local' }
+    api.updateService.mockResolvedValue({ service: updated })
+    const { result, queryClient, wrapper } = mountHook(() => useUpdateService({ notify: false }))
+
+    const pageKey = ['services', 'page', { page: 1, page_size: 20 }]
+    queryClient.setQueryData(pageKey, {
+      items: [{ id: 3, kind: 'web', name: 'Old Site', entry_agent_id: 'local' }],
+      total: 1,
+      page: 1,
+      page_size: 20
+    })
+
+    await result.mutateAsync({ id: 3, input: { kind: 'web', name: 'Updated Site' } })
+
+    expect(queryClient.getQueryData(['service', '3'])).toEqual(updated)
+    expect(queryClient.getQueryData(pageKey).items[0].name).toBe('Updated Site')
     wrapper.unmount()
   })
 

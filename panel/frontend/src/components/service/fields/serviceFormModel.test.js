@@ -5,12 +5,15 @@ import {
   advancedGroupsForKind,
   canUseRelayObfs,
   cloneDraftFromServiceView,
+  cloneFrontendHost,
   computeAdvancedGroupCustomizations,
   countExpandedRelayPaths,
   createEmptyDraft,
   draftFromServiceView,
   draftToServiceInput,
   hasInvalidPolicyOverlay,
+  hasLegacyRoutingConfig,
+  incrementClonePort,
   isLocalAddress,
   isLoopbackHost,
   msToSecondsText,
@@ -258,7 +261,83 @@ describe('serviceFormModel', () => {
     expect(draft.listen_port).toBe('40000')
   })
 
-  it('clones web and port services by preserving non-conflicting config, appending copy suffix, and clearing conflict-prone entry fields', () => {
+  it('defaults new drafts to direct routing and preserves legacy routing config only until switched', () => {
+    const emptyWeb = createEmptyDraft('web', { entryAgentId: 'edge-1' })
+    expect(emptyWeb.path_mode).toBe('direct')
+    expect(emptyWeb.legacy_routing_preserved).toBe(false)
+    expect(draftToServiceInput(emptyWeb).routing).toEqual({ path_mode: 'direct' })
+
+    const legacyCrossNode = {
+      id: 77,
+      kind: 'web',
+      name: 'Legacy Cross',
+      entry_agent_id: 'edge-1',
+      service_agent_id: 'home-1',
+      enabled: true,
+      entry: { frontend_url: 'https://legacy.example.com' },
+      backends: [{ url: 'http://127.0.0.1:8096' }],
+      routing: { path_mode: 'relay', relay_listen_port: 40001, relay_public_host: 'relay.example.com', relay_obfs: true }
+    }
+    expect(hasLegacyRoutingConfig(legacyCrossNode)).toBe(true)
+    const editDraft = draftFromServiceView(legacyCrossNode)
+    expect(editDraft.legacy_routing_preserved).toBe(true)
+    const untouchedInput = draftToServiceInput(editDraft)
+    expect(untouchedInput.service_agent_id).toBe('home-1')
+    expect(untouchedInput.routing).toEqual({
+      path_mode: 'relay',
+      relay_listen_port: 40001,
+      relay_public_host: 'relay.example.com',
+      relay_obfs: true
+    })
+
+    // Switching to direct strips legacy routing fields cleanly
+    editDraft.legacy_routing_preserved = false
+    editDraft.path_mode = 'direct'
+    editDraft.service_agent_id = ''
+    editDraft.relay_listen_port = ''
+    editDraft.relay_public_host = ''
+    const switchedInput = draftToServiceInput(editDraft)
+    expect(switchedInput.service_agent_id).toBeUndefined()
+    expect(switchedInput.routing).toEqual({ path_mode: 'direct' })
+  })
+
+  it('increments clone ports by +1 except 80, 443 and 65535', () => {
+    expect(incrementClonePort(27382)).toBe(27383)
+    expect(incrementClonePort('8080')).toBe(8081)
+    expect(incrementClonePort(80)).toBe(80)
+    expect(incrementClonePort(443)).toBe(443)
+    expect(incrementClonePort(65535)).toBe(65535)
+    expect(incrementClonePort(0)).toBeNull()
+
+    expect(cloneFrontendHost('192.168.0.109:27382')).toEqual({
+      host: '192.168.0.109:27383',
+      portIncremented: true,
+      originalPort: 27382,
+      nextPort: 27383,
+      portStart: 14,
+      portEnd: 19
+    })
+    expect(cloneFrontendHost('sntp.nosla.953699.xyz:443')).toMatchObject({
+      host: 'sntp.nosla.953699.xyz:443',
+      portIncremented: false
+    })
+    expect(cloneFrontendHost('example.com:80')).toMatchObject({
+      host: 'example.com:80',
+      portIncremented: false
+    })
+    expect(cloneFrontendHost('emby.example.com')).toMatchObject({
+      host: 'emby.example.com',
+      portIncremented: false
+    })
+    expect(cloneFrontendHost('[2001:db8::1]:27382/app')).toMatchObject({
+      host: '[2001:db8::1]:27383/app',
+      portIncremented: true,
+      originalPort: 27382,
+      nextPort: 27383
+    })
+  })
+
+  it('clones web and port services by preserving access addresses, incrementing non-80/443 ports, and handling default vs custom names', () => {
     const webView = {
       id: 11,
       kind: 'web',
@@ -285,15 +364,19 @@ describe('serviceFormModel', () => {
     expect(webClone.name).toBe('Emby Media（副本）')
     expect(webClone.enabled).toBe(true)
     expect(webClone.frontend_protocol).toBe('https://')
-    expect(webClone.frontend_host).toBe('')
+    expect(webClone.frontend_host).toBe('emby.example.com')
+    expect(webClone._clone_meta.portIncremented).toBe(false)
     expect(webClone.redirect_http_to_https).toBe(true)
     expect(webClone.redirect_http_status).toBe(308)
     expect(webClone.http3_mode).toBe('on')
     expect(webClone.web_backends).toEqual([{ url: 'http://127.0.0.1:8096' }])
     expect(webClone.entry_agent_id).toBe('edge-1')
-    expect(webClone.service_agent_id).toBe('local')
+    expect(webClone.service_agent_id).toBe('')
+    expect(webClone.path_mode).toBe('custom')
+    expect(webClone.relay_layers).toEqual([[1]])
     expect(webClone.relay_listen_port).toBe('')
     expect(webClone.relay_obfs).toBe(true)
+    expect(webClone.legacy_routing_preserved).toBe(false)
     expect(webClone.rillight_acceleration).toBe(true)
     expect(webClone.policy_ref_id).toBe('policy:official.waf:default')
     expect(webClone._original_policy_ref).toBeNull()
@@ -304,6 +387,65 @@ describe('serviceFormModel', () => {
     const doubleClone = cloneDraftFromServiceView({ ...webView, name: 'Emby Media（副本）' }, { copySuffix: '（副本）' })
     expect(doubleClone.name).toBe('Emby Media（副本）')
 
+    // Web with non-80/443 port and address-derived name: increments port and clears name
+    const ipPortWebClone = cloneDraftFromServiceView({
+      ...webView,
+      name: 'http://192.168.0.109:27382',
+      entry: { frontend_url: 'http://192.168.0.109:27382' },
+      routing: { path_mode: 'auto' }
+    })
+    expect(ipPortWebClone.frontend_protocol).toBe('http://')
+    expect(ipPortWebClone.frontend_host).toBe('192.168.0.109:27383')
+    expect(ipPortWebClone.name).toBe('')
+    expect(ipPortWebClone.path_mode).toBe('direct')
+    expect(ipPortWebClone._clone_meta).toMatchObject({ portIncremented: true, originalPort: 27382, nextPort: 27383 })
+
+    // Web with :443 port keeps :443 unchanged
+    const https443Clone = cloneDraftFromServiceView({
+      ...webView,
+      name: 'sntp.nosla.953699.xyz:443',
+      entry: { frontend_url: 'https://sntp.nosla.953699.xyz:443' }
+    })
+    expect(https443Clone.frontend_host).toBe('sntp.nosla.953699.xyz:443')
+    expect(https443Clone.name).toBe('')
+    expect(https443Clone._clone_meta.portIncremented).toBe(false)
+
+    // Single TCP port: increments port +1 and clears default name
+    const singlePortClone = cloneDraftFromServiceView({
+      id: 21,
+      kind: 'port',
+      name: 'TCP 27382',
+      entry_agent_id: 'local',
+      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 27382, listen_mode: 'tcp' },
+      backends: [{ host: '10.0.0.8', port: 27382 }],
+      routing: { path_mode: 'direct' }
+    })
+    expect(singlePortClone.listen_port).toBe('27383')
+    expect(singlePortClone.name).toBe('')
+    expect(singlePortClone._clone_meta.portIncremented).toBe(true)
+
+    // Single port 80 / 443 / 65535 and port range keep original port
+    for (const keptPort of [80, 443, 65535]) {
+      const keptClone = cloneDraftFromServiceView({
+        kind: 'port',
+        entry_agent_id: 'local',
+        entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: keptPort, listen_mode: 'tcp' },
+        backends: [{ host: '10.0.0.8', port: keptPort }]
+      })
+      expect(keptClone.listen_port).toBe(String(keptPort))
+      expect(keptClone._clone_meta.portIncremented).toBe(false)
+    }
+    const rangeClone = cloneDraftFromServiceView({
+      kind: 'port',
+      entry_agent_id: 'local',
+      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 30000, listen_port_end: 30050, listen_mode: 'tcp' },
+      backends: [{ host: '10.0.0.8', port: 30000 }]
+    })
+    expect(rangeClone.listen_port).toBe('30000')
+    expect(rangeClone.listen_port_end).toBe('30050')
+    expect(rangeClone._clone_meta.portIncremented).toBe(false)
+
+    // TLS SNI service preserves listen_port, sni_hosts and sni_default
     const portView = {
       id: 22,
       kind: 'port',
@@ -328,10 +470,10 @@ describe('serviceFormModel', () => {
 
     const portClone = cloneDraftFromServiceView(portView)
     expect(portClone.name).toBe('TLS Mux (Copy)')
-    expect(portClone.listen_port).toBe('')
+    expect(portClone.listen_port).toBe('443')
     expect(portClone.listen_port_end).toBe('')
-    expect(portClone.sni_hosts_text).toBe('')
-    expect(portClone.sni_default).toBe(false)
+    expect(portClone.sni_hosts_text).toBe('stream.example.com')
+    expect(portClone.sni_default).toBe(true)
     expect(portClone.listen_mode).toBe('tls_sni')
     expect(portClone.port_backends).toEqual([{ host: '10.0.0.8', port: '8443' }])
     expect(portClone.proxy_protocol.decode).toBe(true)

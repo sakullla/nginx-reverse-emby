@@ -301,14 +301,15 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     expect(group(wrapper, 'media').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
     expect(group(wrapper, 'protocol').get('[data-test="workbench-section-configured"]').text()).toBe('已配置 1 项')
 
-    // 路由与 Relay: custom hops through RelayListenerPicker
-    await openGroup(wrapper, 'routing-relay')
+    // 转发方式（核心区）：点击经 Relay 转发自动带出第 1 跳
     await wrapper.get('[data-testid="routing-path-mode"] [data-value="custom"]').trigger('click')
-    await wrapper.get('[data-testid="add-relay-layer"]').trigger('click')
     await pickOption(wrapper, 'relay-layer-picker-0', '1')
     await wrapper.get('[data-testid="add-relay-layer"]').trigger('click')
     await pickOption(wrapper, 'relay-layer-picker-1', '2')
     await wrapper.get('[data-testid="relay-obfs-switch"] button').trigger('click')
+
+    // 路由与 Relay（出口 Profile）
+    await openGroup(wrapper, 'routing-relay')
     wrapper.vm.draft.egress_profile_id = '5'
     await nextTick()
     expect(group(wrapper, 'routing-relay').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
@@ -330,13 +331,10 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     expect(summaryPanel.text()).not.toContain('options.basic_auth')
     expect(summaryPanel.text()).toContain('HTTP 访问密码')
 
-    // Save shows the concise summary first, then emits.
+    // Normal edit saves directly in one step (no confirmation modal).
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
-    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeTruthy()
-    expect(wrapper.emitted('save')).toBeUndefined()
-    expect(document.body.querySelector('[data-testid="confirm-human-changes"]').textContent).toContain('HTTP 访问密码')
-    await confirmModal()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
 
     const saved = wrapper.emitted('save')?.[0]?.[0]
     expect(saved).toBeTruthy()
@@ -412,16 +410,36 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     wrapper.unmount()
   })
 
-  it('shows both nodes at once for a cross-node service and reminds about loopback only after a change', async () => {
-    const wrapper = mountEditor({ mode: 'edit', service: { ...BASE_WEB_SERVICE, service_agent_id: 'edge-1' }, agents: AGENTS })
+  it('preserves legacy cross-node routing losslessly on unrelated edits and allows switching to direct or custom Relay', async () => {
+    const legacyService = {
+      ...BASE_WEB_SERVICE,
+      service_agent_id: 'edge-1',
+      routing: { path_mode: 'relay', relay_listen_port: 40001, relay_public_host: 'relay.example.com' }
+    }
+    const wrapper = mountEditor({ mode: 'edit', service: legacyService, agents: AGENTS })
     await flushPromises()
     const core = wrapper.get('[data-testid="workbench-core-section"]')
     expect(core.get('[data-testid="editor-entry-agent-select"]').text()).toContain('Local Node')
-    expect(core.get('[data-testid="editor-service-agent-select"]').text()).toContain('Edge HK')
-    expect(core.findAll('.base-callout')).toHaveLength(0)
+    expect(core.find('[data-testid="editor-service-agent-select"]').exists()).toBe(false)
+    expect(core.find('[data-testid="workbench-cross-node-switch"]').exists()).toBe(false)
+    expect(core.find('[data-testid="routing-legacy-notice"]').exists()).toBe(true)
+    expect(core.get('[data-testid="routing-legacy-notice"]').text()).toContain('Edge HK')
     expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(false)
+
+    // Saving another field preserves legacy routing verbatim
     await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:9000')
     expect(wrapper.find('[data-testid="backend-docker-loopback-hint"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    const saved = wrapper.emitted('save')?.[0]?.[0]
+    expect(saved.input.service_agent_id).toBe('edge-1')
+    expect(saved.input.routing).toMatchObject({ path_mode: 'relay', relay_listen_port: 40001, relay_public_host: 'relay.example.com' })
+
+    // Explicitly switching to Direct clears legacy routing fields
+    await wrapper.get('[data-testid="routing-path-mode"] [data-value="direct"]').trigger('click')
+    expect(core.find('[data-testid="routing-legacy-notice"]').exists()).toBe(false)
+    expect(wrapper.vm.getInput().service_agent_id).toBeUndefined()
+    expect(wrapper.vm.getInput().routing).toEqual({ path_mode: 'direct' })
     wrapper.unmount()
   })
 
@@ -431,7 +449,6 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
       service: { ...BASE_WEB_SERVICE, routing: { path_mode: 'custom', relay_layers: [[1]] } },
       agents: AGENTS
     })
-    await openGroup(wrapper, 'routing-relay')
     await wrapper.get('[data-testid="add-relay-layer"]').trigger('click')
     await wrapper.get('[data-testid="relay-layer-picker-1"] .resource-picker__trigger').trigger('click')
     await flushPromises()
@@ -493,11 +510,10 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     await openGroup(wrapper, 'logging-meta')
     await wrapper.get('[data-testid="access-log-segmented"] [data-value="on"]').trigger('click')
 
-    await openGroup(wrapper, 'routing-relay')
     await wrapper.get('[data-testid="routing-path-mode"] [data-value="custom"]').trigger('click')
-    await wrapper.get('[data-testid="add-relay-layer"]').trigger('click')
     await pickOption(wrapper, 'relay-layer-picker-0', '1')
     await wrapper.get('[data-testid="relay-obfs-switch"] button').trigger('click')
+    await openGroup(wrapper, 'routing-relay')
     wrapper.vm.draft.egress_profile_id = '5'
     await nextTick()
 
@@ -516,34 +532,29 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     wrapper.unmount()
   })
 
-  it('confirms renames (PATCH) and domain changes in the modal, and offers the cutover choice when the entry node moves', async () => {
+  it('saves renames and domain changes in one step, and opens cutover modal only when the entry node moves', async () => {
     const wrapper = mountEditor({ mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS })
 
-    // 1. Rename only: modal with the change list, then a meta-only PATCH.
+    // 1. Rename only: direct 1-step meta-only PATCH (no modal).
     await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Emby Renamed')
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
-    expect(document.body.querySelector('[data-testid="confirm-meta-only-note"]')).toBeTruthy()
-    expect(document.body.querySelector('[data-testid="confirm-cutover-picker"]')).toBeNull()
-    await confirmModal()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
     expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ isMetaOnly: true, patch: { name: 'Emby Renamed', tags: [] } })
 
-    // 2. Public domain change on the same node: no cutover choice.
+    // 2. Public domain change on the same node: direct 1-step save (no modal).
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('emby2.example.com')
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
-    expect(document.body.querySelector('[data-testid="confirm-entry-change-notice"]')).toBeTruthy()
-    expect(document.body.querySelector('[data-testid="confirm-cutover-picker"]')).toBeNull()
-    await confirmModal()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
     expect(wrapper.emitted('save')?.[1]?.[0]?.input?.entry?.frontend_url).toBe('https://emby2.example.com')
 
-    // 3. Entry node moves (NodePicker): replace/parallel choice.
+    // 3. Entry node moves (NodePicker): opens cutover modal with replace/parallel choice.
     await pickOption(wrapper, 'editor-entry-agent-select', 'edge-1')
-    await wrapper.get('[data-testid="workbench-cross-node-switch"] button').trigger('click')
-    await pickOption(wrapper, 'editor-service-agent-select', 'local')
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
     expect(document.body.querySelector('[data-testid="confirm-entry-move-notice"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="confirm-cutover-picker"]')).toBeTruthy()
     document.body.querySelector('[data-testid="cutover-parallel-radio"]').click()
     await nextTick()
     await confirmModal()
@@ -551,7 +562,6 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     const moved = wrapper.emitted('save')?.[2]?.[0]
     expect(moved.isMetaOnly).toBe(false)
     expect(moved.input.entry_agent_id).toBe('edge-1')
-    expect(moved.input.service_agent_id).toBe('local')
     expect(moved.input.cutover_mode).toBe('parallel')
     wrapper.unmount()
   })
@@ -669,7 +679,7 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
 
     await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Emby In-Progress')
     await openGroup(wrapper, 'logging-meta')
-    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('new-media.example.com')
+    await pickOption(wrapper, 'editor-entry-agent-select', 'edge-1')
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
     expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeTruthy()
@@ -679,7 +689,6 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     })
     await flushPromises()
     expect(wrapper.get('[data-testid="editor-service-name-input"] input').element.value).toBe('Emby In-Progress')
-    expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('new-media.example.com')
     expect(group(wrapper, 'logging-meta').get('.workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeTruthy()
 
@@ -739,18 +748,13 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     wrapper.unmount()
   })
 
-  it('keeps entry and service node errors in the required block in multi-node setups', async () => {
+  it('keeps entry node errors in the required block in multi-node setups', async () => {
     const wrapper = mountEditor({ mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS, errors: { entry_agent_id: 'Entry node unavailable' } })
     await flushPromises()
     const routing = group(wrapper, 'routing-relay')
     expect(routing.get('.workbench-section__trigger').attributes('aria-expanded')).toBe('false')
     expect(routing.classes()).not.toContain('workbench-section--error')
     expect(document.activeElement).toBe(wrapper.get('[data-testid="editor-entry-agent-select"] .resource-picker__trigger').element)
-
-    await wrapper.setProps({ errors: { service_agent_id: 'Service node unreachable' } })
-    await flushPromises()
-    expect(routing.get('.workbench-section__trigger').attributes('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(wrapper.get('[data-testid="editor-service-agent-select"] .resource-picker__trigger').element)
     wrapper.unmount()
   })
 
@@ -763,28 +767,17 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     wrapper.unmount()
   })
 
-  it('keeps a rejected field marked while other fields change, and clears it with the field or an accepted check', async () => {
+  it('keeps a rejected field marked while other fields change, and clears it when the field itself is edited', async () => {
     const wrapper = mountEditor({ mode: 'edit', service: { ...BASE_WEB_SERVICE, version: 'v1' } })
     await flushPromises()
     const host = wrapper.get('[data-testid="frontend-host-input"] input')
     await host.setValue('taken.example.com')
-    const reject = async () => {
-      await wrapper.setProps({ errors: { 'entry.frontend_url': 'Domain already in use' } })
-      // The drawer drops its errors on the next edit.
-      await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://10.0.0.8:8096')
-      await wrapper.setProps({ errors: {} })
-    }
-    await reject()
+    await wrapper.setProps({ errors: { 'entry.frontend_url': 'Domain already in use' } })
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://10.0.0.8:8096')
+    await wrapper.setProps({ errors: {} })
     expect(wrapper.text()).toContain('Domain already in use')
-    await host.setValue('free.example.com')
-    expect(wrapper.text()).not.toContain('Domain already in use')
-
-    await reject()
     expect(host.attributes('aria-invalid')).toBe('true')
-    preview.mockResolvedValueOnce({ valid: true, plan_token: 'plan-1' })
-    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
-    await flushPromises()
-    expect(document.body.querySelector('[data-testid="confirm-save-btn"]').disabled).toBe(false)
+    await host.setValue('free.example.com')
     expect(wrapper.text()).not.toContain('Domain already in use')
     wrapper.unmount()
   })
@@ -798,6 +791,8 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     expect(wrapper.find('[data-testid="workbench-nodes-block"]').exists()).toBe(false)
     await openGroup(wrapper, 'routing-relay')
     expect(wrapper.find('[data-testid="workbench-adv-entry-agent-select"]').exists()).toBe(true)
+    // Switching to Relay in core exposes relay_obfs disabled until a hop listener is chosen
+    await wrapper.get('[data-testid="routing-path-mode"] [data-value="custom"]').trigger('click')
     expect(wrapper.get('[data-testid="relay-obfs-switch"] button').attributes('disabled')).toBeDefined()
     wrapper.unmount()
 
@@ -976,8 +971,7 @@ describe('versioned editor', () => {
     const wrapper = mountEditor({ service: three, agents: AGENTS })
     wrapper.vm.draft.web_backends[1].url = 'http://local.example.com'
     latest.mockResolvedValueOnce({ ...three, backends, version: 'new' })
-    preview.mockRejectedValueOnce({ status: 409 })
-    wrapper.vm.submit()
+    wrapper.vm.openConflictReview()
     await flushPromises()
     return wrapper
   }
@@ -1018,7 +1012,7 @@ describe('versioned editor', () => {
     wrapper.unmount()
   })
 
-  it('keeps a dirty draft across polling, compares and explicitly rebases only edited fields', async () => {
+  it('keeps a dirty draft across polling, compares and explicitly rebases only edited fields on 409 conflict', async () => {
     const source = { ...BASE_WEB_SERVICE, version: 'before' }
     const current = { ...source, name: 'New name', tags: ['remote'], version: 'after' }
     const wrapper = mountEditor({ service: source, agents: AGENTS })
@@ -1026,10 +1020,8 @@ describe('versioned editor', () => {
     await wrapper.setProps({ service: current })
     expect(wrapper.vm.draft.name).toBe('Local name')
     latest.mockResolvedValueOnce(current)
-    preview.mockRejectedValueOnce({ status: 409 })
-    wrapper.vm.submit()
+    wrapper.vm.openConflictReview()
     await flushPromises()
-    expect(preview).toHaveBeenCalledWith({ name: 'Local name', tags: [] }, { id: 10, version: 'before', action: 'patch' })
     const modal = document.body.querySelector('[data-testid="service-confirm-save-content"]')
     expect(modal.textContent).toContain('New name')
     expect(modal.textContent).toContain('Local name')
@@ -1039,15 +1031,13 @@ describe('versioned editor', () => {
     await flushPromises()
     expect(wrapper.vm.draft.name).toBe('Local name')
     expect(wrapper.vm.getInput().tags).toEqual(['remote'])
-    preview.mockResolvedValueOnce({ valid: true, plan_token: 'accepted', impact: { affected_agents: [] } })
     wrapper.vm.submit()
     await flushPromises()
-    await confirmModal()
-    expect(wrapper.emitted('save')[0][0]).toMatchObject({ version: 'after', planToken: 'accepted', patch: { name: 'Local name', tags: ['remote'] } })
+    expect(wrapper.emitted('save')[0][0]).toMatchObject({ version: 'after', patch: { name: 'Local name', tags: ['remote'] } })
     wrapper.unmount()
   })
 
-  it('preserves unedited advanced options and non-default routes on a versioned backend edit', async () => {
+  it('preserves unedited advanced options and non-default routes on a versioned backend edit in one step', async () => {
     const source = {
       ...BASE_WEB_SERVICE, version: 'original',
       options: { ...BASE_WEB_SERVICE.options, basic_auth: { enabled: true, realm: 'Test', users: [{ username: 'alice' }] }, future_setting: 'keep' },
@@ -1056,16 +1046,13 @@ describe('versioned editor', () => {
     }
     const wrapper = mountEditor({ service: source, agents: AGENTS })
     wrapper.vm.draft.web_backends[0].url = 'http://127.0.0.1:9100'
-    preview.mockResolvedValueOnce({ valid: true, plan_token: 'accepted', impact: { affected_agents: ['local'] } })
     wrapper.vm.submit()
     await flushPromises()
-    await confirmModal()
     const submitted = wrapper.emitted('save')[0][0]
     expect(submitted.input.options).toMatchObject(source.options)
     expect(submitted.input.policy_ref).toEqual(source.policy_ref)
     expect(submitted.input.routing).toEqual(source.routing)
     expect(submitted.input.backends[0].url).toBe('http://127.0.0.1:9100')
-    expect(preview.mock.calls.at(-1)[0]).toEqual(submitted.input)
     wrapper.unmount()
   })
 
@@ -1095,31 +1082,31 @@ describe('versioned editor', () => {
     wrapper.unmount()
   })
 
-  it('shows live path summary, sticky dirty footer state, and supports Ctrl+S / Cmd+S with error focus in edit mode', async () => {
+  it('tracks sticky dirty footer state, mounts preflight on demand, and supports Ctrl+S / Cmd+S one-step save with error focus', async () => {
     const wrapper = mountEditor({ mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS })
     await flushPromises()
 
-    const pathSummary = () => wrapper.get('[data-testid="workbench-path-summary"]').text()
-    expect(pathSummary()).toContain('https://media.example.com')
-    expect(pathSummary()).toContain('Local Node')
-    expect(pathSummary()).toContain('http://127.0.0.1:8096')
+    // Live path summary removed; preflight collapsed/unmounted until toggled
+    expect(wrapper.find('[data-testid="workbench-path-summary"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="service-preflight-panel"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="workbench-preflight-toggle"]').trigger('click')
+    expect(wrapper.find('[data-testid="service-preflight-panel"]').exists()).toBe(true)
 
     const footerWrap = wrapper.get('[data-testid="workbench-footer-wrap"]')
     expect(footerWrap.classes()).toContain('svc-wb__footer-wrap--clean')
     expect(footerWrap.classes()).not.toContain('svc-wb__footer-wrap--dirty')
 
-    // Ctrl+S while clean prevents default browser save without opening modal
+    // Ctrl+S while clean prevents default browser save without emitting save
     const hostInput = wrapper.get('[data-testid="frontend-host-input"] input')
     const cleanEvt = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
     hostInput.element.dispatchEvent(cleanEvt)
     await flushPromises()
     expect(cleanEvt.defaultPrevented).toBe(true)
-    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
+    expect(wrapper.emitted('save')).toBeUndefined()
 
-    // Editing domain updates path summary and activates dirty sticky footer
+    // Editing domain activates dirty sticky footer
     await hostInput.setValue('cinema.example.com')
     await flushPromises()
-    expect(pathSummary()).toContain('https://cinema.example.com')
     expect(footerWrap.classes()).toContain('svc-wb__footer-wrap--dirty')
     expect(footerWrap.classes()).not.toContain('svc-wb__footer-wrap--clean')
 
@@ -1135,16 +1122,15 @@ describe('versioned editor', () => {
     expect(errEvt.defaultPrevented).toBe(true)
     expect(group(wrapper, 'access-security').get('.workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     expect(document.activeElement).toBe(wrapper.get('[data-testid="policy-ref-overlay-textarea"]').element)
-    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
+    expect(wrapper.emitted('save')).toBeUndefined()
 
-    // Fix error -> Ctrl+S opens confirm modal
+    // Fix error -> Ctrl+S saves directly in one step
     await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{"mode":"block"}')
     const saveEvt = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })
     hostInput.element.dispatchEvent(saveEvt)
     await flushPromises()
     expect(saveEvt.defaultPrevented).toBe(true)
-    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeTruthy()
-    await confirmModal()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
     expect(wrapper.emitted('save')).toHaveLength(1)
 
     // Reset restores clean footer

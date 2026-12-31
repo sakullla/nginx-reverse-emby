@@ -106,8 +106,8 @@ describe('ThemeSelector', () => {
   })
 
   it.each([
-    ['zh-CN', ['靛蓝', '青瓷', '梅子', '陶土', '石墨']],
-    ['en-US', ['Indigo', 'Celadon', 'Plum', 'Clay', 'Graphite']],
+    ['zh-CN', ['靛蓝', '翠青', '极简紫', '暖琥珀', '石墨']],
+    ['en-US', ['Indigo', 'Emerald', 'Violet', 'Amber', 'Graphite']],
   ])('lists the five themes by name in %s', async (locale, names) => {
     setLocale(locale, { persist: false })
     try {

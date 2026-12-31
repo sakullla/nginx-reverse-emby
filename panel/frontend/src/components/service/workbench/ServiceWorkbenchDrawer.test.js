@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { nextTick, ref } from 'vue'
 import ServiceWorkbenchDrawer from './ServiceWorkbenchDrawer.vue'
+import { messageStore } from '../../../stores/messages'
 import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
 import { resetPickerStack } from '../../pickers/pickerStack.js'
 import { resetRecentPicksCache } from '../../pickers/recentPicks.js'
@@ -15,15 +16,24 @@ const AGENT_OPTIONS = [
 const mockFetchAgentOptions = vi.fn()
 const mockFetchRelayListenerOptions = vi.fn()
 const mockFetchAgents = vi.fn()
-const mockPreviewMutateAsync = vi.fn()
+const mockFetchService = vi.fn()
+const mockPreviewService = vi.fn()
 const mockCreateMutateAsync = vi.fn()
 const mockUpdateMutateAsync = vi.fn()
 const mockPatchMutateAsync = vi.fn()
-const mockLiveService = ref(null)
+const mockCopyText = vi.fn()
 
 vi.mock('../../../context/useAuthState', () => ({
   useAuthState: () => ({ hasToken: ref(true) })
 }))
+
+vi.mock('../../../utils/clipboard', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    copyText: (...args) => mockCopyText(...args)
+  }
+})
 
 vi.mock('../../../api', async (importOriginal) => {
   const actual = await importOriginal()
@@ -31,7 +41,9 @@ vi.mock('../../../api', async (importOriginal) => {
     ...actual,
     fetchAgentOptions: (...args) => mockFetchAgentOptions(...args),
     fetchRelayListenerOptions: (...args) => mockFetchRelayListenerOptions(...args),
-    fetchAgents: (...args) => mockFetchAgents(...args)
+    fetchAgents: (...args) => mockFetchAgents(...args),
+    fetchService: (...args) => mockFetchService(...args),
+    previewService: (...args) => mockPreviewService(...args)
   }
 })
 
@@ -40,11 +52,9 @@ vi.mock('../../../hooks/useEgressProfiles', () => ({
 }))
 
 vi.mock('../../../hooks/useServices', () => ({
-  useServicePreview: () => ({ mutateAsync: mockPreviewMutateAsync }),
   useCreateService: () => ({ mutateAsync: mockCreateMutateAsync }),
   useUpdateService: () => ({ mutateAsync: mockUpdateMutateAsync }),
-  usePatchService: () => ({ mutateAsync: mockPatchMutateAsync }),
-  useService: () => ({ data: mockLiveService })
+  usePatchService: () => ({ mutateAsync: mockPatchMutateAsync })
 }))
 
 vi.mock('../../../api/plugins', async (importOriginal) => {
@@ -65,7 +75,7 @@ const EXISTING_WEB_SERVICE = {
   entry: { frontend_url: 'https://emby.example.com', redirect_http_to_https: true },
   backends: [{ url: 'http://127.0.0.1:8096' }],
   load_balancing: { strategy: 'adaptive' },
-  routing: { path_mode: 'auto' },
+  routing: { path_mode: 'direct' },
   options: { rillight_acceleration: true }
 }
 
@@ -77,7 +87,10 @@ function mountDrawer(props) {
   queryClients.push(queryClient)
   const router = createRouter({
     history: createMemoryHistory('/control/'),
-    routes: [{ path: '/services', alias: '/', name: 'services', component: { template: '<div />' } }]
+    routes: [
+      { path: '/services', alias: '/', name: 'services', component: { template: '<div />' } },
+      { path: '/services/:id', name: 'service-detail', component: { template: '<div />' } }
+    ]
   })
   const wrapper = mount(ServiceWorkbenchDrawer, {
     attachTo: document.body,
@@ -85,11 +98,12 @@ function mountDrawer(props) {
     global: { plugins: [router, [VueQueryPlugin, { queryClient }]] }
   })
   mounted.push(wrapper)
-  return wrapper
+  return { wrapper, router }
 }
 
 beforeEach(() => {
   document.body.innerHTML = ''
+  messageStore.clearAll()
   resetPickerStack()
   resetRecentPicksCache()
   localStorage.clear()
@@ -103,69 +117,123 @@ beforeEach(() => {
   })
   mockFetchRelayListenerOptions.mockReset()
   mockFetchRelayListenerOptions.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50 })
-  mockPreviewMutateAsync.mockReset()
+  mockFetchService.mockReset()
+  mockPreviewService.mockReset()
   mockCreateMutateAsync.mockReset()
   mockUpdateMutateAsync.mockReset()
   mockPatchMutateAsync.mockReset()
-  mockLiveService.value = null
+  mockCopyText.mockReset()
+  mockCopyText.mockResolvedValue({ ok: true })
 })
 
 afterEach(() => {
   while (mounted.length) mounted.pop().unmount()
   while (queryClients.length) queryClients.pop().clear()
+  messageStore.clearAll()
   document.body.innerHTML = ''
 })
 
 describe('ServiceWorkbenchDrawer', () => {
-  it('supports clone mode: preserves backends & options, appends copy suffix, clears domain, and publishes new service', async () => {
+  it('supports one-step clone publish: preserves access address, increments non-80/443 port, closes drawer, and emits actionable toast', async () => {
     mockCreateMutateAsync.mockResolvedValue({
-      service: { id: 99, kind: 'web', name: 'Emby Media（副本）', status: 'pending', entry: { frontend_url: 'https://emby-2.example.com' }, nodes: [] }
+      service: {
+        id: 99,
+        kind: 'web',
+        name: 'http://192.168.0.109:27383',
+        status: 'pending',
+        entry: { frontend_url: 'http://192.168.0.109:27383' },
+        nodes: []
+      }
     })
 
-    const wrapper = mountDrawer({
+    const { wrapper, router } = mountDrawer({
       modelValue: true,
       mode: 'clone',
-      service: EXISTING_WEB_SERVICE
+      service: {
+        ...EXISTING_WEB_SERVICE,
+        name: 'http://192.168.0.109:27382',
+        entry: { frontend_url: 'http://192.168.0.109:27382' }
+      }
     })
     await flushPromises()
+    await nextTick()
 
     expect(document.body.querySelector('[data-testid="workbench-clone-notice"]')).toBeTruthy()
     const hostInput = document.body.querySelector('[data-testid="frontend-host-input"] input')
     const backendInput = document.body.querySelector('[data-testid="web-backend-url-0"] input')
     const nameInput = document.body.querySelector('[data-testid="wizard-service-name-input"] input')
 
-    expect(hostInput.value).toBe('')
+    expect(hostInput.value).toBe('192.168.0.109:27383')
+    expect(document.activeElement).toBe(hostInput)
+    expect(hostInput.selectionStart).toBe(14)
+    expect(hostInput.selectionEnd).toBe(19)
+    expect(document.body.querySelector('[data-testid="clone-port-incremented-hint"]')?.textContent).toContain('27382')
     expect(backendInput.value).toBe('http://127.0.0.1:8096')
-    expect(nameInput.value).toBe('Emby Media（副本）')
+    expect(nameInput.value).toBe('')
 
-    hostInput.value = 'emby-2.example.com'
-    hostInput.dispatchEvent(new Event('input'))
+    // Primary button directly publishes in 1 step (no confirmation modal, no result page)
+    const submitBtn = document.body.querySelector('[data-testid="wizard-submit-btn"]')
+    expect(submitBtn.textContent).toContain('发布服务')
+    submitBtn.click()
     await flushPromises()
 
-    document.body.querySelector('[data-testid="wizard-submit-btn"]').click()
-    await flushPromises()
-    // Publishing shows a one-screen summary first.
-    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
-    const summary = document.body.querySelector('[data-testid="confirm-create-summary"]')
-    expect(summary.textContent).toContain('https://emby-2.example.com')
-    expect(summary.textContent).toContain('http://127.0.0.1:8096')
-    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
-    await flushPromises()
-
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
+    expect(mockPreviewService).not.toHaveBeenCalled()
     expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
-    expect(mockCreateMutateAsync.mock.calls[0][0].input.entry.frontend_url).toBe('https://emby-2.example.com')
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.entry.frontend_url).toBe('http://192.168.0.109:27383')
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.routing).toEqual({ path_mode: 'direct' })
     expect(mockCreateMutateAsync.mock.calls[0][0].input.options.rillight_acceleration).toBe(true)
     expect(wrapper.emitted('created')?.[0]?.[0]?.service?.id).toBe(99)
-    expect(document.body.querySelector('[data-testid="wizard-done-btn"]')).toBeTruthy()
-    // Nodes come from /agents/options, never from the full /agents list.
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([false])
+
+    // Actionable success toast survives drawer close with Copy Address & View Details
+    const toast = messageStore.state.messages.find((m) => m.type === 'success')
+    expect(toast).toBeTruthy()
+    expect(toast.keepAcrossModalClose).toBe(true)
+    expect(toast.text).toBe('http://192.168.0.109:27383')
+    const copyAction = toast.actions.find((a) => a.testId === 'toast-copy-service-address')
+    const viewAction = toast.actions.find((a) => a.testId === 'toast-view-service-detail')
+    expect(copyAction).toBeTruthy()
+    expect(viewAction).toBeTruthy()
+
+    await copyAction.onClick()
+    expect(mockCopyText).toHaveBeenCalledWith('http://192.168.0.109:27383')
+
+    await viewAction.onClick()
+    await flushPromises()
+    expect(router.currentRoute.value).toMatchObject({ name: 'service-detail', params: { id: '99' } })
     expect(mockFetchAgentOptions).toHaveBeenCalled()
     expect(mockFetchAgents).not.toHaveBeenCalled()
+  })
+
+  it('keeps :443 and :80 ports unchanged on clone without showing port increment hint', async () => {
+    mountDrawer({
+      modelValue: true,
+      mode: 'clone',
+      service: {
+        ...EXISTING_WEB_SERVICE,
+        name: 'Emby Media',
+        entry: { frontend_url: 'https://sntp.nosla.953699.xyz:443' }
+      }
+    })
+    await flushPromises()
+    await nextTick()
+
+    const hostInput = document.body.querySelector('[data-testid="frontend-host-input"] input')
+    const nameInput = document.body.querySelector('[data-testid="wizard-service-name-input"] input')
+    expect(hostInput.value).toBe('sntp.nosla.953699.xyz:443')
+    expect(nameInput.value).toBe('Emby Media（副本）')
+    expect(document.activeElement).toBe(hostInput)
+    expect(document.body.querySelector('[data-testid="clone-port-incremented-hint"]')).toBeNull()
   })
 
   it.each([
     ['off', { redirect_http_to_https: false }],
     ['308', { redirect_http_to_https: true, redirect_http_status: 308 }]
-  ])('shows a copied HTTPS redirect (%s) on the closed group and in the publish summary', async (_label, entry) => {
+  ])('preserves copied HTTPS redirect (%s) on closed protocol group and submits directly', async (_label, entry) => {
+    mockCreateMutateAsync.mockResolvedValue({
+      service: { id: 101, kind: 'web', entry: { frontend_url: 'https://emby-2.example.com' } }
+    })
     mountDrawer({
       modelValue: true,
       mode: 'clone',
@@ -182,15 +250,18 @@ describe('ServiceWorkbenchDrawer', () => {
     await flushPromises()
     document.body.querySelector('[data-testid="wizard-submit-btn"]').click()
     await flushPromises()
-    expect(document.body.querySelector('[data-testid="confirm-create-summary"]').textContent).toContain('协议 (1)')
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.entry.redirect_http_to_https).toBe(
+      entry.redirect_http_to_https ? true : undefined
+    )
   })
 
-  it('supports edit mode: confirmed save via PATCH for rename, closes drawer cleanly, and guards unsaved edits on close', async () => {
+  it('supports one-step edit save via PATCH for rename, closes drawer cleanly, and guards unsaved edits on close', async () => {
     mockPatchMutateAsync.mockResolvedValue({
       service: { ...EXISTING_WEB_SERVICE, name: 'Emby Renamed' }
     })
 
-    const wrapper = mountDrawer({
+    const { wrapper } = mountDrawer({
       modelValue: true,
       mode: 'edit',
       service: EXISTING_WEB_SERVICE
@@ -206,18 +277,15 @@ describe('ServiceWorkbenchDrawer', () => {
     document.body.querySelector('.drawer__close').click()
     await flushPromises()
     expect(document.body.querySelector('[data-test="workbench-discard-dialog"]')).toBeTruthy()
-    // Stay
     document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
     await flushPromises()
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
 
-    // Save shows the concise change list, then PATCHes.
+    // Normal edit saves directly in one step (no modal)
     document.body.querySelector('[data-testid="editor-save-btn"]').click()
     await flushPromises()
-    expect(document.body.querySelector('[data-testid="confirm-meta-only-note"]')).toBeTruthy()
-    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
-    await flushPromises()
 
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
     expect(mockPatchMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       id: 10,
       patch: { name: 'Emby Renamed', tags: ['media'] }
@@ -227,9 +295,35 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([false])
   })
 
+  it('opens focused rebase modal immediately when edit save hits 409 conflict', async () => {
+    const versioned = { ...EXISTING_WEB_SERVICE, version: 'v1' }
+    const latestServer = { ...EXISTING_WEB_SERVICE, name: 'Remote Rename', tags: ['remote'], version: 'v2' }
+    mockPatchMutateAsync.mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409, conflict: true }))
+    mockFetchService.mockResolvedValueOnce(latestServer)
+
+    mountDrawer({
+      modelValue: true,
+      mode: 'edit',
+      service: versioned
+    })
+    await flushPromises()
+
+    const nameInput = document.body.querySelector('[data-testid="editor-service-name-input"] input')
+    nameInput.value = 'Local Rename'
+    nameInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    document.body.querySelector('[data-testid="editor-save-btn"]').click()
+    await flushPromises()
+
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="review-latest"]')).toBeTruthy()
+    expect(document.body.textContent).toContain('Remote Rename')
+    expect(document.body.textContent).toContain('Local Rename')
+  })
+
   it('protects unsaved drawer changes on navigation and refresh, then stops guarding after reset', async () => {
-    const wrapper = mountDrawer({ modelValue: true, mode: 'edit', service: EXISTING_WEB_SERVICE })
-    const router = wrapper.vm.$router
+    const { router } = mountDrawer({ modelValue: true, mode: 'edit', service: EXISTING_WEB_SERVICE })
     router.addRoute({ path: '/other', name: 'other', component: { template: '<div />' } })
     await router.push('/services')
     await flushPromises()
@@ -271,18 +365,15 @@ describe('ServiceWorkbenchDrawer', () => {
 
     document.body.querySelector('[data-testid="editor-save-btn"]').click()
     await flushPromises()
-    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
-    await flushPromises()
     expect(document.body.textContent).toContain('Backend URL rejected by control plane')
 
-    // Editing the field again clears the stale server error immediately
     backendInput.value = 'http://10.0.0.9:8096'
     backendInput.dispatchEvent(new Event('input'))
     await flushPromises()
     expect(document.body.textContent).not.toContain('Backend URL rejected by control plane')
   })
 
-  it('keeps incomplete examples out of the payload and treats a timed out publication as unknown', async () => {
+  it('keeps incomplete examples out of the payload and treats a timed out publication as unknown with stable idempotency key', async () => {
     mockCreateMutateAsync.mockRejectedValue({ code: 'ETIMEDOUT' })
     mountDrawer({ modelValue: true, mode: 'create', initialTemplate: 'webEmby' })
     await flushPromises()
@@ -300,8 +391,6 @@ describe('ServiceWorkbenchDrawer', () => {
     for (let i = 0; i < 2; i++) {
       submit.click()
       await flushPromises()
-      document.body.querySelector('[data-testid="confirm-save-btn"]').click()
-      await flushPromises()
       const link = document.body.querySelector('[data-testid="workbench-submit-error"] a')
       expect(link.getAttribute('target')).toBe('_blank')
       expect(link.getAttribute('href')).toBe('/control/services')
@@ -309,13 +398,22 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(mockCreateMutateAsync.mock.calls[0][0].idempotencyKey).toBe(mockCreateMutateAsync.mock.calls[1][0].idempotencyKey)
   })
 
-  it('offers collapse-all when multiple advanced groups are expanded', async () => {
+  it('offers collapse-all when multiple advanced groups are expanded and mounts preflight only on demand', async () => {
     mountDrawer({
       modelValue: true,
       mode: 'create',
       initialKind: 'web'
     })
     await flushPromises()
+
+    // Preflight panel is collapsed/unmounted by default
+    expect(document.body.querySelector('[data-testid="service-preflight-panel"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="workbench-path-summary"]')).toBeNull()
+    // Removed legacy routing controls never appear
+    expect(document.body.querySelector('[data-testid="workbench-cross-node-switch"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="routing-relay-port"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="routing-relay-host"]')).toBeNull()
+    expect(document.body.querySelectorAll('[data-testid="routing-path-mode"] button')).toHaveLength(2)
 
     document.body.querySelector('[data-testid="workbench-advanced-toggle"]').click()
     await flushPromises()
@@ -382,8 +480,8 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(document.body.querySelector('[data-testid="backend-docker-loopback-hint"]')).not.toBeNull()
   })
 
-  it('shows a preset in use and both nodes of a cross-node copy without opening the advanced settings', async () => {
-    const created = mountDrawer({ modelValue: true, mode: 'create', initialTemplate: 'webEmby' })
+  it('shows active preset reset in core and normalizes cloned cross-node services without legacy controls', async () => {
+    const { wrapper: created } = mountDrawer({ modelValue: true, mode: 'create', initialTemplate: 'webEmby' })
     await flushPromises()
     const core = () => document.body.querySelector('[data-testid="workbench-core-section"]')
     expect(core().textContent).toContain('场景预设：Emby / Jellyfin')
@@ -397,7 +495,7 @@ describe('ServiceWorkbenchDrawer', () => {
     mountDrawer({ modelValue: true, mode: 'clone', service: { ...EXISTING_WEB_SERVICE, service_agent_id: 'edge-1' } })
     await flushPromises()
     expect(core().querySelector('[data-testid="wizard-entry-agent-select"]').textContent).toContain('Local Node')
-    expect(core().querySelector('[data-testid="wizard-service-agent-select"]').textContent).toContain('Edge HK')
+    expect(core().querySelector('[data-testid="wizard-service-agent-select"]')).toBeNull()
     expect(document.body.querySelector('[data-testid="workbench-cross-node-switch"]')).toBeNull()
   })
 
@@ -407,7 +505,7 @@ describe('ServiceWorkbenchDrawer', () => {
       { modelValue: true, mode: 'clone', service: EXISTING_WEB_SERVICE },
       { modelValue: true, mode: 'edit', service: EXISTING_WEB_SERVICE }
     ]) {
-      const wrapper = mountDrawer(props)
+      const { wrapper } = mountDrawer(props)
       await flushPromises()
       const entryEl = document.body.querySelector('[data-testid="service-web-entry-field"]')
       const backendEl = document.body.querySelector('[data-testid="service-backends-field"]')
@@ -425,7 +523,7 @@ describe('ServiceWorkbenchDrawer en-US zero-leak', () => {
   useEnglishLocale()
 
   it('renders create and clone drawer modes without leaked Chinese', async () => {
-    const createWrapper = mountDrawer({
+    const { wrapper: createWrapper } = mountDrawer({
       modelValue: true,
       mode: 'create',
       initialKind: 'web',
@@ -438,20 +536,19 @@ describe('ServiceWorkbenchDrawer en-US zero-leak', () => {
     mounted.pop()
     document.body.innerHTML = ''
 
+    mockCreateMutateAsync.mockResolvedValue({
+      service: { id: 88, kind: 'web', entry: { frontend_url: 'http://192.168.0.109:27383' } }
+    })
     mountDrawer({
       modelValue: true,
       mode: 'clone',
-      service: EXISTING_WEB_SERVICE
+      service: { ...EXISTING_WEB_SERVICE, entry: { frontend_url: 'http://192.168.0.109:27382' } }
     })
     await flushPromises()
     expect(collectLeakedChinese(document.body)).toEqual([])
-    const hostInput = document.body.querySelector('[data-testid="frontend-host-input"] input')
-    hostInput.value = 'emby-2.example.com'
-    hostInput.dispatchEvent(new Event('input'))
-    await flushPromises()
     document.body.querySelector('[data-testid="wizard-submit-btn"]').click()
     await flushPromises()
-    expect(document.body.querySelector('[data-testid="confirm-create-summary"]')).toBeTruthy()
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
     expect(collectLeakedChinese(document.body)).toEqual([])
   })
 })

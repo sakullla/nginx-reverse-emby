@@ -26,8 +26,34 @@ function stableValue(value) {
   return value
 }
 
+function deepStableEqual(a, b) {
+  if (a === b) return true
+  if (a == null || b == null) return false
+  if (typeof a !== typeof b) return false
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepStableEqual(a[i], b[i])) return false
+    }
+    return true
+  }
+  if (typeof a === 'object') {
+    if (Array.isArray(b)) return false
+    const keysA = Object.keys(a)
+    const keysB = Object.keys(b)
+    if (keysA.length !== keysB.length) return false
+    for (const key of keysA) {
+      if (!Object.prototype.hasOwnProperty.call(b, key)) return false
+      if (!deepStableEqual(a[key], b[key])) return false
+    }
+    return true
+  }
+  return false
+}
+
 function equalValues(a, b) {
-  return JSON.stringify(stableValue(a)) === JSON.stringify(stableValue(b))
+  if (a === b) return true
+  return deepStableEqual(stableValue(a), stableValue(b))
 }
 
 export function formatDiffValue(value, emptyLabel = '—') {

@@ -104,17 +104,17 @@ export default {
     switchToLight: '切换为浅色',
     accents: {
       blue: '靛蓝',
-      green: '青瓷',
-      violet: '梅子',
-      orange: '陶土',
+      green: '翠青',
+      violet: '极简紫',
+      orange: '暖琥珀',
       graphite: '石墨'
     },
     accentDescriptions: {
-      blue: '冷灰底色配靛蓝',
-      green: '浅青底色配深青',
-      violet: '灰紫底色配梅子红',
-      orange: '暖灰底色配陶土红',
-      graphite: '中性灰底色，按钮为黑白'
+      blue: '纯净中性画布，靛蓝交互点缀',
+      green: '纯净中性画布，翠青交互点缀',
+      violet: '纯净中性画布，极简紫交互点缀',
+      orange: '纯净中性画布，暖琥珀交互点缀',
+      graphite: '纯净中性画布，黑白单色交互'
     }
   },
   ui: {

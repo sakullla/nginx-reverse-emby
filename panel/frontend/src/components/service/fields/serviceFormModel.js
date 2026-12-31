@@ -1,6 +1,6 @@
 // Pure form draft model for Service creation wizard and Service advanced editor.
 // Converts between ServiceView (API) <-> editable draft <-> ServiceInput (POST/PUT).
-import { serviceInputFromView } from '../../../api/serviceModel'
+import { formatServiceProtocol, serviceInputFromView } from '../../../api/serviceModel'
 import { isLoopbackHost } from '../serviceHosts.js'
 
 export { isLoopbackHost }
@@ -119,6 +119,85 @@ export function isValidHttpUrl(url) {
   }
 }
 
+export function incrementClonePort(rawPort) {
+  const port = Number(text(rawPort))
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  if (port === 80 || port === 443 || port >= 65535) return port
+  return port + 1
+}
+
+export function cloneFrontendHost(rawHost = '') {
+  const host = text(rawHost).replace(/^https?:\/\//i, '')
+  if (!host) {
+    return { host: '', portIncremented: false, originalPort: null, nextPort: null, portStart: -1, portEnd: -1 }
+  }
+  const pathIdx = host.search(/[/?#]/)
+  const authority = pathIdx >= 0 ? host.slice(0, pathIdx) : host
+  const suffix = pathIdx >= 0 ? host.slice(pathIdx) : ''
+  const match = /^(\[[^\]]+\]):(\d+)$/.exec(authority) || /^([^:[\]]+):(\d+)$/.exec(authority)
+  if (match) {
+    const base = match[1]
+    const originalPort = Number(match[2])
+    const nextPort = incrementClonePort(originalPort)
+    if (nextPort != null) {
+      const nextPortText = String(nextPort)
+      const portStart = base.length + 1
+      return {
+        host: `${base}:${nextPortText}${suffix}`,
+        portIncremented: nextPort !== originalPort,
+        originalPort,
+        nextPort,
+        portStart,
+        portEnd: portStart + nextPortText.length
+      }
+    }
+  }
+  return { host, portIncremented: false, originalPort: null, nextPort: null, portStart: -1, portEnd: -1 }
+}
+
+export function hasLegacyRoutingConfig(source = {}) {
+  if (!source || typeof source !== 'object') return false
+  const entryId = text(source.entry_agent_id)
+  const serviceId = text(source.service_agent_id)
+  const routing = source.routing && typeof source.routing === 'object' ? source.routing : source
+  const pathMode = text(routing.path_mode).toLowerCase()
+  const relayPort = parseOptionalInt(routing.relay_listen_port)
+  const relayHost = text(routing.relay_public_host)
+  return Boolean(
+    (serviceId && serviceId !== entryId) ||
+    pathMode === 'relay' ||
+    relayPort > 0 ||
+    relayHost
+  )
+}
+
+function isDefaultAddressName(name, draft) {
+  const cleanName = text(name).toLowerCase()
+  if (!cleanName) return true
+  if (draft.kind === 'web') {
+    const host = text(draft.frontend_host)
+    const fullUrl = composeFrontendUrl(draft.frontend_protocol, host)
+    const hostOnly = host.replace(/[/?#].*$/, '')
+    const candidates = [fullUrl, host, hostOnly].map((v) => text(v).toLowerCase()).filter(Boolean)
+    return candidates.includes(cleanName)
+  }
+  const port = text(draft.listen_port)
+  if (!port) return false
+  const proto = formatServiceProtocol(draft.protocol)
+  const host = text(draft.listen_host) || '0.0.0.0'
+  const rangeEnd = draft.port_range_enabled && text(draft.listen_port_end) ? `-${text(draft.listen_port_end)}` : ''
+  const portSpec = `${port}${rangeEnd}`
+  const candidates = [
+    portSpec,
+    `${proto} ${portSpec}`,
+    `:${portSpec}`,
+    `${host}:${portSpec}`,
+    `${proto} :${portSpec}`,
+    `${proto} ${host}:${portSpec}`
+  ].map((v) => v.toLowerCase())
+  return candidates.includes(cleanName)
+}
+
 export function createEmptyDraft(kind = 'web', { entryAgentId = '' } = {}) {
   const normalizedKind = kind === 'port' ? 'port' : 'web'
   return {
@@ -164,11 +243,13 @@ export function createEmptyDraft(kind = 'web', { entryAgentId = '' } = {}) {
     load_balancing_strategy: 'adaptive',
 
     // Routing
-    path_mode: 'auto',
+    path_mode: 'direct',
     relay_layers: [],
     relay_obfs: false,
     relay_listen_port: '',
     relay_public_host: '',
+    legacy_routing_preserved: false,
+    legacy_routing_snapshot: null,
     egress_profile_id: '',
 
     health_check: null,
@@ -216,6 +297,7 @@ export function createEmptyDraft(kind = 'web', { entryAgentId = '' } = {}) {
     policy_ref_id: '',
     policy_ref_overlay_text: '',
     _original_policy_ref: null,
+    _clone_meta: null,
     access_log_mode: 'inherit',
     legacy_unmapped: null
   }
@@ -284,13 +366,22 @@ export function draftFromServiceView(view = {}) {
     : 'adaptive'
 
   const routing = input.routing || {}
-  draft.path_mode = ['auto', 'direct', 'relay', 'custom'].includes(routing.path_mode) ? routing.path_mode : 'auto'
+  draft.path_mode = ['auto', 'direct', 'relay', 'custom'].includes(routing.path_mode) ? routing.path_mode : 'direct'
   draft.relay_layers = Array.isArray(routing.relay_layers)
     ? routing.relay_layers.map((layer) => (Array.isArray(layer) ? layer.map((id) => Number(id)).filter((id) => id > 0) : [])).filter((layer) => layer.length > 0)
     : []
   draft.relay_obfs = routing.relay_obfs === true
   draft.relay_listen_port = routing.relay_listen_port ? String(routing.relay_listen_port) : ''
   draft.relay_public_host = text(routing.relay_public_host)
+  draft.legacy_routing_preserved = hasLegacyRoutingConfig(input)
+  draft.legacy_routing_snapshot = draft.legacy_routing_preserved
+    ? {
+        service_agent_id: draft.service_agent_id,
+        path_mode: draft.path_mode,
+        relay_listen_port: draft.relay_listen_port,
+        relay_public_host: draft.relay_public_host
+      }
+    : null
   draft.egress_profile_id = input.egress_profile_id != null ? String(input.egress_profile_id) : ''
 
   const options = input.options || {}
@@ -382,30 +473,80 @@ export function draftFromServiceView(view = {}) {
 
 /**
  * Clone an existing ServiceView into a new-service draft:
- * - Preserves non-conflicting configuration (backends, advanced options, nodes, tags, routing).
- * - Clears conflict-prone entry identifiers (web domain, port listen port/range, TLS SNI hosts/default, relay listen port).
- * - Appends a copy suffix to the name when present.
- * - Drops control-plane/legacy-migration artifacts and marks basic_auth users as non-existing so passwords can be re-entered if needed.
+ * - Preserves configuration and access address so users can publish with minimal edits.
+ * - Auto-increments explicit trailing ports (and single non-SNI listen ports) by +1
+ *   except for standard ports 80, 443 and upper bound 65535.
+ * - Clears default address-derived names so the clone follows the new address; appends
+ *   a copy suffix only to distinct custom names.
+ * - Normalizes routing to the simplified direct / custom Relay model.
+ * - Drops control-plane/legacy-migration artifacts and marks basic_auth users as non-existing.
  */
 export function cloneDraftFromServiceView(view = {}, { copySuffix = ' (Copy)' } = {}) {
   const draft = draftFromServiceView(view)
   draft.enabled = true
+
   const baseName = text(draft.name)
   const suffix = typeof copySuffix === 'string' && copySuffix ? copySuffix : ' (Copy)'
-  if (baseName) {
+  if (!baseName || isDefaultAddressName(baseName, draft)) {
+    draft.name = ''
+  } else {
     draft.name = baseName.endsWith(suffix) ? baseName : `${baseName}${suffix}`
   }
+
   if (draft.kind === 'web') {
-    draft.frontend_host = ''
+    const clonedHost = cloneFrontendHost(draft.frontend_host)
+    draft.frontend_host = clonedHost.host
+    draft._clone_meta = {
+      kind: 'web',
+      portIncremented: clonedHost.portIncremented,
+      originalPort: clonedHost.originalPort,
+      nextPort: clonedHost.nextPort,
+      portStart: clonedHost.portStart,
+      portEnd: clonedHost.portEnd
+    }
   } else {
-    draft.listen_port = ''
-    draft.listen_port_end = ''
-    if (draft.listen_mode === 'tls_sni') {
-      draft.sni_hosts_text = ''
-      draft.sni_default = false
+    const origPort = parseOptionalInt(draft.listen_port)
+    if (!draft.port_range_enabled && draft.listen_mode !== 'tls_sni' && origPort > 0) {
+      const nextPort = incrementClonePort(origPort)
+      const incremented = nextPort != null && nextPort !== origPort
+      if (incremented) {
+        draft.listen_port = String(nextPort)
+      }
+      draft._clone_meta = {
+        kind: 'port',
+        portIncremented: incremented,
+        originalPort: origPort,
+        nextPort: nextPort ?? origPort,
+        portStart: 0,
+        portEnd: String(nextPort ?? origPort).length
+      }
+    } else {
+      draft._clone_meta = {
+        kind: 'port',
+        portIncremented: false,
+        originalPort: origPort || null,
+        nextPort: origPort || null,
+        portStart: -1,
+        portEnd: -1
+      }
     }
   }
+
+  // Normalize cloned routing to the simplified Direct vs Via Relay model.
+  draft.service_agent_id = ''
   draft.relay_listen_port = ''
+  draft.relay_public_host = ''
+  draft.legacy_routing_preserved = false
+  draft.legacy_routing_snapshot = null
+  const hasExplicitLayers = Array.isArray(draft.relay_layers) && draft.relay_layers.some((layer) => Array.isArray(layer) && layer.length > 0)
+  if (hasExplicitLayers) {
+    draft.path_mode = 'custom'
+  } else {
+    draft.path_mode = 'direct'
+    draft.relay_layers = []
+    draft.relay_obfs = false
+  }
+
   draft.legacy_unmapped = null
   draft._original_policy_ref = null
   if (draft.basic_auth && Array.isArray(draft.basic_auth.users)) {
@@ -466,13 +607,14 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
         : 'adaptive'
     },
     routing: {
-      path_mode: ['auto', 'direct', 'relay', 'custom'].includes(draft.path_mode) ? draft.path_mode : 'auto'
+      path_mode: ['auto', 'direct', 'relay', 'custom'].includes(draft.path_mode) ? draft.path_mode : 'direct'
     },
     options: {}
   }
 
+  const preserveLegacyRouting = Boolean(draft.legacy_routing_preserved)
   const serviceAgent = text(draft.service_agent_id)
-  if (serviceAgent && serviceAgent !== input.entry_agent_id) {
+  if (serviceAgent && serviceAgent !== input.entry_agent_id && (preserveLegacyRouting || (input.routing.path_mode !== 'direct' && input.routing.path_mode !== 'custom'))) {
     input.service_agent_id = serviceAgent
   }
 
@@ -658,16 +800,22 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
   const cleanLayers = (draft.relay_layers || [])
     .map((layer) => (Array.isArray(layer) ? layer.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0) : []))
     .filter((layer) => layer.length > 0)
-  if ((input.routing.path_mode === 'custom' || input.routing.path_mode === 'relay') && cleanLayers.length) {
-    input.routing.relay_layers = cleanLayers
-  }
-  const relayPort = parseOptionalInt(draft.relay_listen_port)
-  if (relayPort > 0) input.routing.relay_listen_port = relayPort
-  if (text(draft.relay_public_host)) input.routing.relay_public_host = text(draft.relay_public_host)
-  const canObfs = (kind === 'web' || input.entry.protocol === 'tcp') &&
-    (input.routing.path_mode === 'relay' || (input.routing.path_mode === 'custom' && cleanLayers.length > 0))
-  if (draft.relay_obfs && canObfs) {
-    input.routing.relay_obfs = true
+  if (input.routing.path_mode === 'direct' && !preserveLegacyRouting) {
+    // Clean direct payload: strip any leftover relay fields.
+  } else {
+    if ((input.routing.path_mode === 'custom' || input.routing.path_mode === 'relay') && cleanLayers.length) {
+      input.routing.relay_layers = cleanLayers
+    }
+    if (preserveLegacyRouting || input.routing.path_mode === 'auto' || input.routing.path_mode === 'relay') {
+      const relayPort = parseOptionalInt(draft.relay_listen_port)
+      if (relayPort > 0) input.routing.relay_listen_port = relayPort
+      if (text(draft.relay_public_host)) input.routing.relay_public_host = text(draft.relay_public_host)
+    }
+    const canObfs = (kind === 'web' || input.entry.protocol === 'tcp') &&
+      (input.routing.path_mode === 'relay' || (input.routing.path_mode === 'custom' && cleanLayers.length > 0))
+    if (draft.relay_obfs && canObfs) {
+      input.routing.relay_obfs = true
+    }
   }
 
   if (draft.health_check) {
@@ -751,10 +899,12 @@ export function computeAdvancedGroupCustomizations(draft) {
   const counts = Object.fromEntries(ADVANCED_GROUP_KEYS.map((key) => [key, 0]))
   if (!draft) return counts
   const hasCrossNode = Boolean(text(draft.service_agent_id) && text(draft.service_agent_id) !== text(draft.entry_agent_id))
+  const hasRelayLayers = (draft.relay_layers || []).some((layer) => Array.isArray(layer) && layer.length > 0)
+  const hasNonDefaultPath = draft.path_mode === 'relay' || draft.path_mode === 'custom'
   counts.routingRelay =
     (hasCrossNode ? 1 : 0) +
-    (draft.path_mode && draft.path_mode !== 'auto' ? 1 : 0) +
-    ((draft.relay_layers || []).some((layer) => Array.isArray(layer) && layer.length > 0) ? 1 : 0) +
+    (hasNonDefaultPath ? 1 : 0) +
+    (hasRelayLayers && draft.path_mode !== 'custom' ? 1 : 0) +
     (draft.relay_obfs && canUseRelayObfs(draft) ? 1 : 0) +
     (parseOptionalInt(draft.relay_listen_port) > 0 || text(draft.relay_public_host) ? 1 : 0) +
     (parseOptionalInt(draft.egress_profile_id) > 0 ? 1 : 0)

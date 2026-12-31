@@ -3,8 +3,8 @@
     :model-value="modelValue"
     :title="drawerTitle"
     :subtitle="drawerSubtitle"
-    :size="activeMode === 'create' ? 'lg' : 'xl'"
-    :flush="phase === 'form'"
+    :size="mode === 'create' ? 'lg' : 'xl'"
+    flush
     mobile-full
     :before-close="handleBeforeClose"
     :prevent-close="saving"
@@ -13,46 +13,25 @@
     @update:model-value="handleModelUpdate"
   >
     <ServiceWorkbenchForm
-      v-if="modelValue && phase === 'form'"
+      v-if="modelValue"
       ref="formRef"
       :key="sessionKey"
-      :mode="activeMode"
-      :service="activeService"
-      :initial-kind="activeInitialKind"
-      :initial-template="activeInitialTemplate"
-      :initial-entry-agent-id="activeInitialEntryAgentId"
+      :mode="mode"
+      :service="service"
+      :initial-kind="initialKind"
+      :initial-template="initialTemplate"
+      :initial-entry-agent-id="resolvedInitialEntryAgentId"
       :agents="agents"
       :egress-profiles="resolvedEgressProfiles"
       :errors="serverErrors"
       :loading="saving"
       :submit-error="submitError"
-      :preview="previewData"
-      :confirm-preview="finalPreview"
-      :preview-loading="previewLoading"
-      :preview-failed="previewFailed"
       in-drawer
       @draft-change="handleDraftChange"
       @submit="handleCreateSubmit"
       @save="handleEditSave"
       @reset="clearErrors"
       @cancel="requestCloseDrawer"
-    />
-
-    <ComposerResult
-      v-else-if="modelValue && phase === 'result'"
-      :submitting="saving"
-      :submit-error="submitError"
-      :result="createResult"
-      :live-service="liveService"
-      :refreshing="liveServiceQuery.isFetching?.value"
-      :refresh-failed="liveServiceQuery.isError?.value"
-      :agents="resultAgents"
-      in-drawer
-      @refresh="liveServiceQuery.refetch?.()"
-      @view-service="handleViewService"
-      @create-another="handleCreateAnother"
-      @done="forceClose"
-      @back-to-confirm="phase = 'form'"
     />
   </BaseDrawer>
 
@@ -70,24 +49,23 @@
 </template>
 
 <script setup>
-import { usePageDraftGuard } from '../../../composables/usePageDraftGuard'
-import { useServiceDraftPreview } from './useServiceDraftPreview'
-import { isUncertainPublish } from './publishError'
 import { computed, nextTick, ref, watch } from 'vue'
+import { usePageDraftGuard } from '../../../composables/usePageDraftGuard'
 import { useOptionalRouter } from '../../../composables/useOptionalRouter'
 import { BaseDrawer, ConfirmDialog } from '../../base'
 import ServiceWorkbenchForm from './ServiceWorkbenchForm.vue'
-import ComposerResult from '../composer/ComposerResult.vue'
+import { isUncertainPublish } from './publishError'
+import { notifyServicePublished } from './publishFeedback'
 import { rememberEntryAgent } from '../composer/serviceTemplates'
 import { newServiceIdempotencyKey } from '../../../api/serviceModel'
 import { serviceDisplayName, serviceEntrySummary } from '../list/servicePresenter'
 import { serviceDetailLocation } from '../detail/serviceContext.js'
-import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../serviceAgents.js'
+import { agentsFromServices, mergeAgentLists } from '../serviceAgents.js'
+import { protectionError } from '../editor/serviceChanges'
 import { useEgressProfiles } from '../../../hooks/useEgressProfiles'
 import {
   useCreateService,
   usePatchService,
-  useService,
   useUpdateService
 } from '../../../hooks/useServices'
 import { messageStore } from '../../../stores/messages'
@@ -111,14 +89,10 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'created', 'saved', 'view-service'])
 
-import { protectionError } from '../editor/serviceChanges'
-
 const { t, isEnglish: en } = useI18n()
-
 const router = useOptionalRouter()
 
 const egressProfilesQuery = useEgressProfiles()
-const { previewData, previewLoading, previewFailed, schedulePreview, finalPreview, resetPreview } = useServiceDraftPreview()
 const createMutation = useCreateService({ notify: false })
 const updateMutation = useUpdateService({ notify: false })
 const patchMutation = usePatchService({ notify: false })
@@ -129,58 +103,32 @@ const resolvedEgressProfiles = computed(() => (
     : (Array.isArray(egressProfilesQuery.data?.value) ? egressProfilesQuery.data.value : [])
 ))
 
-const formRef = ref(null)
-const phase = ref('form')
-const sessionCounter = ref(0)
-const overrideCreateAgain = ref(false)
+const resolvedInitialEntryAgentId = computed(() => String(props.initialEntryAgentId || '').trim())
 
-const activeMode = computed(() => (overrideCreateAgain.value ? 'create' : props.mode))
-const activeService = computed(() => (overrideCreateAgain.value ? null : props.service))
-const activeInitialKind = computed(() => (overrideCreateAgain.value ? 'web' : props.initialKind))
-const activeInitialTemplate = computed(() => (overrideCreateAgain.value ? '' : props.initialTemplate))
-const activeInitialEntryAgentId = computed(() => String(props.initialEntryAgentId || '').trim())
+const formRef = ref(null)
+const sessionCounter = ref(0)
 
 const sessionKey = computed(() => (
-  `${sessionCounter.value}:${activeMode.value}:${activeService.value?.id || ''}:${activeInitialKind.value}:${activeInitialTemplate.value}:${activeInitialEntryAgentId.value}`
+  `${sessionCounter.value}:${props.mode}:${props.service?.id || ''}:${props.initialKind}:${props.initialTemplate}:${resolvedInitialEntryAgentId.value}`
 ))
 
 const serverErrors = ref({})
 const submitError = ref('')
 const saving = ref(false)
-const createResult = ref(null)
 const idempotencyKey = ref(newServiceIdempotencyKey())
 const formDirty = ref(false)
 const bypassDiscardGuard = ref(false)
-let lastDraftChangeSig = ''
-
-const createdServiceId = computed(() => createResult.value?.service?.id || '')
-const liveServiceQuery = useService(createdServiceId, {
-  enabled: computed(() => props.modelValue && Boolean(createdServiceId.value) && phase.value === 'result')
-})
-const liveService = computed(() => liveServiceQuery.data?.value || null)
-// Node names for the result phase come from the created service's nodes.
-const resultEntryLookup = useAgentLookup(
-  computed(() => [createResult.value?.service?.entry_agent_id]),
-  { enabled: computed(() => phase.value === 'result' && !Array.isArray(props.agents)) }
-)
-const resultAgents = computed(() => mergeAgentLists(
-  props.agents || [],
-  resultEntryLookup.agents.value,
-  agentsFromServices(liveService.value || createResult.value?.service)
-))
 
 const drawerTitle = computed(() => {
-  if (phase.value === 'result') return t('serviceWizard.guide.resultTitle')
-  if (activeMode.value === 'edit') return t('serviceWizard.workbench.editTitle')
-  if (activeMode.value === 'clone') return t('serviceWizard.workbench.cloneTitle')
+  if (props.mode === 'edit') return t('serviceWizard.workbench.editTitle')
+  if (props.mode === 'clone') return t('serviceWizard.workbench.cloneTitle')
   return t('serviceWizard.workbench.createTitle')
 })
 
 const drawerSubtitle = computed(() => {
-  if (phase.value === 'result') return ''
-  if ((activeMode.value === 'edit' || activeMode.value === 'clone') && activeService.value) {
-    const name = serviceDisplayName(activeService.value, t)
-    const entry = serviceEntrySummary(activeService.value)
+  if ((props.mode === 'edit' || props.mode === 'clone') && props.service) {
+    const name = serviceDisplayName(props.service, t)
+    const entry = serviceEntrySummary(props.service)
     return entry && entry !== name ? `${name} · ${entry}` : name
   }
   return ''
@@ -192,15 +140,10 @@ function clearErrors() {
 }
 
 function resetSession() {
-  resetPreview()
   clearErrors()
   saving.value = false
-  createResult.value = null
   formDirty.value = false
-  phase.value = 'form'
-  overrideCreateAgain.value = false
   bypassDiscardGuard.value = false
-  lastDraftChangeSig = ''
   idempotencyKey.value = newServiceIdempotencyKey()
   sessionCounter.value += 1
 }
@@ -211,7 +154,6 @@ watch(
     if (open) {
       resetSession()
     } else {
-      resetPreview()
       cancelLeave()
     }
   }
@@ -221,7 +163,7 @@ let appliedFocusKey = ''
 watch(
   [() => props.modelValue, () => props.focusField, formRef, sessionCounter],
   async ([open, field, form, session]) => {
-    if (!open || phase.value !== 'form') {
+    if (!open) {
       appliedFocusKey = ''
       return
     }
@@ -238,38 +180,30 @@ watch(
 
 function handleDraftChange(payload) {
   formDirty.value = Boolean(payload?.dirty)
-  if (phase.value !== 'form') return
-  const sig = JSON.stringify([
-    payload?.input ?? null,
-    payload?.missing?.length ?? 0,
-    Object.keys(payload?.localErrors || {}).length,
-    Boolean(payload?.dirty)
-  ])
-  if (lastDraftChangeSig && sig !== lastDraftChangeSig && Object.keys(serverErrors.value).length > 0) {
-    serverErrors.value = {}
-  }
-  lastDraftChangeSig = sig
-  if (activeMode.value !== 'edit') {
-    schedulePreview(payload?.input, Boolean(payload?.ready))
-  }
 }
 
-async function handleCreateSubmit({ input, planToken }) {
+async function handleCreateSubmit({ input }) {
   if (saving.value) return
   saving.value = true
   clearErrors()
   try {
     const result = await createMutation.mutateAsync({
       input,
-      ...(planToken && { planToken }),
       idempotencyKey: idempotencyKey.value
     })
-    resetPreview()
-    createResult.value = result
+    const created = result?.service || null
     formDirty.value = false
     rememberEntryAgent(input.entry_agent_id)
-    phase.value = 'result'
-    emit('created', { service: result?.service || null, result })
+    emit('created', { service: created, result })
+    forceClose()
+    const knownAgents = mergeAgentLists(props.agents || [], agentsFromServices(created))
+    notifyServicePublished({
+      service: created,
+      input,
+      agents: knownAgents,
+      t,
+      onViewService: (id) => handleViewService(id)
+    })
   } catch (error) {
     if (error?.fieldErrors && Object.keys(error.fieldErrors).length > 0) {
       serverErrors.value = { ...error.fieldErrors }
@@ -278,7 +212,6 @@ async function handleCreateSubmit({ input, planToken }) {
       if (firstField) formRef.value?.jumpToField?.(firstField)
     } else {
       if (error?.conflict) {
-        resetPreview()
         idempotencyKey.value = newServiceIdempotencyKey()
         submitError.value = protectionError(error, en.value)
         return
@@ -293,30 +226,32 @@ async function handleCreateSubmit({ input, planToken }) {
 }
 
 async function handleEditSave(payload) {
-  if (saving.value || !activeService.value?.id) return
+  if (saving.value || !props.service?.id) return
   saving.value = true
   clearErrors()
   try {
     let result
     if (payload.isMetaOnly && payload.patch) {
       result = await patchMutation.mutateAsync({
-        id: activeService.value.id,
-        ...(payload.version && { version: payload.version, planToken: payload.planToken }),
+        id: props.service.id,
+        ...(payload.version && { version: payload.version }),
+        ...(payload.planToken && { planToken: payload.planToken }),
         patch: payload.patch,
         idempotencyKey: idempotencyKey.value
       })
       messageStore.success(t('serviceCenter.detail.metaSaved'))
     } else {
       result = await updateMutation.mutateAsync({
-        id: activeService.value.id,
-        ...(payload.version && { version: payload.version, planToken: payload.planToken }),
+        id: props.service.id,
+        ...(payload.version && { version: payload.version }),
+        ...(payload.planToken && { planToken: payload.planToken }),
         input: payload.input,
         idempotencyKey: idempotencyKey.value
       })
       messageStore.success(t('serviceCenter.detail.settingsSaved'))
     }
     formDirty.value = false
-    emit('saved', { service: result?.service || activeService.value, isMetaOnly: Boolean(payload.isMetaOnly) })
+    emit('saved', { service: result?.service || props.service, isMetaOnly: Boolean(payload.isMetaOnly) })
     forceClose()
   } catch (error) {
     if (error?.fieldErrors && Object.keys(error.fieldErrors).length > 0) {
@@ -324,10 +259,11 @@ async function handleEditSave(payload) {
       idempotencyKey.value = newServiceIdempotencyKey()
       const firstField = error.fields?.[0]?.field || Object.keys(error.fieldErrors)[0]
       if (firstField) formRef.value?.jumpToField?.(firstField)
+    } else if (error?.status === 409 || error?.conflict) {
+      idempotencyKey.value = newServiceIdempotencyKey()
+      formRef.value?.openConflictReview?.()
     } else {
-      submitError.value = error?.conflict
-        ? protectionError(error, en.value) + (en.value ? ' Reopen Save to compare.' : ' 再次点击保存可比较草稿。')
-        : error?.message || String(error)
+      submitError.value = error?.message || String(error)
     }
   } finally {
     saving.value = false
@@ -343,7 +279,7 @@ const {
   requestClose: handleBeforeClose
 } = usePageDraftGuard({
   router,
-  isDirty: () => props.modelValue && !bypassDiscardGuard.value && phase.value === 'form' &&
+  isDirty: () => props.modelValue && !bypassDiscardGuard.value &&
     Boolean(formRef.value?.isDirty ?? formDirty.value),
   saving,
   keepsDraft: (to, from) => to.path === from.path
@@ -367,23 +303,10 @@ function handleModelUpdate(next) {
 }
 
 function handleViewService(id, tab, check) {
-  forceClose()
+  if (props.modelValue) forceClose()
   emit('view-service', id)
   if (id && router?.push) {
     router.push(serviceDetailLocation(id, tab, check)).catch(() => {})
   }
-}
-
-function handleCreateAnother() {
-  resetPreview()
-  clearErrors()
-  createResult.value = null
-  formDirty.value = false
-  lastDraftChangeSig = ''
-  idempotencyKey.value = newServiceIdempotencyKey()
-  overrideCreateAgain.value = true
-  phase.value = 'form'
-  sessionCounter.value += 1
-  nextTick(() => formRef.value?.focusStart?.())
 }
 </script>

@@ -104,17 +104,17 @@ export default {
     switchToLight: 'Switch to light',
     accents: {
       blue: 'Indigo',
-      green: 'Celadon',
-      violet: 'Plum',
-      orange: 'Clay',
+      green: 'Emerald',
+      violet: 'Violet',
+      orange: 'Amber',
       graphite: 'Graphite'
     },
     accentDescriptions: {
-      blue: 'Cool grey surfaces with indigo',
-      green: 'Pale teal surfaces with deep teal',
-      violet: 'Mauve grey surfaces with plum',
-      orange: 'Warm grey surfaces with clay red',
-      graphite: 'Neutral grey surfaces with black and white buttons'
+      blue: 'Pure neutral canvas with indigo interactive accents',
+      green: 'Pure neutral canvas with emerald interactive accents',
+      violet: 'Pure neutral canvas with violet interactive accents',
+      orange: 'Pure neutral canvas with warm amber interactive accents',
+      graphite: 'Pure neutral canvas with monochrome graphite controls'
     }
   },
   ui: {

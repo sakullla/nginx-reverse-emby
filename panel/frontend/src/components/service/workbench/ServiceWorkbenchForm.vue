@@ -30,11 +30,10 @@
       </RouterLink>
     </BaseCallout>
 
-    <!-- Required block: kind, access address, backends, entry node. Optional
-         fields join it only when they already hold a value (see placeFields). -->
+    <!-- Required block: kind, access address, backends, entry node, forwarding mode -->
     <section
       class="svc-wb__core"
-      :class="{ 'svc-wb__core--pair': mode !== 'create' && !serviceNodeInCore && !isSingleNodeEnv }"
+      :class="{ 'svc-wb__core--pair': mode !== 'create' && !isSingleNodeEnv }"
       :inert="loading"
       data-workbench-section="core"
       data-testid="workbench-core-section"
@@ -70,6 +69,7 @@
           :domain-suggestions="mode !== 'edit' ? domainSuggestions : []"
           :dns-target="mode !== 'edit' ? dnsTarget : ''"
           :default-subdomain="presetSubdomain"
+          :clone-hint="clonePortHint"
         />
 
         <ServiceBackendsField
@@ -102,6 +102,7 @@
           :show-range-toggle="false"
           :show-listen-host="false"
           :is-edit="mode === 'edit'"
+          :clone-hint="clonePortHint"
           :port-hint="mode === 'create' && draft.listen_mode === 'tcp' && !draft.port_range_enabled
             ? t(draft.protocol === 'tcp' && portPreset === 'portGameTcp' ? 'serviceWizard.guide.gameHint' : 'serviceWizard.guide.portHint')
             : ''"
@@ -143,45 +144,26 @@
 
       <!-- Entry node (preselected and hidden in single-node setups) -->
       <div v-if="!isSingleNodeEnv" class="svc-wb__nodes" data-testid="workbench-nodes-block">
-        <div class="svc-wb__nodes-grid">
-          <ServiceField
-            v-slot="{ describedBy }"
-            :label="t('serviceWizard.backendStep.entryNodeLabel')"
-            :description="t('serviceWizard.backendStep.entryNodeDesc')"
-            :error="mergedErrors.entry_agent_id"
-            required
-          >
-            <NodePicker
-              v-model="draft.entry_agent_id"
-              kind="service_entry_node"
-              :clearable="false"
-              :placeholder="t('serviceWizard.backendStep.entryNodePlaceholder')"
-              :aria-label="t('serviceWizard.backendStep.entryNodeLabel')"
-              :aria-describedby="describedBy"
-              :invalid="Boolean(mergedErrors.entry_agent_id)"
-              :data-testid="entryAgentTestId"
-            />
-          </ServiceField>
-          <ServiceField
-            v-if="serviceNodeInCore"
-            v-slot="{ describedBy }"
-            :label="t('serviceWizard.backendStep.serviceNodeLabel')"
-            :description="t('serviceWizard.backendStep.serviceNodeDesc')"
-            :error="mergedErrors.service_agent_id"
-            optional
-          >
-            <NodePicker
-              v-model="draft.service_agent_id"
-              kind="service_backend_node"
-              :placeholder="t('serviceFields.editor.serviceNodeSameAsEntry')"
-              :aria-label="t('serviceWizard.backendStep.serviceNodeLabel')"
-              :aria-describedby="describedBy"
-              :invalid="Boolean(mergedErrors.service_agent_id)"
-              :data-testid="serviceAgentTestId"
-            />
-          </ServiceField>
-        </div>
+        <ServiceField
+          v-slot="{ describedBy }"
+          :label="t('serviceWizard.backendStep.entryNodeLabel')"
+          :description="t('serviceWizard.backendStep.entryNodeDesc')"
+          :error="mergedErrors.entry_agent_id"
+          required
+        >
+          <NodePicker
+            v-model="draft.entry_agent_id"
+            kind="service_entry_node"
+            :clearable="false"
+            :placeholder="t('serviceWizard.backendStep.entryNodePlaceholder')"
+            :aria-label="t('serviceWizard.backendStep.entryNodeLabel')"
+            :aria-describedby="describedBy"
+            :invalid="Boolean(mergedErrors.entry_agent_id)"
+            :data-testid="entryAgentTestId"
+          />
+        </ServiceField>
       </div>
+
       <BaseCallout
         v-if="selectedEntryAgentWarning"
         tone="warning"
@@ -190,17 +172,42 @@
       >
         {{ selectedEntryAgentWarning }}
       </BaseCallout>
+
+      <!-- Simplified two-option forwarding mode: Direct (default) vs Via Relay -->
+      <ServiceRoutingField
+        :draft="draft"
+        :errors="mergedErrors"
+        :agents="knownAgents"
+        :show-forwarding-mode="true"
+        :show-egress="false"
+      />
     </section>
 
-    <div class="svc-wb__review" :inert="loading">
-      <ServicePathPreview :steps="livePathSteps" @locate="jumpToField" />
-      <ServicePreflightPanel
-        :draft="draft"
-        :input="candidateInput"
-        :entry-agent="entryMachine"
-        @locate="jumpToField"
-        @checked="revealPreflightResult"
-      />
+    <!-- On-demand connectivity & DNS check: mounted only when expanded -->
+    <div v-if="canPreflight" class="svc-wb__preflight-wrap" :inert="loading">
+      <button
+        ref="preflightTrigger"
+        type="button"
+        class="svc-wb__preflight-toggle"
+        :disabled="loading"
+        :aria-expanded="preflightOpen"
+        :aria-controls="preflightId"
+        data-testid="workbench-preflight-toggle"
+        @click="preflightOpen = !preflightOpen"
+      >
+        <span class="i-ph-pulse" aria-hidden="true" />
+        <span>{{ preflightOpen ? t('serviceWizard.workbench.preflightToggleHide') : t('serviceWizard.workbench.preflightToggle') }}</span>
+        <span class="svc-wb__more-chevron" :class="preflightOpen ? 'i-ph-caret-up' : 'i-ph-caret-down'" aria-hidden="true" />
+      </button>
+      <div v-if="preflightOpen" :id="preflightId" class="svc-wb__preflight-body">
+        <ServicePreflightPanel
+          :draft="draft"
+          :input="candidateInput"
+          :entry-agent="entryMachine"
+          @locate="jumpToField"
+          @checked="revealPreflightResult"
+        />
+      </div>
     </div>
 
     <div class="svc-wb__advanced-head">
@@ -238,112 +245,38 @@
 
     <div v-show="showExtras" :id="extraId" ref="extrasBody" class="svc-wb__extras" :inert="loading">
       <div
-        v-if="mode === 'create' || showCrossNodeSwitch"
+        v-if="mode === 'create'"
         class="svc-wb__basics"
         data-workbench-section="basics"
         data-testid="workbench-basics"
       >
-        <template v-if="mode === 'create'">
-          <div v-if="!showTopPresets && draft.kind === 'web'" class="svc-wb__presets svc-wb__presets--web" data-testid="workbench-web-presets">
-            <span :id="presetLabelId" class="svc-wb__presets-label">{{ t('serviceWizard.workbench.presetLabel') }}</span>
-            <div class="svc-wb__preset-chips" role="group" :aria-labelledby="presetLabelId">
-              <button
-                v-for="tpl in webScenePresets"
-                :key="tpl.id"
-                type="button"
-                class="svc-wb__preset-chip"
-                :aria-pressed="selectedTemplate === tpl.id"
-                :title="t(`serviceWizard.typeStep.templates.${tpl.id}.desc`)"
-                :data-testid="`wizard-template-${tpl.id}`"
-                @click="selectWebPreset(tpl.id)"
-              >
-                {{ t(`serviceWizard.typeStep.templates.${tpl.id}.title`) }}
-              </button>
-            </div>
-            <ServicePresetSummary
-              v-if="activePresetPills.length && !corePresetLabel"
-              :label="t('serviceWizard.workbench.presetConfiguresTitle')"
-              :effects="activePresetPills"
-              @clear="resetActivePreset"
-            />
-          </div>
-          <template v-else-if="draft.kind === 'port'">
-            <div v-if="!accessModeInCore" ref="accessModeRef">
-              <PortAccessModeCards inline :draft="draft" :error="mergedErrors['entry.listen_mode']" />
-            </div>
-            <div
-              v-if="!showTopPresets && draft.listen_mode === 'tcp' && !draft.port_range_enabled"
-              class="svc-wb__presets"
-              data-testid="workbench-quick-ports"
-            >
-              <span :id="presetLabelId" class="svc-wb__presets-label">{{ t('serviceWizard.workbench.quickPortsLabel') }}</span>
-              <div class="svc-wb__preset-chips" role="group" :aria-labelledby="presetLabelId">
-                <button
-                  v-for="preset in PORT_QUICK_PRESETS"
-                  :key="preset.id"
-                  type="button"
-                  class="svc-wb__preset-chip"
-                  :aria-pressed="portPreset === preset.id"
-                  :title="t('serviceWizard.workbench.portPresetApplied', { name: t(preset.labelKey), entry: preset.listen_port, target: preset.backend_port })"
-                  :data-testid="`quick-port-${preset.id}`"
-                  @click="handlePortQuickPreset(preset.id)"
-                >
-                  {{ t(preset.labelKey) }} ({{ preset.backend_port }})
-                </button>
-              </div>
-            </div>
-          </template>
+        <div v-if="draft.kind === 'port' && !accessModeInCore" ref="accessModeRef">
+          <PortAccessModeCards inline :draft="draft" :error="mergedErrors['entry.listen_mode']" />
+        </div>
 
-          <ServiceField
-            v-slot="{ id, describedBy }"
-            :label="t('serviceWizard.entryStep.nameLabel')"
-            :description="t('serviceWizard.entryStep.nameDesc')"
-            :error="mergedErrors.name"
-            optional
-          >
-            <BaseInput
-              :id="id"
-              v-model="draft.name"
-              :aria-describedby="describedBy"
-              :placeholder="namePlaceholder"
-              :data-testid="nameTestId"
-            />
-          </ServiceField>
-        </template>
-
-        <template v-if="showCrossNodeSwitch">
-          <ServiceSwitch
-            :model-value="crossNodeEnabled"
-            :label="t('serviceWizard.workbench.crossNodeToggle')"
-            :description="t('serviceWizard.workbench.crossNodeHint')"
-            data-testid="workbench-cross-node-switch"
-            @update:model-value="handleCrossNodeToggle"
+        <ServiceField
+          v-slot="{ id, describedBy }"
+          :label="t('serviceWizard.entryStep.nameLabel')"
+          :description="t('serviceWizard.entryStep.nameDesc')"
+          :error="mergedErrors.name"
+          optional
+        >
+          <BaseInput
+            :id="id"
+            v-model="draft.name"
+            :aria-describedby="describedBy"
+            :placeholder="namePlaceholder"
+            :data-testid="nameTestId"
           />
-          <ServiceField
-            v-if="crossNodeEnabled"
-            v-slot="{ describedBy }"
-            :label="t('serviceWizard.backendStep.serviceNodeLabel')"
-            :description="t('serviceWizard.backendStep.serviceNodeDesc')"
-            :error="mergedErrors.service_agent_id"
-            optional
-          >
-            <NodePicker
-              v-model="draft.service_agent_id"
-              kind="service_backend_node"
-              :placeholder="t('serviceFields.editor.serviceNodeSameAsEntry')"
-              :aria-label="t('serviceWizard.backendStep.serviceNodeLabel')"
-              :aria-describedby="describedBy"
-              :invalid="Boolean(mergedErrors.service_agent_id)"
-              :data-testid="serviceAgentTestId"
-            />
-          </ServiceField>
-        </template>
+        </ServiceField>
       </div>
+
       <ServiceHealthPolicy
         :draft="draft"
         :error="policyProblem?.message"
         :error-field="policyProblem?.field"
       />
+
       <section :aria-labelledby="advancedHeadingId" data-testid="workbench-advanced-sections">
         <div class="svc-wb__sections">
           <WorkbenchSection
@@ -418,43 +351,29 @@
               <ServiceUpstreamField :draft="draft" :errors="mergedErrors" part="media" />
             </template>
 
-            <!-- 路由与 Relay -->
+            <!-- 路由与 Relay（出口 Profile 与单节点入口回退） -->
             <template v-else-if="group.key === 'routingRelay'">
               <template v-if="isSingleNodeEnv">
-                <div class="svc-wb__nodes-grid">
-                  <ServiceField
-                    :label="t('serviceWizard.backendStep.entryNodeLabel')"
-                    :error="mergedErrors.entry_agent_id"
-                  >
-                    <NodePicker
-                      v-model="draft.entry_agent_id"
-                      kind="service_entry_node"
-                      :clearable="false"
-                      :aria-label="t('serviceWizard.backendStep.entryNodeLabel')"
-                      data-testid="workbench-adv-entry-agent-select"
-                    />
-                  </ServiceField>
-                  <ServiceField
-                    :label="t('serviceWizard.backendStep.serviceNodeLabel')"
-                    :error="mergedErrors.service_agent_id"
-                    optional
-                  >
-                    <NodePicker
-                      v-model="draft.service_agent_id"
-                      kind="service_backend_node"
-                      :placeholder="t('serviceFields.editor.serviceNodeSameAsEntry')"
-                      :aria-label="t('serviceWizard.backendStep.serviceNodeLabel')"
-                      data-testid="workbench-adv-service-agent-select"
-                    />
-                  </ServiceField>
-                </div>
+                <ServiceField
+                  :label="t('serviceWizard.backendStep.entryNodeLabel')"
+                  :error="mergedErrors.entry_agent_id"
+                >
+                  <NodePicker
+                    v-model="draft.entry_agent_id"
+                    kind="service_entry_node"
+                    :clearable="false"
+                    :aria-label="t('serviceWizard.backendStep.entryNodeLabel')"
+                    data-testid="workbench-adv-entry-agent-select"
+                  />
+                </ServiceField>
                 <div class="svc-wb__divider" />
               </template>
               <ServiceRoutingField
                 :draft="draft"
                 :errors="mergedErrors"
                 :egress-profiles="egressProfiles"
-                :show-advanced-options="true"
+                :show-forwarding-mode="false"
+                :show-egress="true"
               />
             </template>
 
@@ -510,7 +429,7 @@
       </section>
     </div>
 
-    <!-- Sticky footer wrapper: keeps expandable diff tray visible above actions regardless of scroll position -->
+    <!-- Sticky footer -->
     <div
       v-if="!hideFooter"
       ref="footerRef"
@@ -542,166 +461,121 @@
       </div>
 
       <div class="svc-wb__footer" data-testid="editor-footer">
-      <div class="svc-wb__footer-status">
-        <div v-if="missing.length" class="svc-wb__missing" data-testid="composer-incomplete">
-          <span class="svc-wb__missing-label">{{ t('serviceWizard.composer.incompleteTitle') }}:</span>
-          <button
-            v-for="item in missing"
-            :key="item.field"
-            type="button"
-            class="svc-wb__missing-chip"
-            :data-testid="`composer-missing-${item.field}`"
-            @click="jumpToField(item.field)"
-          >
-            {{ item.label }}
-          </button>
-        </div>
-        <button
-          v-else-if="hasLocalValidationErrors"
-          type="button"
-          class="svc-wb__status svc-wb__status--error"
-          :data-testid="mode === 'edit' ? 'editor-footer-status' : 'workbench-local-error-status'"
-          @click="handlePrimarySubmit"
-        >
-          <span class="i-ph-warning-circle" aria-hidden="true" />
-          {{ t('serviceFields.editor.validationBlocked') }}
-        </button>
-        <template v-else-if="mode === 'edit'">
-          <div v-if="diff.hasChanges" class="svc-wb__dirty-summary" data-testid="editor-footer-status">
-            <span class="svc-wb__status svc-wb__status--dirty">
-              <span class="svc-wb__dirty-dot" aria-hidden="true" />
-              {{ t('serviceFields.editor.changedCount', { count: diff.changes.length }) }}
-            </span>
+        <div class="svc-wb__footer-status">
+          <div v-if="missing.length" class="svc-wb__missing" data-testid="composer-incomplete">
+            <span class="svc-wb__missing-label">{{ t('serviceWizard.composer.incompleteTitle') }}:</span>
             <button
+              v-for="item in missing"
+              :key="item.field"
               type="button"
-              class="svc-wb__changes-toggle"
-              :aria-expanded="changesOpen ? 'true' : 'false'"
-              data-testid="editor-toggle-changes-btn"
-              @click="changesOpen = !changesOpen"
+              class="svc-wb__missing-chip"
+              :data-testid="`composer-missing-${item.field}`"
+              @click="jumpToField(item.field)"
             >
-              {{ changesOpen
-                ? t('serviceFields.editor.confirm.hideChanges')
-                : t('serviceFields.editor.confirm.viewChanges', { count: diff.changes.length }) }}
+              {{ item.label }}
             </button>
           </div>
-          <span v-else class="svc-wb__status" data-testid="editor-footer-status">
-            {{ t('serviceFields.common.noChanges') }}
-          </span>
-        </template>
-        <!-- Background check of the draft (never blocks); messages for the
-             required fields show at the field, with a shortcut here. -->
-        <div v-else class="svc-wb__check">
-          <span v-if="previewLoading" class="svc-wb__status" role="status" data-testid="preview-bar-loading">
-            {{ t('serviceWizard.workbench.previewBar.checkingHint') }}
-          </span>
-          <span v-else-if="previewFailed" class="svc-wb__status svc-wb__status--warning" role="status" data-testid="preview-bar-unavailable">
-            {{ t('serviceWizard.workbench.previewBar.unavailable') }}
-          </span>
-          <!-- While a check runs, the last result keeps its space but is hidden. -->
-          <div
-            v-if="shownCheck && (preview || previewLoading)"
-            class="svc-wb__check-result"
-            :class="{ 'svc-wb__check-result--stale': previewLoading }"
+          <button
+            v-else-if="hasLocalValidationErrors"
+            type="button"
+            class="svc-wb__status svc-wb__status--error"
+            :data-testid="mode === 'edit' ? 'editor-footer-status' : 'workbench-local-error-status'"
+            @click="handlePrimarySubmit"
           >
-            <div v-if="checkIssues.length" class="svc-wb__missing" role="status">
-              <span class="svc-wb__missing-label">{{ t('serviceWizard.composer.fixTitle') }}:</span>
-              <component
-                :is="issue.field ? 'button' : 'span'"
-                v-for="(issue, index) in checkIssues"
-                :key="index"
-                :type="issue.field ? 'button' : undefined"
-                class="svc-wb__missing-chip svc-wb__missing-chip--danger"
-                data-testid="preview-bar-conflict"
-                @click="issue.field && jumpToField(issue.field)"
-              >
-                {{ issue.label || issue.message }}
-              </component>
-            </div>
-            <template v-else-if="shownCheck.valid">
-              <span
-                v-for="(warning, index) in checkWarnings"
-                :key="index"
-                class="svc-wb__status svc-wb__status--warning"
-                role="status"
-                data-testid="preview-bar-warning"
-              >{{ warning }}</span>
-              <span v-if="certHint || !checkWarnings.length" class="svc-wb__status svc-wb__status--ready" role="status">
-                <span class="i-ph-check-circle" aria-hidden="true" />
-                <span v-if="certHint" data-testid="preview-bar-cert">{{ certHint }}</span>
-                <template v-else>{{ t('serviceWizard.workbench.checked') }}</template>
+            <span class="i-ph-warning-circle" aria-hidden="true" />
+            {{ t('serviceFields.editor.validationBlocked') }}
+          </button>
+          <template v-else-if="mode === 'edit'">
+            <div v-if="diff.hasChanges" class="svc-wb__dirty-summary" data-testid="editor-footer-status">
+              <span class="svc-wb__status svc-wb__status--dirty">
+                <span class="svc-wb__dirty-dot" aria-hidden="true" />
+                {{ t('serviceFields.editor.changedCount', { count: diff.changes.length }) }}
               </span>
-            </template>
-          </div>
+              <button
+                type="button"
+                class="svc-wb__changes-toggle"
+                :aria-expanded="changesOpen ? 'true' : 'false'"
+                data-testid="editor-toggle-changes-btn"
+                @click="changesOpen = !changesOpen"
+              >
+                {{ changesOpen
+                  ? t('serviceFields.editor.confirm.hideChanges')
+                  : t('serviceFields.editor.confirm.viewChanges', { count: diff.changes.length }) }}
+              </button>
+            </div>
+            <span v-else class="svc-wb__status" data-testid="editor-footer-status">
+              {{ t('serviceFields.common.noChanges') }}
+            </span>
+          </template>
         </div>
-      </div>
 
-      <div class="svc-wb__footer-actions">
-        <template v-if="mode !== 'edit'">
-          <BaseButton
-            variant="ghost"
-            :disabled="loading"
-            data-testid="wizard-cancel-btn"
-            @click="$emit('cancel')"
-          >
-            {{ t('serviceWizard.actions.cancel') }}
-          </BaseButton>
-          <BaseButton
-            variant="primary"
-            :loading="loading"
-            :disabled="missing.length > 0 || loading"
-            aria-keyshortcuts="Control+S Meta+S Control+Enter Meta+Enter"
-            :title="t('serviceWizard.workbench.publishShortcutHint')"
-            data-testid="wizard-submit-btn"
-            @click="handlePrimarySubmit"
-          >
-            {{ loading ? t('serviceWizard.actions.creating') : t('serviceWizard.actions.createService') }}
-          </BaseButton>
-        </template>
-        <template v-else>
-          <BaseButton
-            variant="ghost"
-            :disabled="(!diff.hasChanges && !hasLocalValidationErrors && !missing.length) || loading"
-            data-testid="editor-reset-btn"
-            @click="resetDraft"
-          >
-            {{ t('serviceFields.common.reset') }}
-          </BaseButton>
-          <BaseButton
-            variant="primary"
-            :disabled="!diff.hasChanges || loading"
-            :loading="loading"
-            aria-keyshortcuts="Control+S Meta+S"
-            :title="t('serviceWizard.workbench.saveShortcutHint')"
-            data-testid="editor-save-btn"
-            @click="handlePrimarySubmit"
-          >
-            {{ loading ? t('serviceFields.editor.confirm.saving') : t('serviceFields.editor.confirm.directSaveBtn') }}
-          </BaseButton>
-        </template>
-      </div>
+        <div class="svc-wb__footer-actions">
+          <template v-if="mode !== 'edit'">
+            <BaseButton
+              variant="ghost"
+              :disabled="loading"
+              data-testid="wizard-cancel-btn"
+              @click="$emit('cancel')"
+            >
+              {{ t('serviceWizard.actions.cancel') }}
+            </BaseButton>
+            <BaseButton
+              variant="primary"
+              :loading="loading"
+              :disabled="missing.length > 0 || loading"
+              aria-keyshortcuts="Control+S Meta+S Control+Enter Meta+Enter"
+              :title="t('serviceWizard.workbench.publishShortcutHint')"
+              data-testid="wizard-submit-btn"
+              @click="handlePrimarySubmit"
+            >
+              {{ loading ? t('serviceWizard.actions.creating') : t('serviceWizard.actions.createService') }}
+            </BaseButton>
+          </template>
+          <template v-else>
+            <BaseButton
+              variant="ghost"
+              :disabled="(!diff.hasChanges && !hasLocalValidationErrors && !missing.length) || loading"
+              data-testid="editor-reset-btn"
+              @click="resetDraft"
+            >
+              {{ t('serviceFields.common.reset') }}
+            </BaseButton>
+            <BaseButton
+              variant="primary"
+              :disabled="!diff.hasChanges || loading"
+              :loading="loading"
+              aria-keyshortcuts="Control+S Meta+S"
+              :title="t('serviceWizard.workbench.saveShortcutHint')"
+              data-testid="editor-save-btn"
+              @click="handlePrimarySubmit"
+            >
+              {{ loading ? t('serviceFields.editor.confirm.saving') : t('serviceFields.editor.confirm.directSaveBtn') }}
+            </BaseButton>
+          </template>
+        </div>
       </div>
     </div>
 
-    <!-- Concise summary before every submit (create: what will be published; edit: what changes) -->
+    <!-- Focused modal in edit mode ONLY for cross-node entry migration or 409 conflict rebase -->
     <ServiceConfirmSaveModal
+      v-if="mode === 'edit'"
       v-model="confirmModalOpen"
-      :mode="mode === 'edit' ? 'edit' : 'create'"
+      mode="edit"
       :diff="diff"
       :impact="confirmedPlan?.impact"
       :checking="checking"
       :check-error="checkError"
       :check-field="checkField"
       :check-service-id="checkServiceId"
-      @retry="retryCheck++"
-      @fix-field="fixCheckedField"
       :conflict="conflictRows"
       :choose-backends="chooseBackends"
-      @rebase="rebase"
-      :summary="createSummary"
       :agents="knownAgents"
       :egress-profiles="egressProfiles"
       :cutover-mode="draft.cutover_mode"
       :loading="loading"
+      @retry="retryCheck++"
+      @fix-field="fixCheckedField"
+      @rebase="rebase"
       @update:cutover-mode="(val) => { draft.cutover_mode = val }"
       @confirm="handleConfirm"
     />
@@ -727,7 +601,6 @@ import {
   advancedGroupForField,
   advancedGroupsForKind,
   cloneDraftFromServiceView,
-  composeFrontendUrl,
   computeAdvancedGroupCustomizations,
   createEmptyDraft,
   draftFromServiceView,
@@ -736,11 +609,9 @@ import {
 } from '../fields'
 import { previewService, fetchService } from '../../../api'
 import { rebaseDraft, prepareServiceEdit, protectionError } from '../editor/serviceChanges'
-import { safeChangeText } from '../editor/serviceDiff'
 import { healthPolicyIssue } from '../fields/serviceHealthPolicy'
 import ServiceHealthPolicy from '../fields/ServiceHealthPolicy.vue'
 import ServiceField from '../fields/ServiceField.vue'
-import ServiceSwitch from '../fields/ServiceSwitch.vue'
 import NodePicker from '../../pickers/NodePicker.vue'
 import {
   PORT_QUICK_PRESETS,
@@ -762,9 +633,6 @@ import { prefetchAgentOptions } from '../../../hooks/useAgentOptions'
 import { useAuthState } from '../../../context/useAuthState'
 import { getViewportBounds } from '../../../composables/useOverlayViewport'
 import ServiceTypePicker from './ServiceTypePicker.vue'
-import ServicePathPreview from './ServicePathPreview.vue'
-import { serviceBackendLabel } from '../list/servicePresenter.js'
-import { isLoopbackHost, normalizedHost } from '../serviceHosts.js'
 import { describeServiceIssue } from '../serviceBackendMessages.js'
 import ServicePresetSummary from './ServicePresetSummary.vue'
 import ServicePreflightPanel from './ServicePreflightPanel.vue'
@@ -794,11 +662,6 @@ const FIELD_FOCUS_SELECTORS = {
     '[data-testid="editor-entry-agent-select"] button',
     '[data-testid="workbench-adv-entry-agent-select"] button'
   ],
-  service_agent_id: [
-    '[data-testid="wizard-service-agent-select"] button',
-    '[data-testid="editor-service-agent-select"] button',
-    '[data-testid="workbench-adv-service-agent-select"] button'
-  ],
   backends: [
     '[data-testid^="web-backend-url-"] input[aria-invalid="true"]',
     '[data-testid^="port-backend-host-"] input[aria-invalid="true"]',
@@ -822,9 +685,8 @@ const FIELD_FOCUS_SELECTORS = {
   'options.upstream_tls': '[data-testid="upstream-tls-server-name"] input',
   'options.user_agent': '[data-testid="user-agent-input"] input',
   'options.trusted_proxy_ranges': '[data-testid="trusted-proxy-ranges"]',
+  'routing.path_mode': '[data-testid="routing-path-mode"] button',
   'routing.relay_layers': '[data-testid^="relay-layer-picker-"] button, [data-testid="add-relay-layer"]',
-  'routing.relay_listen_port': '[data-testid="routing-relay-port"] input',
-  'routing.relay_public_host': '[data-testid="routing-relay-host"] input',
   egress_profile_id: '[data-testid="egress-profile-select"] button',
   policy_ref: [
     '[data-testid="policy-ref-overlay-textarea"][aria-invalid="true"]',
@@ -834,6 +696,43 @@ const FIELD_FOCUS_SELECTORS = {
   ],
   'policy_ref.overlay': '[data-testid="policy-ref-overlay-textarea"]',
   name: '[data-testid="wizard-service-name-input"] input, [data-testid="editor-service-name-input"] input'
+}
+
+const INTERNAL_DRAFT_KEYS = new Set(['_clone_meta', '_original_policy_ref', 'legacy_routing_snapshot'])
+
+function clonePlain(value) {
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return value.map(clonePlain)
+  const out = {}
+  for (const key of Object.keys(value)) {
+    if (INTERNAL_DRAFT_KEYS.has(key)) continue
+    out[key] = clonePlain(value[key])
+  }
+  return out
+}
+
+function samePlain(a, b) {
+  if (a === b) return true
+  if (a == null || b == null) return false
+  if (typeof a !== typeof b) return false
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i += 1) {
+      if (!samePlain(a[i], b[i])) return false
+    }
+    return true
+  }
+  if (typeof a === 'object') {
+    if (Array.isArray(b)) return false
+    const keysA = Object.keys(a).filter((key) => !INTERNAL_DRAFT_KEYS.has(key))
+    const keysB = Object.keys(b).filter((key) => !INTERNAL_DRAFT_KEYS.has(key))
+    if (keysA.length !== keysB.length) return false
+    for (const key of keysA) {
+      if (!samePlain(a[key], b[key])) return false
+    }
+    return true
+  }
+  return false
 }
 
 const props = defineProps({
@@ -846,17 +745,11 @@ const props = defineProps({
   initialKind: { type: String, default: 'web' },
   initialTemplate: { type: String, default: '' },
   initialEntryAgentId: { type: String, default: '' },
-  // Optional known nodes (tests, callers that already hold them). Without
-  // it the form looks nodes up through /agents/options.
   agents: { type: Array, default: null },
   egressProfiles: { type: Array, default: () => [] },
   errors: { type: Object, default: () => ({}) },
   loading: { type: Boolean, default: false },
   submitError: { type: String, default: '' },
-  confirmPreview: Function,
-  preview: { type: Object, default: null },
-  previewLoading: { type: Boolean, default: false },
-  previewFailed: { type: Boolean, default: false },
   hideFooter: { type: Boolean, default: false },
   inDrawer: { type: Boolean, default: false }
 })
@@ -864,23 +757,23 @@ const props = defineProps({
 const emit = defineEmits(['submit', 'save', 'reset', 'cancel', 'draft-change'])
 
 const { t, isEnglish: en } = useI18n()
-const baselineService = ref(null)
-const confirmedPlan = ref(null)
+const baselineService = shallowRef(null)
+const confirmedPlan = shallowRef(null)
 const checkError = ref('')
 const checkField = ref('')
 const checkServiceId = ref('')
 const retryCheck = ref(0)
 const checking = ref(false)
-const conflictRows = ref(null)
-const latest = ref(null)
+const conflictRows = shallowRef(null)
+const latest = shallowRef(null)
+const conflictModalRequested = ref(false)
+const conflictPending = ref(false)
 const rootRef = ref(null)
 const footerRef = ref(null)
 const advancedHeadingId = `svc-wb-adv-${useId()}`
 
 const draft = reactive(createEmptyDraft(props.initialKind === 'port' ? 'port' : 'web'))
 const selectedTemplate = ref('')
-const presetLabelId = useId()
-// Preset the form was opened with (starter link): shown in the required block.
 const linkedPreset = ref('')
 const portPreset = ref('')
 let retainedPreset = null
@@ -891,6 +784,17 @@ const extrasOpen = ref(false)
 const extrasTrigger = ref(null)
 const extrasBody = ref(null)
 const extraId = useId()
+const preflightOpen = ref(false)
+const preflightTrigger = ref(null)
+const preflightId = useId()
+const canPreflight = computed(() => {
+  if (draft.kind === 'web') {
+    return Boolean(String(draft.frontend_host || '').trim()) ||
+      (draft.web_backend_mode !== 'plugin_provider' && (draft.web_backends || []).some((item) => Boolean(String(item?.url || '').trim())))
+  }
+  return Boolean(String(draft.listen_port || '').trim()) ||
+    (draft.listen_mode !== 'proxy' && (draft.port_backends || []).some((item) => Boolean(String(item?.host || '').trim())))
+})
 const showExtras = computed(() => props.mode !== 'create' || extrasOpen.value)
 const showTopPresets = computed(() => props.mode === 'create' && !String(props.initialTemplate || '').trim())
 const domainExample = computed(() => ({
@@ -907,14 +811,15 @@ const backendExample = computed(() => ({
   webSite: 'http://192.168.1.20:8080'
 }[selectedTemplate.value] || 'http://127.0.0.1:8096'))
 const openSections = reactive(Object.fromEntries(Object.keys(GROUP_SECTION_IDS).map((key) => [key, false])))
-const crossNodeEnabled = ref(false)
 const accessModeInCore = ref(true)
-const serviceNodeInCore = ref(false)
 const accessModeRef = ref(null)
 const confirmModalOpen = ref(false)
 const changesOpen = ref(false)
-const baselineSnapshot = ref('')
+const baselineDraft = shallowRef(null)
 const entryDefaultApplied = ref(false)
+const clonePortHintActive = ref(false)
+let initialCloneHost = ''
+let initialClonePort = ''
 
 const webScenePresets = getWebScenePresets()
 
@@ -942,7 +847,27 @@ const namePlaceholder = computed(() => {
     : t('serviceWizard.entryStep.namePlaceholderPort')
 })
 const entryAgentTestId = computed(() => (props.mode === 'edit' ? 'editor-entry-agent-select' : 'wizard-entry-agent-select'))
-const serviceAgentTestId = computed(() => (props.mode === 'edit' ? 'editor-service-agent-select' : 'wizard-service-agent-select'))
+
+const clonePortHint = computed(() => {
+  if (props.mode !== 'clone' || !clonePortHintActive.value) return ''
+  const meta = draft._clone_meta
+  if (!meta?.portIncremented || !meta.originalPort || !meta.nextPort) return ''
+  return t('serviceWizard.workbench.clonePortIncremented', {
+    from: meta.originalPort,
+    to: meta.nextPort
+  })
+})
+
+watch(
+  () => (draft.kind === 'web' ? draft.frontend_host : draft.listen_port),
+  (nextVal) => {
+    if (!clonePortHintActive.value) return
+    const baselineVal = draft.kind === 'web' ? initialCloneHost : initialClonePort
+    if (String(nextVal ?? '') !== baselineVal) {
+      clonePortHintActive.value = false
+    }
+  }
+)
 
 // ---- Nodes: passed in, or looked up through /agents/options ----
 
@@ -978,16 +903,7 @@ function replaceDraft(next) {
   Object.assign(draft, next)
 }
 
-function takeSnapshot() {
-  return JSON.stringify(draft)
-}
-
-// Rarely used fields sit in the advanced settings unless they are already in
-// use. Decided when a draft is loaded, not while editing, so that a control
-// never moves away from the pointer.
 function placeFields() {
-  crossNodeEnabled.value = Boolean(draft.service_agent_id && draft.service_agent_id !== draft.entry_agent_id)
-  serviceNodeInCore.value = crossNodeEnabled.value
   accessModeInCore.value = props.mode !== 'create' ||
     (draft.kind === 'port' && (draft.listen_mode !== 'tcp' || draft.port_range_enabled))
 }
@@ -1002,9 +918,15 @@ function initDraft() {
   webTag = ''
   portTag = ''
   extrasOpen.value = false
+  preflightOpen.value = false
   changesOpen.value = false
   confirmModalOpen.value = false
+  conflictModalRequested.value = false
+  conflictPending.value = false
   entryDefaultApplied.value = false
+  clonePortHintActive.value = false
+  initialCloneHost = ''
+  initialClonePort = ''
   Object.keys(openSections).forEach((key) => {
     openSections[key] = false
   })
@@ -1015,6 +937,9 @@ function initDraft() {
     replaceDraft(cloneDraftFromServiceView(props.service, {
       copySuffix: t('serviceWizard.workbench.cloneNameSuffix')
     }))
+    initialCloneHost = String(draft.frontend_host ?? '')
+    initialClonePort = String(draft.listen_port ?? '')
+    clonePortHintActive.value = Boolean(draft._clone_meta?.portIncremented)
   } else {
     const kind = props.initialKind === 'port' ? 'port' : 'web'
     const initialEntry = String(props.initialEntryAgentId || '').trim()
@@ -1022,9 +947,9 @@ function initDraft() {
     replaceDraft(createEmptyDraft(kind, { entryAgentId: preferredAgent }))
     if (preferredAgent) entryDefaultApplied.value = true
     if (props.initialTemplate && WIZARD_TEMPLATES.some((item) => item.id === props.initialTemplate)) {
-      const beforePreset = JSON.parse(takeSnapshot())
+      const beforePreset = clonePlain(draft)
       applyWizardTemplate(draft, props.initialTemplate)
-      if (props.initialTemplate === 'portProxy' || PORT_QUICK_PRESETS.some(item => item.id === props.initialTemplate)) {
+      if (props.initialTemplate === 'portProxy' || PORT_QUICK_PRESETS.some((item) => item.id === props.initialTemplate)) {
         portBefore = beforePreset
         portPreset.value = props.initialTemplate
         linkedPreset.value = props.initialTemplate
@@ -1038,50 +963,61 @@ function initDraft() {
   }
 
   placeFields()
-  baselineSnapshot.value = takeSnapshot()
+  baselineDraft.value = clonePlain(draft)
 }
 
 initDraft()
 
-// A stable key from service ID + editable spec so 3s status polling
-// (pending / deleting / cutover) does not wipe unsaved edits or open groups.
-const serviceConfigKey = computed(() => {
-  if (!props.service) return ''
-  return `${props.service.id ?? ''}:${props.service.version ?? ''}:${JSON.stringify(draftToServiceInput(draftFromServiceView(props.service)))}`
-})
+// Avoid wiping dirty edits or open groups when 3s status polling refreshes the service.
+let lastLoadedServiceInput = props.service ? draftToServiceInput(draftFromServiceView(props.service)) : null
+let lastLoadedServiceMeta = props.service ? `${props.service.id ?? ''}:${props.service.version ?? ''}` : ''
 
 watch(
-  () => [props.mode, serviceConfigKey.value, props.initialKind, props.initialTemplate, props.initialEntryAgentId],
-  () => {
-    // Preserve the original version even when polling replaces the query data.
-    if (props.mode === 'edit' && baselineService.value?.version && baselineService.value.id === props.service?.id &&
-      takeSnapshot() !== baselineSnapshot.value) return
+  () => [props.mode, props.service, props.initialKind, props.initialTemplate, props.initialEntryAgentId],
+  ([nextMode, nextService], [prevMode, prevService, prevKind, prevTemplate, prevEntry]) => {
+    const propsChanged = nextMode !== prevMode || props.initialKind !== prevKind ||
+      props.initialTemplate !== prevTemplate || props.initialEntryAgentId !== prevEntry
+    if (!propsChanged && nextService === prevService) return
+
+    if (!propsChanged && nextMode === 'edit' && nextService && baselineService.value?.id === nextService.id) {
+      const nextMeta = `${nextService.id ?? ''}:${nextService.version ?? ''}`
+      const nextInput = draftToServiceInput(draftFromServiceView(nextService))
+      const configUnchanged = nextMeta === lastLoadedServiceMeta && samePlain(nextInput, lastLoadedServiceInput)
+      if (configUnchanged) return
+      // Preserve unsaved dirty edits when polling delivers a newer version.
+      if (baselineService.value?.version && !samePlain(draft, baselineDraft.value)) return
+      lastLoadedServiceMeta = nextMeta
+      lastLoadedServiceInput = nextInput
+    } else {
+      lastLoadedServiceMeta = nextService ? `${nextService.id ?? ''}:${nextService.version ?? ''}` : ''
+      lastLoadedServiceInput = nextService ? draftToServiceInput(draftFromServiceView(nextService)) : null
+    }
+
     initDraft()
     holdIssues([])
   }
 )
 
-// Preselect the default entry node once the node facts arrive (create mode),
-// without marking the draft dirty.
+// Preselect the default entry node once node facts arrive (create mode) without marking dirty.
 watch(
   () => [nodesReady.value, knownAgents.value],
   () => {
     if (props.mode !== 'create' || entryDefaultApplied.value || draft.entry_agent_id || !nodesReady.value) return
     const list = knownAgents.value
     if (!Array.isArray(list) || !list.length) return
-    const wasPristine = takeSnapshot() === baselineSnapshot.value
+    const wasPristine = samePlain(draft, baselineDraft.value)
     const preferred = pickDefaultEntryAgent(list, lastEntryAgent)
     if (preferred) {
       draft.entry_agent_id = preferred
       entryDefaultApplied.value = true
     }
-    if (wasPristine) baselineSnapshot.value = takeSnapshot()
+    if (wasPristine) baselineDraft.value = clonePlain(draft)
   },
   { immediate: true }
 )
 
-// Scrolling during a press would move the control away from the pointer, and
-// FieldHint only opens once the press has settled. Reveal the field after both.
+// ---- Press & scroll stability helpers ----
+
 const PRESS_GRACE_MS = 350
 let pressing = false
 let revealAfterPress = false
@@ -1104,7 +1040,6 @@ function onPressStart() {
 }
 
 function onPressRelease() {
-  // On touch, focus moves after pointerup; no click follows a release elsewhere.
   settlePress(PRESS_GRACE_MS)
 }
 
@@ -1112,7 +1047,6 @@ function onPressEnd() {
   settlePress(0)
 }
 
-// Runs before the handlers of the click, so `top` is where the user pressed.
 function onPressClick({ target }) {
   if (rootRef.value?.contains(target) && !footerRef.value?.contains(target)) {
     pressed = {
@@ -1124,14 +1058,10 @@ function onPressClick({ target }) {
   onPressEnd()
 }
 
-// The explanation of the field left by this press has closed by now. Scroll by
-// its height so that the next control stays under the pointer. At the top there
-// is nothing to scroll back, and the control moves up once.
 function keepPressedInPlace() {
   const { target, top, scrollTop } = pressed
   const container = scrollerOf(target)
   if (!container || !target.getClientRects().length) return
-  // Scrolled since, other than by the content getting shorter: leave it there.
   const atEnd = container.scrollHeight - container.clientHeight - container.scrollTop < 2
   if (container.scrollTop !== scrollTop && !atEnd) return
   container.scrollTop += target.getBoundingClientRect().top - top
@@ -1141,7 +1071,6 @@ function scrollerOf(el) {
   return el?.closest('.drawer__body, .content')
 }
 
-// Keep a control where it is while the next render changes what is above it.
 async function keepInPlace(el) {
   const container = scrollerOf(el)
   if (!container) return
@@ -1171,7 +1100,6 @@ function stopPress() {
   document.removeEventListener('click', onPressClick, true)
 }
 
-// Native focus scrolling doesn't reserve space for sticky actions or the phone keyboard.
 async function revealFocusedField() {
   await nextTick()
   const field = document.activeElement
@@ -1182,7 +1110,6 @@ async function revealFocusedField() {
   const viewport = getViewportBounds()
   const footerTop = footerRef.value?.getBoundingClientRect().top ?? viewport.bottom
   const limit = Math.min(footerTop, viewport.bottom, container.getBoundingClientRect().bottom)
-  // Include the hint or error under the control, unless the field is a long list.
   const box = field.closest('.base-field')?.getBoundingClientRect()
   const bottom = box?.height < 200 ? box.bottom : field.getBoundingClientRect().bottom
   if (bottom > limit - 8) container.scrollTop += bottom - limit + 16
@@ -1199,8 +1126,6 @@ function revealPreflightResult(result) {
   revealBelow(result.closest('.preflight'), result)
 }
 
-// Reveal the first controls or results above sticky actions, without moving
-// keyboard focus or pushing the trigger off screen.
 function revealBelow(anchor, result) {
   const container = scrollerOf(result)
   if (!container || !anchor || result.closest('[inert]')) return
@@ -1240,10 +1165,27 @@ function onFormKeydown(event) {
   handlePrimarySubmit()
 }
 
+async function focusCloneEntry() {
+  const targetField = draft.kind === 'web' ? 'entry.frontend_url' : 'entry.listen_port'
+  await jumpToField(targetField)
+  const selector = FIELD_FOCUS_SELECTORS[targetField]
+  const el = rootRef.value?.querySelector(selector)
+  if (!el) return
+  const meta = draft._clone_meta
+  if (draft.kind === 'web' && meta && meta.portStart >= 0 && meta.portEnd > meta.portStart && typeof el.setSelectionRange === 'function') {
+    try {
+      el.setSelectionRange(meta.portStart, meta.portEnd)
+      return
+    } catch { /* fall back to select */ }
+  }
+  if (typeof el.select === 'function') {
+    try { el.select() } catch { /* ignore */ }
+  }
+}
+
 onMounted(() => {
   if (props.mode === 'clone') {
-    const targetField = draft.kind === 'web' ? 'entry.frontend_url' : 'entry.listen_port'
-    nextTick(() => jumpToField(targetField))
+    nextTick(() => focusCloneEntry())
   }
   if (typeof window !== 'undefined') window.addEventListener('keydown', onFormKeydown)
   window.visualViewport?.addEventListener('resize', revealFocusedField)
@@ -1255,12 +1197,9 @@ onBeforeUnmount(() => {
   window.visualViewport?.removeEventListener('resize', revealFocusedField)
 })
 
-// Single-node rule: hide node choices on the first screen when at most one
-// node is online and the draft does not route across nodes. While the fleet
-// size loads (two one-row lookups) the node block stays hidden, so a
-// single-node setup never sees it flash in and out; edits that already
-// route across nodes show it at once.
-const entryMachine = computed(() => knownAgents.value.find(agent => agent.id === draft.entry_agent_id))
+// ---- Entry node facts & suggestions ----
+
+const entryMachine = computed(() => knownAgents.value.find((agent) => agent.id === draft.entry_agent_id))
 const missingMachine = computed(() => Boolean(props.mode === 'create' && nodesReady.value && draft.entry_agent_id && !entryMachine.value))
 
 function isIpLiteral(host) {
@@ -1295,12 +1234,7 @@ const domainSuggestions = computed(() => {
     if (!base || !base.includes('.') || base.includes('*') || isIpLiteral(base) || isLocalAddress(base) || base === '0.0.0.0') {
       continue
     }
-    items.push({
-      raw,
-      label: raw,
-      isWildcard,
-      suffix: base
-    })
+    items.push({ raw, label: raw, isWildcard, suffix: base })
   }
   items.sort((a, b) => Number(b.isWildcard) - Number(a.isWildcard))
   return items.slice(0, 3)
@@ -1314,12 +1248,18 @@ const dnsTarget = computed(() => {
   return concrete || ''
 })
 
-// The last check still names the right node as long as the route is the same.
-const routeKey = computed(() => JSON.stringify([draft.entry_agent_id, draft.service_agent_id, candidateInput.value.routing]))
-const checkedDial = shallowRef({})
-const dialNodeLabel = computed(() => props.mode === 'create'
-  ? agentLabel((checkedDial.value.route === routeKey.value && checkedDial.value.id) || draft.service_agent_id || draft.entry_agent_id)
-  : '')
+function agentLabel(id) {
+  const clean = String(id || '').trim()
+  if (!clean) return ''
+  const found = (knownAgents.value || []).find((agent) => agent.id === clean)
+  return found?.name || clean
+}
+
+const dialNodeLabel = computed(() => (
+  props.mode === 'create'
+    ? agentLabel(draft.entry_agent_id)
+    : ''
+))
 
 const isSingleNodeEnv = computed(() => {
   if (props.mode === 'create' && (missingMachine.value || selectedEntryAgentWarning.value || (nodesReady.value && !draft.entry_agent_id))) return false
@@ -1328,9 +1268,6 @@ const isSingleNodeEnv = computed(() => {
   return shouldHideRoutingOnFirstScreen(fleet.onlineAgents.value, draft)
 })
 
-const showCrossNodeSwitch = computed(() => !isSingleNodeEnv.value && !serviceNodeInCore.value)
-
-// A saved address needs no reminder; a changed one does.
 const showAddressHint = computed(() => props.mode !== 'edit' || diff.value.changes.some(({ key }) => key === 'backends'))
 
 const selectedEntryAgentWarning = computed(() => {
@@ -1340,22 +1277,6 @@ const selectedEntryAgentWarning = computed(() => {
   if (agent.status && agent.status !== 'online') return t('serviceWizard.backendStep.nodeOfflineWarning')
   return ''
 })
-
-function handleCrossNodeToggle(nextVal) {
-  crossNodeEnabled.value = Boolean(nextVal)
-  if (!nextVal) {
-    draft.service_agent_id = ''
-  }
-}
-
-watch(
-  () => draft.service_agent_id,
-  (val) => {
-    if (val && val !== draft.entry_agent_id) {
-      crossNodeEnabled.value = true
-    }
-  }
-)
 
 // ---- Kind, web scene presets & quick port presets ----
 
@@ -1372,8 +1293,6 @@ function selectKind(kind) {
   draft.kind = normalized
 }
 
-// Another access mode adds or removes fields above the cards; keep the cards
-// where they are on screen.
 watch(() => [draft.listen_mode, draft.port_range_enabled], () => {
   if (portPreset.value === 'portProxy' && draft.listen_mode !== 'proxy') {
     portPreset.value = ''
@@ -1388,7 +1307,7 @@ function selectWebPreset(templateId) {
     return
   }
   resetActivePreset()
-  const before = JSON.parse(takeSnapshot())
+  const before = clonePlain(draft)
   if (applyWizardTemplate(draft, templateId)) {
     retainedPreset = before
     selectedTemplate.value = templateId
@@ -1414,7 +1333,7 @@ const corePresetLabel = computed(() => {
   if (draft.kind === 'web' && selectedTemplate.value) {
     name = t(`serviceWizard.typeStep.templates.${selectedTemplate.value}.title`)
   } else if (draft.kind === 'port' && portPreset.value) {
-    const quick = PORT_QUICK_PRESETS.find(item => item.id === portPreset.value)
+    const quick = PORT_QUICK_PRESETS.find((item) => item.id === portPreset.value)
     name = t(quick?.labelKey || 'serviceWizard.workbench.quickPorts.proxy')
   }
   return name ? t('serviceWizard.workbench.presetActive', { name }) : ''
@@ -1438,7 +1357,7 @@ function clearPortPreset() {
     portBefore = null
     return
   }
-  const preset = PORT_QUICK_PRESETS.find(item => item.id === portPreset.value)
+  const preset = PORT_QUICK_PRESETS.find((item) => item.id === portPreset.value)
   if (!preset) return
   if (draft.listen_port === preset.listen_port) draft.listen_port = portBefore?.listen_port || ''
   if (draft.tags_text === preset.tags_text) draft.tags_text = portBefore?.tags_text || ''
@@ -1452,7 +1371,7 @@ function handlePortQuickPreset(presetId) {
   const resetOnly = portPreset.value === presetId
   if (portPreset.value) clearPortPreset()
   if (resetOnly) return
-  const before = JSON.parse(takeSnapshot())
+  const before = clonePlain(draft)
   if (applyPortQuickPreset(draft, presetId)) {
     portPreset.value = presetId
     portBefore = before
@@ -1463,7 +1382,7 @@ function handlePortProxyPreset() {
   const resetOnly = portPreset.value === 'portProxy'
   if (portPreset.value) clearPortPreset()
   if (resetOnly) return
-  const before = JSON.parse(takeSnapshot())
+  const before = clonePlain(draft)
   if (applyWizardTemplate(draft, 'portProxy')) {
     portPreset.value = 'portProxy'
     portBefore = before
@@ -1495,13 +1414,15 @@ const diff = computed(() => {
   return computeServiceDiff(originalInput.value, candidateInput.value)
 })
 
-const humanChanges = computed(() => (
-  buildHumanReadableChanges(diff.value, {
+// Compute human-readable changes only when the diff panel or confirm modal is open.
+const humanChanges = computed(() => {
+  if (props.mode !== 'edit' || (!changesOpen.value && !confirmModalOpen.value)) return []
+  return buildHumanReadableChanges(diff.value, {
     t,
     agents: knownAgents.value,
     egressProfiles: props.egressProfiles
   })
-))
+})
 
 const validation = computed(() => validateComposerDraft(draft, t))
 const localPolicyIssue = computed(() => healthPolicyIssue(draft, t))
@@ -1520,50 +1441,28 @@ const localErrors = computed(() => {
 const missing = computed(() => validation.value.missing)
 const hasLocalValidationErrors = computed(() => Object.keys(localErrors.value).length > 0)
 
-// ---- Background check (/services/preview): field messages and the footer line ----
-
-// Every edit clears `preview` until the next check is back.
-const shownCheck = shallowRef(null)
-
-const checkIssues = computed(() => {
-  if (shownCheck.value?.valid !== false) return []
-  return (shownCheck.value.errors || []).map((error) => ({
-    ...describeServiceIssue(error, t),
-    label: requiredFieldLabel(error.field)
-  }))
-})
-
-// Field messages from the last check or rejected submit. They never block
-// submitting. Each stays until its field changes or a newer answer arrives:
-// clearing them on every edit would move the whole form up and down.
+// Server field errors stay until their field changes; skipped entirely when empty.
 const heldIssues = shallowRef([])
-const fieldIssues = computed(() => heldIssues.value.filter(({ field, value }) => value === fieldValue(field)))
+const fieldIssues = computed(() => {
+  if (!heldIssues.value.length) return []
+  return heldIssues.value.filter(({ field, value }) => samePlain(value, readFieldValue(field)))
+})
 
 function holdIssues(issues) {
   heldIssues.value = issues
     .filter(({ field, message }) => field && message)
-    .map(({ field, message }) => ({ field, message, value: fieldValue(field) }))
+    .map(({ field, message }) => ({ field, message, value: clonePlain(readFieldValue(field)) }))
 }
 
-// Submitted value of a field path; a path without a value uses its parent.
-function fieldValue(field) {
+function readFieldValue(field) {
   let value = candidateInput.value
   for (const key of field.match(/[^.[\]]+/g) || []) {
     if (value?.[key] === undefined) break
     value = value[key]
   }
-  return JSON.stringify(value)
+  return value
 }
 
-watch(() => props.preview, (result) => {
-  if (!result) return
-  shownCheck.value = result
-  holdIssues(checkIssues.value)
-  const id = result.plan?.path?.dial_agent_id
-  if (id) checkedDial.value = { id, route: routeKey.value }
-}, { immediate: true })
-
-// A message that comes or goes above the control in use must not move it.
 watch(() => fieldIssues.value.map(({ field, message }) => field + message).join(), () => {
   const el = document.activeElement
   if (!rootRef.value?.contains(el) || footerRef.value?.contains(el)) return
@@ -1571,55 +1470,33 @@ watch(() => fieldIssues.value.map(({ field, message }) => field + message).join(
   if (bottom > 0 && top < window.innerHeight) keepInPlace(el)
 })
 
-const checkWarnings = computed(() => (shownCheck.value?.plan?.warnings || [])
-  .map((warning) => (typeof warning === 'string' ? warning : warning?.message))
-  .filter(Boolean)
-  .slice(0, 2))
-
-const certHint = computed(() => {
-  const { domain, action } = shownCheck.value?.plan?.certificate || {}
-  if (!domain || !['reuse', 'issue'].includes(action)) return ''
-  return t(`serviceWizard.workbench.previewBar.${action === 'reuse' ? 'certReuseHint' : 'certIssueHint'}`, { domain })
+const mergedErrors = computed(() => {
+  if (!fieldIssues.value.length) return localErrors.value
+  return {
+    ...localErrors.value,
+    ...Object.fromEntries(fieldIssues.value.map(({ field, message }) => [field, message]))
+  }
 })
 
-// Name of a field whose message is visible in the required block. For any
-// other field the footer shows the message itself.
-function requiredFieldLabel(field) {
-  const key = String(field || '')
-  if (sectionForField(key) !== 'core') return ''
-  if (/^backends(\[\d+\]\.(url|host|port))?$/.test(key)) {
-    return t(`serviceWizard.composer.missing.${draft.kind === 'web' ? 'backendUrl' : 'portBackend'}`)
+const customizations = computed(() => computeAdvancedGroupCustomizations(draft))
+
+function groupBadgeCount(key) {
+  if (key === 'routingRelay') {
+    const egressId = Number(String(draft.egress_profile_id || '').trim())
+    return Number.isInteger(egressId) && egressId > 0 ? 1 : 0
   }
-  const labelKey = {
-    'entry.frontend_url': 'serviceWizard.composer.missing.frontendUrl',
-    'entry.listen_port': 'serviceWizard.composer.missing.listenPort',
-    'entry.listen_port_end': 'serviceWizard.composer.missing.listenPortEnd',
-    'entry.sni_hosts': 'serviceWizard.composer.missing.sniHosts',
-    'entry.protocol': 'serviceFields.portEntry.protocolLabel',
-    'entry.proxy_entry_auth.username': 'serviceWizard.composer.missing.proxyUsername',
-    'entry.proxy_entry_auth.password': 'serviceFields.portEntry.proxyAuthPassword',
-    entry_agent_id: 'serviceWizard.composer.missing.entryNode',
-    service_agent_id: 'serviceWizard.backendStep.serviceNodeLabel',
-    name: 'serviceWizard.entryStep.nameLabel'
-  }[key]
-  return labelKey ? t(labelKey) : ''
+  return customizations.value[key] || 0
 }
 
-const mergedErrors = computed(() => ({
-  ...localErrors.value,
-  ...Object.fromEntries(fieldIssues.value.map(({ field, message }) => [field, message]))
-}))
-
-const customizations = computed(() => computeAdvancedGroupCustomizations(draft))
 const totalCustomized = computed(() => (
-  advancedGroupsForKind(draft.kind).reduce((sum, key) => sum + (customizations.value[key] || 0),
+  advancedGroupsForKind(draft.kind).reduce((sum, key) => sum + groupBadgeCount(key),
     (draft.health_check ? 1 : 0) + (props.mode === 'create' && String(draft.name || '').trim() ? 1 : 0))
 ))
 
 const isDirty = computed(() => (
   props.mode === 'edit'
     ? diff.value.hasChanges
-    : takeSnapshot() !== baselineSnapshot.value
+    : !samePlain(draft, baselineDraft.value)
 ))
 
 const canSubmit = computed(() => {
@@ -1651,7 +1528,7 @@ function isPolicyField(field) {
 function sectionForField(field) {
   const key = String(field || '').trim()
   if (!isSingleNodeEnv.value && key === 'entry_agent_id') return 'core'
-  if (!isSingleNodeEnv.value && key === 'service_agent_id') return serviceNodeInCore.value ? 'core' : 'basics'
+  if (key === 'routing' || key.startsWith('routing.') || key === 'service_agent_id') return 'core'
   if (key === 'name') return props.mode === 'create' ? 'basics' : 'core'
   if (key === 'entry.listen_mode') return accessModeInCore.value ? 'core' : 'basics'
   if (isPolicyField(key)) return 'healthCheck'
@@ -1670,12 +1547,12 @@ const groups = computed(() => advancedGroupsForKind(draft.kind).map((key) => ({
   sectionId: GROUP_SECTION_IDS[key],
   title: t(`serviceFields.editor.groups.${key}.title`),
   summary: groupSummary(key),
-  count: customizations.value[key] || 0,
+  count: groupBadgeCount(key),
   hasError: sectionHasError(key)
 })))
 
 const hasAdvancedErrors = computed(() => Boolean(
-  policyProblem.value || sectionHasError('basics') || groups.value.some(group => group.hasError)
+  policyProblem.value || sectionHasError('basics') || groups.value.some((group) => group.hasError)
 ))
 const openGroupCount = computed(() => groups.value.filter((group) => Boolean(openSections[group.key])).length)
 
@@ -1690,9 +1567,6 @@ function expandErrorSections(errorsObj) {
   let firstField = ''
   for (const field of keys) {
     if (!firstField) firstField = field
-    if (!isSingleNodeEnv.value && field === 'service_agent_id') {
-      crossNodeEnabled.value = true
-    }
     const section = sectionForField(field)
     if (section !== 'core' && Object.prototype.hasOwnProperty.call(openSections, section)) {
       openSections[section] = true
@@ -1715,12 +1589,11 @@ watch(
   { immediate: true, deep: true }
 )
 
-// Live draft changes for the non-blocking preview & dirty tracking.
+// Lightweight dirty/readiness tracking — zero per-keystroke JSON.stringify.
 watch(
-  () => [JSON.stringify(candidateInput.value), missing.value.length, Object.keys(localErrors.value).length, isDirty.value],
+  () => [isDirty.value, missing.value.length, Object.keys(localErrors.value).length],
   () => {
     emit('draft-change', {
-      input: candidateInput.value,
       ready: missing.value.length === 0 && Object.keys(localErrors.value).length === 0,
       dirty: isDirty.value,
       missing: missing.value,
@@ -1729,241 +1602,6 @@ watch(
   },
   { immediate: true }
 )
-
-// ---- Create summary (confirm modal) ----
-
-function agentLabel(id) {
-  const clean = String(id || '').trim()
-  if (!clean) return ''
-  const found = (knownAgents.value || []).find((agent) => agent.id === clean)
-  return found?.name || clean
-}
-
-const livePathSteps = computed(() => {
-  const steps = []
-  const isWeb = draft.kind === 'web'
-
-  if (isWeb) {
-    const cleanHost = String(draft.frontend_host || '').trim().replace(/^https?:\/\//i, '')
-    const isHttps = draft.frontend_protocol === 'https://'
-    const entryIcon = isHttps ? 'i-ph-lock-simple' : 'i-ph-globe-simple'
-    const entryTone = isHttps ? 'https' : 'http'
-    if (cleanHost) {
-      steps.push({
-        key: 'entry',
-        icon: entryIcon,
-        tone: entryTone,
-        text: safeChangeText(composeFrontendUrl(draft.frontend_protocol, draft.frontend_host)),
-        mono: true
-      })
-    } else {
-      steps.push({
-        key: 'entry',
-        icon: entryIcon,
-        tone: entryTone,
-        text: t('serviceWizard.workbench.pathSummary.entryPlaceholderWeb'),
-        placeholder: true
-      })
-    }
-  } else {
-    const rawPort = String(draft.listen_port ?? '').trim()
-    const entryIcon = draft.listen_mode === 'proxy' ? 'i-ph-shield-check' : 'i-ph-plugs-connected'
-    const entryTone = draft.listen_mode === 'proxy'
-      ? 'proxy'
-      : draft.listen_mode === 'tls_sni'
-        ? 'sni'
-        : String(draft.protocol || '').toLowerCase() === 'udp'
-          ? 'udp'
-          : 'tcp'
-    if (rawPort) {
-      const proto = formatServiceProtocol(draft.protocol)
-      const rangeEnd = draft.listen_mode === 'tcp' && draft.port_range_enabled && String(draft.listen_port_end ?? '').trim()
-        ? `-${String(draft.listen_port_end).trim()}`
-        : ''
-      const modeSuffix = draft.listen_mode === 'tls_sni' ? ' SNI' : ''
-      steps.push({
-        key: 'entry',
-        icon: entryIcon,
-        tone: entryTone,
-        text: `${proto} ${normalizedHost(draft.listen_host)}:${rawPort}${rangeEnd}${modeSuffix}`,
-        mono: true
-      })
-    } else {
-      steps.push({
-        key: 'entry',
-        icon: entryIcon,
-        tone: entryTone,
-        text: t('serviceWizard.workbench.pathSummary.entryPlaceholderPort'),
-        placeholder: true
-      })
-    }
-  }
-
-  const entryNodeName = agentLabel(draft.entry_agent_id)
-  if (entryNodeName) {
-    steps.push({ key: 'entry-node', icon: 'i-ph-hard-drives', tone: 'primary', text: entryNodeName })
-  }
-
-  const hasCrossNode = Boolean(draft.service_agent_id && draft.service_agent_id !== draft.entry_agent_id)
-  if (draft.path_mode === 'custom') {
-    const hopCount = (draft.relay_layers || []).filter((layer) => Array.isArray(layer) && layer.length > 0).length
-    steps.push({
-      key: 'relay',
-      icon: 'i-ph-git-branch',
-      tone: 'relay',
-      text: hopCount > 0
-        ? t('serviceWizard.workbench.pathSummary.customRelayHops', { count: hopCount })
-        : t('serviceWizard.workbench.pathSummary.customRelay')
-    })
-  } else if (hasCrossNode || draft.path_mode === 'relay') {
-    steps.push({
-      key: 'relay',
-      icon: 'i-ph-arrows-left-right',
-      tone: 'relay',
-      text: t('serviceWizard.workbench.pathSummary.relay')
-    })
-  }
-
-  if (hasCrossNode) {
-    steps.push({ key: 'service-node', icon: 'i-ph-desktop-tower', tone: 'info', text: agentLabel(draft.service_agent_id) })
-  }
-
-  if (isWeb) {
-    if (draft.web_backend_mode === 'plugin_provider') {
-      const inst = String(draft.plugin_provider?.instance_id || '').trim()
-      const prov = String(draft.plugin_provider?.provider_id || '').trim()
-      if (inst && prov) {
-        steps.push({ key: 'target', icon: 'i-ph-puzzle-piece', tone: 'success', text: `${inst} · ${prov}`, mono: true })
-      } else {
-        steps.push({ key: 'target', icon: 'i-ph-puzzle-piece', tone: 'success', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
-      }
-    } else {
-      const urls = (draft.web_backends || []).map((item) => String(item?.url || '').trim()).filter(Boolean)
-      if (urls.length) {
-        const first = safeChangeText(urls[0])
-        const label = urls.length > 1
-          ? t('serviceCenter.common.multipleBackends', { first, count: urls.length })
-          : first
-        steps.push({ key: 'target', icon: 'i-ph-cube', tone: 'success', text: label, mono: true })
-      } else {
-        steps.push({ key: 'target', icon: 'i-ph-cube', tone: 'success', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
-      }
-    }
-  } else if (draft.listen_mode === 'proxy') {
-    steps.push({ key: 'target', icon: 'i-ph-shield-check', tone: 'proxy', text: t('serviceWizard.workbench.pathSummary.proxyTarget') })
-  } else {
-    const targets = (draft.port_backends || [])
-      .map((item) => {
-        const host = String(item?.host || '').trim()
-        const port = String(item?.port ?? '').trim()
-        if (host && port) return serviceBackendLabel({ host, port }, t)
-        if (host) return host
-        if (port) return `:${port}`
-        return ''
-      })
-      .filter(Boolean)
-    if (targets.length) {
-      const first = targets[0]
-      const label = targets.length > 1
-        ? t('serviceCenter.common.multipleBackends', { first, count: targets.length })
-        : first
-      steps.push({ key: 'target', icon: 'i-ph-cube', tone: 'success', text: label, mono: true })
-    } else {
-      steps.push({ key: 'target', icon: 'i-ph-cube', tone: 'success', text: t('serviceWizard.workbench.pathSummary.targetPlaceholder'), placeholder: true })
-    }
-  }
-
-  const editable = {
-    entry: isWeb ? 'entry.frontend_url' : 'entry.listen_port',
-    'entry-node': isSingleNodeEnv.value ? '' : 'entry_agent_id',
-    'service-node': 'service_agent_id',
-    target: isWeb || draft.listen_mode !== 'proxy' ? 'backends' : ''
-  }
-  return steps.map(step => ({ ...step, field: editable[step.key] }))
-})
-
-const createSummary = computed(() => {
-  if (props.mode === 'edit') return []
-  const items = []
-  const isWeb = draft.kind === 'web'
-  const listenHost = !isWeb && normalizedHost(draft.listen_host)
-  const rangeEnd = draft.port_range_enabled && draft.listen_port_end ? '-' + draft.listen_port_end : ''
-  const access = isWeb
-    ? safeChangeText(composeFrontendUrl(draft.frontend_protocol, draft.frontend_host))
-    : [formatServiceProtocol(draft.protocol), (listenHost ? listenHost + ':' : '') + String(draft.listen_port || '') + rangeEnd].join(' ')
-  const backends = candidateInput.value.backends || []
-  if (backends.length) {
-    const targets = backends.map(backend => serviceBackendLabel(backend, t))
-    const target = targets.length > 1
-      ? t('serviceCenter.common.multipleBackends', { first: targets[0], count: targets.length })
-      : targets[0]
-    items.push({
-      key: 'mapping',
-      label: t('serviceWizard.guide.confirmLabel'),
-      value: t(isWeb ? 'serviceWizard.guide.confirmWeb' : 'serviceWizard.guide.confirmPort', { access, target }),
-      targets
-    })
-  } else {
-    items.push({ key: 'address', label: t('serviceCenter.fields.entryAddress'), value: access, mono: true })
-  }
-  items.push({ key: 'entry', label: t('serviceWizard.backendStep.entryNodeLabel'), value: agentLabel(draft.entry_agent_id) || '—' })
-  if (draft.service_agent_id && draft.service_agent_id !== draft.entry_agent_id) {
-    items.push({ key: 'service', label: t('serviceWizard.backendStep.serviceNodeLabel'), value: agentLabel(draft.service_agent_id) })
-  }
-  if (!isWeb) {
-    items.push({
-      key: 'scope',
-      label: t('serviceWizard.guide.listenScope'),
-      value: isLoopbackHost(draft.listen_host)
-        ? t('serviceCenter.guide.loopbackHint')
-        : draft.listen_host === '0.0.0.0' ? t('serviceWizard.guide.allInterfaces') : draft.listen_host
-    })
-    if (draft.listen_mode === 'proxy') {
-      items.push({
-        key: 'auth',
-        warning: !draft.proxy_entry_auth.enabled,
-        label: t('serviceWizard.guide.auth'),
-        value: t(draft.proxy_entry_auth.enabled ? 'serviceWizard.guide.password' : 'serviceWizard.guide.noAuth')
-      })
-    }
-  }
-  const previewCert = confirmedPlan.value?.plan?.certificate || props.preview?.plan?.certificate
-  if (previewCert?.domain && (previewCert.action === 'reuse' || previewCert.action === 'issue')) {
-    items.push({
-      key: 'certificate',
-      label: t('serviceWizard.workbench.confirmPreviewCert'),
-      value: previewCert.action === 'reuse'
-        ? t('serviceWizard.workbench.previewBar.certReuseHint', { domain: previewCert.domain })
-        : t('serviceWizard.workbench.previewBar.certIssueHint', { domain: previewCert.domain })
-    })
-  } else if (isWeb) {
-    items.push({
-      key: 'certificate',
-      label: t('serviceWizard.workbench.confirmPreviewCert'),
-      warning: draft.frontend_protocol === 'http://',
-      value: t(draft.frontend_protocol === 'https://' ? 'serviceWizard.guide.autoHttps' : 'serviceWizard.guide.httpWarning')
-    })
-  }
-  const previewListener = confirmedPlan.value?.plan?.listener || props.preview?.plan?.listener
-  if (previewListener?.action) {
-    const actionKey = `serviceWizard.confirmStep.listenerActions.${previewListener.action}`
-    const actionText = t(actionKey)
-    items.push({
-      key: 'relay',
-      label: t('serviceWizard.workbench.confirmPreviewRelay'),
-      value: actionText === actionKey ? previewListener.name : `${actionText} (${previewListener.listen_port ? `:${previewListener.listen_port}` : previewListener.name})`
-    })
-  }
-  const changedGroups = groups.value.filter((group) => group.count > 0)
-  if (changedGroups.length) {
-    items.push({
-      key: 'advanced',
-      label: t('serviceFields.editor.advancedTitle'),
-      value: changedGroups.map((group) => `${group.title} (${group.count})`).join(en.value ? ', ' : '、')
-    })
-  }
-  return items
-})
 
 // ---- Focus / scroll helpers ----
 
@@ -1985,14 +1623,10 @@ function scrollToElement(el) {
   }
 }
 
-/** Missing-field chips, errors and preview conflicts: open the group, then focus the field. */
 async function jumpToField(field) {
   pressed = null
-  if (sectionForField(field) !== 'core' || /^backends\[[1-9]/.test(field)) extrasOpen.value = true
-  if (!isSingleNodeEnv.value && field === 'service_agent_id') {
-    crossNodeEnabled.value = true
-  }
   const section = sectionForField(field)
+  if (section !== 'core' || /^backends\[[1-9]/.test(field)) extrasOpen.value = true
   if (section !== 'core' && Object.prototype.hasOwnProperty.call(openSections, section)) {
     openSections[section] = true
   }
@@ -2023,48 +1657,63 @@ function resetDraft() {
   emit('reset')
 }
 
-function emitConfirmedSave() {
+function emitDirectSave() {
   if (hasLocalValidationErrors.value || missing.value.length > 0) return
   const payload = prepareServiceEdit(baselineService.value, draft, diff.value)
   payload.version = baselineService.value?.version
-  payload.planToken = confirmedPlan.value?.plan_token
+  if (confirmedPlan.value?.plan_token) payload.planToken = confirmedPlan.value.plan_token
   confirmModalOpen.value = false
+  conflictModalRequested.value = false
+  conflictPending.value = false
   changesOpen.value = false
   emit('save', payload)
 }
 
 function emitCreate() {
   if (hasLocalValidationErrors.value || missing.value.length > 0) return
-  confirmModalOpen.value = false
   emit('submit', {
-    planToken: confirmedPlan.value?.plan_token,
     input: draftToServiceInput(draft, { includeCutover: false }),
     draft
   })
 }
 
-const chooseBackends = computed(() => latest.value && !rebaseDraft(baselineService.value, latest.value, draft))
+const chooseBackends = computed(() => Boolean(latest.value) && !rebaseDraft(baselineService.value, latest.value, draft))
 
 function rebase(choice) {
   if (!latest.value) return
   const next = rebaseDraft(baselineService.value, latest.value, draft, choice)
   if (!next) return
   baselineService.value = latest.value
-  baselineSnapshot.value = JSON.stringify(draftFromServiceView(latest.value))
+  lastLoadedServiceMeta = `${latest.value.id ?? ''}:${latest.value.version ?? ''}`
+  lastLoadedServiceInput = draftToServiceInput(draftFromServiceView(latest.value))
+  baselineDraft.value = clonePlain(draftFromServiceView(latest.value))
   replaceDraft(next)
   placeFields()
   holdIssues([])
   confirmModalOpen.value = false
+  conflictModalRequested.value = false
+  conflictPending.value = false
   emit('reset')
 }
 
 function acceptSaved(view) {
   if (!view?.version || view.id !== props.service?.id) return
   baselineService.value = view
+  lastLoadedServiceMeta = `${view.id ?? ''}:${view.version ?? ''}`
+  lastLoadedServiceInput = draftToServiceInput(draftFromServiceView(view))
   replaceDraft(draftFromServiceView(view))
   placeFields()
   holdIssues([])
-  baselineSnapshot.value = takeSnapshot()
+  conflictPending.value = false
+  baselineDraft.value = clonePlain(draft)
+}
+
+function openConflictReview() {
+  if (props.mode !== 'edit') return
+  conflictModalRequested.value = true
+  conflictPending.value = false
+  confirmModalOpen.value = true
+  retryCheck.value += 1
 }
 
 function fixCheckedField() {
@@ -2073,8 +1722,11 @@ function fixCheckedField() {
   if (field) nextTick(() => jumpToField(field))
 }
 
-watch(() => props.submitError, async message => {
+watch(() => props.submitError, async (message) => {
   if (!message) return
+  if (props.mode === 'edit' && /Reopen Save to compare|再次点击保存可比较草稿/.test(message)) {
+    conflictPending.value = true
+  }
   await nextTick()
   const error = rootRef.value?.querySelector('[data-testid="workbench-submit-error"]')
   scrollToElement(error)
@@ -2082,8 +1734,20 @@ watch(() => props.submitError, async message => {
 })
 
 let checkSeq = 0
-onBeforeUnmount(() => { checkSeq++ })
-watch([confirmModalOpen, candidateInput, () => draft.cutover_mode, retryCheck], async ([open]) => {
+onBeforeUnmount(() => { checkSeq += 1 })
+
+async function loadConflictDiff(base, seq) {
+  const current = await fetchService(base.id)
+  if (seq !== checkSeq || !current?.version || current.version === base.version) return false
+  latest.value = current
+  conflictRows.value = buildHumanReadableChanges(computeServiceDiff(
+    draftToServiceInput(draftFromServiceView(current)), candidateInput.value
+  ), { t, agents: knownAgents.value, egressProfiles: props.egressProfiles })
+  return true
+}
+
+// Runs ONLY when the edit modal opens (node move or 409 conflict) — never while typing!
+watch([confirmModalOpen, retryCheck, () => (confirmModalOpen.value ? draft.cutover_mode : null)], async ([open]) => {
   const seq = ++checkSeq
   checkError.value = ''
   checkField.value = ''
@@ -2092,19 +1756,39 @@ watch([confirmModalOpen, candidateInput, () => draft.cutover_mode, retryCheck], 
   conflictRows.value = null
   latest.value = null
   confirmedPlan.value = null
-  if (!open) return
-  const edit = props.mode === 'edit'
+  if (!open || props.mode !== 'edit') return
   const base = baselineService.value
-  if (edit && !base?.version) return
+  if (!base?.id) return
+
+  if (conflictModalRequested.value) {
+    checking.value = true
+    try {
+      const loaded = await loadConflictDiff(base, seq)
+      if (seq !== checkSeq) return
+      if (!loaded) {
+        checkError.value = protectionError({ status: 409, conflict: true }, en.value)
+      }
+    } catch (error) {
+      if (seq !== checkSeq) return
+      checkError.value = protectionError(error, en.value)
+    } finally {
+      if (seq === checkSeq) checking.value = false
+    }
+    return
+  }
+
+  if (!base.version) return
   checking.value = true
   try {
-    const change = edit ? prepareServiceEdit(base, draft, diff.value) : null
-    const result = edit
-      ? await previewService(change.patch || change.input, { id: base.id, version: base.version, action: change.isMetaOnly ? 'patch' : undefined })
-      : props.confirmPreview ? await props.confirmPreview(candidateInput.value) : props.preview
+    const change = prepareServiceEdit(base, draft, diff.value)
+    const result = await previewService(change.patch || change.input, {
+      id: base.id,
+      version: base.version,
+      action: change.isMetaOnly ? 'patch' : undefined
+    })
     if (seq !== checkSeq) return
-    if (result?.valid === false || (edit && !result?.plan_token)) {
-      const issues = (result?.errors || []).map(error => describeServiceIssue(error, t))
+    if (result?.valid === false || !result?.plan_token) {
+      const issues = (result?.errors || []).map((error) => describeServiceIssue(error, t))
       const first = issues[0]
       checkField.value = first?.field || ''
       checkServiceId.value = first?.serviceId || ''
@@ -2113,19 +1797,14 @@ watch([confirmModalOpen, candidateInput, () => draft.cutover_mode, retryCheck], 
       return
     }
     confirmedPlan.value = result
-    if (result) holdIssues([])
+    holdIssues([])
   } catch (error) {
     if (seq !== checkSeq) return
     checkError.value = protectionError(error, en.value)
     checkField.value = error?.fields?.[0]?.field || Object.keys(error?.fieldErrors || {})[0] || ''
-    if (edit && (error?.status === 409 || error?.conflict)) {
+    if (error?.status === 409 || error?.conflict) {
       try {
-        const current = await fetchService(base.id)
-        if (seq !== checkSeq || !current?.version || current.version === base.version) return
-        latest.value = current
-        conflictRows.value = buildHumanReadableChanges(computeServiceDiff(
-          draftToServiceInput(draftFromServiceView(current)), candidateInput.value
-        ), { t, agents: knownAgents.value })
+        await loadConflictDiff(base, seq)
       } catch { /* Keep the original draft if access was lost. */ }
     }
   } finally {
@@ -2135,8 +1814,7 @@ watch([confirmModalOpen, candidateInput, () => draft.cutover_mode, retryCheck], 
 
 function handleConfirm() {
   if (!confirmModalOpen.value || props.loading || checking.value || checkError.value) return
-  if (props.mode === 'edit') emitConfirmedSave()
-  else emitCreate()
+  emitDirectSave()
 }
 
 function handlePrimarySubmit() {
@@ -2155,9 +1833,25 @@ function handlePrimarySubmit() {
     return
   }
 
-  if (props.mode === 'edit' && !diff.value.hasChanges) return
-  // Every submit shows the concise summary first.
-  confirmModalOpen.value = true
+  if (props.mode !== 'edit') {
+    // Create & Clone: one-step publish directly with no confirmation modal.
+    emitCreate()
+    return
+  }
+
+  if (!diff.value.hasChanges) return
+
+  // Edit: only cross-node entry migration or 409 conflict opens the focused modal.
+  if (conflictPending.value) {
+    openConflictReview()
+    return
+  }
+  if (diff.value.hasNodeMove) {
+    conflictModalRequested.value = false
+    confirmModalOpen.value = true
+    return
+  }
+  emitDirectSave()
 }
 
 function focusStart() {
@@ -2183,9 +1877,11 @@ defineExpose({
   canSubmit,
   changesOpen,
   confirmModalOpen,
+  preflightOpen,
   toggleChanges,
   getInput: () => draftToServiceInput(draft, { includeCutover: diff.value.hasNodeMove }),
   acceptSaved,
+  openConflictReview,
   resetDraft,
   submit: handlePrimarySubmit,
   confirm: handleConfirm,
@@ -2204,49 +1900,6 @@ defineExpose({
   gap: var(--space-4);
   min-width: 0;
   overflow-anchor: none;
-}
-
-.svc-wb__review {
-  display: contents;
-}
-
-/* Keep route checks beside the draft on wide create and edit pages. */
-@container workbench-page (width >= 59rem) {
-  .svc-wb--page {
-    grid-template-columns: minmax(0, 1fr) clamp(17rem, 30%, 22rem);
-    column-gap: var(--space-6);
-    align-items: start;
-  }
-
-  .svc-wb--page > * {
-    grid-column: 1;
-  }
-
-  .svc-wb--page :is(.svc-wb__core, .svc-wb__extras) {
-    container: publisher / inline-size;
-  }
-
-  .svc-wb--page .svc-wb__review {
-    display: grid;
-    gap: var(--space-4);
-    grid-column: 2;
-    grid-row: 1 / span 3;
-    position: sticky;
-    top: calc(var(--detail-tab-height, 0px) + var(--space-4));
-    min-width: 0;
-  }
-
-  .svc-wb--page .svc-wb__footer-wrap {
-    grid-column: 1 / -1;
-  }
-}
-
-/* Keep optional settings within reach before check results grow. */
-.svc-wb--create .svc-wb__review > .preflight,
-.svc-wb:not(.svc-wb--create) > .svc-wb__advanced-head,
-.svc-wb:not(.svc-wb--create) > .svc-wb__extras,
-.svc-wb > .svc-wb__footer-wrap {
-  order: 1;
 }
 
 @container publisher (min-width: 34rem) {
@@ -2278,7 +1931,50 @@ defineExpose({
   min-width: 0;
 }
 
-/* Settings a first-time publisher rarely needs, above the option groups. */
+.svc-wb__preflight-wrap {
+  display: grid;
+  gap: var(--space-2-5);
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: var(--space-2);
+  min-width: 0;
+}
+
+.svc-wb__preflight-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: fit-content;
+  min-height: 2.25rem;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default);
+}
+
+.svc-wb__preflight-toggle:hover,
+.svc-wb__preflight-toggle[aria-expanded="true"] {
+  color: var(--color-primary);
+}
+
+.svc-wb__preflight-toggle:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.svc-wb__preflight-body {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  min-width: 0;
+}
+
 .svc-wb__basics {
   display: grid;
   gap: var(--space-4);
@@ -2303,7 +1999,7 @@ defineExpose({
   gap: var(--space-2);
   align-items: center;
   min-width: 0;
-  min-height: 2.875rem;
+  min-height: 2.75rem;
   padding: var(--space-2) 0;
   border: 0;
   background: transparent;
@@ -2363,117 +2059,12 @@ defineExpose({
   line-height: 1.45;
 }
 
-.svc-wb__presets {
-  display: grid;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-
-.svc-wb__presets-label {
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-}
-
-/* The effects of the chosen preset open from the heading row, so choosing one
-   does not move the settings below. */
-.svc-wb__presets--web {
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(var(--control-height-sm), auto);
-  align-items: center;
-}
-
-.svc-wb__presets--web :deep(.preset-summary) {
-  display: contents;
-}
-
-.svc-wb__presets--web :deep(.preset-summary__row) {
-  grid-area: 1 / 2;
-  justify-content: flex-end;
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-}
-
-.svc-wb__presets--web > .svc-wb__preset-chips,
-.svc-wb__presets--web :deep(.preset-summary__details) {
-  grid-column: 1 / -1;
-}
-
-.svc-wb__preset-chips {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
-.svc-wb__preset-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: 0.3125rem var(--space-2-5);
-  border: 1px solid var(--color-border-default);
-  min-height: var(--control-height-sm);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-}
-
-.svc-wb__preset-icon {
-  font-size: 0.875rem;
-  color: var(--color-text-tertiary);
-  flex-shrink: 0;
-}
-
-.svc-wb__preset-check {
-  font-size: 0.75rem;
-  color: var(--color-primary);
-  flex-shrink: 0;
-}
-
-.svc-wb__preset-chip:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
-}
-
-.svc-wb__preset-chip[aria-pressed="true"] {
-  border-color: var(--color-primary-300);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
-
-.svc-wb__preset-chip[aria-pressed="true"] .svc-wb__preset-icon {
-  color: var(--color-primary);
-}
-
-.svc-wb__preset-chip:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 @container publisher (max-width: 32rem) {
   .svc-wb__core { gap: var(--space-3); }
-
-  /* A vertical path preview can push the next editing control behind
-     the sticky footer. Keep it with the checks after the form on phones. */
-  .svc-wb--create .svc-wb__review > .svc-wb__path-summary { order: 1; }
 }
 
-/* Entry/service node: plain fields in the required block, no tinted box. */
 .svc-wb__nodes {
   display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.svc-wb__nodes-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
   gap: var(--space-3);
   min-width: 0;
 }
@@ -2502,7 +2093,6 @@ defineExpose({
 
 .svc-wb__sections { min-width: 0; }
 
-/* Same surface as the page or drawer around it — flatten inherited elevation. */
 .svc-wb__sections :deep(:is(.workbench-section, .workbench-section__body)) {
   background: transparent;
   box-shadow: none;
@@ -2524,22 +2114,15 @@ defineExpose({
   backdrop-filter: blur(var(--chrome-blur, 14px));
   -webkit-backdrop-filter: blur(var(--chrome-blur, 14px));
   border-top: 1px solid var(--color-glass-border);
-  box-shadow: 0 -4px 16px -8px rgb(var(--shadow-color) / 0.12);
-  transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default);
 }
 
 .svc-wb__footer-wrap--dirty {
   z-index: 4;
   border-top-color: var(--color-primary-200);
-  box-shadow: 0 -8px 22px -10px rgb(var(--shadow-color) / 0.18);
-}
-
-.svc-wb--page .svc-wb__footer-wrap--dirty {
-  box-shadow: 0 -8px 22px -10px rgb(var(--shadow-color) / 0.18);
 }
 
 .svc-wb--page .svc-wb__footer-wrap {
-  /* The shell scroller includes its padding inside the sticky boundary. */
   bottom: calc(-1 * var(--content-inset-bottom, 0px));
   margin-inline: calc(-1 * var(--section-pad, 0px));
   margin-bottom: calc(-1 * var(--section-pad, 0px));
@@ -2590,7 +2173,8 @@ defineExpose({
   gap: var(--space-1-5);
   font-size: var(--text-xs);
   line-height: 1.45;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .svc-wb__change-label {
@@ -2634,32 +2218,9 @@ defineExpose({
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  /* One line is always reserved, so check results do not move the footer. */
   min-height: 1.75rem;
   flex: 1 1 12rem;
 }
-
-.svc-wb__check {
-  display: grid;
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.svc-wb__check > * {
-  grid-area: 1 / 1;
-  align-self: center;
-}
-
-.svc-wb__check-result {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.svc-wb__check-result--stale { visibility: hidden; }
 
 .svc-wb__footer-actions {
   margin-inline-start: auto;
@@ -2679,7 +2240,8 @@ defineExpose({
 .svc-wb__status {
   min-width: 0;
   max-width: 100%;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
 }
@@ -2702,6 +2264,10 @@ defineExpose({
 }
 
 .svc-wb__status--error {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  text-align: start;
   color: var(--color-danger-text);
   font-weight: var(--font-medium);
   background: transparent;
@@ -2711,17 +2277,6 @@ defineExpose({
 }
 
 .svc-wb__status--error:hover { text-decoration: underline; }
-
-.svc-wb__status--ready,
-.svc-wb__status--error {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  text-align: start;
-}
-
-.svc-wb__status--ready { color: var(--color-success-text); overflow-wrap: anywhere; }
-.svc-wb__status--warning { color: var(--color-warning-text); }
 .svc-wb__status > [aria-hidden] { font-size: 1rem; flex-shrink: 0; }
 
 .svc-wb__changes-toggle {
@@ -2760,7 +2315,8 @@ defineExpose({
 
 .svc-wb__missing-chip {
   max-width: 100%;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-sm);
@@ -2769,7 +2325,9 @@ defineExpose({
   font: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default),
+              background-color var(--duration-fast) var(--ease-default),
+              color var(--duration-fast) var(--ease-default);
 }
 
 button.svc-wb__missing-chip:hover {
@@ -2777,16 +2335,6 @@ button.svc-wb__missing-chip:hover {
   color: var(--color-primary);
   background: var(--color-primary-50);
 }
-
-.svc-wb__missing-chip--danger,
-button.svc-wb__missing-chip--danger:hover {
-  border-color: var(--color-danger-border);
-  background: var(--color-danger-50);
-  color: var(--color-danger-text);
-  text-align: start;
-}
-
-span.svc-wb__missing-chip--danger { cursor: default; }
 
 .svc-wb--in-drawer {
   --wb-surface: var(--color-bg-surface-raised);

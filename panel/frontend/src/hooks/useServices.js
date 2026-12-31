@@ -54,6 +54,69 @@ function reportError(error, title, notify) {
   return formatted
 }
 
+function matchesBasicListFilters(service, params = {}) {
+  if (!service || typeof service !== 'object') return false
+  if (params.kind && params.kind !== service.kind) return false
+  if (params.agent_id && params.agent_id !== service.entry_agent_id) return false
+  if (params.via_agent_id || params.egress_profile_id || params.relay_listener_id) return false
+  if (params.status || params.tag || params.q) return false
+  return true
+}
+
+function upsertServiceInCache(qc, service, { insertIfMissing = false } = {}) {
+  if (!service || service.id == null || service.id === '') return
+  const serviceId = String(service.id)
+  qc.setQueryData([SERVICE_QUERY_KEY, serviceId], service)
+
+  const pageEntries = qc.getQueriesData({ queryKey: [SERVICES_QUERY_KEY, 'page'] })
+  for (const [queryKey, data] of pageEntries) {
+    if (!data || !Array.isArray(data.items)) continue
+    const params = queryKey[2] || {}
+    const index = data.items.findIndex((item) => String(item?.id) === serviceId)
+    if (index >= 0) {
+      const nextItems = data.items.slice()
+      nextItems[index] = { ...nextItems[index], ...service }
+      qc.setQueryData(queryKey, { ...data, items: nextItems })
+      continue
+    }
+    const isFirstPage = params.page == null || Number(params.page) === 1
+    if (insertIfMissing && isFirstPage && matchesBasicListFilters(service, params)) {
+      const pageSize = Number(data.page_size) || Number(params.page_size) || 0
+      const merged = [service, ...data.items]
+      const nextItems = pageSize > 0 ? merged.slice(0, pageSize) : merged
+      const nextCounts = data.counts && typeof data.counts === 'object'
+        ? {
+            ...data.counts,
+            all: (Number(data.counts.all) || 0) + 1,
+            ...(service.kind === 'web' || service.kind === 'port'
+              ? { [service.kind]: (Number(data.counts[service.kind]) || 0) + 1 }
+              : {})
+          }
+        : data.counts
+      qc.setQueryData(queryKey, {
+        ...data,
+        items: nextItems,
+        total: (Number(data.total) || data.items.length) + 1,
+        ...(nextCounts ? { counts: nextCounts } : {})
+      })
+    }
+  }
+
+  const allEntries = qc.getQueriesData({ queryKey: [SERVICES_QUERY_KEY, 'all'] })
+  for (const [queryKey, list] of allEntries) {
+    if (!Array.isArray(list)) continue
+    const params = queryKey[2] || {}
+    const index = list.findIndex((item) => String(item?.id) === serviceId)
+    if (index >= 0) {
+      const nextList = list.slice()
+      nextList[index] = { ...nextList[index], ...service }
+      qc.setQueryData(queryKey, nextList)
+    } else if (insertIfMissing && matchesBasicListFilters(service, params)) {
+      qc.setQueryData(queryKey, [service, ...list])
+    }
+  }
+}
+
 function invalidateServices(qc, id) {
   qc.invalidateQueries({ queryKey: [SERVICES_QUERY_KEY] })
   if (id != null && id !== '') qc.invalidateQueries({ queryKey: [SERVICE_QUERY_KEY, String(id)] })
@@ -220,6 +283,7 @@ export function useCreateService(options = {}) {
   return useMutation({
     mutationFn: ({ input, idempotencyKey, ...options } = {}) => api.createService(input, { idempotencyKey, ...options }),
     onSuccess: (result) => {
+      if (result?.service) upsertServiceInCache(qc, result.service, { insertIfMissing: true })
       invalidateServices(qc, result?.service?.id)
       if (notify !== false) messageStore.success(bilingual('服务已保存，等待生效', 'Service saved; waiting to take effect'))
     },
@@ -234,6 +298,7 @@ export function useUpdateService(options = {}) {
   return useMutation({
     mutationFn: ({ id, input, idempotencyKey, ...options } = {}) => api.updateService(id, input, { idempotencyKey, ...options }),
     onSuccess: (result, variables) => {
+      if (result?.service) upsertServiceInCache(qc, result.service, { insertIfMissing: false })
       invalidateServices(qc, variables?.id ?? result?.service?.id)
       if (notify !== false) messageStore.success(bilingual('服务已更新，等待生效', 'Service updated; waiting to take effect'))
     },
@@ -247,7 +312,10 @@ export function usePatchService(options = {}) {
   const notify = options.notify ?? 'auto'
   return useMutation({
     mutationFn: ({ id, patch, idempotencyKey, ...options } = {}) => api.patchService(id, patch, { idempotencyKey, ...options }),
-    onSuccess: (_result, variables) => invalidateServices(qc, variables?.id),
+    onSuccess: (result, variables) => {
+      if (result?.service) upsertServiceInCache(qc, result.service, { insertIfMissing: false })
+      invalidateServices(qc, variables?.id)
+    },
     onError: (error) => reportError(error, bilingual('修改服务失败', 'Failed to change service'), notify)
   })
 }

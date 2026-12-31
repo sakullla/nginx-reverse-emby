@@ -32,6 +32,9 @@
             @blur="handleHostBlur"
           />
         </div>
+        <p v-if="cloneHint" class="svc-clone-hint" data-testid="clone-port-incremented-hint">
+          {{ cloneHint }}
+        </p>
         <FieldHint v-if="dnsTarget" :id="`${id}-dns`" class="svc-domain-extra" :show="invalid" data-testid="frontend-dns-target">
           {{ t('serviceFields.webEntry.dnsTarget') }}
           <CopyField :value="dnsTarget" :label="t('serviceFields.webEntry.dnsTarget')" inline />
@@ -128,6 +131,7 @@ const props = defineProps({
   // Entry node hostname the domain can point to; shown while the field has focus.
   dnsTarget: { type: String, default: '' },
   defaultSubdomain: { type: String, default: 'app' },
+  cloneHint: { type: String, default: '' },
   showFrontendUrl: { type: Boolean, default: true },
   showHttpsOptions: { type: Boolean, default: true },
   showRedirect: { type: Boolean, default: true },
@@ -245,6 +249,13 @@ function applyDomainSuggestion(item) {
 
 .svc-domain-extra {
   margin-top: var(--space-1-5);
+}
+
+.svc-clone-hint {
+  margin: var(--space-1-5) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-primary);
+  line-height: 1.45;
 }
 
 .svc-domain-extra :deep(.copy-field) {

@@ -48,6 +48,7 @@ defineExpose({
   submit: () => formRef.value?.submit?.(),
   confirm: () => formRef.value?.confirm?.(),
   acceptSaved: (view) => formRef.value?.acceptSaved?.(view),
+  openConflictReview: () => formRef.value?.openConflictReview?.(),
   resetDraft: () => formRef.value?.resetDraft?.(),
   jumpToField: (field) => formRef.value?.jumpToField?.(field)
 })

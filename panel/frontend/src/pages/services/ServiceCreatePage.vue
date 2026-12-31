@@ -1,14 +1,14 @@
 <template>
-  <div class="service-create-page" :class="{ 'service-create-page--result': phase === 'result' }" data-testid="service-create-page">
+  <div class="service-create-page" data-testid="service-create-page">
     <PageHeader
-      :title="phase === 'compose' ? t('serviceWizard.pageTitle') : t('serviceWizard.guide.resultTitle')"
+      :title="t('serviceWizard.pageTitle')"
       class="service-create-page__header"
       compact
     >
       <template #leading>
         <RouterLink
           class="service-create-page__back"
-          :to="{ name: 'services' }"
+          :to="backToListLocation"
           :aria-label="t('serviceWizard.backToServices')"
           :title="t('serviceWizard.backToServices')"
           data-testid="wizard-back-link"
@@ -18,7 +18,7 @@
       </template>
     </PageHeader>
 
-    <SectionCard v-if="phase === 'compose'" padding="md" class="service-create-page__card">
+    <SectionCard padding="md" class="service-create-page__card">
       <ServiceWorkbenchForm
         ref="formRef"
         :key="sessionKey"
@@ -30,30 +30,9 @@
         :errors="serverErrors"
         :loading="createLoading"
         :submit-error="createError"
-        :preview="previewData"
-        :confirm-preview="finalPreview"
-        :preview-loading="previewLoading"
-        :preview-failed="previewFailed"
         @draft-change="handleDraftChange"
         @submit="handleSubmit"
         @cancel="handleBackToList"
-      />
-    </SectionCard>
-
-    <SectionCard v-else padding="md" class="service-create-page__card">
-      <ComposerResult
-        :submitting="createLoading"
-        :submit-error="createError"
-        :result="createResult"
-        :live-service="liveService"
-        :refreshing="liveServiceQuery.isFetching?.value"
-        :refresh-failed="liveServiceQuery.isError?.value"
-        :agents="resultAgents"
-        @refresh="liveServiceQuery.refetch?.()"
-        @view-service="handleViewService"
-        @create-another="handleCreateAnother"
-        @back-to-list="handleBackToList"
-        @back-to-confirm="phase = 'compose'"
       />
     </SectionCard>
 
@@ -72,32 +51,38 @@
 </template>
 
 <script setup>
-import { usePageDraftGuard } from '../../composables/usePageDraftGuard'
-import { useServiceDraftPreview } from '../../components/service/workbench/useServiceDraftPreview'
-import { isUncertainPublish } from '../../components/service/workbench/publishError'
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { usePageDraftGuard } from '../../composables/usePageDraftGuard'
+import { isUncertainPublish } from '../../components/service/workbench/publishError'
+import { notifyServicePublished } from '../../components/service/workbench/publishFeedback'
 import { ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
 import { ServiceWorkbenchForm } from '../../components/service/workbench'
-import { ComposerResult, rememberEntryAgent } from '../../components/service/composer'
+import { rememberEntryAgent } from '../../components/service/composer'
 import { newServiceIdempotencyKey } from '../../api/serviceModel'
 import { serviceDetailLocation } from '../../components/service/detail/serviceContext.js'
-import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../../components/service/serviceAgents.js'
-import { useEgressProfiles } from '../../hooks/useEgressProfiles'
-import { useCreateService, useService } from '../../hooks/useServices'
-import { useI18n } from '../../i18n'
-
+import { agentsFromServices } from '../../components/service/serviceAgents.js'
 import { protectionError } from '../../components/service/editor/serviceChanges'
+import { useEgressProfiles } from '../../hooks/useEgressProfiles'
+import { useCreateService } from '../../hooks/useServices'
+import { useI18n } from '../../i18n'
 
 const { t, isEnglish: en } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
 const egressProfilesQuery = useEgressProfiles()
-const { previewData, previewLoading, previewFailed, schedulePreview, finalPreview, resetPreview } = useServiceDraftPreview()
 const createMutation = useCreateService({ notify: false })
 
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data?.value) ? egressProfilesQuery.data.value : []))
+
+function initialOptions(query) {
+  return [
+    String(query.kind || '').toLowerCase() === 'port' ? 'port' : 'web',
+    String(query.template || ''),
+    String(query.entry_agent_id || query.agent_id || '').trim()
+  ]
+}
 
 const [kind, template, entryAgentId] = initialOptions(route.query)
 const initialKind = ref(kind)
@@ -106,59 +91,50 @@ const initialEntryAgentId = ref(entryAgentId)
 const sessionKey = ref(0)
 
 const formRef = ref(null)
-const phase = ref('compose')
 const serverErrors = ref({})
 const formDirty = ref(false)
 
 const createLoading = ref(false)
 const createError = ref('')
-const createResult = ref(null)
 const submitted = ref(false)
 const idempotencyKey = ref(newServiceIdempotencyKey())
 
-const createdServiceId = computed(() => createResult.value?.service?.id || '')
-const liveServiceQuery = useService(createdServiceId, {
-  enabled: computed(() => Boolean(createdServiceId.value) && phase.value === 'result')
-})
-const liveService = computed(() => liveServiceQuery.data?.value || null)
-// Result phase: the entry node (public host for the port check command)
-// and the node names carried by the created service.
-const resultEntryLookup = useAgentLookup(
-  computed(() => [createResult.value?.service?.entry_agent_id]),
-  { enabled: computed(() => phase.value === 'result') }
-)
-const resultAgents = computed(() => mergeAgentLists(
-  resultEntryLookup.agents.value,
-  agentsFromServices(liveService.value || createResult.value?.service)
+const backToListLocation = computed(() => (
+  initialEntryAgentId.value
+    ? { name: 'services', query: { agent_id: initialEntryAgentId.value } }
+    : { name: 'services' }
 ))
 
-const dirty = computed(() => phase.value === 'compose' && !submitted.value && Boolean(formRef.value?.isDirty ?? formDirty.value))
+const dirty = computed(() => !submitted.value && Boolean(formRef.value?.isDirty ?? formDirty.value))
 
 function handleDraftChange(payload) {
   formDirty.value = Boolean(payload?.dirty)
-  serverErrors.value = {}
-  schedulePreview(payload?.input, Boolean(payload?.ready))
 }
 
-async function handleSubmit({ input, planToken }) {
+async function handleSubmit({ input }) {
   if (createLoading.value) return
   createLoading.value = true
   createError.value = ''
-  createResult.value = null
   serverErrors.value = {}
 
   try {
     const result = await createMutation.mutateAsync({
       input,
-      ...(planToken && { planToken }),
       idempotencyKey: idempotencyKey.value
     })
-    resetPreview()
-    createResult.value = result
+    const created = result?.service || null
     submitted.value = true
     formDirty.value = false
+    createLoading.value = false
     rememberEntryAgent(input.entry_agent_id)
-    phase.value = 'result'
+    notifyServicePublished({
+      service: created,
+      input,
+      agents: agentsFromServices(created),
+      t,
+      onViewService: (id) => handleViewService(id)
+    })
+    await router.push(backToListLocation.value)
   } catch (error) {
     if (error?.fieldErrors && Object.keys(error.fieldErrors).length > 0) {
       serverErrors.value = { ...error.fieldErrors }
@@ -167,7 +143,6 @@ async function handleSubmit({ input, planToken }) {
       if (firstField) formRef.value?.jumpToField?.(firstField)
     } else {
       if (error?.conflict) {
-        resetPreview()
         idempotencyKey.value = newServiceIdempotencyKey()
         createError.value = protectionError(error, en.value)
         return
@@ -183,14 +158,6 @@ async function handleSubmit({ input, planToken }) {
 
 // ---- Leaving guard ----
 
-function initialOptions(query) {
-  return [
-    String(query.kind || '').toLowerCase() === 'port' ? 'port' : 'web',
-    String(query.template || ''),
-    String(query.entry_agent_id || query.agent_id || '').trim()
-  ]
-}
-
 const { confirmOpen: leaveOpen, confirmLeave, cancelLeave } = usePageDraftGuard({
   router,
   isDirty: dirty,
@@ -202,15 +169,15 @@ const { confirmOpen: leaveOpen, confirmLeave, cancelLeave } = usePageDraftGuard(
 // A new template link can reuse this route component.
 watch(() => JSON.stringify(initialOptions(route.query)), () => {
   if (route.name !== 'service-create') return
-  handleCreateAnother()
-  const [kind, template, agent] = initialOptions(route.query)
-  initialKind.value = kind
-  initialTemplate.value = template
-  initialEntryAgentId.value = agent
+  resetPageSession()
+  const [nextKind, nextTemplate, nextAgent] = initialOptions(route.query)
+  initialKind.value = nextKind
+  initialTemplate.value = nextTemplate
+  initialEntryAgentId.value = nextAgent
 })
 
 function handleBackToList() {
-  router.push({ name: 'services' })
+  router.push(backToListLocation.value)
 }
 
 function handleViewService(id, tab, check) {
@@ -218,18 +185,13 @@ function handleViewService(id, tab, check) {
   router.push(serviceDetailLocation(id, tab, check))
 }
 
-function handleCreateAnother() {
-  resetPreview()
+function resetPageSession() {
   serverErrors.value = {}
-  createResult.value = null
   createError.value = ''
   submitted.value = false
   formDirty.value = false
-  initialKind.value = 'web'
-  initialTemplate.value = ''
   idempotencyKey.value = newServiceIdempotencyKey()
   sessionKey.value += 1
-  phase.value = 'compose'
   nextTick(() => formRef.value?.focusStart?.())
 }
 </script>
@@ -240,12 +202,10 @@ function handleCreateAnother() {
   gap: var(--space-3);
   container: workbench-page / inline-size;
   margin-inline: auto;
-  max-width: 74rem;
+  max-width: 48rem;
   width: 100%;
   min-width: 0;
 }
-
-.service-create-page--result { max-width: 58rem; }
 
 .service-create-page__header {
   margin: 0;
@@ -271,13 +231,5 @@ function handleCreateAnother() {
 
 .service-create-page__card {
   min-width: 0;
-}
-
-@container workbench-page (width < 59rem) {
-  .service-create-page:not(.service-create-page--result) > .service-create-page__card,
-  .service-create-page:not(.service-create-page--result) > .service-create-page__header {
-    width: min(100%, 48rem);
-    margin-inline: auto;
-  }
 }
 </style>

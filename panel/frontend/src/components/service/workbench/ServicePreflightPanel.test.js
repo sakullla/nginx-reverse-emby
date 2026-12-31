@@ -375,7 +375,7 @@ describe('ServicePreflightPanel', () => {
     expect(wrapper.text()).toContain('需要认证')
     expect(wrapper.text()).not.toContain('HTTP 503')
     expect(wrapper.text()).toContain('HTTP 200')
-    draft.path_mode = 'direct'
+    draft.path_mode = 'custom'
     await nextTick()
     expect(wrapper.find('[data-testid="preflight-backend-result"]').exists()).toBe(false)
     await wrapper.get('[data-testid="preflight-expected"]').setValue('700')
