@@ -118,6 +118,7 @@ func (d Dependencies) handleServiceRestore(w http.ResponseWriter, r *http.Reques
 			writeServiceError(w, err)
 			return
 		}
+		preview.Plan = d.serviceCertificateAccess(ctx).plan(preview.Plan)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "preview": preview})
 		return
 	}

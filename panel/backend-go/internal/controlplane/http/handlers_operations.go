@@ -140,7 +140,12 @@ func (d Dependencies) buildAcceptedMutationPayload(
 // counts or owner identifiers. Project these decoded JSON resources again
 // under the caller's current permissions, including after a scope change.
 func (d Dependencies) restrictReplayedUsage(ctx context.Context, payload map[string]any) {
-	if !d.accessFilteringActive(ctx) {
+	visible := d.serviceCertificateAccess(ctx)
+	visible.projectReplayedService(payload)
+	if plan, ok := payload["plan"].(map[string]any); ok {
+		visible.projectReplayedService(plan)
+	}
+	if visible == nil {
 		return
 	}
 	if agent, ok := payload["agent"].(map[string]any); ok {
@@ -156,30 +161,7 @@ func (d Dependencies) restrictReplayedUsage(ctx context.Context, payload map[str
 			delete(certificate, "agent_reports")
 		}
 	}
-	visible := d.serviceCertificateAccess(ctx)
-	if resource, ok := payload["service"].(map[string]any); ok {
-		var view service.ServiceView
-		raw, err := json.Marshal(resource)
-		if err != nil || json.Unmarshal(raw, &view) != nil {
-			delete(payload, "service")
-		} else {
-			projected := visible.project(view)
-			if view.Certificate != nil {
-				resource["certificate"] = projected.Certificate
-			}
-			if state, ok := resource["state"].(map[string]any); ok && projected.State.Certificate == nil {
-				delete(state, "certificate")
-			}
-			if view.Checks != nil {
-				resource["checks"] = projected.Checks
-			}
-			if view.Remediations != nil {
-				resource["remediations"] = projected.Remediations
-			}
-			if view.StatusReason != projected.StatusReason {
-				resource["status_reason"] = projected.StatusReason
-			}
-		}
+	if _, ok := payload["service"]; ok {
 		// Certificate reissue warnings contain the original ID and issuer error.
 		if warnings, ok := payload["warnings"].([]any); ok {
 			filtered := make([]any, 0, len(warnings))
@@ -225,6 +207,40 @@ func (d Dependencies) restrictReplayedUsage(ctx context.Context, payload map[str
 	if row.ManagedByServiceID == nil {
 		delete(listener, "managed_by_service_id")
 		listener["name"] = row.Name
+	}
+}
+
+// Both the returned service and the service inside its plan can carry
+// persisted cutover errors. Keep unrelated fields of legacy receipts intact.
+func (visible serviceCertificateAccess) projectReplayedService(payload map[string]any) {
+	resource, ok := payload["service"].(map[string]any)
+	if !ok {
+		return
+	}
+	var view service.ServiceView
+	raw, err := json.Marshal(resource)
+	if err != nil || json.Unmarshal(raw, &view) != nil {
+		delete(payload, "service")
+		return
+	}
+	projected := visible.project(view)
+	if view.Certificate != projected.Certificate {
+		resource["certificate"] = projected.Certificate
+	}
+	if view.State.Certificate != projected.State.Certificate || view.State.Cutover != projected.State.Cutover {
+		resource["state"] = projected.State
+	}
+	if view.Cutover != projected.Cutover {
+		resource["cutover"] = projected.Cutover
+	}
+	if view.Checks != nil {
+		resource["checks"] = projected.Checks
+	}
+	if view.Remediations != nil {
+		resource["remediations"] = projected.Remediations
+	}
+	if view.StatusReason != projected.StatusReason {
+		resource["status_reason"] = projected.StatusReason
 	}
 }
 

@@ -273,55 +273,99 @@ func (d Dependencies) serviceCertificateAccess(ctx context.Context) serviceCerti
 	}
 }
 
+func (visible serviceCertificateAccess) projectState(state storage.ServiceState) storage.ServiceState {
+	if cert := state.Certificate; cert != nil && visible != nil && (cert.CertificateID <= 0 || !visible(cert.CertificateID)) {
+		state.Certificate = nil
+	}
+	if original := state.Cutover; original != nil {
+		cutover := *original
+		cutover.LastError = service.PublicCutoverMessage(original.LastError)
+		if previous := original.Previous; previous != nil && (previous.Config.State.Certificate != nil || previous.Config.State.Cutover != nil) {
+			// Historical configs may still contain a former entry's state.
+			projected := *previous
+			projected.Config.State = storage.ServiceState{}
+			cutover.Previous = &projected
+		}
+		if cutover.LastError != original.LastError || cutover.Previous != original.Previous {
+			state.Cutover = &cutover
+		}
+	}
+	return state
+}
+
 // Keep the service-level outcome and issue indexes while withholding
 // certificate details. Views and their checks can belong to a shared snapshot.
 func (visible serviceCertificateAccess) project(view service.ServiceView) service.ServiceView {
-	if visible == nil {
-		return view
+	// A previous cutover error can outlive the policy that produced it.
+	// Never infer its audience from the currently installed certificate.
+	view.State = visible.projectState(view.State)
+	view.StatusReason = service.PublicCutoverMessage(view.StatusReason)
+	if cutover := view.Cutover; cutover != nil {
+		if message := service.PublicCutoverMessage(cutover.LastError); message != cutover.LastError {
+			projected := *cutover
+			projected.LastError = message
+			view.Cutover = &projected
+		}
 	}
 	current := 0
-	if cert := view.Certificate; cert != nil {
+	hiddenCertificate := false
+	if cert := view.Certificate; visible != nil && cert != nil {
 		current = cert.CertificateID
-		if current > 0 && !visible(current) {
+		if (current > 0 && !visible(current)) || (current <= 0 && cert.LastError != "") {
+			hiddenCertificate = true
 			view.Certificate = &storage.ServiceCertificateState{State: cert.State}
-			if strings.HasPrefix(view.StatusReason, "certificate ") {
+			if strings.HasPrefix(view.StatusReason, "certificate failed:") {
+				view.StatusReason = "certificate failed"
+			} else if strings.HasPrefix(view.StatusReason, "certificate for "+cert.Domain+" is ") {
 				view.StatusReason = "certificate is " + cert.State
 			}
 		}
 	}
-	if cert := view.State.Certificate; cert != nil && cert.CertificateID > 0 && !visible(cert.CertificateID) {
-		view.State.Certificate = nil
+	if visible != nil && current <= 0 && strings.HasPrefix(view.StatusReason, "certificate failed:") {
+		view.StatusReason = "certificate failed"
 	}
 	copied := false
 	for i, check := range view.Checks {
-		if check.Kind != service.ServiceCheckCertificate && check.Kind != service.ServiceCheckCertificateIssuance {
-			continue
-		}
-		id := check.CertificateID
-		if id == 0 {
-			id = current // older receipts did not identify the certificate on a check
-		}
-		if id <= 0 || visible(id) {
+		switch check.Kind {
+		case service.ServiceCheckCutover:
+			check.Message = service.PublicCutoverMessage(check.Message)
+			if check.Message == view.Checks[i].Message {
+				continue
+			}
+		case service.ServiceCheckCertificate, service.ServiceCheckCertificateIssuance:
+			id := check.CertificateID
+			if id == 0 {
+				id = current // older receipts did not identify the certificate on a check
+			}
+			if visible == nil || (id > 0 && visible(id)) || (id <= 0 && check.Status != service.ServiceCheckFailed) {
+				continue
+			}
+			hiddenCertificate = true
+			check = service.ServiceCheck{Kind: check.Kind, AgentID: check.AgentID, Status: check.Status, Stale: check.Stale}
+		default:
 			continue
 		}
 		if !copied {
 			view.Checks = slices.Clone(view.Checks)
 			copied = true
 		}
-		view.Checks[i] = service.ServiceCheck{Kind: check.Kind, AgentID: check.AgentID, Status: check.Status, Stale: check.Stale}
+		view.Checks[i] = check
 	}
-	if copied || current > 0 && !visible(current) {
+	if hiddenCertificate {
 		view.Remediations = service.BuildServiceRemediations(view)
 	}
 	return view
 }
 
 func (visible serviceCertificateAccess) plan(plan *service.ServicePlan) *service.ServicePlan {
-	if visible == nil || plan == nil || plan.Certificate == nil || plan.Certificate.CertificateID <= 0 || visible(plan.Certificate.CertificateID) {
+	if plan == nil {
 		return plan
 	}
 	projected := *plan
-	projected.Certificate = nil
+	projected.Service.State = visible.projectState(plan.Service.State)
+	if cert := plan.Certificate; visible != nil && cert != nil && cert.CertificateID > 0 && !visible(cert.CertificateID) {
+		projected.Certificate = nil
+	}
 	return &projected
 }
 

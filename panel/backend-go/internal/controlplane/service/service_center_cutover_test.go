@@ -261,6 +261,102 @@ func TestServiceCenterDisableDuringParallelCutoverDisablesBothEntries(t *testing
 	}
 }
 
+func TestServiceCenterCutoverDoesNotCopyCertificateError(t *testing.T) {
+	h := newSnapshotHarness(t, false)
+	id := h.create(webInput("edge-a", "", "https://media.example.com", "http://10.0.0.8:8096")).Service.ID
+	h.applyAll()
+	h.moveEntry(id, "edge-b", storage.ServiceCutoverParallel)
+	h.applyAll()
+	const private = "DNS account rejected for private-zone"
+	h.certs.items = []ManagedCertificate{{ID: 4, Domain: "media.example.com", Enabled: true, Status: "error", LastError: private,
+		Usage: "https", IssuerMode: "master_cf_dns", TargetAgentIDs: []string{"edge-b"}}}
+	h.bus.Invalidate()
+	view := h.get(id)
+	certCheck := findCheck(view, ServiceCheckCertificate, "edge-b")
+	if certCheck == nil || certCheck.Message != private || view.Certificate == nil || view.Certificate.LastError != private {
+		t.Fatalf("lost the certificate explanation: %+v %+v", view.Certificate, certCheck)
+	}
+	assertPublic := func(label string, message string) {
+		t.Helper()
+		if !strings.Contains(message, "certificate") || strings.Contains(message, private) {
+			t.Errorf("%s did not separate certificate details: %q", label, message)
+		}
+	}
+	assertPublic("persisted", h.stored(id).State.Cutover.LastError)
+	assertPublic("status", view.StatusReason)
+	assertPublic("config", view.State.Cutover.LastError)
+	assertPublic("cutover", view.Cutover.LastError)
+	assertPublic("check", findCheck(view, ServiceCheckCutover, "edge-b").Message)
+	actor := &scAuthorizer{deny: map[string]bool{"certificate|4": true}}
+	if _, err := h.svc.CompleteCutover(actor.ctx(), id); !errors.Is(err, ErrConflict) {
+		t.Fatalf("complete a failed entry: %v", err)
+	} else {
+		assertPublic("conflict", err.Error())
+	}
+	// A database from an earlier release can still hold the original
+	// diagnostic. Reading it must not require a reconcile or rewrite the row.
+	const legacy = "certificate for the new entry failed: " + private
+	stored := h.stored(id)
+	stored.State.Cutover.LastError = legacy
+	h.store.services[id] = stored
+	h.bus.Invalidate()
+	before, err := h.svc.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPublic("legacy config", before.State.Cutover.LastError)
+	assertPublic("legacy cutover", before.Cutover.LastError)
+	assertPublic("legacy check", findCheck(before, ServiceCheckCutover, "edge-b").Message)
+	assertPublic("legacy plan", redactService(stored).State.Cutover.LastError)
+	h.certs.items[0].Status, h.certs.items[0].LastError = "active", ""
+	h.bus.Invalidate()
+	after, err := h.svc.Get(t.Context(), id)
+	if err != nil || after.Certificate.State != "ready" || !after.Cutover.NewEntryReady || !after.Cutover.AwaitingCompletion ||
+		after.Status != ServiceStatusActive || after.StatusReason != "" || after.Cutover.LastError != "" || after.State.Cutover.LastError != "" ||
+		findCheck(after, ServiceCheckCutover, "edge-b").Status == ServiceCheckFailed || h.page(ServiceListQuery{Status: "impaired"}).Total != 0 {
+		t.Errorf("recovered before reconcile: %v %s %s %+v %+v", err, after.Status, after.StatusReason, after.Cutover, after.Checks)
+	}
+	if h.stored(id).State.Cutover.LastError != legacy || before.Certificate.LastError != private || before.Cutover.LastError == "" {
+		t.Fatal("a read changed persisted state or a previously returned snapshot")
+	}
+	h.reconcile()
+	if h.stored(id).State.Cutover.LastError != "" {
+		t.Fatal("reconciliation did not clear the old error")
+	}
+}
+
+func TestServiceCenterCutoverUsesInstalledExactLeafBeforeRenewalApplies(t *testing.T) {
+	for _, mode := range []string{storage.ServiceCutoverParallel, storage.ServiceCutoverReplace} {
+		t.Run(mode, func(t *testing.T) {
+			h := newServiceCenterHarness(t)
+			id := h.create(webInput("edge-a", "", "https://media.example.com", "http://10.0.0.8:8096")).Service.ID
+			h.applyAll()
+			h.moveEntry(id, "edge-b", mode)
+			h.applyAll()
+			h.certs.items = []ManagedCertificate{
+				{ID: 4, Domain: "media.example.com", Enabled: true, Revision: 4, Status: "error", LastError: "DNS challenge failed",
+					IssuerMode: "master_cf_dns", AgentReports: map[string]ManagedCertificateAgentReport{"edge-b": {Status: "active", MaterialHash: "installed", NotAfter: "2099-01-01T00:00:00Z"}}},
+				{ID: 3, Domain: "*.example.com", Enabled: true, Revision: 1, Status: "pending", IssuerMode: "master_cf_dns"},
+			}
+			if mode == storage.ServiceCutoverParallel {
+				if _, err := h.svc.CompleteCutover(t.Context(), id); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				h.reconcile()
+			}
+			if got := h.runtimeAgents(id); len(got) != 1 || got[0] != "edge-b" {
+				t.Fatalf("unexpected entries after cutover: %v", got)
+			}
+			h.apply("edge-a")
+			view := h.get(id)
+			if view.Cutover != nil || view.Status != ServiceStatusActive || !ServiceNeedsAttention(view) || view.Certificate == nil || view.Certificate.CertificateID != 4 {
+				t.Errorf("renewal concern lost on completed cutover: %s %+v %+v", view.Status, view.Certificate, view.Checks)
+			}
+		})
+	}
+}
+
 func TestServiceCenterCutoverErrorClearsWhenNewEntryRecovers(t *testing.T) {
 	h := newServiceCenterHarness(t)
 	created := h.create(webInput("edge-a", "", "http://media.example.com", "http://10.0.0.8:8096"))

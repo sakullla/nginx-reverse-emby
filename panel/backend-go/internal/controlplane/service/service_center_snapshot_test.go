@@ -195,6 +195,99 @@ func TestServiceSnapshotRenewalFailedWhileInstalledMaterialStillWorks(t *testing
 	}
 }
 
+func TestServiceSnapshotRenewalWithCompetingCertificates(t *testing.T) {
+	for _, tc := range []struct {
+		name, otherDomain, otherStatus string
+		otherRevision                  int
+		expired, ambiguous             bool
+	}{
+		{"pending wildcard", "*.example.com", "pending", 3, false, false},
+		{"active wildcard", "*.example.com", "active", 3, false, false},
+		{"pending same domain", "media.example.com", "pending", 4, false, false},
+		{"expired exact", "*.example.com", "active", 3, true, false},
+		{"equal exact priorities", "media.example.com", "active", 4, false, true},
+		{"old leaf revision unknown", "media.example.com", "active", 3, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSnapshotHarness(t, false)
+			id := h.create(webInput("edge-a", "", "https://media.example.com", "http://10.0.0.8:8096")).Service.ID
+			h.applyAll()
+			h.moveEntry(id, "edge-b", storage.ServiceCutoverParallel)
+			h.applyAll()
+			agent := h.agents.agents["edge-b"]
+			agent.CurrentRevision, agent.LastApplyRevision, agent.DesiredRevision = 3, 3, 4
+			h.agents.agents["edge-b"] = agent
+			ttl := 24 * time.Hour
+			if tc.expired {
+				ttl = -time.Minute
+			}
+			until := h.scHarness.clock.Add(ttl).Format(time.RFC3339)
+			const reason = "DNS account denied"
+			exact := ManagedCertificate{ID: 4, Domain: "media.example.com", Enabled: true, Status: "error", Revision: 4, LastError: reason,
+				Usage: "https", IssuerMode: "master_cf_dns", TargetAgentIDs: []string{"edge-b"},
+				AgentReports: map[string]ManagedCertificateAgentReport{"edge-b": {Status: "active", NotAfter: until, MaterialHash: "old"}}}
+			other := ManagedCertificate{ID: 3, Domain: tc.otherDomain, Enabled: true, Status: tc.otherStatus, Revision: tc.otherRevision,
+				Usage: "https", IssuerMode: "master_cf_dns", TargetAgentIDs: []string{"edge-a"}}
+			if tc.otherStatus == "active" {
+				other.AgentReports = map[string]ManagedCertificateAgentReport{"edge-b": {Status: "active", MaterialHash: "other", NotAfter: h.scHarness.clock.Add(72 * time.Hour).Format(time.RFC3339)}}
+			}
+			h.certs.items = []ManagedCertificate{other, exact}
+			h.bus.Invalidate()
+			view := h.get(id)
+			got := view.Certificate
+			if got == nil || view.Cutover == nil {
+				t.Fatal("missing certificate or cutover")
+			}
+			wantStatus, wantState, wantID, wantImpaired := ServiceStatusActive, "ready", exact.ID, 0
+			switch {
+			case tc.expired:
+				wantStatus, wantState, wantImpaired = ServiceStatusDegraded, "error", 1
+			case tc.ambiguous:
+				wantStatus, wantState, wantID = ServiceStatusPending, "pending", 0
+			}
+			ready := wantState == "ready"
+			if view.Status != wantStatus || got.State != wantState || got.CertificateID != wantID || !tc.ambiguous && got.NotAfter != until ||
+				tc.expired && !strings.Contains(got.LastError, "expired") || view.Cutover.NewEntryReady != ready || view.Cutover.AwaitingCompletion != ready {
+				t.Errorf("selected wrong leaf or cutover: %s %+v %+v", view.Status, got, view.Cutover)
+			}
+			failure := findCheck(view, ServiceCheckCertificateIssuance, "edge-b")
+			if failure == nil || failure.CertificateID != exact.ID || failure.Message != reason || h.page(ServiceListQuery{Status: "attention"}).Total != 1 ||
+				h.page(ServiceListQuery{Status: "impaired"}).Total != wantImpaired {
+				t.Errorf("issuance or counts: %+v %+v", view.Checks, view.Issues)
+			}
+			index := indexManagedCertificates(h.certs.items)
+			// Only the new entry participates in this lookup.
+			single := view.Service
+			single.State.Cutover = nil
+			usage := index.serviceReferences([]storage.Service{single}, map[string]int{"edge-b": 3})
+			wantOther := tc.otherDomain == exact.Domain
+			if (len(usage[0]) == 1) != wantOther || len(usage[1]) != 1 {
+				t.Errorf("impact of installed material: %+v", usage)
+			}
+			agent.CurrentRevision, agent.LastApplyRevision = 4, 4
+			h.agents.agents["edge-b"] = agent
+			h.bus.Invalidate()
+			view = h.get(id)
+			if tc.otherRevision == 4 && tc.ambiguous {
+				if view.Certificate.CertificateID != 0 || view.Certificate.State != "pending" || view.Cutover.NewEntryReady {
+					t.Errorf("equal applied priorities claimed a winner: %+v %+v", view.Certificate, view.Cutover)
+				}
+				return
+			}
+			if view.Certificate.CertificateID != exact.ID || view.Certificate.NotAfter != until || view.Cutover.NewEntryReady == tc.expired {
+				t.Errorf("after application: %+v %+v", view.Certificate, view.Cutover)
+			}
+			h.certs.items[1].Status, h.certs.items[1].LastError = "active", ""
+			h.certs.items[1].AgentReports["edge-b"] = ManagedCertificateAgentReport{Status: "active", MaterialHash: "new", NotAfter: h.scHarness.clock.Add(96 * time.Hour).Format(time.RFC3339)}
+			h.bus.Invalidate()
+			view = h.get(id)
+			if view.Status != ServiceStatusActive || !view.Cutover.NewEntryReady || view.Certificate.CertificateID != exact.ID || h.page(ServiceListQuery{Status: "attention"}).Total != 0 {
+				t.Errorf("after recovery: %s %+v %+v", view.Status, view.Certificate, view.Checks)
+			}
+		})
+	}
+}
+
 func TestServiceSnapshotFailedPlannedCertificate(t *testing.T) {
 	for _, fallback := range []bool{true, false} {
 		h := newSnapshotHarness(t, false)

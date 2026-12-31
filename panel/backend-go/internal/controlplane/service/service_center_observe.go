@@ -291,6 +291,24 @@ func (s *ServiceService) saveObservedState(ctx context.Context, facts *serviceFa
 	return fresh, false, false, nil
 }
 
+// A cutover is visible to service operators who may not have access to its
+// certificate. Keep issuer details on the separately authorized certificate.
+const entryCertificateFailure = "certificate for the new entry failed"
+
+// PublicCutoverMessage also handles persisted state and mutation receipts
+// written when the issuer's diagnostic was appended to the service error.
+func PublicCutoverMessage(message string) string {
+	const incomplete = "cutover incomplete: "
+	switch {
+	case strings.HasPrefix(message, entryCertificateFailure+":"):
+		return entryCertificateFailure
+	case strings.HasPrefix(message, incomplete+entryCertificateFailure+":"):
+		return incomplete + entryCertificateFailure
+	default:
+		return message
+	}
+}
+
 // newEntryReady reports whether the current (new) entry is live: entry and
 // relay nodes applied it and an https certificate is ready. failure explains
 // a node that failed to apply it.
@@ -326,7 +344,7 @@ func (s *ServiceService) newEntryReady(service storage.Service, facts *serviceFa
 	}
 	if cert := s.serviceCertificateState(service, facts); cert != nil && cert.State != "ready" {
 		if cert.State == "error" {
-			return false, "certificate for the new entry failed: " + cert.LastError
+			return false, entryCertificateFailure
 		}
 		return false, ""
 	}
@@ -523,7 +541,7 @@ func (s *ServiceService) serviceCertificateState(service storage.Service, facts 
 	}
 	if choice.selected < 0 {
 		state.State, state.Domain = "pending", host
-		if failed := state.failed; failed != nil {
+		if failed := state.failed; failed != nil && !choice.ambiguous {
 			state.State, state.Domain, state.CertificateID, state.LastError = "error", failed.Domain, failed.ID, failed.LastError
 		}
 		return state
@@ -785,7 +803,12 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 		view.Checks = append(view.Checks, ServiceCheck{Kind: ServiceCheckPath, AgentID: service.EntryAgentID, Status: ServiceCheckUntested, Message: view.Path.Reason})
 	}
 	view.Checks = append(view.Checks, probeChecks...)
-	if cutover := service.State.Cutover; cutover != nil {
+	if cutover := view.State.Cutover; cutover != nil {
+		// The read snapshot can observe a recovered leaf before the next
+		// reconciliation clears its old failure. Only update the view copy.
+		if cutover.LastError == entryCertificateFailure && view.Certificate != nil && view.Certificate.State == "ready" {
+			cutover.LastError = ""
+		}
 		cv := &ServiceCutoverView{Mode: cutover.Mode, Phase: cutover.Phase, ToAgentID: service.EntryAgentID, LastError: cutover.LastError, StartedAt: cutover.StartedAt}
 		if cutover.Previous != nil {
 			cv.FromAgentID = cutover.Previous.Config.EntryAgentID
@@ -872,6 +895,9 @@ func (s *ServiceService) serviceStatus(service storage.Service, view ServiceView
 		switch cert.State {
 		case "ready":
 		case "error":
+			if inCutover {
+				return ServiceStatusDegraded, entryCertificateFailure
+			}
 			return ServiceStatusDegraded, "certificate failed: " + cert.LastError
 		default:
 			return ServiceStatusPending, "certificate for " + cert.Domain + " is " + cert.State
@@ -880,7 +906,7 @@ func (s *ServiceService) serviceStatus(service storage.Service, view ServiceView
 	if service.State.LastError != "" {
 		return ServiceStatusDegraded, service.State.LastError
 	}
-	if cutover := service.State.Cutover; cutover != nil {
+	if cutover := view.State.Cutover; cutover != nil {
 		if cutover.LastError != "" {
 			return ServiceStatusDegraded, "cutover incomplete: " + cutover.LastError
 		}
@@ -913,10 +939,14 @@ func redactService(service storage.Service) storage.Service {
 	redacted := cloneService(service)
 	redacted.EntryToken = ""
 	redactServiceSecrets(&redacted)
-	if cutover := redacted.State.Cutover; cutover != nil && cutover.Previous != nil {
-		cutover.Previous.EntryToken = ""
-		cutover.Previous.Config.EntryToken = ""
-		redactServiceSecrets(&cutover.Previous.Config)
+	if cutover := redacted.State.Cutover; cutover != nil {
+		cutover.LastError = PublicCutoverMessage(cutover.LastError)
+		if previous := cutover.Previous; previous != nil {
+			previous.EntryToken = ""
+			previous.Config.EntryToken = ""
+			previous.Config.State = storage.ServiceState{} // only the previous configuration participates
+			redactServiceSecrets(&previous.Config)
+		}
 	}
 	return redacted
 }

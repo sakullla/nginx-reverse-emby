@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	m "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/mcpserver"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
@@ -278,6 +280,176 @@ func TestScopedServiceCertificateFailureAndReplay(t *testing.T) {
 	}
 	if view.Checks[1].Message != "secret reason" || view.Certificate.CertificateID != 8 || len(view.Remediations) == 0 || plan.Certificate == nil {
 		t.Fatal("projection modified the original service")
+	}
+}
+
+func TestScopedServiceCutoverCertificateError(t *testing.T) {
+	h := newServiceRouterHarness(t)
+	ctx := service.WithSystemMutationPrincipal(t.Context(), "system:test")
+	manager := authz.NewManager(h.store, authz.Options{})
+	visible, err := manager.ResourceGroup(ctx, "agent", "edge-v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := manager.ResourceGroup(ctx, "agent", "edge-r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, agentID := range []string{"edge-v", "edge-old"} {
+		row := storage.AgentRow{ID: agentID, Name: agentID, AgentToken: agentID + "-token", CapabilitiesJSON: `["service_snapshot_v2","cert_install"]`,
+			CurrentRevision: 3, LastApplyRevision: 3, LastApplyStatus: "success", LastSeenAt: time.Now().UTC().Format(time.RFC3339)}
+		if err := h.store.SaveAgent(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The same principal can inspect both entries and complete the cutover,
+	// but the certificate belongs to a separate group.
+	if err := manager.BindResource(ctx, authz.BootstrapActor(), "agent", "edge-old", visible); err != nil {
+		t.Fatal(err)
+	}
+	const detail = "private-zone DNS challenge failed"
+	const legacy = "certificate for the new entry failed: " + detail
+	svc := storage.Service{ID: 1, Name: "media", Kind: storage.ServiceKindWeb, EntryAgentID: "edge-v", Enabled: true, Revision: 3,
+		Entry:    storage.ServiceEntryPoint{FrontendURL: "https://media.example.com"},
+		Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:8096"}}, Routing: storage.ServiceRouting{PathMode: storage.ServicePathDirect}}
+	old := svc
+	old.EntryAgentID = "edge-old"
+	svc.State.Cutover = &storage.ServiceCutover{Mode: storage.ServiceCutoverParallel, Phase: storage.ServiceCutoverPhaseWaiting, LastError: legacy,
+		Previous: &storage.ServiceCutoverEntry{EntryID: 1, Revision: 3, Config: old}}
+	if err := h.store.SaveService(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	cert := storage.ManagedCertificateRow{ID: 9, Domain: "media.example.com", Revision: 4, Scope: "domain", Usage: "https", IssuerMode: "master_cf_dns",
+		TargetAgentIDs: `["edge-r"]`, Enabled: true, CertificateType: "acme", Status: "error", LastError: detail}
+	if err := h.store.SaveManagedCertificates(ctx, []storage.ManagedCertificateRow{cert}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.BindResource(ctx, authz.BootstrapActor(), "certificate", "9", hidden); err != nil {
+		t.Fatal(err)
+	}
+	assertSafe := func(label string, value any) {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil || strings.Contains(string(raw), detail) || strings.Contains(string(raw), `"certificate_id":9`) || !strings.Contains(string(raw), "certificate") {
+			t.Errorf("%s returned private information or lost the certificate outcome: %v %s", label, err, raw)
+		}
+	}
+	for _, path := range []string{"/panel-api/services", "/api/services/1"} {
+		status, body := h.do(http.MethodGet, path, nil, h.restricted())
+		if status != http.StatusOK {
+			t.Fatalf("%s: %d %+v", path, status, body)
+		}
+		assertSafe(path, body)
+	}
+	status, body := h.do(http.MethodGet, "/panel-api/services/1", nil, nil)
+	view, _ := body["service"].(map[string]any)
+	version, _ := view["version"].(string)
+	certificate, _ := view["certificate"].(map[string]any)
+	if status != http.StatusOK || version == "" || certificate["last_error"] != detail {
+		t.Fatalf("authorized certificate details missing: %d %+v", status, body)
+	}
+	headers := h.restricted()
+	headers["If-Match"] = version
+	status, body = h.do(http.MethodPost, "/panel-api/services/1/cutover/complete", nil, headers)
+	if status != http.StatusConflict {
+		t.Fatalf("cutover completion returned %d %+v", status, body)
+	}
+	assertSafe("cutover conflict", body)
+	if status, _ := h.do(http.MethodPut, "/api/mcp/settings", map[string]bool{"enabled": true}, nil); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	client, _ := connectMCP(t, h, m.Grant{Name: "cutover-reader", ResourceGroups: []string{visible}, Actions: []string{m.Read}})
+	for _, args := range []map[string]any{{"operation": "list"}, {"operation": "get", "service_id": 1}} {
+		assertSafe("scoped MCP service", callMCP(t, client, "services", args, "").Data)
+	}
+	// The old leaf is usable again on the entry, but the issuer is still
+	// failing. The reader must not wait for the reconciler, or mutate storage.
+	cert.AgentReports = `{"edge-v":{"status":"active","not_after":"2099-01-01T00:00:00Z","material_hash":"installed"}}`
+	if err := h.store.SaveManagedCertificates(ctx, []storage.ManagedCertificateRow{cert}); err != nil {
+		t.Fatal(err)
+	}
+	service.DefaultInvalidationBus().Invalidate()
+	status, body = h.do(http.MethodGet, "/api/services/1", nil, h.restricted())
+	assertSafe("recovered while awaiting reconciliation", body)
+	view, _ = body["service"].(map[string]any)
+	cutover, _ := view["cutover"].(map[string]any)
+	if status != http.StatusOK || view["status"] != "active" || view["status_reason"] != nil || cutover["new_entry_ready"] != true || cutover["last_error"] != nil {
+		t.Errorf("stale error after recovery: %d %+v", status, view)
+	}
+	stored, found, err := h.store.GetService(ctx, svc.ID)
+	if err != nil || !found || stored.State.Cutover == nil || stored.State.Cutover.LastError != legacy {
+		t.Errorf("reading the service changed its cutover: %+v %v", stored.State.Cutover, err)
+	}
+}
+
+func TestScopedReplayRemovesLegacyCutoverDiagnostics(t *testing.T) {
+	d, _ := usageDependencies()
+	d.AccessManager = authz.NewManager(serviceCertificateBindings{}, authz.Options{})
+	ctx := context.WithValue(t.Context(), actorContextKey{}, authz.Actor{ID: "caller", VisibleResourceGroups: []string{"visible"}})
+	req := httptest.NewRequest(http.MethodPut, "/panel-api/services/11", strings.NewReader("{}")).WithContext(ctx)
+	req.Header.Set("Idempotency-Key", "replay")
+	fingerprint, err := panelMutationRequestFingerprint(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const detail = "private-zone challenge refused"
+	const legacy = "certificate for the new entry failed: " + detail
+	for _, current := range []int{9, 8, 0} {
+		view := service.ServiceView{
+			Service: storage.Service{ID: 11, Kind: "web", EntryAgentID: "edge", State: storage.ServiceState{Cutover: &storage.ServiceCutover{Mode: "parallel", LastError: legacy}}},
+			Cutover: &service.ServiceCutoverView{Mode: "parallel", LastError: legacy},
+			Checks:  []service.ServiceCheck{{Kind: service.ServiceCheckCutover, Status: "failed", Message: legacy}},
+			Status:  "degraded", StatusReason: "cutover incomplete: " + legacy,
+		}
+		// The original policy can be hidden, replaced, or absent altogether.
+		if current == 9 {
+			view.Certificate = &storage.ServiceCertificateState{CertificateID: 9, State: "error", LastError: detail}
+			view.Checks = append(view.Checks, service.ServiceCheck{Kind: service.ServiceCheckCertificate, Status: "failed", Message: detail})
+			view.StatusReason = "certificate failed: " + detail
+		} else if current == 8 {
+			view.Certificate = &storage.ServiceCertificateState{CertificateID: 8, Domain: "public.example", State: "ready"}
+		} else {
+			view.State.Certificate = &storage.ServiceCertificateState{State: "error", LastError: detail}
+			view.Checks = append(view.Checks, service.ServiceCheck{Kind: service.ServiceCheckCertificate, Status: "failed", Message: detail})
+			view.StatusReason = "certificate failed: " + detail
+		}
+		plan := service.ServicePlan{Service: view.Service}
+		before, err := json.Marshal(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projected := d.serviceCertificateAccess(ctx).project(view)
+		if projected.Cutover.LastError == legacy || projected.State.Cutover.LastError == legacy || projected.Checks[0].Message == legacy {
+			t.Error("ordinary reads did not project the legacy cutover")
+		}
+		if after, err := json.Marshal(view); err != nil || string(after) != string(before) {
+			t.Fatal("scope filtering modified a shared view")
+		}
+		store := &usageReplayStore{}
+		d.RevisionService = store
+		for _, stage := range []string{"complete", "recovered", "cached"} {
+			switch stage {
+			case "complete":
+				store.body, err = json.Marshal(map[string]any{"http_request_fingerprint": fingerprint, "status_url": "/panel-api/operations/original", "operation_id": "original", "service": view, "plan": plan})
+			case "recovered":
+				resource, _ := json.Marshal(view.Service)
+				extra, _ := json.Marshal(map[string]any{"plan": plan})
+				store.body, err = json.Marshal(revision.MutationResult{Operation: storage.OperationRow{ID: "original"}, HTTPRequestFingerprint: fingerprint,
+					ReplayResourceField: "service", ReplayResource: resource, ReplayExtra: extra})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			if !d.replayPanelMutation(rec, req) || rec.Code != http.StatusAccepted || rec.Header().Get("Idempotency-Replayed") != "true" {
+				t.Fatalf("replay %s: %d %s", stage, rec.Code, rec.Body)
+			}
+			raw := rec.Body.String()
+			if strings.Contains(raw, detail) || !strings.Contains(raw, `"operation_id":"original"`) || !strings.Contains(raw, "certificate for the new entry failed") ||
+				stage == "complete" && current == 8 && !strings.Contains(raw, "public.example") {
+				t.Errorf("current=%d %s did not project the receipt: %s", current, stage, raw)
+			}
+		}
 	}
 }
 

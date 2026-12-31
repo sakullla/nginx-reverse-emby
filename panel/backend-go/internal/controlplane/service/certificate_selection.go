@@ -12,9 +12,10 @@ import (
 // A planned dependency and the certificate chosen by an applied node can
 // differ. Keep both in the impact set, along with unresolved alternatives.
 type entryCertificateSelection struct {
-	planned  int
-	selected int
-	possible []int
+	planned   int
+	selected  int
+	ambiguous bool
+	possible  []int
 }
 
 // The embedded agent's optional settings row does not track runtime
@@ -109,7 +110,7 @@ func (index *certificateHostIndex) addRelayTargets(services []storage.Service, l
 // This follows go-agent's lookupServerCertificateByHost. Explicit
 // assignment matters to planning and distribution, not host preference.
 // Equal runtime ranks have no stable winner (the agent iterates a map).
-func compareRuntimeCertificates(a, b ManagedCertificate, host string) int {
+func compareRuntimeCertificateHosts(a, b ManagedCertificate, host string) int {
 	exactA, exactB := isExactManagedCertificateMatch(a.Domain, host), isExactManagedCertificateMatch(b.Domain, host)
 	if exactA != exactB {
 		if exactA {
@@ -117,10 +118,7 @@ func compareRuntimeCertificates(a, b ManagedCertificate, host string) int {
 		}
 		return 1
 	}
-	if c := cmp.Compare(len(normalizeCertificateHost(b.Domain)), len(normalizeCertificateHost(a.Domain))); c != 0 {
-		return c
-	}
-	return cmp.Compare(b.Revision, a.Revision)
+	return cmp.Compare(len(normalizeCertificateHost(b.Domain)), len(normalizeCertificateHost(a.Domain)))
 }
 
 func (index *certificateHostIndex) selectEntry(entry storage.Service, host string, currentRevision int) entryCertificateSelection {
@@ -145,48 +143,54 @@ func (index *certificateHostIndex) selectEntry(entry storage.Service, host strin
 		return choice
 	}
 	slices.SortStableFunc(candidates, func(i, j int) int {
-		return compareRuntimeCertificates(index.certs[i], index.certs[j], host)
+		a, b := index.certs[i], index.certs[j]
+		if rank := compareRuntimeCertificateHosts(a, b, host); rank != 0 {
+			return rank
+		}
+		return cmp.Compare(b.Revision, a.Revision)
 	})
 
-	// A policy may be waiting for DNS material or for the node to apply
-	// the new revision. Do not lose the older working fallback in this case.
-	for first := 0; first < len(candidates); {
-		last := first + 1
-		for last < len(candidates) && compareRuntimeCertificates(index.certs[candidates[first]], index.certs[candidates[last]], host) == 0 {
-			last++
+	// The agent ranks installed leaves, not pending policy revisions. An
+	// active report proves an older leaf is installed, but does not include
+	// its revision. It still beats a wildcard when its domain is exact.
+	winner := -1
+	for i, pos := range candidates {
+		cert := index.certs[pos]
+		if winner >= 0 {
+			best := index.certs[winner]
+			if compareRuntimeCertificateHosts(best, cert, host) != 0 ||
+				best.Revision <= currentRevision && best.Revision > cert.Revision {
+				break
+			}
 		}
-		group := candidates[first:last]
-		choice.possible = candidates[:last]
-		available := false
-		for _, pos := range group {
-			cert := index.certs[pos]
-			report, reported := cert.AgentReports[agentID]
-			// Without a known revision, control-plane material alone cannot
-			// establish that this policy has displaced a working fallback.
-			if cert.Revision > currentRevision && (currentRevision > 0 || !reported || report.Status != "active") {
-				// The same policy ID can still serve an earlier leaf while
-				// a new issuance or its publication has not succeeded.
-				if reported && len(candidates) == 1 && report.Status == "active" {
-					choice.selected = pos
+		choice.possible = candidates[:i+1]
+		if cert.Revision > currentRevision && cert.AgentReports[agentID].Status != "active" {
+			continue
+		}
+		observed := overlayManagedCertificateForAgent(cert, agentID)
+		material := cert.IssuerMode == "master_cf_dns" && index.material[normalizeCertificateHost(cert.Domain)]
+		if observed.Status != "active" && !material {
+			// Only a unique top policy can supply a pending/failed
+			// observation when none of the candidates has usable material.
+			if i == 0 {
+				choice.selected = pos
+			} else if winner < 0 && choice.selected >= 0 {
+				first := index.certs[choice.selected]
+				if first.Revision == cert.Revision && compareRuntimeCertificateHosts(first, cert, host) == 0 {
+					choice.selected = -1
 				}
-				continue
 			}
-			if first == 0 && len(group) == 1 {
-				choice.selected = pos // preserve a single pending or failed check
-			}
-			observed := overlayManagedCertificateForAgent(cert, agentID)
-			if observed.Status == "active" || cert.IssuerMode == "master_cf_dns" && index.material[normalizeCertificateHost(cert.Domain)] {
-				available = true
-			}
+			continue
 		}
-		if available {
+		if winner < 0 {
+			winner = pos
+			choice.selected = pos
+		} else {
+			// Equal ranks and unknown installed revisions cannot identify
+			// a particular ID. Keep all plausible candidates in the impact set.
 			choice.selected = -1
-			if len(group) == 1 {
-				choice.selected = group[0]
-			}
-			break
+			choice.ambiguous = true
 		}
-		first = last
 	}
 	return choice
 }
