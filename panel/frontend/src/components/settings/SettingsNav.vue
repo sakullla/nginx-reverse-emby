@@ -150,7 +150,6 @@ const groupedTabs = computed(() => {
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
   background: var(--color-nav-selected);
-  box-shadow: var(--shadow-sidebar-active);
 }
 
 .settings-nav__item.active::before {
@@ -168,7 +167,7 @@ const groupedTabs = computed(() => {
   color: var(--color-primary);
 }
 
-.settings-nav__text { overflow-wrap: anywhere; }
+.settings-nav__text { overflow-wrap: break-word; word-break: normal; }
 
 @media (max-width: 839px) {
   .settings-nav__groups { display: none; }

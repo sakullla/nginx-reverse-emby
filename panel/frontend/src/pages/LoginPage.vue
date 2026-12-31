@@ -194,7 +194,7 @@ async function handleLogin() {
   margin-top: var(--space-2-5);
   padding: var(--space-3-5) var(--space-4);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
@@ -205,8 +205,8 @@ async function handleLogin() {
 .token-help__panel code {
   padding: 0.0625rem 0.35rem;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-primary);
   font-size: var(--text-xs);
 }

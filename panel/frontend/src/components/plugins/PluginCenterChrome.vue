@@ -83,9 +83,8 @@ const tabs = computed(() => [
 .plugin-center__switcher {
   display: flex;
   align-items: stretch;
-  gap: var(--space-4);
-  padding-inline: 1px;
-  box-shadow: inset 0 -1px var(--color-border-default);
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--color-border-subtle);
   container-type: inline-size;
 }
 .plugin-center__tab {
@@ -93,35 +92,39 @@ const tabs = computed(() => [
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   min-width: 0;
-  min-height: 2.625rem;
-  padding: var(--space-1) var(--space-2);
+  min-height: 2.5rem;
+  padding: var(--space-1) var(--space-2-5);
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   text-decoration: none;
   text-align: center;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.3;
   font-weight: var(--font-medium);
-  transition: color var(--duration-fast) var(--ease-default);
+  transition:
+    color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default);
 }
-.plugin-center__tab > span:first-child { font-size: 1.1rem; flex-shrink: 0; }
-.plugin-center__tab:hover { color: var(--color-text-primary); }
+.plugin-center__tab > span:first-child { font-size: 1rem; flex-shrink: 0; }
+.plugin-center__tab:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
 .plugin-center__tab--active {
-  color: var(--color-primary);
+  color: var(--color-text-primary);
   font-weight: var(--font-semibold);
+  border-bottom-color: var(--color-primary);
 }
-.plugin-center__tab--active::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0;
-  height: 2.5px;
-  border-radius: var(--radius-full);
-  background: currentColor;
-}
+.plugin-center__tab--active:hover { background: transparent; }
+.plugin-center__tab--active > span:first-child { color: var(--color-primary); }
 .plugin-center__tab:focus-visible {
   outline: 2px solid var(--color-focus-ring);
-  outline-offset: -1px;
+  outline-offset: -2px;
   border-radius: var(--radius-sm);
 }
 @container (max-width: 36rem) {

@@ -280,7 +280,8 @@ watch(
   font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .marketplace-meta__version { font: var(--text-sm)/1.4 var(--font-mono); }
@@ -296,13 +297,14 @@ watch(
 
 .marketplace-facts {
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-5);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: none;
   font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .marketplace-facts h2 {

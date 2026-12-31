@@ -56,41 +56,47 @@ const tabs = computed(() => [
 .cert-center__switcher {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
+  gap: var(--space-1);
   max-width: 100%;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-control);
-  background: var(--color-segment-bg, var(--color-bg-sunken));
-  box-shadow: var(--shadow-inner);
+  border-bottom: 1px solid var(--color-border-subtle);
   overflow-x: auto;
   scrollbar-width: none;
 }
 
 .cert-center__tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  min-height: calc(var(--control-height-sm) - 4px);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-sm);
+  min-height: 2.25rem;
+  padding: 0 var(--space-2-5);
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   text-decoration: none;
   white-space: nowrap;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default);
 }
 
 .cert-center__tab:hover {
   color: var(--color-text-primary);
+  background: var(--color-bg-hover);
 }
 
 .cert-center__tab--active {
-  background: var(--color-segment-active-bg, var(--color-bg-surface));
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  box-shadow: var(--shadow-sidebar-active);
+  border-bottom-color: var(--color-primary);
+}
+
+.cert-center__tab--active:hover {
+  background: transparent;
 }
 
 .cert-center__tab--active > span:first-child {
@@ -99,6 +105,6 @@ const tabs = computed(() => [
 
 .cert-center__tab:focus-visible {
   outline: 2px solid var(--color-focus-ring);
-  outline-offset: -1px;
+  outline-offset: -2px;
 }
 </style>

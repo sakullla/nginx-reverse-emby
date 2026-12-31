@@ -466,7 +466,7 @@ function changePage(page) {
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface);
+  box-shadow: none;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   text-align: center;
@@ -482,7 +482,7 @@ function changePage(page) {
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface);
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -552,14 +552,15 @@ function changePage(page) {
   max-width: 100%;
   padding: 1px var(--space-2);
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
   box-sizing: border-box;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .delivery-rule-tag > span:first-child { flex-shrink: 0; }
 .delivery-state { grid-area: state; justify-self: end; }
@@ -576,8 +577,8 @@ function changePage(page) {
   max-width: 100%;
   padding: 1px var(--space-2);
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
   font-weight: var(--font-medium);
 }
@@ -595,7 +596,8 @@ function changePage(page) {
   cursor: pointer;
   width: fit-content;
   max-width: 100%;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

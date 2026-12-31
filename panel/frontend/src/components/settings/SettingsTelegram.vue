@@ -657,7 +657,7 @@ onBeforeUnmount(() => {
 .tg-header > [data-testid="telegram-refresh-btn"] { font-size: 1.1rem; }
 .tg-bot-list { padding: 0; margin: 0; list-style: none; }
 .tg-bot-list > * + * { border-top: 1px solid var(--color-border-subtle); }
-.tg-refresh-error { color: var(--color-danger-text); overflow-wrap: anywhere; }
+.tg-refresh-error { color: var(--color-danger-text); overflow-wrap: break-word; word-break: normal; }
 .tg-no-match { font-size: var(--text-sm); color: var(--color-text-muted); text-align: center; }
 
 .tg-empty {
@@ -670,12 +670,12 @@ onBeforeUnmount(() => {
 .tg-empty__icon {
   display: grid;
   place-items: center;
-  width: 3rem;
-  height: 3rem;
+  width: 2.75rem;
+  height: 2.75rem;
   border-radius: var(--radius-lg);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-  font-size: 1.625rem;
+  background: var(--color-bg-sunken);
+  color: var(--color-text-secondary);
+  font-size: 1.375rem;
 }
 
 .tg-empty p {

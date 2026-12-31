@@ -51,7 +51,8 @@ const quic = computed(() => props.transport === 'quic')
   background: var(--color-bg-subtle);
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .relay-path__route { display: grid; align-items: center; gap: var(--space-3); grid-template-columns: minmax(0, 1.25fr) auto minmax(0, 1fr); }
 .relay-path__step { display: grid; gap: var(--space-1); min-width: 0; }

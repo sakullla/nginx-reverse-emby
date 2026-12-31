@@ -65,7 +65,7 @@ const { t } = useI18n()
   gap: var(--space-3);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 .package-origin dl > div {
   display: flex;

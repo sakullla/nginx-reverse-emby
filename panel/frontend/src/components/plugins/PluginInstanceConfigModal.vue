@@ -939,7 +939,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 }
 .plugin-published-entry + .plugin-published-entry { border-top: 1px solid var(--color-border-subtle); }
 .plugin-published-entry > :first-child { min-width: 0; display: grid; gap: 2px; }
-.plugin-published-entry strong, .plugin-published-entry small { overflow-wrap: anywhere; }
+.plugin-published-entry strong, .plugin-published-entry small { overflow-wrap: break-word; word-break: normal; }
 .plugin-published-entry small { color: var(--color-text-muted); }
 .plugin-published-entry__actions { display: flex; flex-wrap: wrap; gap: 0.4rem; flex-shrink: 0; }
 .plugin-publish__form { display: grid; gap: var(--space-3); min-width: 0; }

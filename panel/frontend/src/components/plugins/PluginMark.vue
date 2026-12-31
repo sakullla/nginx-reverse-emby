@@ -19,10 +19,11 @@ const visual = computed(() => pluginVisual(props.item))
   width: 100%;
   height: 100%;
   min-width: 0;
-  border-radius: 28%;
+  border-radius: 26%;
   color: var(--color-text-secondary);
-  background: var(--color-bg-subtle);
-  box-shadow: inset 0 0 0 1px var(--color-border-default);
+  background: var(--color-bg-sunken);
+  border: 1px solid var(--color-border-subtle);
+  box-sizing: border-box;
 }
 .catalog-icon { font-size: 1.5rem; }
 </style>

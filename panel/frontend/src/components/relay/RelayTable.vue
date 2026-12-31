@@ -216,7 +216,8 @@ function onAction(listener, id) {
   color: var(--color-text-primary);
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .relay-list :deep(.resource-row__subtitle),
@@ -225,7 +226,8 @@ function onAction(listener, id) {
   align-items: center;
   gap: var(--space-1) var(--space-2);
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
 }
@@ -243,13 +245,13 @@ function onAction(listener, id) {
   gap: var(--space-2) var(--space-4);
   min-width: 0;
   margin-top: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-2-5) var(--space-3);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   cursor: auto;
 }
 

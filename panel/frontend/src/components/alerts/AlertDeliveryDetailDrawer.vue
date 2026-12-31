@@ -341,7 +341,7 @@ function copyDetails() {
   line-height: 1.55;
   font-size: var(--text-sm);
   color: var(--color-text-primary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .delivery-event, .delivery-event > span {
@@ -406,7 +406,7 @@ function copyDetails() {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .delivery-fields {
@@ -431,7 +431,7 @@ function copyDetails() {
   border: 0;
   text-decoration: none;
   text-align: start;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .delivery-services a:hover, .delivery-channel button:hover { text-decoration: underline; }
@@ -452,5 +452,5 @@ function copyDetails() {
   width: 100%;
 }
 
-.delivery-retry-error { flex-basis: 100%; margin: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.delivery-retry-error { flex-basis: 100%; margin: 0; font-size: var(--text-sm); overflow-wrap: break-word; word-break: normal; }
 </style>

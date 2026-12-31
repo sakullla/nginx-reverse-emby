@@ -144,7 +144,8 @@ const hasDetails = computed(() => Boolean(
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   letter-spacing: -0.015em;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 @media (hover: hover) {
@@ -173,9 +174,9 @@ const hasDetails = computed(() => Boolean(
 .cert-card :deep(.cert-status__row) { justify-content: space-between; }
 .cert-card :deep(.cert-status__track) { width: 100%; }
 .cert-card :deep(.cert-problem) {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--color-bg-subtle);
-  padding: var(--space-1-5) var(--space-2-5);
+  padding: var(--space-1-5) var(--space-2);
 }
 .cert-card :deep(.base-list-card__footer) { border-top: 1px solid var(--color-border-subtle); }
 .cert-card__source,
@@ -187,7 +188,8 @@ const hasDetails = computed(() => Boolean(
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.55;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .cert-card__meta {

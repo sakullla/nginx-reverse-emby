@@ -81,11 +81,11 @@ const timestampLabel = computed(() => new Date(props.updatedAt).toLocaleString(l
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3) var(--space-3-5);
+  padding: var(--space-2-5) var(--space-3-5);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  border: 0;
+  background: var(--color-bg-subtle);
+  box-shadow: none;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;

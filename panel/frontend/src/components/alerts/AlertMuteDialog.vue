@@ -249,7 +249,7 @@ function submit() {
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 .mute-preview > span { color: var(--color-primary); font-size: 1.5rem; flex-shrink: 0; }
 .mute-preview time {

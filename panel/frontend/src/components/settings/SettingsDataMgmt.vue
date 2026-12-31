@@ -187,7 +187,7 @@ onMounted(() => {
 <style scoped>
 .config-io-tabs {
   display: flex;
-  gap: var(--space-5);
+  gap: var(--space-1);
   border-bottom: 1px solid var(--color-border-subtle);
 }
 
@@ -195,29 +195,41 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-1) var(--space-2);
-  min-height: 40px;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-2-5);
+  min-height: 2.375rem;
+  margin-bottom: -1px;
   border: 0;
   border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   background: none;
   color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default);
+}
+
+.config-io-tab:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
 }
 
 .config-io-tab.active {
   color: var(--color-text-primary);
-  border-color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
   font-weight: var(--font-semibold);
 }
 
-.config-io-tab > span { font-size: 1.125rem; }
+.config-io-tab.active:hover { background: transparent; }
+
+.config-io-tab > span { font-size: 1rem; }
 .config-io-tab.active > span { color: var(--color-primary); }
-.config-io-tab:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; border-radius: var(--radius-sm); }
-.config-io-tab:hover { color: var(--color-text-primary); }
+.config-io-tab:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; border-radius: var(--radius-sm); }
 
 .config-io-panel { min-width: 0; }
 .config-io-panel[hidden] { display: none; }

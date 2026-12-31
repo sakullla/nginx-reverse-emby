@@ -120,7 +120,7 @@ function toggleHTTPS(https) {
   font-size: var(--text-xs);
   line-height: 1.6;
   color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .plugin-entry__preview {

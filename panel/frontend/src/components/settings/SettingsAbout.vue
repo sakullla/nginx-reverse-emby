@@ -182,10 +182,10 @@ function uptime(startedAt) {
 .about-copy { flex: 1 1 14rem; min-width: 0; }
 .about-identity .about-version {
   padding: var(--space-0-5) var(--space-2);
-  border-radius: var(--radius-full);
-  color: var(--color-primary);
-  background: var(--color-primary-100);
-  font: var(--font-semibold) var(--text-xs) / 1.5 var(--font-mono);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-sunken);
+  font: var(--font-medium) var(--text-xs) / 1.5 var(--font-mono);
 }
 
 .about-mark {
@@ -205,7 +205,8 @@ function uptime(startedAt) {
   flex-wrap: wrap;
   margin: 0;
   font-size: var(--text-xl);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .about-identity p, .about-version, .about-placeholder {
@@ -227,9 +228,9 @@ function uptime(startedAt) {
 
 .about-facts > div { min-width: 0; }
 .about-facts dt { font-size: var(--text-xs); color: var(--color-text-muted); }
-.about-facts dd { margin: var(--space-1) 0 0; overflow-wrap: anywhere; font-weight: var(--font-medium); }
+.about-facts dd { margin: var(--space-1) 0 0; overflow-wrap: break-word; word-break: normal; font-weight: var(--font-medium); }
 .about-directory { grid-column: 1 / -1; }
-.about-directory :deep(.copy-field__value) { white-space: normal; overflow-wrap: anywhere; }
+.about-directory :deep(.copy-field__value) { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 
 .project-links {
   display: flex;
@@ -264,7 +265,7 @@ function uptime(startedAt) {
 
 @container about (max-width: 460px) {
   .project-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-2); }
-  .project-link { text-align: left; overflow-wrap: anywhere; }
+  .project-link { text-align: left; overflow-wrap: break-word; word-break: normal; }
   .about-identity :deep(.btn) { width: 100%; justify-content: center; }
   .about-copy { flex-basis: 9rem; }
   .about-facts { gap: var(--space-4) var(--space-3); }

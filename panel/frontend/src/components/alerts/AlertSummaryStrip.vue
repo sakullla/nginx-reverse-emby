@@ -83,7 +83,7 @@ const metrics = computed(() => [
   background: var(--color-border-subtle);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
+  box-shadow: none;
 }
 .summary-card {
   --ink: var(--color-primary);
@@ -110,12 +110,12 @@ const metrics = computed(() => [
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 2.375rem;
-  height: 2.375rem;
-  border-radius: var(--radius-lg);
-  font-size: 1.25rem;
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: var(--radius-md);
+  font-size: 1.125rem;
   color: var(--color-text-secondary);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-sunken);
 }
 .summary-card:is(.summary-card--danger, [data-tone="warning"], [aria-pressed="true"]) .summary-card__icon { color: var(--ink); background: var(--wash); }
 .summary-card__body { display: grid; gap: var(--space-1); min-width: 0; }
@@ -132,7 +132,7 @@ const metrics = computed(() => [
 }
 .summary-card__value { color: var(--color-text-primary); font-size: 1.375rem; font-weight: var(--font-semibold); }
 .summary-card:is(.summary-card--danger, [data-tone="warning"]) .summary-card__value { color: var(--ink); }
-.summary-card__hint { font-size: var(--text-xs); overflow-wrap: anywhere; }
+.summary-card__hint { font-size: var(--text-xs); overflow-wrap: break-word; word-break: normal; }
 .summary-card__arrow { margin-inline-start: auto; color: var(--color-text-muted); font-size: var(--text-sm); }
 @container alert-summary (max-width: 56rem) {
   .summary-card { gap: var(--space-2); padding: var(--space-3); }

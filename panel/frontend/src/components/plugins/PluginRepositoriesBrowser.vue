@@ -714,7 +714,7 @@ defineExpose({
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word; word-break: normal;
   }
   .repository-catalog :deep(.resource-row__actions) { grid-row: 1; grid-column: 3; }
   .repository-catalog :deep(.resource-row__meta) {

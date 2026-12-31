@@ -204,7 +204,8 @@ function handleAction(item) {
 .channel-target {
   flex-basis: 100%;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -250,14 +251,14 @@ function handleAction(item) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.125rem;
-  height: 2.125rem;
+  width: 2rem;
+  height: 2rem;
   flex-shrink: 0;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
-  font-size: 1.0625rem;
+  font-size: 1rem;
 }
 
 .channel-title-group {
@@ -272,7 +273,8 @@ function handleAction(item) {
   min-width: 0;
   line-height: 1.4;
   font-weight: var(--font-semibold);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -285,9 +287,9 @@ function handleAction(item) {
   height: 1.25rem;
   padding: 0 0.375rem;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
+  border: 0;
+  background: var(--color-bg-sunken);
+  color: var(--color-text-tertiary);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);

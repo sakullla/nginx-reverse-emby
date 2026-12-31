@@ -40,7 +40,7 @@ const items = computed(() => dependent.value.length ? dependent.value : listed.v
   font-size: var(--text-xs);
   text-align: left;
   color: var(--color-warning-text);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 .channel-impact__names { display: grid; max-height: 8rem; gap: var(--space-1); overflow: auto; color: var(--color-text-primary); }
 </style>

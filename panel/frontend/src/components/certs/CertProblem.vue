@@ -61,7 +61,8 @@ const { t } = useI18n()
   min-width: 0;
   color: var(--color-danger-text);
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .cert-problem__replacement { color: var(--color-text-secondary); }

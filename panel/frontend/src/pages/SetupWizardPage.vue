@@ -366,8 +366,8 @@ async function handleSubmit() {
 .setup-command summary .i-ph-terminal-window { font-size: var(--text-md); }
 .setup-command summary .i-ph-caret-down { transition: transform var(--duration-fast) var(--ease-default); }
 .setup-command[open] summary .i-ph-caret-down { transform: rotate(180deg); }
-.setup-command .copy-field { margin-top: var(--space-2); border: 1px solid var(--color-border-default); background: var(--color-bg-surface); }
-.setup-command :deep(.copy-field__value) { white-space: normal; overflow-wrap: anywhere; }
+.setup-command .copy-field { margin-top: var(--space-2); border: 0; background: var(--color-bg-surface); }
+.setup-command :deep(.copy-field__value) { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 
 .setup-mode {
   margin: 0;
@@ -427,7 +427,6 @@ async function handleSubmit() {
 .setup-mode label:has(input:checked) {
   border-color: var(--color-primary);
   background: var(--color-primary-50);
-  box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
 }
@@ -511,7 +510,8 @@ async function handleSubmit() {
   background: var(--color-bg-subtle);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-control);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }

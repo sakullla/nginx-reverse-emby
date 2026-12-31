@@ -939,7 +939,7 @@ async function handleDraftTest() {
   color: var(--color-text-secondary);
   line-height: 1.5;
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 .alert-target { flex-wrap: wrap; margin-top: var(--space-1-5); }
 .alert-target > span:first-child, .alert-test-note > span { flex-shrink: 0; font-size: 1rem; }
@@ -1008,7 +1008,7 @@ async function handleDraftTest() {
 .alert-types label { flex: 1 1 0; min-height: var(--control-height-lg); }
 .alert-types label:has(input:checked) {
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--color-border-default);
+  box-shadow: inset 0 0 0 1px var(--color-border-default);
   color: var(--color-primary);
   font-weight: var(--font-semibold);
 }
@@ -1051,7 +1051,7 @@ async function handleDraftTest() {
   color: var(--color-text-secondary);
   line-height: 1.5;
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 .alert-target { flex-wrap: wrap; margin-top: var(--space-1-5); }
 .alert-target > span:first-child, .alert-test-note > span { flex-shrink: 0; font-size: 1rem; }
@@ -1086,7 +1086,7 @@ async function handleDraftTest() {
 
 .alert-group-label input, .alert-event-items input { width: 1rem; height: 1rem; accent-color: var(--color-primary); flex: none; margin: 0; }
 .alert-actions { flex: 1; width: 100%; gap: var(--space-3); }
-.alert-actions > :not(.alert-buttons) { max-height: min(20dvh, 8rem); overflow-y: auto; overflow-wrap: anywhere; }
+.alert-actions > :not(.alert-buttons) { max-height: min(20dvh, 8rem); overflow-y: auto; overflow-wrap: break-word; word-break: normal; }
 .alert-buttons > :first-child { margin-right: auto; }
 @container (max-width: 35rem) {
   .alert-stack { gap: var(--space-4); }
@@ -1101,7 +1101,7 @@ async function handleDraftTest() {
   .alert-header-row + .alert-header-row { margin-top: var(--space-3); }
   .alert-event-items label, .alert-group-label { min-height: var(--control-height-md); }
   .alert-event-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .alert-event-items label { overflow-wrap: anywhere; }
+  .alert-event-items label { overflow-wrap: break-word; word-break: normal; }
 }
 @container (max-width: 26rem) {
   .alert-buttons { gap: var(--space-1); }

@@ -374,9 +374,9 @@ function runtimeHighlights(status) {
   padding: 0;
   list-style: none;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: none;
 }
 .agent-status { padding: var(--space-2-5) var(--space-4); font-size: var(--text-sm); min-width: 0; }
 .agent-status:first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
@@ -415,10 +415,10 @@ function runtimeHighlights(status) {
 .agent-status__toggle:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; border-radius: var(--radius-xs); }
 .agent-status__caret { flex: none; color: var(--color-text-tertiary); transition: transform var(--duration-fast) var(--ease-default); }
 .agent-status__toggle[aria-expanded="true"] .agent-status__caret { transform: rotate(90deg); }
-.agent-status__name { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: var(--font-medium); }
-.agent-status__state { white-space: normal; overflow-wrap: anywhere; }
+.agent-status__name { min-width: 0; overflow-wrap: break-word; word-break: normal; font-size: var(--text-base); font-weight: var(--font-medium); }
+.agent-status__state { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .agent-status__instance { color: var(--color-text-secondary); }
-.agent-status__instance { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.agent-status__instance { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: break-word; word-break: normal; }
 .agent-status__actions { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
 
 [data-tone="warning"] { color: var(--color-warning-text); }
@@ -426,7 +426,7 @@ function runtimeHighlights(status) {
 [data-tone="info"] { color: var(--color-info-text); }
 
 .agent-status__problem, .agent-status__details { margin: 0 0 var(--space-2); padding-inline-start: 1.5rem; }
-.agent-status__problem { line-height: 1.6; overflow-wrap: anywhere; }
+.agent-status__problem { line-height: 1.6; overflow-wrap: break-word; word-break: normal; }
 .agent-status__problem code { margin-inline-end: var(--space-2); font-family: var(--font-mono); font-size: var(--text-xs); }
 
 .agent-status__details {
@@ -438,7 +438,7 @@ function runtimeHighlights(status) {
   background: var(--color-bg-subtle);
   border-radius: var(--radius-md);
 }
-.agent-status__details p { margin: 0; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.agent-status__details p { margin: 0; color: var(--color-text-secondary); overflow-wrap: break-word; word-break: normal; }
 .agent-status__details dl {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
@@ -447,7 +447,7 @@ function runtimeHighlights(status) {
 }
 
 .agent-status__details dt { color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.agent-status__details dd { margin: var(--space-0-5) 0 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.agent-status__details dd { margin: var(--space-0-5) 0 0; overflow-wrap: break-word; word-break: normal; font-variant-numeric: tabular-nums; }
 .agent-status__details summary { width: fit-content; cursor: pointer; color: var(--color-text-secondary); }
 
 pre {
@@ -458,7 +458,8 @@ pre {
   border-radius: var(--radius-md);
   background: var(--color-bg-sunken);
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: var(--text-xs);
 }
 @container plugin-agent (max-width: 680px) {

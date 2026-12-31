@@ -128,7 +128,7 @@ onMounted(() => {
   gap: var(--space-4);
   font-size: var(--text-sm);
   color: var(--color-text-primary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
   outline: none;
   line-height: 1.55;
 }

@@ -1055,7 +1055,7 @@ async function handleSubmit() {
   font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--color-text-primary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .rule-section {

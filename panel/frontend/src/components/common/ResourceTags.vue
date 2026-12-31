@@ -102,7 +102,8 @@ function collapse(event) {
   font-size: var(--text-xs);
   line-height: 1.5rem;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .resource-tags button:hover,

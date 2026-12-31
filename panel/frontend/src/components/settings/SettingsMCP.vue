@@ -538,7 +538,8 @@ onBeforeUnmount(() => {
   font-size: var(--text-sm);
   line-height: 1.65;
   color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .mcp-empty { padding-block: var(--space-4); }
 .mcp-error { color: var(--color-danger-text); }

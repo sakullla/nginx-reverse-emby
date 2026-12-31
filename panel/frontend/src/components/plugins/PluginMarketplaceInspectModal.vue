@@ -150,7 +150,7 @@ function onInspectPermissions(event) {
   gap: var(--space-1) var(--space-3);
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .marketplace-inspect__identity {

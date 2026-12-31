@@ -29,7 +29,8 @@ const icon = computed(() => {
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .cert-kind > span { flex-shrink: 0; font-size: 1rem; }
 </style>

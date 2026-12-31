@@ -219,5 +219,5 @@ defineExpose({ submit: submitForm })
 }
 .declarative-target { min-width: 12rem; display: grid; gap: var(--space-1); color: var(--color-text-secondary); font-size: var(--text-sm); }
 .declarative-target input { padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-control); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); }
-.declarative-confirm__message { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); line-height: 1.65; overflow-wrap: anywhere; }
+.declarative-confirm__message { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); line-height: 1.65; overflow-wrap: break-word; word-break: normal; }
 </style>

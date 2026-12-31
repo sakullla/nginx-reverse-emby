@@ -54,7 +54,8 @@ const { t } = useI18n()
   min-width: 0;
   font-size: var(--text-xs);
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .relay-facts__item { display: grid; gap: 2px; min-width: 0; }
 .relay-facts__item > span:first-child { color: var(--color-text-tertiary); margin-bottom: 2px; }

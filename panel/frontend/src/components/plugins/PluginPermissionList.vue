@@ -42,7 +42,7 @@ const { t } = useI18n()
   gap: 0.1rem 0.75rem;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .permission-list code {

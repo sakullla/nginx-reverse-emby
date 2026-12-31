@@ -893,10 +893,10 @@ async function deploy(payload) {
 .plugin-modal-footer__actions { display: flex; align-items: center; gap: var(--space-2); }
 .plugin-deployment__agents, .plugin-deployment__services { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
 .plugin-deployment__label, .plugin-deployment__agents legend, .plugin-deployment__services legend { margin-bottom: var(--space-1); color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
-.plugin-deployment__note { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.plugin-deployment__note { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); overflow-wrap: break-word; word-break: normal; }
 .plugin-deployment__agent { min-width: 0; }
 .plugin-deployment__locked-agent { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-sm); }
-.plugin-deployment__locked-agent strong { min-width: 0; overflow-wrap: anywhere; font-weight: var(--font-medium); }
+.plugin-deployment__locked-agent strong { min-width: 0; overflow-wrap: break-word; word-break: normal; font-weight: var(--font-medium); }
 .plugin-deployment__empty { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
 
 @media (max-width: 640px) {

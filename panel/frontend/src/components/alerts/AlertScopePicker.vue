@@ -194,7 +194,7 @@ onBeforeUnmount(() => { sequence++ })
   background: transparent;
   color: var(--color-primary);
   font: inherit;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
   cursor: pointer;
 }
 .scope-link:hover, .scope-link[aria-pressed="true"], .scope-remove { background: var(--color-primary-subtle); }
@@ -239,7 +239,7 @@ onBeforeUnmount(() => { sequence++ })
   gap: var(--space-2);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 .scope-item:hover { background: var(--color-bg-hover); }
 .scope-item--selected { background: var(--color-primary-subtle); }

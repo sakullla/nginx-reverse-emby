@@ -858,7 +858,8 @@ function openDetail(item) {
   gap: var(--space-1);
   color: var(--color-text-secondary);
   text-decoration: none;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .catalog-issue { color: var(--color-danger-text); white-space: normal; }
 .catalog-facts a:hover, .catalog-issue:hover { color: var(--color-primary); text-decoration: underline; }

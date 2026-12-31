@@ -115,7 +115,7 @@ async function reviewChanges() {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.6;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .package-review__description {
@@ -132,9 +132,9 @@ async function reviewChanges() {
 .package-review--page {
   background: var(--color-bg-surface);
   padding: clamp(var(--space-4), 2.25cqi, var(--space-6));
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: none;
 }
 
 .package-review__update {

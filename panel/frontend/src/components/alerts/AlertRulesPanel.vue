@@ -497,7 +497,7 @@ function handleMenuSelect(item, rule) {
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-surface);
+  box-shadow: none;
   padding: var(--space-5);
   display: grid;
   gap: var(--space-4);
@@ -529,24 +529,23 @@ function handleMenuSelect(item, rule) {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3-5) var(--space-4);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
   text-align: start;
   font: inherit;
   color: var(--color-text-primary);
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+    border-color var(--duration-fast) var(--ease-default);
 }
 
 .rule-template-card:hover {
-  background: var(--color-bg-surface);
+  background: var(--color-bg-hover);
   border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-surface-hover);
+  box-shadow: none;
 }
 
 .rule-template-card:focus-visible {
@@ -558,13 +557,13 @@ function handleMenuSelect(item, rule) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.125rem;
-  height: 2.125rem;
+  width: 2rem;
+  height: 2rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
-  font-size: 1.0625rem;
+  font-size: 1rem;
   flex-shrink: 0;
 }
 
@@ -613,7 +612,7 @@ function handleMenuSelect(item, rule) {
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-surface);
+  box-shadow: none;
   overflow: hidden;
   min-width: 0;
 }
@@ -754,8 +753,8 @@ function handleMenuSelect(item, rule) {
   width: 1.875rem;
   height: 1.875rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--rule-icon-ink);
   font-size: 0.9375rem;
   flex-shrink: 0;
@@ -764,7 +763,8 @@ function handleMenuSelect(item, rule) {
 .rule-name {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .rule-badges {
@@ -832,15 +832,15 @@ function handleMenuSelect(item, rule) {
 .rule-channel-chip:focus-visible, .rule-last-fired:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
 
 .rule-channel-chip {
-  min-height: 1.625rem;
+  min-height: 1.5rem;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   max-width: 100%;
   padding: 2px var(--space-2);
   border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-sunken);
+  border: 1px solid transparent;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   color: var(--color-text-secondary);
@@ -860,7 +860,8 @@ function handleMenuSelect(item, rule) {
 }
 
 .rule-channel-chip__note {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: 0.6875rem;
 }
 

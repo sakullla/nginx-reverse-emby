@@ -222,7 +222,7 @@ const submitLabel = computed(() => {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.55;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .confirmation p,

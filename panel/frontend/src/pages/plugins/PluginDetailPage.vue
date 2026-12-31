@@ -1636,7 +1636,8 @@ async function retryAgent(status) {
   margin: 0 auto;
   font-size: var(--text-sm);
   color: var(--color-text-primary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   container: plugin-page / inline-size;
 }
 
@@ -1655,11 +1656,11 @@ async function retryAgent(status) {
 .plugin-maintenance,
 .plugin-details {
   min-width: 0;
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 .plugin-progress { border-color: var(--color-info-border); }
 .plugin-progress [role="status"] { color: var(--color-text-secondary); font-size: var(--text-xs); }
@@ -1680,7 +1681,8 @@ async function retryAgent(status) {
   color: var(--color-primary);
   font: inherit;
   font-weight: var(--font-medium);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .plugin-target__jump { font-size: var(--text-base); }
 .plugin-target__issue { color: var(--color-danger-text); justify-self: start; }

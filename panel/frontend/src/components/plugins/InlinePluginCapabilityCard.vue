@@ -801,7 +801,8 @@ defineExpose({
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .capability-card--compact {

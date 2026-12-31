@@ -234,7 +234,8 @@ function onMenuSelect(cert, item) {
 .cert-list__title {
   min-width: 0;
   margin-right: var(--space-1);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   white-space: normal;
   text-wrap: balance;
   color: var(--color-text-primary);
@@ -255,7 +256,8 @@ function onMenuSelect(cert, item) {
   gap: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .cert-list__origin { grid-area: origin; align-items: flex-start; flex-direction: column; }
 .cert-list__node { gap: var(--space-1); flex-wrap: nowrap; font-weight: var(--font-medium); }
@@ -285,7 +287,7 @@ function onMenuSelect(cert, item) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-4);
+  gap: var(--space-1-5) var(--space-4);
   min-width: 0;
   margin-top: var(--space-2);
   padding: var(--space-2) var(--space-3);
@@ -294,7 +296,8 @@ function onMenuSelect(cert, item) {
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   cursor: auto;
 }
 

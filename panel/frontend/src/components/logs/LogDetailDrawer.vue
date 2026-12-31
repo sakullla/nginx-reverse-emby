@@ -436,11 +436,15 @@ watch(
 
 .log-detail__method {
   border-radius: var(--radius-xs);
+  border: 0;
+  background: var(--color-bg-sunken);
   color: var(--color-text-secondary);
 }
 
 .log-detail__proto {
   border-radius: var(--radius-xs);
+  border: 0;
+  background: var(--color-bg-sunken);
   font-weight: var(--font-medium);
   color: var(--color-text-secondary);
 }
@@ -465,7 +469,8 @@ watch(
   font-size: 0.8125rem;
   line-height: 1.65;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .log-detail__json {

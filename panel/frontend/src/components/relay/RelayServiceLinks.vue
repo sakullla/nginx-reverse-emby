@@ -47,7 +47,8 @@ const ownerName = computed(() => formatServiceDisplayName(props.row.owner, t))
   min-width: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .relay-services__manual {

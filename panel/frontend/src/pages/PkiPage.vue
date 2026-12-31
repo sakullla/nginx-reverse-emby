@@ -1429,7 +1429,7 @@ onMounted(loadAll)
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
   padding-bottom: var(--space-8);
   animation: fadeIn var(--duration-normal) var(--ease-default) both;
   min-width: 0;
@@ -1515,7 +1515,8 @@ onMounted(loadAll)
   border-radius: var(--radius-sm);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   user-select: all;
 }
 

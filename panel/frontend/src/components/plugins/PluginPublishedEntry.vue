@@ -89,7 +89,7 @@ const { copyable, state, copy } = useCopyFeedback(address)
 }
 
 .plugin-http-entry + .plugin-http-entry { border-top: 1px solid var(--color-border-subtle); }
-.plugin-http-entry__main { min-width: 0; overflow-wrap: anywhere; display: grid; gap: var(--space-1); }
+.plugin-http-entry__main { min-width: 0; overflow-wrap: break-word; word-break: normal; display: grid; gap: var(--space-1); }
 .plugin-http-entry__address, .plugin-http-entry__meta {
   display: flex;
   align-items: center;

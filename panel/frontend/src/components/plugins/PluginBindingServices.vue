@@ -211,7 +211,7 @@ onBeforeUnmount(cancelPending)
 .plugin-bindings__list label:hover { background: var(--color-bg-hover); }
 .plugin-bindings__list .is-selected { background: var(--color-primary-100); }
 .plugin-bindings__list input { flex: none; accent-color: var(--color-primary); width: 1rem; height: 1rem; margin: 0; }
-.plugin-bindings__main { display: grid; gap: var(--space-0-5); flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plugin-bindings__main { display: grid; gap: var(--space-0-5); flex: 1; min-width: 0; overflow-wrap: break-word; word-break: normal; }
 .plugin-bindings__main strong { font-size: var(--text-sm); font-weight: var(--font-medium); }
 .plugin-bindings p, .plugin-bindings__main small { margin: 0; color: var(--color-text-secondary); font-size: var(--text-xs); }
 </style>

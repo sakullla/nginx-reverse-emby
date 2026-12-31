@@ -592,7 +592,7 @@ function displayMessage(value) {
   background: var(--color-danger-soft);
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-3);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
   font-size: var(--text-sm);
 }
 
@@ -622,9 +622,9 @@ function displayMessage(value) {
   padding: 0;
   list-style: none;
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: none;
   overflow: clip;
 }
 
@@ -706,7 +706,7 @@ function displayMessage(value) {
   line-height: 1.6;
   white-space: pre-wrap;
   font-family: var(--font-mono);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word; word-break: normal;
 }
 
 .plugin-log-list em {
