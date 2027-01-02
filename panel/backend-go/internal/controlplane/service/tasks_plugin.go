@@ -34,7 +34,14 @@ func (state taskSessionState) disconnectCalls() {
 // the original session can complete a request. No payload enters task history.
 func (s *TaskService) CallPlugin(ctx context.Context, agentID string, payload map[string]any) (map[string]any, error) {
 	agentID = strings.TrimSpace(agentID)
-	if !s.WaitForSession(ctx, agentID, 4*time.Second) {
+	wait := 4 * time.Second
+	// Docker operations can span a task stream reconnect on high-latency
+	// nodes. Only wait before dispatch, subject to the caller's deadline
+	// and WaitForSession's recent-session and revocation checks.
+	if payload["plugin_id"] == "docker-app" {
+		wait = 18 * time.Second
+	}
+	if !s.WaitForSession(ctx, agentID, wait) {
 		return nil, errPluginHostAgentOffline
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.taskTTL)
