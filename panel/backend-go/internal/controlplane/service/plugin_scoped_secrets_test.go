@@ -4,7 +4,10 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,9 +47,10 @@ func scopedSecretFixture(t *testing.T, roots ...string) (*PluginCapabilityManage
 }
 
 type scopedSecretTaskSession struct {
-	tasks  *TaskService
-	check  func(TaskEnvelope)
-	badACK bool
+	agentID string
+	tasks   *TaskService
+	check   func(TaskEnvelope)
+	badACK  bool
 }
 
 func (session *scopedSecretTaskSession) Close() error { return nil }
@@ -57,7 +61,7 @@ func (session *scopedSecretTaskSession) SendTask(envelope TaskEnvelope) error {
 	if session.badACK {
 		fence = "wrong-fence"
 	}
-	return session.tasks.ApplyUpdate(context.Background(), TaskUpdateInput{AgentID: "agent-a", TaskID: envelope.ID, State: "completed",
+	return session.tasks.ApplyUpdate(context.Background(), TaskUpdateInput{AgentID: session.agentID, TaskID: envelope.ID, State: "completed",
 		Result: map[string]any{"generation_id": envelope.Payload["generation_id"], "fence_id": fence, "revoked": true}})
 }
 
@@ -80,7 +84,7 @@ func TestScopedSecretRevocationSchedulesSuccessorAfterRetirement(t *testing.T) {
 	tasks := NewTaskService(TaskServiceConfig{TaskTTL: time.Second})
 	t.Cleanup(func() { _ = tasks.Close() })
 	manager.SetTaskService(tasks)
-	session := &scopedSecretTaskSession{tasks: tasks, check: func(TaskEnvelope) {}}
+	session := &scopedSecretTaskSession{tasks: tasks, agentID: "agent-a", check: func(TaskEnvelope) {}}
 	if err := tasks.RegisterSession(TaskSessionRegistration{AgentID: "agent-a", SessionID: "session-a", Session: session}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +106,87 @@ func TestScopedSecretRevocationSchedulesSuccessorAfterRetirement(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("retired secret did not schedule a successor generation")
+	}
+}
+
+func TestScopedSecretRotationProgressAcrossAgents(t *testing.T) {
+	manager, store, candidate, request := scopedSecretFixture(t)
+	candidate.Identity.PluginID = "docker-app"
+	created, failure := callScopedSecret(t, manager, candidate, request)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	name := pluginScopedSecretName(candidate, created.Reference)
+	tasks := NewTaskService(TaskServiceConfig{TaskTTL: 5 * time.Second})
+	t.Cleanup(func() { _ = tasks.Close() })
+	manager.SetTaskService(tasks)
+
+	// No first delivery can finish until all five agents have work.
+	agents := []string{"agent-a", "agent-b", "agent-c", "agent-d", "agent-e"}
+	ready := make(chan struct{})
+	var started atomic.Int32
+	var sends atomic.Int32
+	var badACK atomic.Bool
+	badACK.Store(true)
+	for _, id := range agents {
+		for generation := range 3 {
+			key := fmt.Sprintf("%s-%d", id, generation)
+			if err := store.RecordScopedSecretDelivery(t.Context(), storage.PluginScopedSecretDeliveryRow{
+				ID: key, AgentID: id, SecretName: name, Version: created.Reference.Version,
+				InstanceID: candidate.InstanceID, PluginID: candidate.Identity.PluginID,
+				GenerationID: key, ProviderGenerationID: strings.Repeat("a", 64), Revision: int64(generation + 1),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var first sync.Once
+		session := &scopedSecretTaskSession{tasks: tasks, agentID: id}
+		session.check = func(envelope TaskEnvelope) {
+			sends.Add(1)
+			first.Do(func() {
+				if started.Add(1) == int32(len(agents)) {
+					close(ready)
+				}
+				select {
+				case <-ready:
+				case <-time.After(2 * time.Second):
+					t.Error("revocation on one agent blocked the others")
+				}
+			})
+			session.badACK = badACK.Load() && envelope.Payload["generation_id"] == "agent-a-2"
+		}
+		if err := tasks.RegisterSession(TaskSessionRegistration{AgentID: id, SessionID: id, Session: session}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rotate := request
+	rotate.Action, rotate.Reference = pluginsdk.ScopedSecretRotate, created.Reference
+	material, err := pluginsdk.NewManagedSecretMaterial([]byte("new-test-value"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer material.Close()
+	rotate.Material = material
+	if _, failure := callScopedSecret(t, manager, candidate, rotate); failure == nil || !failure.Retryable {
+		t.Fatalf("bad acknowledgement must leave rotation pending: %v", failure)
+	}
+	pending, err := store.PendingScopedSecretDeliveries(t.Context(), name, created.Reference.Version)
+	if err != nil || len(pending) != 1 || pending[0].ID != "agent-a-2" || sends.Load() != 15 {
+		t.Fatalf("pending deliveries = %d, sends = %d, err = %v", len(pending), sends.Load(), err)
+	}
+	read := rotate
+	read.Action, read.Material = pluginsdk.ScopedSecretRead, nil
+	if _, failure := callScopedSecret(t, manager, candidate, read); failure == nil {
+		t.Fatal("old credential readable while rotation pending")
+	}
+	badACK.Store(false)
+	rotated, failure := callScopedSecret(t, manager, candidate, rotate)
+	if failure != nil || rotated.Reference.Version == created.Reference.Version || sends.Load() != 16 {
+		t.Fatalf("retry should revoke only one remaining delivery: sends = %d, failure = %v", sends.Load(), failure)
+	}
+	replayed, failure := callScopedSecret(t, manager, candidate, rotate)
+	if failure != nil || replayed.Reference != rotated.Reference || sends.Load() != 16 {
+		t.Fatal("replay repeated a completed rotation")
 	}
 }
 

@@ -30,18 +30,21 @@ func (state taskSessionState) disconnectCalls() {
 	}
 }
 
+// Wait only before dispatch, subject to the caller's deadline and
+// WaitForSession's recent-session and revocation checks.
+func pluginSessionWait(pluginID string) time.Duration {
+	if pluginID == "docker-app" {
+		return 18 * time.Second
+	}
+	return 4 * time.Second
+}
+
 // CallPlugin multiplexes synchronous RPCs over the existing task stream. Only
 // the original session can complete a request. No payload enters task history.
 func (s *TaskService) CallPlugin(ctx context.Context, agentID string, payload map[string]any) (map[string]any, error) {
 	agentID = strings.TrimSpace(agentID)
-	wait := 4 * time.Second
-	// Docker operations can span a task stream reconnect on high-latency
-	// nodes. Only wait before dispatch, subject to the caller's deadline
-	// and WaitForSession's recent-session and revocation checks.
-	if payload["plugin_id"] == "docker-app" {
-		wait = 18 * time.Second
-	}
-	if !s.WaitForSession(ctx, agentID, wait) {
+	pluginID, _ := payload["plugin_id"].(string)
+	if !s.WaitForSession(ctx, agentID, pluginSessionWait(pluginID)) {
 		return nil, errPluginHostAgentOffline
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.taskTTL)

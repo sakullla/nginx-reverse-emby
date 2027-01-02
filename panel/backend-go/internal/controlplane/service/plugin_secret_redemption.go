@@ -85,7 +85,10 @@ func (s *PluginService) RedeemAgentPluginSecrets(ctx context.Context, agentID st
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), scopedSecretRevocationTimeout)
 		defer cancel()
-		unlock := s.scopedSecretManager.lockOperation("scoped-secret/" + pending.operation.ID)
+		unlock, lockErr := s.scopedSecretManager.lockOperationContext(ctx, "scoped-secret/"+pending.operation.ID)
+		if lockErr != nil {
+			return PluginSecretRedemptionResponse{}, errPluginHostUnavailable
+		}
 		defer unlock()
 		if s.scopedSecretManager.finishScopedSecretRevocation(ctx, pending.operation) != nil {
 			return PluginSecretRedemptionResponse{}, errPluginHostUnavailable

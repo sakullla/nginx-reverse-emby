@@ -11,7 +11,10 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
@@ -22,6 +25,9 @@ import (
 const (
 	pluginScopedSecretPurpose     = "plugin.scoped-secret.v1"
 	scopedSecretRevocationTimeout = time.Minute
+	// Leave time for the plugin to persist its new reference and reply
+	// within the panel proxy's 30-second response header deadline.
+	dockerSecretSaveTimeout = 20 * time.Second
 )
 
 type scopedSecretPending struct {
@@ -88,14 +94,22 @@ func (manager *PluginCapabilityManager) dispatchPluginScopedSecret(ctx context.C
 		}
 		return err
 	}
+	started := time.Now()
 	err = transactions.SecurityTransaction(ctx, execute)
 	if err == nil && pending != nil {
 		// Stopping the requesting plugin can cancel its own RPC. Once the
 		// intent is committed the host owns the remaining acknowledgements.
+		timeout := scopedSecretRevocationTimeout
+		if candidate.Identity.PluginID == "docker-app" {
+			timeout = dockerSecretSaveTimeout - time.Since(started)
+		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), scopedSecretRevocationTimeout)
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
-		unlock := manager.lockOperation("scoped-secret/" + pending.operation.ID)
+		unlock, lockErr := manager.lockOperationContext(ctx, "scoped-secret/"+pending.operation.ID)
+		if lockErr != nil {
+			return pluginHostRuntimeFailure(pluginsdk.ErrorUnavailable, "scoped secret revocation is pending", true)
+		}
 		defer unlock()
 		instanceID := pending.candidate.InstanceID
 		err = manager.finishScopedSecretRevocation(ctx, pending.operation)
@@ -311,44 +325,82 @@ func (manager *PluginCapabilityManager) finishScopedSecretRevocation(ctx context
 	if err != nil {
 		return err
 	}
+	byAgent := make(map[string][]storage.PluginScopedSecretDeliveryRow)
 	for _, recipient := range recipients {
 		if recipient.FenceID == "" || recipient.FenceID != operation.ID {
 			return errPluginHostUnavailable
 		}
-		if recipient.AgentID == "" {
-			if manager.plugins == nil || manager.plugins.controlPlaneRuntime == nil {
-				return errPluginHostUnavailable
-			}
-			runtime, ok := manager.plugins.controlPlaneRuntime.(interface {
-				StopGeneration(context.Context, string, string) error
-			})
-			if !ok {
-				return errPluginHostUnavailable
-			}
-			err = runtime.StopGeneration(ctx, recipient.InstanceID, recipient.GenerationID)
-		} else {
-			tasks := pluginHostState(manager).taskDispatcher()
-			if tasks == nil || !tasks.HasSession(recipient.AgentID) {
-				return errPluginHostUnavailable
-			}
-			var record TaskRecord
-			record, err = tasks.CreateAndDispatchContext(ctx, TaskCreateRequest{AgentID: recipient.AgentID, Type: TaskTypePluginGenerationRevoke, Payload: map[string]any{
-				"instance_id": recipient.InstanceID, "plugin_id": recipient.PluginID, "generation_id": recipient.GenerationID,
-				"provider_generation_id": recipient.ProviderGenerationID, "revision": recipient.Revision, "fence_id": recipient.FenceID,
-			}})
-			if err == nil {
-				record, err = tasks.WaitForTask(ctx, record.ID)
-			}
-			if err == nil && (record.State != "completed" || record.Result["fence_id"] != recipient.FenceID || record.Result["generation_id"] != recipient.GenerationID || record.Result["revoked"] != true) {
-				err = errPluginHostUnavailable
-			}
+		byAgent[recipient.AgentID] = append(byAgent[recipient.AgentID], recipient)
+	}
+	// Each agent has one management queue. Keep its generations (and all
+	// local stops) ordered, but let other agents progress independently.
+	// A failed group must not cancel the others or discard their valid ACKs.
+	var workers errgroup.Group
+	workers.SetLimit(8)
+	var writer sync.Mutex
+	for _, group := range byAgent {
+		if ctx.Err() != nil {
+			break
 		}
-		if err != nil {
+		workers.Go(func() error {
+			for _, recipient := range group {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := manager.revokeScopedSecretDelivery(ctx, recipient); err != nil {
+					return errPluginHostUnavailable
+				}
+				writer.Lock()
+				err := store.AcknowledgeScopedSecretDelivery(ctx, recipient.ID, recipient.FenceID)
+				writer.Unlock()
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	if err := workers.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func (manager *PluginCapabilityManager) revokeScopedSecretDelivery(ctx context.Context, recipient storage.PluginScopedSecretDeliveryRow) error {
+	if recipient.AgentID == "" {
+		if manager.plugins == nil || manager.plugins.controlPlaneRuntime == nil {
 			return errPluginHostUnavailable
 		}
-		if err := store.AcknowledgeScopedSecretDelivery(ctx, recipient.ID, recipient.FenceID); err != nil {
-			return err
+		runtime, ok := manager.plugins.controlPlaneRuntime.(interface {
+			StopGeneration(context.Context, string, string) error
+		})
+		if !ok {
+			return errPluginHostUnavailable
 		}
+		return runtime.StopGeneration(ctx, recipient.InstanceID, recipient.GenerationID)
+	}
+	tasks := pluginHostState(manager).taskDispatcher()
+	if tasks == nil {
+		return errPluginHostUnavailable
+	}
+	if !tasks.HasSession(recipient.AgentID) {
+		waiter, ok := tasks.(interface {
+			WaitForSession(context.Context, string, time.Duration) bool
+		})
+		if !ok || !waiter.WaitForSession(ctx, recipient.AgentID, pluginSessionWait(recipient.PluginID)) {
+			return errPluginHostUnavailable
+		}
+	}
+	record, err := tasks.CreateAndDispatchContext(ctx, TaskCreateRequest{AgentID: recipient.AgentID, Type: TaskTypePluginGenerationRevoke, Payload: map[string]any{
+		"instance_id": recipient.InstanceID, "plugin_id": recipient.PluginID, "generation_id": recipient.GenerationID,
+		"provider_generation_id": recipient.ProviderGenerationID, "revision": recipient.Revision, "fence_id": recipient.FenceID,
+	}})
+	if err != nil {
+		return errPluginHostUnavailable
+	}
+	record, err = tasks.WaitForTask(ctx, record.ID)
+	if err != nil || record.State != "completed" || record.Result["fence_id"] != recipient.FenceID || record.Result["generation_id"] != recipient.GenerationID || record.Result["revoked"] != true {
+		return errPluginHostUnavailable
 	}
 	return nil
 }
@@ -385,7 +437,10 @@ func (manager *PluginCapabilityManager) recoverScopedSecretOperations(ctx contex
 func (manager *PluginCapabilityManager) recoverScopedSecretOperation(ctx context.Context, store *storage.GormStore, operation storage.PluginScopedSecretOperationRow) error {
 	ctx, cancel := context.WithTimeout(ctx, scopedSecretRevocationTimeout)
 	defer cancel()
-	unlock := manager.lockOperation("scoped-secret/" + operation.ID)
+	unlock, err := manager.lockOperationContext(ctx, "scoped-secret/"+operation.ID)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	if err := manager.finishScopedSecretRevocation(ctx, operation); err != nil {
 		return err

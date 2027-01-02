@@ -103,7 +103,7 @@ type scopedSecretSuccessorSlot struct {
 }
 
 type pluginCapabilityOperationLock struct {
-	mu   sync.Mutex
+	held chan struct{}
 	refs int
 }
 
@@ -497,26 +497,41 @@ func (manager *PluginCapabilityManager) retainPendingPluginAction(ctx context.Co
 }
 
 func (manager *PluginCapabilityManager) lockOperation(operationID string) func() {
+	unlock, _ := manager.lockOperationContext(context.Background(), operationID)
+	return unlock
+}
+
+// A foreground secret rotation may be queued behind a longer recovery pass.
+// Count waiters so cancellation cannot replace a lock still owned by another caller.
+func (manager *PluginCapabilityManager) lockOperationContext(ctx context.Context, operationID string) (func(), error) {
 	manager.operationLocksMu.Lock()
 	if manager.operationLocks == nil {
 		manager.operationLocks = make(map[string]*pluginCapabilityOperationLock)
 	}
 	entry := manager.operationLocks[operationID]
 	if entry == nil {
-		entry = &pluginCapabilityOperationLock{}
+		entry = &pluginCapabilityOperationLock{held: make(chan struct{}, 1)}
 		manager.operationLocks[operationID] = entry
 	}
 	entry.refs++
 	manager.operationLocksMu.Unlock()
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
+	release := func() {
 		manager.operationLocksMu.Lock()
 		entry.refs--
 		if entry.refs == 0 && manager.operationLocks[operationID] == entry {
 			delete(manager.operationLocks, operationID)
 		}
 		manager.operationLocksMu.Unlock()
+	}
+	select {
+	case entry.held <- struct{}{}:
+		return func() {
+			<-entry.held
+			release()
+		}, nil
+	case <-ctx.Done():
+		release()
+		return nil, ctx.Err()
 	}
 }
 
