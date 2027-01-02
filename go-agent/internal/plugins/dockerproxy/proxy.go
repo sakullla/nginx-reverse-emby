@@ -561,7 +561,7 @@ func workspaceRemoveRequest(args []string) bool {
 }
 
 func volumeRequest(args []string) bool {
-	return len(args) == 3 && args[0] == "volume" && (args[1] == "archive" || args[1] == "restore")
+	return len(args) == 3 && args[0] == "volume" && (args[1] == "archive" || args[1] == "restore" || args[1] == "bind-archive")
 }
 
 // volumeOp runs one host-mediated volume tar operation. Every helper-container
@@ -582,6 +582,9 @@ func (handler *handler) volumeOp(ctx context.Context, input Request) (Response, 
 	workspace := filepath.Join(handler.workspaceRoot, input.AppID)
 	if filepath.Dir(workspace) != handler.workspaceRoot {
 		return Response{}, errors.New("Docker compose workspace escapes the managed root")
+	}
+	if input.Args[1] == "bind-archive" {
+		return handler.archiveBind(ctx, input.AppID, workspace, name)
 	}
 	staging := filepath.Join(workspace, filepath.FromSlash(pluginsdk.DockerVolumeStagingDir))
 	if err := os.MkdirAll(staging, 0o700); err != nil {
