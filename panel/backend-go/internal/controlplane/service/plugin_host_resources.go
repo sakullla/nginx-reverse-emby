@@ -789,7 +789,17 @@ func (manager *PluginCapabilityManager) pluginHostInstanceConfig(ctx context.Con
 	if instance.PluginID != candidate.Identity.PluginID {
 		return pluginsdk.InstanceConfigResponse{}, errPluginHostDenied
 	}
-	if instance.PluginID == "waf" && manager.plugins != nil {
+	if instance.PluginID == "docker-app" && instance.DesiredEnabled {
+		targets, targetErr := pluginExplicitTargetIDs(json.RawMessage(instance.TargetJSON))
+		if targetErr != nil {
+			return pluginsdk.InstanceConfigResponse{}, errPluginHostInvalid
+		}
+		if len(targets) > 0 {
+			err = manager.publishDockerConfig(ctx, candidate, instance, targets, input.Config)
+		} else {
+			err = store.PutPluginInstanceConfigJSON(ctx, instance.ID, input.Config)
+		}
+	} else if instance.PluginID == "waf" && manager.plugins != nil {
 		err = manager.publishWAFConfig(ctx, candidate, call.OperationID, input)
 	} else {
 		err = store.PutPluginInstanceConfigJSON(ctx, instance.ID, input.Config)
@@ -804,6 +814,51 @@ func (manager *PluginCapabilityManager) pluginHostInstanceConfig(ctx context.Con
 		return pluginsdk.InstanceConfigResponse{}, err
 	}
 	return pluginsdk.InstanceConfigResponse{Stored: true}, nil
+}
+
+// A direct config version bump invalidates the active agents' secret grants.
+// Stage the new version and its agent revisions in the same configure transaction.
+func (manager *PluginCapabilityManager) publishDockerConfig(ctx context.Context, candidate pluginhost.Candidate, instance storage.PluginInstanceRow, targets []string, config json.RawMessage) error {
+	s := manager.plugins
+	if s == nil || s.mutationExecutor == nil {
+		return errPluginHostUnavailable
+	}
+	if instance.IncarnationID == "" || candidate.IncarnationID != instance.IncarnationID || candidate.ResourceGroupID != instance.ResourceGroupID {
+		return errPluginHostDenied
+	}
+	if instance.PendingOperationID != "" {
+		return storage.ErrPluginConflict
+	}
+	request := PluginConfigureRequest{
+		PluginID: instance.PluginID, InstanceID: instance.ID, ResourceGroupID: instance.ResourceGroupID,
+		Targets: targets, Config: config, ActorID: "plugin/" + instance.PluginID,
+	}
+	if err := s.validatePluginConfigureTargetAuthority(ctx, request); err != nil {
+		return err
+	}
+	ctx = WithSystemMutationPrincipal(ctx, request.ActorID)
+	return s.executeRevisionLifecycleMutation(ctx, request.PluginID, "plugin.configure", request, &request, func(tx *PluginService, ctx context.Context) error {
+		// The plugin may only update its own existing deployment. Never restore
+		// stale targets or overwrite a concurrent configuration or upgrade.
+		current, found, err := tx.store.GetPluginInstance(ctx, instance.ID)
+		if err != nil {
+			return err
+		}
+		if !found || !current.DesiredEnabled || current.IncarnationID != instance.IncarnationID ||
+			current.StateVersion != instance.StateVersion || current.PendingOperationID != "" ||
+			current.TargetJSON != instance.TargetJSON || current.ResourceGroupID != instance.ResourceGroupID {
+			return storage.ErrPluginConflict
+		}
+		installed, found, err := tx.store.GetInstalledPlugin(ctx, instance.PluginID)
+		if err != nil {
+			return err
+		}
+		if !found || installed.ActivePackageDigest != candidate.Identity.PackageDigest || installed.DesiredLifecycle != "enabled" {
+			return errPluginHostDenied
+		}
+		_, err = tx.configureWithProspectiveDetail(ctx, request, nil)
+		return err
+	})
 }
 
 func (manager *PluginCapabilityManager) pluginHostEventList(ctx context.Context, candidate pluginhost.Candidate, raw json.RawMessage) (pluginsdk.EventListResponse, error) {

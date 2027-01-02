@@ -110,7 +110,18 @@ func (s *GormStore) ScopedSecretSuccessorInstances(ctx context.Context, instance
 			WHERE affected.instance_id = d.instance_id AND pending.state = 'pending'
 			AND (pending.action = 'revoke' OR EXISTS (SELECT 1 FROM plugin_scoped_secret_delivery_rows waiting WHERE waiting.fence_id = pending.id AND waiting.acknowledged = ?)))`, false).
 		Where(`(d.agent_id = '' AND EXISTS (SELECT 1 FROM plugin_runtime_instances r WHERE r.instance_id = d.instance_id AND r.active_generation = d.generation_id))
-			OR (d.agent_id <> '' AND EXISTS (SELECT 1 FROM plugin_agent_runtime_statuses a WHERE a.agent_id = d.agent_id AND a.instance_id = d.instance_id AND a.authority_slot = 'active' AND a.generation_id = d.provider_generation_id))`)
+			OR (d.agent_id <> '' AND EXISTS (
+				SELECT 1 FROM plugin_agent_runtime_statuses a
+				WHERE a.agent_id = d.agent_id AND a.instance_id = d.instance_id AND a.plugin_id = d.plugin_id
+				AND a.generation_id = d.provider_generation_id
+				AND (a.authority_slot = 'active' OR (
+					a.authority_slot = 'retired' AND a.state = 'drained'
+					AND a.config_version = i.config_version AND a.package_digest = p.active_package_digest
+					AND NOT EXISTS (SELECT 1 FROM plugin_agent_runtime_statuses other
+						WHERE other.agent_id = a.agent_id AND other.instance_id = a.instance_id
+						AND other.authority_slot IN ('active', 'pending'))
+				))
+			))`)
 	if instanceID != "" {
 		query = query.Where("d.instance_id = ?", instanceID)
 	}
